@@ -1,12 +1,35 @@
-import { AlertTriangle, ArrowLeft, Loader2, Play } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, ExternalLink, Loader2, Play } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { fetchReleaseTracks } from '../../services/metadataService';
 import { formatTime } from '../../services/musicProvider';
-import { matchYouTubeRecording } from '../../services/youtubeService';
+import {
+  matchYouTubeRecording,
+  YouTubeServiceError,
+} from '../../services/youtubeService';
 import { MusicBrainzReleaseTrack } from '../../types/music';
 import { ArtworkImage } from '../ArtworkImage';
+
+function extractFeaturedForTrack(
+  trackArtist: string,
+  albumArtist: string,
+  trackTitle: string
+): string[] {
+  const candidates: string[] = [];
+  const featMatch = `${trackTitle} ${trackArtist}`.match(
+    /(?:feat\.?|ft\.?|featuring)\s+([^)\]]+)/i
+  );
+  if (featMatch?.[1]) {
+    for (const part of featMatch[1].split(/,|&|\band\b/i)) {
+      const clean = part.trim();
+      if (clean && clean.toLowerCase() !== albumArtist.toLowerCase()) {
+        candidates.push(clean);
+      }
+    }
+  }
+  return Array.from(new Set(candidates));
+}
 
 export function MusicBrainzAlbumView() {
   const {
@@ -20,7 +43,10 @@ export function MusicBrainzAlbumView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [matchingTrackId, setMatchingTrackId] = useState<string | null>(null);
-  const [matchError, setMatchError] = useState<string | null>(null);
+  const [matchError, setMatchError] = useState<{
+    message: string;
+    searchUrl: string;
+  } | null>(null);
   const [releaseData, setReleaseData] = useState<{
     releaseGroupId: string;
     title: string;
@@ -63,16 +89,32 @@ export function MusicBrainzAlbumView() {
     setMatchingTrackId(tr.id);
     setMatchError(null);
 
+    const trackArtist = tr.artistName || releaseData.artistName;
+    const featured = extractFeaturedForTrack(
+      trackArtist,
+      releaseData.artistName,
+      tr.title
+    );
+    const fallbackSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      `${trackArtist} ${tr.title}`
+    )}`;
+
     try {
       const matched = await matchYouTubeRecording(
         tr.title,
-        tr.artistName || releaseData.artistName,
-        tr.duration
+        trackArtist,
+        tr.duration,
+        undefined,
+        {
+          album: releaseData.title,
+          featured,
+        }
       );
       if (!matched) {
-        setMatchError(
-          `No verified playable YouTube match found for "${tr.title}".`
-        );
+        setMatchError({
+          message: `No embeddable YouTube playback found for "${tr.title}".`,
+          searchUrl: fallbackSearchUrl,
+        });
         return;
       }
 
@@ -80,7 +122,9 @@ export function MusicBrainzAlbumView() {
       const enriched = {
         ...matched,
         title: tr.title,
-        artistName: tr.artistName || releaseData.artistName,
+        artistName: trackArtist,
+        featuredArtists:
+          featured.length > 0 ? featured : matched.featuredArtists,
         albumTitle: releaseData.title,
         releaseType: releaseData.primaryType,
         releaseDate: releaseData.releaseDate,
@@ -96,11 +140,20 @@ export function MusicBrainzAlbumView() {
 
       playTrack(enriched.id, undefined, enriched);
     } catch (err) {
-      setMatchError(
-        err instanceof Error
-          ? err.message
-          : `Unable to match "${tr.title}" on YouTube.`
-      );
+      if (err instanceof YouTubeServiceError) {
+        setMatchError({
+          message: err.message,
+          searchUrl: err.externalSearchUrl || fallbackSearchUrl,
+        });
+      } else {
+        setMatchError({
+          message:
+            err instanceof Error
+              ? err.message
+              : `Unable to match "${tr.title}" on YouTube.`,
+          searchUrl: fallbackSearchUrl,
+        });
+      }
     } finally {
       setMatchingTrackId(null);
     }
@@ -207,9 +260,20 @@ export function MusicBrainzAlbumView() {
             </div>
 
             {matchError && (
-              <div className="rounded-2xl p-3.5 bg-amber-500/15 border border-amber-400/25 flex items-center gap-2.5 text-xs text-amber-100">
-                <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-                <span>{matchError}</span>
+              <div className="rounded-2xl p-3.5 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span>{matchError.message}</span>
+                </div>
+                <a
+                  href={matchError.searchUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium transition-colors shrink-0"
+                >
+                  <ExternalLink className="w-3.5 h-3.5" />
+                  <span>Search on YouTube</span>
+                </a>
               </div>
             )}
 

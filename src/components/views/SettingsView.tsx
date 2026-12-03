@@ -48,14 +48,14 @@ export function SettingsView() {
     desc: string;
   }[] = [
     {
-      id: 'visualizer',
-      title: 'Animated Visualizer',
-      desc: '60 FPS palette-reactive procedural scenes with album carousel centerpiece and compact YouTube dock.',
+      id: 'video',
+      title: 'VIDEO STAGE (Default)',
+      desc: 'Large, unobstructed official YouTube music video as the centerpiece, framed by song-reactive ambient lighting and thin neon edge waves.',
     },
     {
-      id: 'video',
-      title: 'Official Video Stage',
-      desc: 'Center the official YouTube video seamlessly inside VYBE Normal mode while preserving queue, clock, and edge glow.',
+      id: 'visualizer',
+      title: 'IMMERSIVE VISUALIZER',
+      desc: 'VYBE animated WebGL visualizer with the 3D album carousel centerpiece and compact compliant YouTube dock.',
     },
   ];
 
@@ -308,15 +308,25 @@ export function SettingsView() {
 
             <div className="p-4 flex items-center justify-between gap-4">
               <div>
-                <p className="text-sm font-medium text-white">
-                  Audio frequency reactivity
-                </p>
-                <p className="text-xs text-zinc-400">
+                <div className="flex flex-wrap items-center gap-2.5">
+                  <p className="text-sm font-medium text-white">
+                    Edge wave reactivity
+                  </p>
+                  <span className="text-[11px] font-mono-tabular font-semibold tracking-wide text-zinc-200">
+                    {currentTrack.sourceType === 'demo' &&
+                    audioAnalyserAvailable &&
+                    isPlaying &&
+                    settings.borderAudioReactive
+                      ? 'Diagnostic: REAL AUDIO ANALYSIS'
+                      : 'Diagnostic: AMBIENT FALLBACK'}
+                  </span>
+                </div>
+                <p className="text-xs text-zinc-400 mt-0.5">
                   {currentTrack.sourceType === 'youtube'
-                    ? 'YouTube IFrame playback uses the smooth ambient wave fallback (cross-origin frames do not expose frequency data to Web Audio).'
+                    ? 'YouTube IFrame does not expose audio frequency data; edge waves use procedural ambient motion.'
                     : audioAnalyserAvailable && isPlaying
-                      ? 'Web Audio AnalyserNode active — reacting to bass, midrange, and treble.'
-                      : 'Uses Web Audio AnalyserNode when accessible local demo audio plays; falls back to ambient waves otherwise.'}
+                      ? 'Web Audio AnalyserNode active — reacting to real bass, midrange, and treble.'
+                      : 'Uses Web Audio AnalyserNode for authorized local audio; procedural ambient fallback otherwise.'}
                 </p>
               </div>
               <button

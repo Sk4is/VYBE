@@ -58,21 +58,33 @@ function mapDtoToTrack(dto: ApiVideoDto): Track {
 export class YouTubeServiceError extends Error {
   code: string;
   status: number;
-  constructor(status: number, code: string, message: string) {
+  externalSearchUrl?: string;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    externalSearchUrl?: string
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.externalSearchUrl = externalSearchUrl;
   }
 }
 
 async function fetchApiJson<T>(url: string, signal?: AbortSignal): Promise<T> {
   const res = await fetch(url, { signal });
-  const body = (await res.json()) as T & { error?: string; message?: string };
+  const body = (await res.json()) as T & {
+    error?: string;
+    message?: string;
+    externalSearchUrl?: string;
+  };
   if (!res.ok) {
     throw new YouTubeServiceError(
       res.status,
       body.error || 'YOUTUBE_ERROR',
-      body.message || 'YouTube request failed.'
+      body.message || 'YouTube request failed.',
+      body.externalSearchUrl
     );
   }
   return body;
@@ -128,17 +140,32 @@ export async function searchYouTubeMusic(
   };
 }
 
+export interface MatchYouTubeOptions {
+  album?: string;
+  featured?: string[];
+  excludeIds?: string[];
+}
+
 export async function matchYouTubeRecording(
   title: string,
   artist: string,
   duration = 0,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: MatchYouTubeOptions
 ): Promise<Track | null> {
   const params = new URLSearchParams({
     title,
     artist,
     duration: String(Math.round(duration || 0)),
   });
+  if (options?.album) params.set('album', options.album);
+  if (options?.featured && options.featured.length > 0) {
+    params.set('featured', options.featured.join(', '));
+  }
+  if (options?.excludeIds && options.excludeIds.length > 0) {
+    params.set('excludeIds', options.excludeIds.join(','));
+  }
+
   const data = await fetchApiJson<{ track: ApiVideoDto | null }>(
     `/api/youtube/match-track?${params.toString()}`,
     signal

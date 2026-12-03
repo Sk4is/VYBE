@@ -85,6 +85,7 @@ export interface TrackLyricsOverride {
   matchedTrack?: string;
   matchedArtist?: string;
   offsetSec: number;
+  offsetsByVersion?: Record<string, number>;
 }
 
 export interface TrackMetadataOverride {
@@ -144,7 +145,10 @@ export interface ArtistProfileData {
   imageSource: string | null;
   popularityBasis: 'youtube-views' | 'discovery-order';
   popularTracks: Track[];
+  musicVideos: Track[];
   albums: MusicBrainzReleaseGroup[];
+  eps: MusicBrainzReleaseGroup[];
+  singles: MusicBrainzReleaseGroup[];
   singlesAndEps: MusicBrainzReleaseGroup[];
   collaborations: ArtistCollaboration[];
 }

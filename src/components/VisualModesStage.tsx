@@ -5,10 +5,59 @@ import { LargeClock } from './LargeClock';
 import { LyricsEngine } from './LyricsEngine';
 
 export function VisualModesStage() {
-  const { settings, currentTrack, currentAlbum, navigateTo } = useVybe();
+  const { settings, currentTrack, currentAlbum, navigateTo, isQueueOpen, isUiHidden } = useVybe();
 
-  // MODE 2 — CANVAS + LYRICS (Centered LargeClock + Centered Cylindrical 3D Lyrics)
+  const isYouTubeVideoActive =
+    settings.backgroundMode === 'video' &&
+    currentTrack.sourceType === 'youtube' &&
+    Boolean(currentTrack.youtubeVideoId);
+
+  // MODE 2 — CANVAS + LYRICS
   if (settings.visualMode === 'canvas-lyrics') {
+    if (isYouTubeVideoActive) {
+      // Compliant side-by-side layout: FullscreenVideoStage sits on the left, dedicated synchronized lyrics on the right
+      return (
+        <div className="w-full h-full flex flex-col lg:flex-row lg:items-center lg:justify-end pt-[320px] sm:pt-[410px] lg:pt-[70px] pb-28 px-4 sm:px-8">
+          <div
+            className={`w-full h-full min-h-[220px] max-h-[68vh] lg:max-h-[74vh] flex flex-col rounded-3xl vybe-glass-subtle p-4 sm:p-6 ${
+              isQueueOpen && !isUiHidden
+                ? 'lg:w-[calc(62vw-320px)] lg:min-w-[340px]'
+                : 'lg:w-[44vw] xl:w-[42vw]'
+            }`}
+          >
+            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-white/10 pb-2.5 mb-2">
+              <div className="min-w-0">
+                <p className="text-xs font-semibold text-white truncate">
+                  {currentTrack.title}
+                </p>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateTo('artist', {
+                      artistId: currentTrack.musicBrainz?.artistId,
+                      artistName: currentTrack.artistName,
+                    })
+                  }
+                  className="text-[11px] text-zinc-400 hover:text-white hover:underline underline-offset-2 truncate block text-left"
+                >
+                  {currentTrack.artistName}
+                </button>
+              </div>
+              {settings.showClock && (
+                <div className="hidden xl:block shrink-0 scale-[0.38] origin-right -my-8">
+                  <LargeClock />
+                </div>
+              )}
+            </div>
+
+            <div className="flex-1 min-h-0">
+              <LyricsEngine variant="scrolling" />
+            </div>
+          </div>
+        </div>
+      );
+    }
+
     return (
       <div className="w-full h-full flex flex-col items-center justify-center pt-6 pb-24 px-4">
         <div className="shrink-0 mb-2">

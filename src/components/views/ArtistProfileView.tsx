@@ -2,6 +2,8 @@ import {
   AlertTriangle,
   ArrowLeft,
   Disc3,
+  ExternalLink,
+  Film,
   Heart,
   ListPlus,
   Loader2,
@@ -14,7 +16,10 @@ import { useEffect, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { fetchArtistProfile } from '../../services/metadataService';
 import { formatTime } from '../../services/musicProvider';
-import { matchYouTubeRecording } from '../../services/youtubeService';
+import {
+  matchYouTubeRecording,
+  YouTubeServiceError,
+} from '../../services/youtubeService';
 import { ArtistCollaboration, ArtistProfileData, Track } from '../../types/music';
 import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
@@ -79,7 +84,10 @@ export function ArtistProfileView() {
   const [error, setError] = useState<string | null>(null);
   const [profile, setProfile] = useState<ArtistProfileData | null>(null);
   const [matchingCollabId, setMatchingCollabId] = useState<string | null>(null);
-  const [collabError, setCollabError] = useState<string | null>(null);
+  const [collabError, setCollabError] = useState<{
+    message: string;
+    searchUrl: string;
+  } | null>(null);
 
   useEffect(() => {
     if (isLocalDemoOnly) {
@@ -100,8 +108,9 @@ export function ArtistProfileView() {
     fetchArtistProfile(resolvedArtistName, mbArtistId, controller.signal)
       .then((data) => {
         if (controller.signal.aborted) return;
-        if (data.popularTracks.length > 0) {
-          registerTracks(data.popularTracks);
+        const toRegister = [...data.popularTracks, ...data.musicVideos];
+        if (toRegister.length > 0) {
+          registerTracks(toRegister);
         }
         setProfile(data);
       })
@@ -129,16 +138,23 @@ export function ArtistProfileView() {
   const handlePlayCollaboration = async (collab: ArtistCollaboration) => {
     setMatchingCollabId(collab.id);
     setCollabError(null);
+    const fallbackSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
+      `${collab.artistCredit} ${collab.title}`
+    )}`;
+
     try {
       const matched = await matchYouTubeRecording(
         collab.title,
         collab.artistCredit,
-        collab.duration
+        collab.duration,
+        undefined,
+        { featured: collab.partnerArtists }
       );
       if (!matched) {
-        setCollabError(
-          `No playable YouTube video match found for "${collab.title}".`
-        );
+        setCollabError({
+          message: `No embeddable YouTube playback found for "${collab.title}".`,
+          searchUrl: fallbackSearchUrl,
+        });
         return;
       }
 
@@ -158,11 +174,20 @@ export function ArtistProfileView() {
 
       playTrack(enriched.id, undefined, enriched);
     } catch (err) {
-      setCollabError(
-        err instanceof Error
-          ? err.message
-          : `Unable to match "${collab.title}" on YouTube.`
-      );
+      if (err instanceof YouTubeServiceError) {
+        setCollabError({
+          message: err.message,
+          searchUrl: err.externalSearchUrl || fallbackSearchUrl,
+        });
+      } else {
+        setCollabError({
+          message:
+            err instanceof Error
+              ? err.message
+              : `Unable to match "${collab.title}" on YouTube.`,
+          searchUrl: fallbackSearchUrl,
+        });
+      }
     } finally {
       setMatchingCollabId(null);
     }
@@ -617,14 +642,19 @@ export function ArtistProfileView() {
               </section>
             )}
 
-            {/* Singles & EPs */}
-            {profile.singlesAndEps.length > 0 && (
+            {/* EPs */}
+            {profile.eps.length > 0 && (
               <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-4">
-                  Singles &amp; EPs
-                </h2>
+                <div className="flex items-baseline justify-between gap-2 mb-4">
+                  <h2 className="font-display text-lg font-semibold text-white">
+                    EPs
+                  </h2>
+                  <span className="text-xs text-zinc-400">
+                    Click an EP for verified tracklist
+                  </span>
+                </div>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {profile.singlesAndEps.map((rel) => (
+                  {profile.eps.map((rel) => (
                     <button
                       key={rel.id}
                       type="button"
@@ -643,8 +673,46 @@ export function ArtistProfileView() {
                         {rel.title}
                       </p>
                       <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                        {rel.primaryType}
-                        {rel.releaseDate ? ` · ${rel.releaseDate}` : ''}
+                        EP{rel.releaseDate ? ` · ${rel.releaseDate}` : ''}
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* Singles */}
+            {profile.singles.length > 0 && (
+              <section>
+                <div className="flex items-baseline justify-between gap-2 mb-4">
+                  <h2 className="font-display text-lg font-semibold text-white">
+                    Singles
+                  </h2>
+                  <span className="text-xs text-zinc-400">
+                    Click a single for verified tracklist
+                  </span>
+                </div>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                  {profile.singles.map((rel) => (
+                    <button
+                      key={rel.id}
+                      type="button"
+                      onClick={() => navigateTo('mb-album', { mbReleaseId: rel.id })}
+                      className="group text-left p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
+                    >
+                      <div className="aspect-square rounded-xl overflow-hidden mb-3 bg-zinc-900">
+                        <ArtworkImage
+                          src={toSafeImageSrc(rel.artwork)}
+                          alt={rel.title}
+                          fallbackLabel={rel.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </div>
+                      <p className="font-display text-sm font-semibold text-white truncate">
+                        {rel.title}
+                      </p>
+                      <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
+                        Single{rel.releaseDate ? ` · ${rel.releaseDate}` : ''}
                       </p>
                     </button>
                   ))}
@@ -658,14 +726,25 @@ export function ArtistProfileView() {
                 <div className="flex items-center gap-2 mb-3">
                   <Users className="w-4 h-4 text-zinc-300" />
                   <h2 className="font-display text-lg font-semibold text-white">
-                    Collaborations
+                    Collaborations &amp; Featured Appearances
                   </h2>
                 </div>
 
                 {collabError && (
-                  <div className="mb-3 rounded-2xl p-3 bg-amber-500/15 border border-amber-400/25 flex items-center gap-2 text-xs text-amber-100">
-                    <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-                    <span>{collabError}</span>
+                  <div className="mb-3 rounded-2xl p-3 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
+                    <div className="flex items-center gap-2 min-w-0">
+                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                      <span>{collabError.message}</span>
+                    </div>
+                    <a
+                      href={collabError.searchUrl}
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium transition-colors shrink-0"
+                    >
+                      <ExternalLink className="w-3.5 h-3.5" />
+                      <span>Search on YouTube</span>
+                    </a>
                   </div>
                 )}
 
@@ -730,9 +809,114 @@ export function ArtistProfileView() {
               </section>
             )}
 
+            {/* Official & Publisher Music Videos */}
+            {profile.musicVideos.length > 0 && (
+              <section>
+                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+                  <div className="flex items-center gap-2">
+                    <Film className="w-4 h-4 text-zinc-300" />
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Music Videos
+                    </h2>
+                  </div>
+                  <span className="text-xs text-zinc-400">
+                    Artist &amp; official publisher channels
+                  </span>
+                </div>
+
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {profile.musicVideos.map((mv) => {
+                    const isActive = currentTrack.id === mv.id;
+                    const liked = isFavoriteTrack(mv.id);
+                    const viewsLabel = formatViewCount(mv.youtubeViewCount);
+
+                    return (
+                      <div
+                        key={mv.id}
+                        className={`group rounded-2xl p-3 vybe-glass-subtle transition-colors ${
+                          isActive ? 'bg-white/15 ring-1 ring-white/25' : 'hover:bg-white/10'
+                        }`}
+                      >
+                        <button
+                          type="button"
+                          onClick={() =>
+                            isActive
+                              ? togglePlay()
+                              : playTrack(
+                                  mv.id,
+                                  profile.musicVideos.map((v) => v.id),
+                                  mv
+                                )
+                          }
+                          className="w-full text-left"
+                        >
+                          <div className="relative aspect-video rounded-xl overflow-hidden bg-zinc-900 mb-3">
+                            <ArtworkImage
+                              src={mv.artwork}
+                              alt={mv.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                            <div className="absolute inset-0 bg-black/25 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+                              <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/25 flex items-center justify-center">
+                                {isActive && isPlaying ? (
+                                  <Pause className="w-4 h-4 text-white" />
+                                ) : (
+                                  <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                )}
+                              </div>
+                            </div>
+                            <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono-tabular text-zinc-100">
+                              {formatTime(mv.duration)}
+                            </span>
+                          </div>
+
+                          <p className="font-display text-sm font-semibold text-white truncate">
+                            {mv.title}
+                          </p>
+                          <p className="text-xs text-zinc-400 truncate mt-0.5">
+                            {mv.originalChannel || mv.artistName}
+                            {viewsLabel ? ` · ${viewsLabel}` : ''}
+                          </p>
+                        </button>
+
+                        <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-end gap-1">
+                          <button
+                            type="button"
+                            onClick={() => toggleFavoriteTrack(mv.id, mv)}
+                            aria-label="Toggle favorite"
+                            className={`p-1.5 rounded-lg ${
+                              liked ? 'text-rose-400' : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => addToQueue(mv.id, mv)}
+                            aria-label={`Add ${mv.title} to queue`}
+                            title="Add to queue"
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+                          >
+                            <ListPlus className="w-4 h-4" />
+                          </button>
+                          <AddToPlaylistButton
+                            trackId={mv.id}
+                            trackObj={mv}
+                            compact
+                          />
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              </section>
+            )}
+
             {profile.popularTracks.length === 0 &&
+              profile.musicVideos.length === 0 &&
               profile.albums.length === 0 &&
-              profile.singlesAndEps.length === 0 &&
+              profile.eps.length === 0 &&
+              profile.singles.length === 0 &&
               profile.collaborations.length === 0 && (
                 <div className="py-12 flex flex-col items-center gap-2 text-center text-zinc-400">
                   <Disc3 className="w-7 h-7 opacity-60" />

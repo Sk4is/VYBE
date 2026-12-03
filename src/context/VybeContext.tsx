@@ -58,6 +58,7 @@ const STORAGE_KEYS = {
   trackCache: 'vybe_saved_tracks_v1',
   lyricsOverrides: 'vybe_lyrics_overrides_v1',
   metadataOverrides: 'vybe_metadata_overrides_v1',
+  videoDefaultMigration: 'vybe_video_stage_default_v2',
 } as const;
 
 const prefersReducedMotionOS = () =>
@@ -66,13 +67,13 @@ const prefersReducedMotionOS = () =>
 
 const DEFAULT_SETTINGS: VybeSettings = {
   visualMode: 'normal',
-  backgroundMode: 'visualizer',
+  backgroundMode: 'video',
   visibilityMode: 'always',
   showClock: true,
   clockFormat: '12h',
   clockOpacity: 78,
   borderEnabled: true,
-  borderIntensity: 78,
+  borderIntensity: 68,
   borderAudioReactive: true,
   backgroundIntensity: 85,
   reducedMotion: prefersReducedMotionOS(),
@@ -98,8 +99,17 @@ function readNormalizedSettings(): VybeSettings {
       visibilityMode = 'auto-3s';
     }
 
-    const backgroundMode: BackgroundMode =
-      parsed.backgroundMode === 'video' ? 'video' : 'visualizer';
+    // One-time migration so Video Stage becomes default for existing sessions while respecting future toggles
+    let backgroundMode: BackgroundMode =
+      parsed.backgroundMode === 'visualizer' ? 'visualizer' : 'video';
+    try {
+      if (!localStorage.getItem(STORAGE_KEYS.videoDefaultMigration)) {
+        backgroundMode = 'video';
+        localStorage.setItem(STORAGE_KEYS.videoDefaultMigration, '1');
+      }
+    } catch {
+      // Ignore storage access errors
+    }
 
     return {
       ...DEFAULT_SETTINGS,
@@ -209,6 +219,7 @@ interface VybeContextValue {
   removeFromQueue: (index: number) => void;
   moveQueueItem: (fromIndex: number, toIndex: number) => void;
   resetQueueToAlbum: (albumId: string) => void;
+  replaceCurrentTrackMedia: (replacement: Track) => void;
 
   // Lyrics, Manual Selection, Offset & Metadata Overrides
   lyricsState: LyricsState;
@@ -508,7 +519,33 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [currentTrack, getAlbumById, albums]
   );
 
-  const lyricsOffset = lyricsOverrides[currentTrack.id]?.offsetSec ?? 0;
+  const activeLyricsVersionKey = useMemo(() => {
+    const ov = lyricsOverrides[currentTrack.id];
+    if (ov?.selectedCandidateId) {
+      return `cand-${ov.selectedCandidateId}`;
+    }
+    if (lyricsState.matchedTrack) {
+      return `${(lyricsState.matchedArtist || '').toLowerCase()}::${lyricsState.matchedTrack.toLowerCase()}`;
+    }
+    return 'auto';
+  }, [
+    currentTrack.id,
+    lyricsOverrides,
+    lyricsState.matchedArtist,
+    lyricsState.matchedTrack,
+  ]);
+
+  const lyricsOffset = useMemo(() => {
+    const ov = lyricsOverrides[currentTrack.id];
+    if (!ov) return 0;
+    const versionVal = ov.offsetsByVersion?.[activeLyricsVersionKey];
+    if (typeof versionVal === 'number' && Number.isFinite(versionVal)) {
+      return versionVal;
+    }
+    return typeof ov.offsetSec === 'number' && Number.isFinite(ov.offsetSec)
+      ? ov.offsetSec
+      : 0;
+  }, [currentTrack.id, lyricsOverrides, activeLyricsVersionKey]);
 
   // Check YouTube server status & load initial music discovery once
   useEffect(() => {
@@ -1438,50 +1475,102 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [getAlbumById]
   );
 
-  // Lyrics Offset & Manual Overrides
+  const replaceCurrentTrackMedia = useCallback(
+    (replacement: Track) => {
+      const merged: Track = {
+        ...replacement,
+        title: currentTrack.title || replacement.title,
+        artistName: currentTrack.artistName || replacement.artistName,
+        albumTitle: currentTrack.albumTitle || replacement.albumTitle,
+        officialArtwork:
+          currentTrack.officialArtwork ?? replacement.officialArtwork,
+        artwork:
+          currentTrack.officialArtwork ||
+          replacement.artwork ||
+          currentTrack.artwork,
+        musicBrainz: currentTrack.musicBrainz ?? replacement.musicBrainz,
+        metadataStatus:
+          currentTrack.metadataStatus === 'verified' ||
+          currentTrack.metadataStatus === 'manual'
+            ? currentTrack.metadataStatus
+            : replacement.metadataStatus,
+      };
+      registerTracks([merged], true);
+      setPlaybackError(null);
+      setQueue((prev) =>
+        prev.map((id) => (id === currentTrack.id ? merged.id : id))
+      );
+      setCurrentTrackId(merged.id);
+    },
+    [currentTrack, registerTracks]
+  );
+
+  // Lyrics Offset & Manual Overrides (persisted per YouTube video ID and lyrics version)
   const setLyricsOffset = useCallback(
     (offsetSec: number) => {
-      const clamped = Math.max(-30, Math.min(30, Number(offsetSec.toFixed(2))));
-      setLyricsOverrides((prev) => ({
-        ...prev,
-        [currentTrack.id]: {
-          ...prev[currentTrack.id],
-          offsetSec: clamped,
-        },
-      }));
+      const clamped = Math.max(-120, Math.min(180, Number(offsetSec.toFixed(2))));
+      setLyricsOverrides((prev) => {
+        const existing = prev[currentTrack.id];
+        return {
+          ...prev,
+          [currentTrack.id]: {
+            ...existing,
+            offsetSec: clamped,
+            offsetsByVersion: {
+              ...(existing?.offsetsByVersion || {}),
+              [activeLyricsVersionKey]: clamped,
+            },
+          },
+        };
+      });
     },
-    [currentTrack.id]
+    [currentTrack.id, activeLyricsVersionKey]
   );
 
   const adjustLyricsOffset = useCallback(
     (deltaSec: number) => {
-      const cur = lyricsOverrides[currentTrack.id]?.offsetSec ?? 0;
-      const next = Math.max(-30, Math.min(30, Number((cur + deltaSec).toFixed(2))));
-      setLyricsOverrides((prev) => ({
-        ...prev,
-        [currentTrack.id]: {
-          ...prev[currentTrack.id],
-          offsetSec: next,
-        },
-      }));
+      const next = Math.max(
+        -120,
+        Math.min(180, Number((lyricsOffset + deltaSec).toFixed(2)))
+      );
+      setLyricsOverrides((prev) => {
+        const existing = prev[currentTrack.id];
+        return {
+          ...prev,
+          [currentTrack.id]: {
+            ...existing,
+            offsetSec: next,
+            offsetsByVersion: {
+              ...(existing?.offsetsByVersion || {}),
+              [activeLyricsVersionKey]: next,
+            },
+          },
+        };
+      });
     },
-    [currentTrack.id, lyricsOverrides]
+    [currentTrack.id, lyricsOffset, activeLyricsVersionKey]
   );
 
   const selectManualLyricsCandidate = useCallback(
     (candidate: LyricsCandidate) => {
-      setLyricsOverrides((prev) => ({
-        ...prev,
-        [currentTrack.id]: {
-          offsetSec: prev[currentTrack.id]?.offsetSec ?? 0,
-          selectedCandidateId: candidate.id,
-          synced: candidate.synced,
-          lines: candidate.lines,
-          plainLyrics: candidate.plainLyrics,
-          matchedTrack: candidate.trackName,
-          matchedArtist: candidate.artistName,
-        },
-      }));
+      const verKey = `cand-${candidate.id}`;
+      setLyricsOverrides((prev) => {
+        const existing = prev[currentTrack.id];
+        const savedForVersion = existing?.offsetsByVersion?.[verKey] ?? 0;
+        return {
+          ...prev,
+          [currentTrack.id]: {
+            offsetSec: savedForVersion,
+            offsetsByVersion: existing?.offsetsByVersion,
+            selectedCandidateId: candidate.id,
+            synced: candidate.synced,
+            lines: candidate.lines,
+            plainLyrics: candidate.plainLyrics,
+            matchedTrack: candidate.trackName,
+            matchedArtist: candidate.artistName,
+          },
+        };
+      });
     },
     [currentTrack.id]
   );
@@ -1888,6 +1977,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     removeFromQueue,
     moveQueueItem,
     resetQueueToAlbum,
+    replaceCurrentTrackMedia,
     lyricsState,
     lyricsOffset,
     setLyricsOffset,

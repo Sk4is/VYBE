@@ -100,31 +100,38 @@ function VybeShell() {
         return <SettingsView />;
       case 'home':
       default:
+        if (isVideoBg) {
+          // Large Video Stage occupies the center viewport unobstructed; keep optional compact clock & carousel switch cleanly out of the player box
+          return (
+            <div className="w-full h-full pointer-events-none relative">
+              {settings.showClock && !isUiHidden && (
+                <div className="hidden xl:block fixed right-7 top-[68px] z-20 opacity-80">
+                  <div className="scale-[0.44] origin-top-right">
+                    <LargeClock />
+                  </div>
+                </div>
+              )}
+            </div>
+          );
+        }
+
         return (
-          <div
-            className={`w-full h-full flex flex-col items-center px-4 pointer-events-none ${
-              isVideoBg
-                ? 'justify-start pt-14'
-                : 'justify-center pt-12 pb-24'
-            }`}
-          >
+          <div className="w-full h-full flex flex-col items-center justify-center pt-12 pb-24 px-4 pointer-events-none">
             {/* Large Top-Center Clock remains visible even when Normal HUD auto-hides */}
             <div className="shrink-0 mb-2">
               <LargeClock />
             </div>
 
             {/* Curved 3D Album Carousel centered horizontally relative to full viewport */}
-            {!isVideoBg && (
-              <div
-                className={`w-full transition-opacity duration-500 ease-out ${
-                  isUiHidden
-                    ? 'opacity-0 pointer-events-none'
-                    : 'opacity-100 pointer-events-auto'
-                }`}
-              >
-                <AlbumCarousel3D />
-              </div>
-            )}
+            <div
+              className={`w-full transition-opacity duration-500 ease-out ${
+                isUiHidden
+                  ? 'opacity-0 pointer-events-none'
+                  : 'opacity-100 pointer-events-auto'
+              }`}
+            >
+              <AlbumCarousel3D />
+            </div>
           </div>
         );
     }

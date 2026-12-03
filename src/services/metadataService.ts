@@ -149,28 +149,34 @@ export async function fetchArtistProfile(
   if (!res.ok) {
     throw new Error('Failed to load artist profile');
   }
-  const raw = (await res.json()) as Omit<ArtistProfileData, 'popularTracks'> & {
-    popularTracks: Array<{
-      id: string;
-      youtubeVideoId: string;
-      title: string;
-      originalTitle?: string;
-      originalChannel?: string;
-      featuredArtists?: string[];
-      artistId: string;
-      artistName: string;
-      channelTitle: string;
-      duration: number;
-      artwork: string;
-      youtubeArtwork?: string;
-      publishedAt: string;
-      embeddable: boolean;
-      isOfficialHint: boolean;
-      youtubeViewCount?: number | null;
-    }>;
+  type ProfileVideoDto = {
+    id: string;
+    youtubeVideoId: string;
+    title: string;
+    originalTitle?: string;
+    originalChannel?: string;
+    featuredArtists?: string[];
+    artistId: string;
+    artistName: string;
+    channelTitle: string;
+    duration: number;
+    artwork: string;
+    youtubeArtwork?: string;
+    publishedAt: string;
+    embeddable: boolean;
+    isOfficialHint: boolean;
+    youtubeViewCount?: number | null;
   };
 
-  const mappedTracks: Track[] = (raw.popularTracks || []).map((dto) => ({
+  const raw = (await res.json()) as Omit<
+    ArtistProfileData,
+    'popularTracks' | 'musicVideos'
+  > & {
+    popularTracks: ProfileVideoDto[];
+    musicVideos?: ProfileVideoDto[];
+  };
+
+  const mapProfileVideo = (dto: ProfileVideoDto): Track => ({
     id: dto.id,
     sourceType: 'youtube',
     youtubeVideoId: dto.youtubeVideoId,
@@ -199,11 +205,20 @@ export async function fetchArtistProfile(
     sourceLabel: 'YouTube',
     youtubeViewCount: dto.youtubeViewCount ?? null,
     lyrics: null,
-  }));
+  });
+
+  const mappedTracks: Track[] = (raw.popularTracks || []).map(mapProfileVideo);
+  const mappedMusicVideos: Track[] = (raw.musicVideos || []).map(mapProfileVideo);
 
   const profile: ArtistProfileData = {
     ...raw,
     popularTracks: mappedTracks,
+    musicVideos: mappedMusicVideos,
+    albums: raw.albums || [],
+    eps: raw.eps || [],
+    singles: raw.singles || [],
+    singlesAndEps: raw.singlesAndEps || [],
+    collaborations: raw.collaborations || [],
   };
   artistProfileCache.set(key, profile);
   return profile;
