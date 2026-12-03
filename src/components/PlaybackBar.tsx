@@ -139,6 +139,11 @@ export function PlaybackControlsCapsule({
       navigateTo('album', { albumId: currentTrack.albumId });
     } else if (currentTrack.channelId) {
       navigateTo('yt-channel', { youtubeChannelId: currentTrack.channelId });
+    } else if (currentTrack.sourceType === 'spotify') {
+      navigateTo('artist', {
+        artistId: currentTrack.musicBrainz?.artistId,
+        artistName: currentTrack.artistName,
+      });
     }
   };
 

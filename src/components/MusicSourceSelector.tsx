@@ -1,13 +1,15 @@
 import { Upload } from 'lucide-react';
-import { useRef } from 'react';
+import { useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { getRegisteredProviders } from '../services/musicProvider';
+import { startSpotifyAuthPopup } from '../services/spotifyProvider';
 import { MusicSourceFilter } from '../types/music';
 
 const SOURCE_TABS: { id: MusicSourceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
   { id: 'youtube', label: 'YouTube' },
-  { id: 'local-demo', label: 'Local & Demo' },
+  { id: 'spotify', label: 'Spotify' },
+  { id: 'local-demo', label: 'Local' },
 ];
 
 export function MusicSourceSelector() {
@@ -15,6 +17,9 @@ export function MusicSourceSelector() {
     settings,
     updateSettings,
     youtubeConfigured,
+    spotifyStatus,
+    spotifySdkReady,
+    refreshSpotifyStatus,
     playLocalMediaFile,
     localAudioTracks,
     playTrack,
@@ -22,7 +27,23 @@ export function MusicSourceSelector() {
   } = useVybe();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
-  const providers = getRegisteredProviders(youtubeConfigured);
+  const [connectingSpotify, setConnectingSpotify] = useState(false);
+  const providers = getRegisteredProviders(
+    youtubeConfigured,
+    spotifyStatus,
+    spotifySdkReady
+  );
+
+  const handleQuickConnectSpotify = async () => {
+    if (connectingSpotify) return;
+    setConnectingSpotify(true);
+    try {
+      await startSpotifyAuthPopup();
+      await refreshSpotifyStatus();
+    } finally {
+      setConnectingSpotify(false);
+    }
+  };
 
   return (
     <aside
@@ -62,7 +83,7 @@ export function MusicSourceSelector() {
       </div>
 
       {/* Active Source Filter */}
-      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
+      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
         {SOURCE_TABS.map((tab) => {
           const active = settings.activeMusicSource === tab.id;
           return (
@@ -70,7 +91,7 @@ export function MusicSourceSelector() {
               key={tab.id}
               type="button"
               onClick={() => updateSettings({ activeMusicSource: tab.id })}
-              className={`py-1 rounded-lg text-[11px] font-medium transition-colors truncate ${
+              className={`py-1 px-1 rounded-lg text-[11px] font-medium transition-colors truncate ${
                 active
                   ? 'bg-white/20 text-white'
                   : 'text-zinc-400 hover:text-white'
@@ -86,22 +107,45 @@ export function MusicSourceSelector() {
       <div className="flex-1 overflow-y-auto vybe-scroll space-y-1.5 pr-0.5">
         {providers.map((provider) => {
           const connected = provider.status === 'connected';
+          const canQuickConnectSpotify =
+            provider.id === 'spotify' &&
+            Boolean(spotifyStatus?.configured) &&
+            !spotifyStatus?.authenticated;
           return (
             <div
               key={provider.id}
-              className="rounded-xl p-2.5 bg-white/[0.04] border border-white/[0.07] space-y-0.5"
+              className="rounded-xl p-2.5 bg-white/[0.04] border border-white/[0.07] space-y-1"
             >
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-white truncate">
                   {provider.name}
                 </span>
-                <span
-                  className={`text-[10px] font-medium shrink-0 ${
-                    connected ? 'text-emerald-300' : 'text-zinc-400'
-                  }`}
-                >
-                  {connected ? 'Active' : 'Not Connected'}
-                </span>
+                {canQuickConnectSpotify ? (
+                  <button
+                    type="button"
+                    onClick={handleQuickConnectSpotify}
+                    disabled={connectingSpotify}
+                    className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 disabled:opacity-50 transition-colors shrink-0"
+                  >
+                    {connectingSpotify ? 'Connecting...' : 'Connect'}
+                  </button>
+                ) : (
+                  <span
+                    className={`text-[10px] font-medium shrink-0 ${
+                      connected
+                        ? 'text-emerald-300'
+                        : provider.status === 'pending-configuration'
+                          ? 'text-amber-300'
+                          : 'text-zinc-400'
+                    }`}
+                  >
+                    {connected
+                      ? 'Active'
+                      : provider.status === 'pending-configuration'
+                        ? 'Pending Config'
+                        : 'Not Connected'}
+                  </span>
+                )}
               </div>
               <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">
                 {provider.description}

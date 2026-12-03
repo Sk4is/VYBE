@@ -23,6 +23,7 @@ import { fetchDiagnosticsSnapshot } from '../../services/musicSearchService';
 import { clearAllPersistentCache } from '../../services/persistentCache';
 import {
   disconnectSpotify,
+  refreshSpotifySession,
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import {
@@ -61,6 +62,7 @@ export function SettingsView() {
     audioAnalyserAvailable,
     youtubeConfigured,
     spotifyStatus,
+    spotifySdkReady,
     refreshSpotifyStatus,
     currentTrack,
     isPlaying,
@@ -77,7 +79,11 @@ export function SettingsView() {
     useState<VybeDiagnosticsSnapshot | null>(null);
   const [cacheClearedNote, setCacheClearedNote] = useState<string | null>(null);
 
-  const providers = getRegisteredProviders(youtubeConfigured, spotifyStatus);
+  const providers = getRegisteredProviders(
+    youtubeConfigured,
+    spotifyStatus,
+    spotifySdkReady
+  );
 
   const loadDiagnostics = async () => {
     setDiagLoading(true);
@@ -121,6 +127,23 @@ export function SettingsView() {
       await disconnectSpotify();
       await refreshSpotifyStatus();
       setSpotifyActionMsg('Spotify disconnected.');
+    } finally {
+      setSpotifyBusy(false);
+    }
+  };
+
+  const handleSpotifyRefresh = async () => {
+    if (spotifyBusy) return;
+    setSpotifyBusy(true);
+    setSpotifyActionMsg(null);
+    try {
+      const ok = await refreshSpotifySession();
+      await refreshSpotifyStatus();
+      setSpotifyActionMsg(
+        ok
+          ? 'Spotify session refreshed.'
+          : 'Unable to refresh Spotify session; reconnect if expired.'
+      );
     } finally {
       setSpotifyBusy(false);
     }
@@ -1563,6 +1586,7 @@ export function SettingsView() {
                   [
                     { id: 'all', label: 'All Sources' },
                     { id: 'youtube', label: 'YouTube' },
+                    { id: 'spotify', label: 'Spotify' },
                     { id: 'local-demo', label: 'Local & Demo' },
                   ] as { id: MusicSourceFilter; label: string }[]
                 ).map((src) => (
@@ -1652,16 +1676,34 @@ export function SettingsView() {
 
                   <div className="space-y-2 pt-2 border-t border-white/10">
                     {provider.id === 'spotify' && (
-                      <div className="space-y-1">
+                      <div className="space-y-1.5">
                         {spotifyStatus?.authenticated ? (
-                          <button
-                            type="button"
-                            onClick={handleSpotifyDisconnect}
-                            disabled={spotifyBusy}
-                            className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-rose-500/20 text-zinc-100 hover:text-rose-100 disabled:opacity-50 transition-colors"
-                          >
-                            {spotifyBusy ? 'Disconnecting...' : 'Disconnect Spotify'}
-                          </button>
+                          <div className="space-y-1.5">
+                            <p className="text-[11px] text-emerald-200/90">
+                              Account: {spotifyStatus.displayName || 'Spotify User'} ·{' '}
+                              {spotifyStatus.product === 'premium'
+                                ? 'Premium'
+                                : spotifyStatus.product || 'Free'}
+                            </p>
+                            <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={handleSpotifyRefresh}
+                                disabled={spotifyBusy}
+                                className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
+                              >
+                                Refresh Session
+                              </button>
+                              <button
+                                type="button"
+                                onClick={handleSpotifyDisconnect}
+                                disabled={spotifyBusy}
+                                className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-rose-500/20 text-zinc-100 hover:text-rose-100 disabled:opacity-50 transition-colors"
+                              >
+                                {spotifyBusy ? 'Working...' : 'Disconnect'}
+                              </button>
+                            </div>
+                          </div>
                         ) : (
                           <button
                             type="button"
@@ -1670,7 +1712,7 @@ export function SettingsView() {
                             title={
                               spotifyStatus?.configured
                                 ? 'Connect Spotify account via OAuth PKCE'
-                                : 'Configure SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI on the server to enable'
+                                : `Missing server env vars: ${(spotifyStatus?.missingEnvVars || spotifyStatus?.requiredEnvVars || ['SPOTIFY_CLIENT_ID', 'SPOTIFY_REDIRECT_URI']).join(', ')}`
                             }
                             className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 disabled:bg-white/[0.05] disabled:text-zinc-400 disabled:cursor-not-allowed transition-colors"
                           >
@@ -1678,7 +1720,10 @@ export function SettingsView() {
                               ? 'Opening Spotify...'
                               : spotifyStatus?.configured
                                 ? 'Connect Spotify'
-                                : 'Pending Deployment URL'}
+                                : `Missing ${
+                                    spotifyStatus?.missingEnvVars?.join(' & ') ||
+                                    'Server Config'
+                                  }`}
                           </button>
                         )}
                         {spotifyActionMsg && (
@@ -1905,6 +1950,9 @@ export function SettingsView() {
                         Redirect URI:{' '}
                         {diagSnapshot.spotify.hasRedirectUri ? 'Set' : 'Missing'}{' '}
                         · Callback Path: {diagSnapshot.spotify.callbackPath}
+                        {diagSnapshot.spotify.missingEnvVars?.length
+                          ? ` · Missing: ${diagSnapshot.spotify.missingEnvVars.join(', ')}`
+                          : ''}
                       </p>
                     </div>
                     <span
@@ -1917,10 +1965,10 @@ export function SettingsView() {
                       }`}
                     >
                       {diagSnapshot.spotify.authenticated
-                        ? 'AUTHENTICATED'
+                        ? `AUTHENTICATED (${diagSnapshot.spotify.product || 'account'})`
                         : diagSnapshot.spotify.configured
                           ? 'READY FOR AUTH'
-                          : 'PENDING DEPLOYMENT URL'}
+                          : 'MISSING ENV CONFIG'}
                     </span>
                   </div>
                 </div>

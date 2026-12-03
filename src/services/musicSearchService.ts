@@ -25,6 +25,13 @@ import {
   setPersistentCache,
 } from './persistentCache';
 import {
+  searchSpotifyCatalog,
+  SpotifyAlbumHit,
+  SpotifyArtistHit,
+  SpotifyPlaylistHit,
+  SpotifyServiceError,
+} from './spotifyProvider';
+import {
   searchYouTubeMusic,
   YouTubeServiceError,
 } from './youtubeService';
@@ -109,6 +116,7 @@ export interface UnifiedSearchInput {
   filter: 'all' | 'songs' | 'playlists' | 'channels';
   pageToken?: string | null;
   includeYouTube: boolean;
+  includeSpotify?: boolean;
   signal?: AbortSignal;
 }
 
@@ -119,6 +127,11 @@ export interface UnifiedSearchResult {
   nextPageToken: string | null;
   mbArtists: MusicEntityArtistHit[];
   mbReleases: MusicBrainzReleaseGroup[];
+  spotifyTracks: Track[];
+  spotifyArtists: SpotifyArtistHit[];
+  spotifyAlbums: SpotifyAlbumHit[];
+  spotifyPlaylists: SpotifyPlaylistHit[];
+  spotifyError: { code: string; message: string } | null;
   ytError: { code: string; message: string; retryable: boolean } | null;
   usedCachedFallback: boolean;
 }
@@ -137,13 +150,18 @@ export async function unifiedMusicSearch(
       nextPageToken: null,
       mbArtists: [],
       mbReleases: [],
+      spotifyTracks: [],
+      spotifyArtists: [],
+      spotifyAlbums: [],
+      spotifyPlaylists: [],
+      spotifyError: null,
       ytError: null,
       usedCachedFallback: false,
     };
   }
 
   const normQ = normalizeCompareKey(q) || q.toLowerCase();
-  const dedupKey = `search:${input.filter}:${normQ}:${input.pageToken || ''}:${input.includeYouTube ? 'yt' : 'no'}`;
+  const dedupKey = `search:${input.filter}:${normQ}:${input.pageToken || ''}:${input.includeYouTube ? 'yt' : 'no'}:${input.includeSpotify ? 'sp' : 'no'}`;
 
   const existing = inflightUnifiedSearches.get(dedupKey);
   if (existing) {
@@ -256,7 +274,27 @@ export async function unifiedMusicSearch(
       releases: [],
     }));
 
-    const [ytRes, mbRes] = await Promise.all([ytPromise, mbPromise]);
+    let spotifyError: { code: string; message: string } | null = null;
+    const spPromise = input.includeSpotify
+      ? searchSpotifyCatalog(q, input.filter, input.signal).catch((err) => {
+          if (input.signal?.aborted) return null;
+          if (err instanceof SpotifyServiceError) {
+            spotifyError = { code: err.code, message: err.message };
+          } else {
+            spotifyError = {
+              code: 'SPOTIFY_ERROR',
+              message: 'Spotify catalog search unavailable.',
+            };
+          }
+          return null;
+        })
+      : Promise.resolve(null);
+
+    const [ytRes, mbRes, spRes] = await Promise.all([
+      ytPromise,
+      mbPromise,
+      spPromise,
+    ]);
 
     return {
       videos: ytRes?.videos ?? [],
@@ -265,6 +303,11 @@ export async function unifiedMusicSearch(
       nextPageToken: ytRes?.nextPageToken ?? null,
       mbArtists: mbRes?.artists ?? [],
       mbReleases: mbRes?.releases ?? [],
+      spotifyTracks: spRes?.tracks ?? [],
+      spotifyArtists: spRes?.artists ?? [],
+      spotifyAlbums: spRes?.albums ?? [],
+      spotifyPlaylists: spRes?.playlists ?? [],
+      spotifyError,
       ytError,
       usedCachedFallback,
     };

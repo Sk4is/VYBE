@@ -52,7 +52,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             Continue Playing
           </h2>
           <p className="text-[11px] text-zinc-300/80 truncate">
-            {currentTrack.sourceType === 'youtube' ? (
+            {currentTrack.sourceType === 'youtube' ||
+            currentTrack.sourceType === 'spotify' ? (
               <>
                 <button
                   type="button"

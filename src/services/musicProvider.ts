@@ -62,15 +62,22 @@ export const localDemoProvider = new LocalDemoProvider();
 
 export function getRegisteredProviders(
   youtubeConfigured: boolean,
-  spotifyStatus?: SpotifyStatusInfo | null
+  spotifyStatus?: SpotifyStatusInfo | null,
+  spotifySdkReady = false
 ): MusicProviderInfo[] {
   const spConfigured = Boolean(spotifyStatus?.configured);
   const spAuthed = Boolean(spotifyStatus?.authenticated);
+  const spPremium = spotifyStatus?.product === 'premium';
+  const spPlaybackReady = Boolean(spAuthed && spPremium && spotifySdkReady);
   const spStatus: MusicProviderInfo['status'] = spAuthed
     ? 'connected'
     : spConfigured
       ? 'not-configured'
       : 'pending-configuration';
+
+  const spAccountLabel = spotifyStatus?.displayName
+    ? ` as ${spotifyStatus.displayName}${spotifyStatus.product ? ` (${spotifyStatus.product})` : ''}`
+    : '';
 
   return [
     {
@@ -107,13 +114,21 @@ export function getRegisteredProviders(
         artwork: spAuthed,
         artistProfiles: spAuthed,
         albumDiscovery: spAuthed,
-        playback: false, // Never claim verified active playback before user Web Playback SDK test
+        playback: spPlaybackReady,
       },
       description: spAuthed
-        ? `Spotify OAuth connected${spotifyStatus?.displayName ? ` as ${spotifyStatus.displayName}` : ''}. Catalog search & metadata adapter active; Web Playback SDK requires a permanent public HTTPS redirect URI and live Premium verification.`
+        ? spPlaybackReady
+          ? `Connected${spAccountLabel}. Spotify catalog search, artwork/metadata & Web Playback SDK active.`
+          : `Connected${spAccountLabel}. Catalog search, artwork & metadata active.${
+              spPremium
+                ? ' Web Playback SDK initializes on track playback (requires browser DRM); YouTube matching acts as fallback when available.'
+                : ' Direct Web Playback requires Spotify Premium; catalog items resolve via preview or YouTube when available.'
+            }`
         : spConfigured
-          ? 'Spotify OAuth PKCE credentials configured on server. Sign in from Music Sources to connect your account.'
-          : 'Prepared (OAuth 2.0 PKCE). Awaiting permanent deployment URL + SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI before enabling authentication.',
+          ? 'Spotify OAuth PKCE configured on server. Connect your Spotify account to enable catalog search & metadata.'
+          : spotifyStatus?.missingEnvVars && spotifyStatus.missingEnvVars.length > 0
+            ? `Pending server configuration. Missing: ${spotifyStatus.missingEnvVars.join(', ')}.`
+            : 'Prepared (OAuth 2.0 PKCE). Set SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI on the server to enable sign-in.',
     },
     {
       id: 'soundcloud',

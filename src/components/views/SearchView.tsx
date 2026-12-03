@@ -19,6 +19,13 @@ import {
   unifiedMusicSearch,
 } from '../../services/musicSearchService';
 import {
+  fetchSpotifyAlbum,
+  fetchSpotifyPlaylist,
+  SpotifyAlbumHit,
+  SpotifyArtistHit,
+  SpotifyPlaylistHit,
+} from '../../services/spotifyProvider';
+import {
   searchYouTubeMusic,
   YouTubeServiceError,
 } from '../../services/youtubeService';
@@ -40,6 +47,8 @@ export function SearchView() {
     setSearchQuery,
     youtubeConfigured,
     youtubeNotice,
+    spotifyStatus,
+    refreshSpotifyStatus,
     discoveredYouTubeTracks,
     tracks,
     albums,
@@ -66,8 +75,19 @@ export function SearchView() {
     message: string;
     retryable: boolean;
   } | null>(null);
+  const [spError, setSpError] = useState<{
+    code: string;
+    message: string;
+  } | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
   const [ytVideos, setYtVideos] = useState<Track[]>([]);
+  const [spTracks, setSpTracks] = useState<Track[]>([]);
+  const [spArtists, setSpArtists] = useState<SpotifyArtistHit[]>([]);
+  const [spAlbums, setSpAlbums] = useState<SpotifyAlbumHit[]>([]);
+  const [spPlaylists, setSpPlaylists] = useState<SpotifyPlaylistHit[]>([]);
+  const [loadingCollectionId, setLoadingCollectionId] = useState<string | null>(
+    null
+  );
   const [ytPlaylists, setYtPlaylists] = useState<YouTubePlaylistSummary[]>([]);
   const [ytChannels, setYtChannels] = useState<YouTubeChannelSummary[]>([]);
   const [mbArtists, setMbArtists] = useState<MusicEntityArtistHit[]>([]);
@@ -78,18 +98,24 @@ export function SearchView() {
 
   const q = searchQuery.trim();
   const sourceFilter = settings.activeMusicSource;
+  const spAuthenticated = Boolean(spotifyStatus?.authenticated);
 
-  // Debounced (600ms) centralized Music-Only search (YouTube + MusicBrainz + Persistent Cache)
+  // Debounced (600ms) centralized Music-Only search (YouTube + Spotify + MusicBrainz + Persistent Cache)
   useEffect(() => {
     if (!q) {
       latestSearchIdRef.current += 1;
       setYtVideos([]);
+      setSpTracks([]);
+      setSpArtists([]);
+      setSpAlbums([]);
+      setSpPlaylists([]);
       setYtPlaylists([]);
       setYtChannels([]);
       setMbArtists([]);
       setMbReleases([]);
       setNextPageToken(null);
       setYtError(null);
+      setSpError(null);
       setUsedCachedFallback(false);
       setYtLoading(false);
       return;
@@ -100,29 +126,46 @@ export function SearchView() {
     const timer = window.setTimeout(async () => {
       setYtLoading(true);
       setYtError(null);
+      setSpError(null);
       setUsedCachedFallback(false);
       try {
         const res = await unifiedMusicSearch({
           query: q,
           filter,
           pageToken: null,
-          includeYouTube: youtubeConfigured && sourceFilter !== 'local-demo',
+          includeYouTube:
+            youtubeConfigured &&
+            sourceFilter !== 'local-demo' &&
+            sourceFilter !== 'spotify',
+          includeSpotify:
+            spAuthenticated &&
+            sourceFilter !== 'local-demo' &&
+            sourceFilter !== 'youtube',
           signal: controller.signal,
         });
         if (controller.signal.aborted || latestSearchIdRef.current !== searchId) {
           return;
         }
 
-        if (res.videos.length > 0) {
-          registerTracks(res.videos);
+        const toRegister = [...res.videos, ...res.spotifyTracks];
+        if (toRegister.length > 0) {
+          registerTracks(toRegister);
         }
         setYtVideos(res.videos);
+        setSpTracks(res.spotifyTracks);
+        setSpArtists(res.spotifyArtists);
+        setSpAlbums(res.spotifyAlbums);
+        setSpPlaylists(res.spotifyPlaylists);
         setYtPlaylists(res.playlists);
         setYtChannels(res.channels);
         setNextPageToken(res.nextPageToken);
         setMbArtists(res.mbArtists);
         setMbReleases(res.mbReleases);
         setYtError(res.ytError);
+        setSpError(res.spotifyError);
+        if (res.spotifyError?.code === 'SPOTIFY_UNAUTHENTICATED') {
+          void refreshSpotifyStatus();
+        }
         setUsedCachedFallback(res.usedCachedFallback);
       } finally {
         if (!controller.signal.aborted && latestSearchIdRef.current === searchId) {
@@ -135,7 +178,16 @@ export function SearchView() {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [q, filter, youtubeConfigured, sourceFilter, registerTracks, retryCounter]);
+  }, [
+    q,
+    filter,
+    youtubeConfigured,
+    spAuthenticated,
+    sourceFilter,
+    registerTracks,
+    refreshSpotifyStatus,
+    retryCounter,
+  ]);
 
   const handleLoadMore = async () => {
     if (!q || !nextPageToken || ytLoadingMore) return;
@@ -201,14 +253,76 @@ export function SearchView() {
     };
   }, [q, discoveredYouTubeTracks, tracks, artists, albums, playlists]);
 
-  const displayedSongs =
-    sourceFilter === 'local-demo'
-      ? localResults.songs
-      : q
-        ? ytVideos.length > 0
-          ? ytVideos
-          : localResults.songs
-        : localResults.songs;
+  const savedSpotifyTracks = useMemo(() => {
+    const spOnly = tracks.filter((t) => t.sourceType === 'spotify');
+    if (!q) return spOnly;
+    const ql = q.toLowerCase();
+    return spOnly.filter(
+      (t) =>
+        t.title.toLowerCase().includes(ql) ||
+        t.artistName.toLowerCase().includes(ql) ||
+        t.albumTitle.toLowerCase().includes(ql)
+    );
+  }, [q, tracks]);
+
+  const handleOpenSpotifyCollection = async (
+    kind: 'album' | 'playlist',
+    id: string
+  ) => {
+    if (loadingCollectionId) return;
+    setLoadingCollectionId(`${kind}:${id}`);
+    setSpError(null);
+    try {
+      const data =
+        kind === 'album'
+          ? await fetchSpotifyAlbum(id)
+          : await fetchSpotifyPlaylist(id);
+      if (data.tracks.length > 0) {
+        registerTracks(data.tracks);
+        playTrack(
+          data.tracks[0].id,
+          data.tracks.map((t) => t.id),
+          data.tracks[0]
+        );
+      } else {
+        setSpError({
+          code: 'SPOTIFY_EMPTY',
+          message: `No playable tracks found in that Spotify ${kind}.`,
+        });
+      }
+    } catch {
+      setSpError({
+        code: 'SPOTIFY_LOAD_FAILED',
+        message: `Unable to load tracks for that Spotify ${kind}.`,
+      });
+    } finally {
+      setLoadingCollectionId(null);
+    }
+  };
+
+  const displayedSongs = useMemo(() => {
+    if (sourceFilter === 'local-demo') return localResults.songs;
+    if (sourceFilter === 'spotify') {
+      return q ? spTracks : savedSpotifyTracks;
+    }
+    if (sourceFilter === 'youtube') {
+      return q ? ytVideos : localResults.songs;
+    }
+    if (q) {
+      const combined = [...spTracks, ...ytVideos];
+      return combined.length > 0 ? combined : localResults.songs;
+    }
+    return savedSpotifyTracks.length > 0
+      ? [...savedSpotifyTracks.slice(0, 4), ...localResults.songs]
+      : localResults.songs;
+  }, [
+    sourceFilter,
+    q,
+    spTracks,
+    ytVideos,
+    savedSpotifyTracks,
+    localResults.songs,
+  ]);
 
   return (
     <motion.div
@@ -225,7 +339,7 @@ export function SearchView() {
               {q ? `Results for "${q}"` : 'Discover Music'}
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-              {youtubeConfigured
+              {youtubeConfigured || spAuthenticated
                 ? 'Music-only discovery: official tracks, artists, albums, EPs, singles & playlists.'
                 : 'Local demonstration catalog active.'}
             </p>
@@ -238,6 +352,7 @@ export function SearchView() {
                 [
                   { id: 'all', label: 'All Sources' },
                   { id: 'youtube', label: 'YouTube' },
+                  { id: 'spotify', label: 'Spotify' },
                   { id: 'local-demo', label: 'Local & Demo' },
                 ] as { id: MusicSourceFilter; label: string }[]
               ).map((src) => (
@@ -256,7 +371,9 @@ export function SearchView() {
               ))}
             </div>
 
-            {youtubeConfigured && sourceFilter !== 'local-demo' && (
+            {youtubeConfigured &&
+              sourceFilter !== 'local-demo' &&
+              sourceFilter !== 'spotify' && (
               <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
                 {(
                   [
@@ -336,20 +453,95 @@ export function SearchView() {
           </div>
         )}
 
+        {spError && (
+          <div className="rounded-2xl p-4 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-amber-200">
+                  Spotify Search Unavailable
+                </p>
+                <p className="mt-0.5 text-amber-100/90">{spError.message}</p>
+              </div>
+            </div>
+            {spError.code === 'SPOTIFY_UNAUTHENTICATED' && (
+              <button
+                type="button"
+                onClick={() => navigateTo('settings')}
+                className="px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 font-medium transition-colors"
+              >
+                Reconnect Spotify
+              </button>
+            )}
+          </div>
+        )}
+
+        {sourceFilter === 'spotify' && !spAuthenticated && (
+          <div className="rounded-2xl p-4 bg-emerald-500/10 border border-emerald-400/20 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-100">
+            <p>
+              Connect your Spotify account in Settings to search Spotify tracks,
+              artists, albums, and playlists.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigateTo('settings')}
+              className="px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 font-medium transition-colors"
+            >
+              Open Settings
+            </button>
+          </div>
+        )}
+
         {ytLoading ? (
           <div className="py-16 flex flex-col items-center justify-center text-zinc-300 gap-3">
             <Loader2 className="w-6 h-6 animate-spin" />
-            <p className="text-sm">Searching YouTube Music...</p>
+            <p className="text-sm">Searching music catalog...</p>
           </div>
         ) : (
           <>
-            {/* MusicBrainz & Demo Artists */}
-            {q && (mbArtists.length > 0 || localResults.artists.length > 0) && (
+            {/* Spotify, MusicBrainz & Demo Artists */}
+            {q &&
+              (spArtists.length > 0 ||
+                mbArtists.length > 0 ||
+                localResults.artists.length > 0) && (
               <section>
                 <h2 className="font-display text-lg font-semibold text-white mb-3">
                   Artists
                 </h2>
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {spArtists.map((artist) => (
+                    <button
+                      key={`sp-art-${artist.id}`}
+                      type="button"
+                      onClick={() =>
+                        navigateTo('artist', {
+                          artistName: artist.name,
+                        })
+                      }
+                      className="flex items-center gap-3 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors text-left"
+                    >
+                      <div className="w-10 h-10 rounded-full overflow-hidden bg-white/10 flex items-center justify-center shrink-0">
+                        {artist.artwork ? (
+                          <ArtworkImage
+                            src={artist.artwork}
+                            alt={artist.name}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <UserCheck className="w-4 h-4 text-emerald-300" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          {artist.name}
+                        </p>
+                        <p className="text-[11px] text-emerald-300/85 truncate">
+                          {artist.genres.slice(0, 2).join(' · ') ||
+                            'Spotify Artist'}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
                   {mbArtists.map((artist) => (
                     <button
                       key={artist.id}
@@ -410,13 +602,45 @@ export function SearchView() {
               </section>
             )}
 
-            {/* MusicBrainz Albums, EPs & Singles */}
-            {q && (mbReleases.length > 0 || localResults.albums.length > 0) && (
+            {/* Spotify Albums, MusicBrainz Albums, EPs & Singles */}
+            {q &&
+              (spAlbums.length > 0 ||
+                mbReleases.length > 0 ||
+                localResults.albums.length > 0) && (
               <section>
                 <h2 className="font-display text-lg font-semibold text-white mb-3">
                   Albums, EPs &amp; Singles
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  {spAlbums.map((alb) => (
+                    <button
+                      key={`sp-alb-${alb.id}`}
+                      type="button"
+                      disabled={loadingCollectionId === `album:${alb.id}`}
+                      onClick={() =>
+                        void handleOpenSpotifyCollection('album', alb.id)
+                      }
+                      className="group text-left p-2.5 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors disabled:opacity-60"
+                    >
+                      <div className="aspect-square rounded-xl overflow-hidden mb-2 bg-zinc-900 flex items-center justify-center">
+                        {alb.artwork ? (
+                          <ArtworkImage
+                            src={alb.artwork}
+                            alt={alb.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <Disc3 className="w-6 h-6 text-zinc-500" />
+                        )}
+                      </div>
+                      <p className="text-xs font-semibold text-white truncate">
+                        {alb.title}
+                      </p>
+                      <p className="text-[11px] text-emerald-300/85 truncate">
+                        {alb.artistName} · Spotify
+                      </p>
+                    </button>
+                  ))}
                   {mbReleases.map((rel) => (
                     <button
                       key={rel.id}
@@ -476,9 +700,12 @@ export function SearchView() {
               <section>
                 <h2 className="font-display text-lg font-semibold text-white mb-3">
                   {q
-                    ? sourceFilter !== 'local-demo' && ytVideos.length > 0
-                      ? 'Music Tracks & Official Videos'
-                      : 'Local Demo Matches'
+                    ? sourceFilter === 'spotify'
+                      ? 'Spotify Tracks'
+                      : sourceFilter !== 'local-demo' &&
+                          (spTracks.length > 0 || ytVideos.length > 0)
+                        ? 'Music Tracks & Official Videos'
+                        : 'Local Demo Matches'
                     : discoveredYouTubeTracks.length > 0
                       ? 'Trending Music on YouTube'
                       : 'Featured Demo Tracks'}
@@ -639,7 +866,48 @@ export function SearchView() {
               </section>
             )}
 
-            {/* YouTube Playlists */}
+            {/* Spotify & YouTube Playlists */}
+            {spPlaylists.length > 0 && (
+              <section>
+                <h2 className="font-display text-lg font-semibold text-white mb-3">
+                  Spotify Playlists
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {spPlaylists.map((pl) => (
+                    <button
+                      key={`sp-pl-${pl.id}`}
+                      type="button"
+                      disabled={loadingCollectionId === `playlist:${pl.id}`}
+                      onClick={() =>
+                        void handleOpenSpotifyCollection('playlist', pl.id)
+                      }
+                      className="flex items-center gap-3.5 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors text-left disabled:opacity-60"
+                    >
+                      <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-white/10 flex items-center justify-center">
+                        {pl.artwork ? (
+                          <ArtworkImage
+                            src={pl.artwork}
+                            alt={pl.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <Disc3 className="w-5 h-5 text-zinc-400" />
+                        )}
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          {pl.title}
+                        </p>
+                        <p className="text-xs text-emerald-300/85 truncate mt-0.5">
+                          {pl.ownerName} · {pl.trackCount} tracks
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {ytPlaylists.length > 0 && (
               <section>
                 <h2 className="font-display text-lg font-semibold text-white mb-3">
@@ -746,6 +1014,9 @@ export function SearchView() {
             {/* Empty Search State */}
             {q &&
               displayedSongs.length === 0 &&
+              spArtists.length === 0 &&
+              spAlbums.length === 0 &&
+              spPlaylists.length === 0 &&
               mbArtists.length === 0 &&
               mbReleases.length === 0 &&
               ytPlaylists.length === 0 &&

@@ -1,4 +1,4 @@
-import { Eye } from 'lucide-react';
+import { AlertTriangle, Eye, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect } from 'react';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
@@ -196,6 +196,8 @@ function VybeShell() {
     revealControls,
     hideControlsManually,
     togglePlay,
+    playbackError,
+    clearPlaybackError,
   } = useVybe();
 
   const presetMeta =
@@ -415,6 +417,25 @@ function VybeShell() {
 
       {/* Compliant Official YouTube IFrame Player (persistent & visible when YouTube track is active) */}
       <YouTubePlayerController />
+
+      {/* Dismissible Playback Notice for non-YouTube sources (e.g. Spotify DRM / Free account limits) */}
+      {playbackError && currentTrack.sourceType !== 'youtube' && (
+        <div
+          role="alert"
+          className="fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-md w-[90vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex items-center gap-2.5 text-xs text-amber-100 shadow-xl"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+          <span className="flex-1 leading-snug">{playbackError}</span>
+          <button
+            type="button"
+            onClick={clearPlaybackError}
+            aria-label="Dismiss playback notice"
+            className="p-1 rounded-lg hover:bg-white/10 text-zinc-300 hover:text-white shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        </div>
+      )}
 
       {/* Accessible Exit from Manual Immersive Mode */}
       {isUiHidden && settings.visibilityMode === 'manual-immersive' && (

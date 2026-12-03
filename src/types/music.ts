@@ -181,12 +181,16 @@ export interface SynthProfile {
   warmth: number;
 }
 
-export type TrackSourceType = 'youtube' | 'demo';
+export type TrackSourceType = 'youtube' | 'demo' | 'spotify';
 
 export interface Track {
   id: string;
   sourceType: TrackSourceType;
   youtubeVideoId?: string;
+  spotifyId?: string;
+  spotifyUri?: string;
+  previewUrl?: string | null;
+  externalUrl?: string | null;
   embeddable?: boolean;
   isOfficialHint?: boolean;
   title: string;
@@ -343,7 +347,7 @@ export interface ClockConfig {
   backdropContrast: number; // 0..100
 }
 
-export type MusicSourceFilter = 'all' | 'youtube' | 'local-demo';
+export type MusicSourceFilter = 'all' | 'youtube' | 'spotify' | 'local-demo';
 
 export type VideoSizePreset = 'small' | 'medium' | 'large' | 'custom';
 
@@ -436,6 +440,8 @@ export interface SpotifyStatusInfo {
   product: string | null;
   expiresAt: number | null;
   callbackPath: string;
+  redirectOrigin?: string | null;
+  missingEnvVars?: string[];
   reason: string | null;
   requiredEnvVars: string[];
 }

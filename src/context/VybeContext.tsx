@@ -28,6 +28,10 @@ import { localDemoProvider } from '../services/musicProvider';
 import { resolvePlayableTrack } from '../services/musicSearchService';
 import { fetchSpotifyStatus } from '../services/spotifyProvider';
 import {
+  SpotifySdkStatus,
+  SpotifyWebPlaybackController,
+} from '../services/spotifyWebPlayback';
+import {
   discoverYouTubeMusic,
   getYouTubeStatus,
 } from '../services/youtubeService';
@@ -311,6 +315,7 @@ function readNormalizedSettings(): VybeSettings {
 
     const validMusicSource: MusicSourceFilter =
       parsed.activeMusicSource === 'youtube' ||
+      parsed.activeMusicSource === 'spotify' ||
       parsed.activeMusicSource === 'local-demo'
         ? parsed.activeMusicSource
         : 'all';
@@ -431,6 +436,8 @@ interface VybeContextValue {
   youtubeNotice: string | null;
   discoveredYouTubeTracks: Track[];
   spotifyStatus: SpotifyStatusInfo | null;
+  spotifySdkStatus: SpotifySdkStatus;
+  spotifySdkReady: boolean;
   refreshSpotifyStatus: () => Promise<void>;
   resolvingTrackId: string | null;
   registerTracks: (newTracks: Track[], overwrite?: boolean) => void;
@@ -651,6 +658,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusInfo | null>(
     null
   );
+  const [spotifySdkStatus, setSpotifySdkStatus] =
+    useState<SpotifySdkStatus>('idle');
+  const spotifySdkReady = spotifySdkStatus === 'ready';
   const [resolvingTrackId, setResolvingTrackId] = useState<string | null>(null);
   const [artistReleases, setArtistReleases] = useState<
     MusicBrainzReleaseGroup[]
@@ -750,8 +760,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const loadedDemoTrackIdRef = useRef<string | null>(null);
   const shouldAutoPlayDemoRef = useRef<boolean>(false);
 
-  // YouTube Player Bridge ref + volume/mute refs so registerYouTubeBridge never changes identity
+  // YouTube Player Bridge + Spotify Web Playback + Preview Audio refs
   const ytBridgeRef = useRef<YouTubePlayerBridge | null>(null);
+  const previewAudioRef = useRef<HTMLAudioElement | null>(null);
+  const spotifySdkRef = useRef<SpotifyWebPlaybackController | null>(null);
+  const spotifyActiveModeRef = useRef<'none' | 'sdk' | 'preview'>('none');
+  const shouldAutoPlaySpotifyRef = useRef<boolean>(false);
+  const loadedSpotifyTrackIdRef = useRef<string | null>(null);
+  const spLastStateRef = useRef<{
+    pos: number;
+    dur: number;
+    wasPlaying: boolean;
+    endedTrackId: string | null;
+  }>({
+    pos: 0,
+    dur: 0,
+    wasPlaying: false,
+    endedTrackId: null,
+  });
   const volumeRef = useRef<number>(settings.volume);
   const isMutedRef = useRef<boolean>(isMuted);
   volumeRef.current = settings.volume;
@@ -807,7 +833,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const next = { ...prev };
         let changed = false;
         for (const t of newTracks) {
-          if (t.sourceType !== 'youtube') continue;
+          if (t.sourceType !== 'youtube' && t.sourceType !== 'spotify') continue;
           const existing = next[t.id];
           if (!existing || overwrite) {
             next[t.id] = existing && !overwrite ? existing : t;
@@ -1359,20 +1385,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     metadataOverrides,
   ]);
 
-  // Create persistent HTML5 audio element for local demo audio
+  // Create persistent HTML5 audio element for local demo audio & separate CORS-free audio element for 30s Spotify previews
   useEffect(() => {
     const audio = new Audio();
     audio.preload = 'auto';
     audio.crossOrigin = 'anonymous';
     audioRef.current = audio;
 
+    const previewAudio = new Audio();
+    previewAudio.preload = 'auto';
+    previewAudioRef.current = previewAudio;
+
     return () => {
       audio.pause();
       audio.src = '';
       audioRef.current = null;
+      previewAudio.pause();
+      previewAudio.src = '';
+      previewAudioRef.current = null;
       if (audioCtxRef.current) {
         audioCtxRef.current.close().catch(() => {});
         audioCtxRef.current = null;
+      }
+      if (spotifySdkRef.current) {
+        spotifySdkRef.current.destroy();
+        spotifySdkRef.current = null;
       }
     };
   }, []);
@@ -1611,15 +1648,223 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     settings.borderSensitivity,
   ]);
 
-  // Switch between Demo Audio, Authorized Local Video, and YouTube IFrame cleanly
+  const currentTrackRef = useRef(currentTrack);
+  currentTrackRef.current = currentTrack;
+  const repeatRef = useRef(repeat);
+  repeatRef.current = repeat;
+  const spotifyStatusRef = useRef(spotifyStatus);
+  spotifyStatusRef.current = spotifyStatus;
+  const youtubeConfiguredRef = useRef(youtubeConfigured);
+  youtubeConfiguredRef.current = youtubeConfigured;
+  const nextTrackFnRef = useRef<() => void>(() => {});
+
+  const ensureSpotifySdkController = useCallback(() => {
+    if (spotifySdkRef.current) return spotifySdkRef.current;
+    const ctrl = new SpotifyWebPlaybackController({
+      onStatus: (st) => {
+        setSpotifySdkStatus(st);
+      },
+      onState: (st) => {
+        const active = currentTrackRef.current;
+        if (active.sourceType !== 'spotify') return;
+        if (spotifyActiveModeRef.current !== 'sdk') return;
+
+        const prev = spLastStateRef.current;
+        const nearEndEnded =
+          prev.wasPlaying &&
+          prev.dur > 2 &&
+          prev.pos > prev.dur - 2.5 &&
+          !st.isPlaying &&
+          st.positionSec < 1 &&
+          prev.endedTrackId !== active.id;
+
+        if (nearEndEnded) {
+          spLastStateRef.current.endedTrackId = active.id;
+          spLastStateRef.current.wasPlaying = false;
+          if (repeatRef.current === 'one') {
+            void spotifySdkRef.current
+              ?.seek(0)
+              .then(() => spotifySdkRef.current?.resume());
+          } else {
+            nextTrackFnRef.current();
+          }
+          return;
+        }
+
+        spLastStateRef.current = {
+          pos: st.positionSec,
+          dur: st.durationSec || prev.dur,
+          wasPlaying: st.isPlaying,
+          endedTrackId: st.isPlaying ? null : prev.endedTrackId,
+        };
+
+        setIsPlaying(st.isPlaying);
+        setCurrentTime(st.positionSec);
+        if (st.durationSec > 0) {
+          setDuration(st.durationSec);
+        }
+      },
+    });
+    spotifySdkRef.current = ctrl;
+    return ctrl;
+  }, []);
+
+  // Tear down Spotify Web Playback device cleanly when disconnected
+  useEffect(() => {
+    if (spotifyStatus && !spotifyStatus.authenticated) {
+      if (spotifySdkRef.current) {
+        spotifySdkRef.current.destroy();
+        spotifySdkRef.current = null;
+      }
+      spotifyActiveModeRef.current = 'none';
+      setSpotifySdkStatus('idle');
+    }
+  }, [spotifyStatus]);
+
+  const startSpotifyPlayback = useCallback(
+    async (target: Track) => {
+      const spAuth = spotifyStatusRef.current;
+      const pAudio = previewAudioRef.current;
+      spotifyActiveModeRef.current = 'none';
+      spLastStateRef.current = {
+        pos: 0,
+        dur: target.duration || 180,
+        wasPlaying: false,
+        endedTrackId: null,
+      };
+
+      // 1. Direct Spotify Web Playback SDK (authenticated Premium + browser DRM support)
+      if (
+        spAuth?.authenticated &&
+        spAuth.product === 'premium' &&
+        target.spotifyUri
+      ) {
+        const sdk = ensureSpotifySdkController();
+        const ready = await sdk.init(
+          isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current))
+        );
+        if (currentTrackRef.current.id !== target.id) return;
+        if (ready) {
+          const played = await sdk.playUri(target.spotifyUri);
+          if (currentTrackRef.current.id !== target.id) return;
+          if (played) {
+            spotifyActiveModeRef.current = 'sdk';
+            setIsPlaying(true);
+            setPlaybackError(null);
+            return;
+          }
+        }
+      }
+
+      // 2. 30-second MP3 preview playback if provided by Spotify catalog
+      if (target.previewUrl && pAudio) {
+        spotifyActiveModeRef.current = 'preview';
+        pAudio.src = target.previewUrl;
+        pAudio.volume = isMutedRef.current
+          ? 0
+          : Math.max(0, Math.min(1, volumeRef.current));
+        pAudio.muted = isMutedRef.current;
+        pAudio.load();
+        try {
+          await pAudio.play();
+          if (currentTrackRef.current.id !== target.id) {
+            pAudio.pause();
+            return;
+          }
+          setIsPlaying(true);
+          setPlaybackError(null);
+          return;
+        } catch {
+          spotifyActiveModeRef.current = 'none';
+        }
+      }
+
+      // 3. Lazy YouTube playback fallback preserving Spotify metadata & official artwork
+      if (youtubeConfiguredRef.current) {
+        setResolvingTrackId(target.id);
+        try {
+          const res = await resolvePlayableTrack({
+            title: target.title,
+            artistName: target.artistName,
+            albumTitle: target.albumTitle,
+            duration: target.duration,
+            artwork: target.officialArtwork || target.artwork,
+            recordingId: target.recordingId || target.musicBrainz?.recordingId,
+            releaseGroupId: target.musicBrainz?.releaseGroupId,
+            releaseType: target.releaseType,
+            releaseDate: target.releaseDate,
+            featuredArtists: target.featuredArtists,
+          });
+          if (currentTrackRef.current.id !== target.id) return;
+          if (res.ok && res.track) {
+            const merged: Track = {
+              ...res.track,
+              title: target.title || res.track.title,
+              artistName: target.artistName || res.track.artistName,
+              albumTitle: target.albumTitle || res.track.albumTitle,
+              officialArtwork:
+                target.officialArtwork || target.artwork || res.track.officialArtwork,
+              artwork: target.officialArtwork || target.artwork || res.track.artwork,
+              spotifyId: target.spotifyId,
+              spotifyUri: target.spotifyUri,
+              externalUrl: target.externalUrl,
+              metadataStatus: 'verified',
+              sourceLabel: 'Spotify (via YouTube)',
+            };
+            registerTracks([merged], true);
+            setQueue((prev) =>
+              prev.map((id) => (id === target.id ? merged.id : id))
+            );
+            verifiedSyncedTrackRef.current = null;
+            setPlaybackError(null);
+            setCurrentTrackId(merged.id);
+            return;
+          }
+        } finally {
+          setResolvingTrackId((cur) => (cur === target.id ? null : cur));
+        }
+      }
+
+      setIsPlaying(false);
+      if (!spAuth?.authenticated) {
+        setPlaybackError(
+          'Connect your Spotify account in Settings to play Spotify tracks.'
+        );
+      } else if (spAuth.product !== 'premium') {
+        setPlaybackError(
+          'Full Spotify Web Playback requires Spotify Premium, and no 30s preview or YouTube fallback was available for this track.'
+        );
+      } else {
+        setPlaybackError(
+          spotifySdkRef.current?.getLastMessage() ||
+            'Spotify Web Playback could not start in this browser context.'
+        );
+      }
+    },
+    [ensureSpotifySdkController, registerTracks]
+  );
+
+  // Switch between Demo Audio, Authorized Local Video, YouTube IFrame, and Spotify cleanly
   const prevSourceSwitchIdRef = useRef<string | null>(null);
   useEffect(() => {
     const audio = audioRef.current;
+    const previewAudio = previewAudioRef.current;
     const videoEl = localVideoElRef.current;
     if (!audio) return;
 
     const isSameTrack = prevSourceSwitchIdRef.current === currentTrack.id;
     prevSourceSwitchIdRef.current = currentTrack.id;
+
+    if (currentTrack.sourceType !== 'spotify') {
+      loadedSpotifyTrackIdRef.current = null;
+      if (spotifyActiveModeRef.current === 'sdk') {
+        void spotifySdkRef.current?.pause();
+      }
+      if (previewAudio && !previewAudio.paused) {
+        previewAudio.pause();
+      }
+      spotifyActiveModeRef.current = 'none';
+    }
 
     if (currentTrack.sourceType === 'youtube') {
       if (!audio.paused) audio.pause();
@@ -1627,6 +1872,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (!isSameTrack) {
         setCurrentTime(0);
         setDuration(currentTrack.duration || 180);
+      }
+      return;
+    }
+
+    if (currentTrack.sourceType === 'spotify') {
+      if (!audio.paused) audio.pause();
+      if (videoEl && !videoEl.paused) videoEl.pause();
+      ytBridgeRef.current?.pause();
+      if (!isSameTrack) {
+        setCurrentTime(0);
+        setDuration(currentTrack.duration || 180);
+      }
+      if (
+        shouldAutoPlaySpotifyRef.current &&
+        loadedSpotifyTrackIdRef.current !== currentTrack.id
+      ) {
+        loadedSpotifyTrackIdRef.current = currentTrack.id;
+        shouldAutoPlaySpotifyRef.current = false;
+        void startSpotifyPlayback(currentTrack);
       }
       return;
     }
@@ -1676,19 +1940,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       }
     }
-  }, [currentTrack, ensureAudioAnalyser]);
+  }, [currentTrack, ensureAudioAnalyser, startSpotifyPlayback]);
 
-  // Sync volume & mute to audio, authorized HTML5 video, and persistent YouTube IFrame (without remounting)
+  // Sync volume & mute to audio, Spotify preview/SDK, authorized HTML5 video, and persistent YouTube IFrame
   useEffect(() => {
     const safeVol = Math.max(0, Math.min(1, settings.volume));
+    const effectiveVol = isMuted ? 0 : safeVol;
     const audio = audioRef.current;
     if (audio) {
-      audio.volume = isMuted ? 0 : safeVol;
+      audio.volume = effectiveVol;
+    }
+    const previewAudio = previewAudioRef.current;
+    if (previewAudio) {
+      previewAudio.volume = effectiveVol;
+      previewAudio.muted = isMuted;
     }
     const videoEl = localVideoElRef.current;
     if (videoEl) {
-      videoEl.volume = isMuted ? 0 : safeVol;
+      videoEl.volume = effectiveVol;
       videoEl.muted = isMuted;
+    }
+    if (spotifySdkRef.current && spotifySdkStatus === 'ready') {
+      void spotifySdkRef.current.setVolume(effectiveVol);
     }
     if (ytBridgeRef.current) {
       try {
@@ -1698,7 +1971,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         // Ignore transient YouTube bridge state during initial buffering
       }
     }
-  }, [settings.volume, isMuted]);
+  }, [settings.volume, isMuted, spotifySdkStatus]);
 
   const resolveAndActivateYouTubeTrack = useCallback(
     async (
@@ -1806,6 +2079,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             mediaEl.pause();
             mediaEl.currentTime = 0;
           }
+        } else if (currentTrack.sourceType === 'spotify') {
+          if (spotifyActiveModeRef.current === 'sdk') {
+            void spotifySdkRef.current?.pause();
+          } else if (previewAudioRef.current) {
+            previewAudioRef.current.pause();
+            previewAudioRef.current.currentTime = 0;
+          }
         } else {
           ytBridgeRef.current?.pause();
         }
@@ -1833,6 +2113,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
+    shouldAutoPlaySpotifyRef.current = nextTarget?.sourceType === 'spotify';
     setCurrentTrackId(nextId);
   }, [
     queue,
@@ -1844,6 +2125,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     getTrackById,
     resolveAndActivateYouTubeTrack,
   ]);
+  nextTrackFnRef.current = nextTrack;
 
   // Bind HTML5 audio & authorized HTML5 video events
   useEffect(() => {
@@ -1901,6 +2183,78 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentTrack.sourceType, currentTrack.videoUrl, repeat, nextTrack]);
 
+  // Bind HTML5 Spotify preview audio events separately (CORS-safe, independent of Web Audio node)
+  useEffect(() => {
+    const pAudio = previewAudioRef.current;
+    if (!pAudio) return;
+
+    const onTimeUpdate = () => {
+      if (
+        currentTrack.sourceType === 'spotify' &&
+        spotifyActiveModeRef.current === 'preview'
+      ) {
+        setCurrentTime(pAudio.currentTime);
+      }
+    };
+    const onLoadedMetadata = () => {
+      if (
+        currentTrack.sourceType === 'spotify' &&
+        spotifyActiveModeRef.current === 'preview' &&
+        Number.isFinite(pAudio.duration) &&
+        pAudio.duration > 0
+      ) {
+        setDuration(pAudio.duration);
+      }
+    };
+    const onEnded = () => {
+      if (
+        currentTrack.sourceType !== 'spotify' ||
+        spotifyActiveModeRef.current !== 'preview'
+      ) {
+        return;
+      }
+      if (repeat === 'one') {
+        pAudio.currentTime = 0;
+        pAudio
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
+      } else {
+        nextTrack();
+      }
+    };
+    const onPlay = () => {
+      if (
+        currentTrack.sourceType === 'spotify' &&
+        spotifyActiveModeRef.current === 'preview'
+      ) {
+        setIsPlaying(true);
+      }
+    };
+    const onPause = () => {
+      if (
+        currentTrack.sourceType === 'spotify' &&
+        spotifyActiveModeRef.current === 'preview'
+      ) {
+        setIsPlaying(false);
+      }
+    };
+
+    pAudio.addEventListener('timeupdate', onTimeUpdate);
+    pAudio.addEventListener('loadedmetadata', onLoadedMetadata);
+    pAudio.addEventListener('ended', onEnded);
+    pAudio.addEventListener('play', onPlay);
+    pAudio.addEventListener('pause', onPause);
+
+    return () => {
+      pAudio.removeEventListener('timeupdate', onTimeUpdate);
+      pAudio.removeEventListener('loadedmetadata', onLoadedMetadata);
+      pAudio.removeEventListener('ended', onEnded);
+      pAudio.removeEventListener('play', onPlay);
+      pAudio.removeEventListener('pause', onPause);
+    };
+  }, [currentTrack.sourceType, repeat, nextTrack]);
+
   // Stable YouTube bridge registration (never recreated on volume/mute changes)
   const registerYouTubeBridge = useCallback(
     (bridge: YouTubePlayerBridge | null) => {
@@ -1955,6 +2309,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (currentTrack.sourceType === 'spotify') {
+      if (spotifyActiveModeRef.current === 'sdk') {
+        if (isPlaying) {
+          void spotifySdkRef.current?.pause();
+          setIsPlaying(false);
+        } else {
+          void spotifySdkRef.current?.resume();
+          setIsPlaying(true);
+        }
+        return;
+      }
+      if (spotifyActiveModeRef.current === 'preview' && previewAudioRef.current) {
+        const pAudio = previewAudioRef.current;
+        if (pAudio.paused) {
+          pAudio
+            .play()
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+        } else {
+          pAudio.pause();
+          setIsPlaying(false);
+        }
+        return;
+      }
+      loadedSpotifyTrackIdRef.current = currentTrack.id;
+      void startSpotifyPlayback(currentTrack);
+      return;
+    }
+
     const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
       ? localVideoElRef.current
       : audioRef.current;
@@ -1972,10 +2355,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(false);
     }
   }, [
-    currentTrack.sourceType,
-    currentTrack.videoUrl,
+    currentTrack,
     isPlaying,
     ensureAudioAnalyser,
+    startSpotifyPlayback,
   ]);
 
   const playTrack = useCallback(
@@ -1999,6 +2382,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       if (target.sourceType === 'youtube' && !target.youtubeVideoId) {
         void resolveAndActivateYouTubeTrack(target);
+        return;
+      }
+
+      if (target.sourceType === 'spotify') {
+        shouldAutoPlaySpotifyRef.current = true;
+        loadedSpotifyTrackIdRef.current = null;
+        if (trackId === currentTrack.id) {
+          loadedSpotifyTrackIdRef.current = target.id;
+          void startSpotifyPlayback(target);
+          return;
+        }
+        setCurrentTrackId(trackId);
         return;
       }
 
@@ -2032,6 +2427,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       ensureAudioAnalyser,
       currentTrack.id,
       resolveAndActivateYouTubeTrack,
+      startSpotifyPlayback,
     ]
   );
 
@@ -2065,6 +2461,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (currentTime > 3) {
       if (currentTrack.sourceType === 'youtube') {
         ytBridgeRef.current?.seekTo(0);
+      } else if (currentTrack.sourceType === 'spotify') {
+        if (spotifyActiveModeRef.current === 'sdk') {
+          void spotifySdkRef.current?.seek(0);
+        } else if (previewAudioRef.current) {
+          previewAudioRef.current.currentTime = 0;
+        }
       } else {
         const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
           ? localVideoElRef.current
@@ -2095,6 +2497,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
+    shouldAutoPlaySpotifyRef.current = prevTarget?.sourceType === 'spotify';
     setCurrentTrackId(prevId);
   }, [
     currentTime,
@@ -2112,6 +2515,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setCurrentTime(clamped);
       if (currentTrack.sourceType === 'youtube') {
         ytBridgeRef.current?.seekTo(clamped);
+      } else if (currentTrack.sourceType === 'spotify') {
+        if (spotifyActiveModeRef.current === 'sdk') {
+          void spotifySdkRef.current?.seek(clamped);
+        } else if (previewAudioRef.current) {
+          previewAudioRef.current.currentTime = clamped;
+        }
       } else {
         const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
           ? localVideoElRef.current
@@ -2913,6 +3322,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     youtubeNotice,
     discoveredYouTubeTracks,
     spotifyStatus,
+    spotifySdkStatus,
+    spotifySdkReady,
     refreshSpotifyStatus,
     resolvingTrackId,
     registerTracks,
