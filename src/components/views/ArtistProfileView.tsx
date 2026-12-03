@@ -14,12 +14,12 @@ import {
 import { motion } from 'motion/react';
 import { useEffect, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
-import { fetchArtistProfile } from '../../services/metadataService';
-import { formatTime } from '../../services/musicProvider';
 import {
-  matchYouTubeRecording,
-  YouTubeServiceError,
-} from '../../services/youtubeService';
+  fetchArtistMusicVideos,
+  fetchArtistProfile,
+} from '../../services/metadataService';
+import { formatTime } from '../../services/musicProvider';
+import { resolvePlayableTrack } from '../../services/musicSearchService';
 import { ArtistCollaboration, ArtistProfileData, Track } from '../../types/music';
 import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
@@ -65,6 +65,8 @@ export function ArtistProfileView() {
     navigateTo,
     goBack,
     settings,
+    youtubeConfigured,
+    resolvingTrackId,
   } = useVybe();
 
   const demoArtist = selectedArtistId ? getArtistById(selectedArtistId) : undefined;
@@ -88,6 +90,8 @@ export function ArtistProfileView() {
     message: string;
     searchUrl: string;
   } | null>(null);
+  const [loadingMusicVideos, setLoadingMusicVideos] = useState(false);
+  const [musicVideosError, setMusicVideosError] = useState<string | null>(null);
 
   useEffect(() => {
     if (isLocalDemoOnly) {
@@ -101,6 +105,7 @@ export function ArtistProfileView() {
     setLoading(true);
     setError(null);
     setCollabError(null);
+    setMusicVideosError(null);
 
     const mbArtistId =
       selectedArtistId && !demoArtist ? selectedArtistId : undefined;
@@ -135,35 +140,55 @@ export function ArtistProfileView() {
     registerTracks,
   ]);
 
+  const handleLoadMusicVideos = async () => {
+    if (!profile || loadingMusicVideos) return;
+    setLoadingMusicVideos(true);
+    setMusicVideosError(null);
+    try {
+      const mvs = await fetchArtistMusicVideos(profile.name);
+      if (mvs.length > 0) {
+        registerTracks(mvs);
+        setProfile((prev) => (prev ? { ...prev, musicVideos: mvs } : prev));
+      } else {
+        setMusicVideosError(`No official music videos found for ${profile.name}.`);
+      }
+    } catch (err) {
+      setMusicVideosError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load music videos right now.'
+      );
+    } finally {
+      setLoadingMusicVideos(false);
+    }
+  };
+
   const handlePlayCollaboration = async (collab: ArtistCollaboration) => {
     setMatchingCollabId(collab.id);
     setCollabError(null);
-    const fallbackSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-      `${collab.artistCredit} ${collab.title}`
-    )}`;
 
     try {
-      const matched = await matchYouTubeRecording(
-        collab.title,
-        collab.artistCredit,
-        collab.duration,
-        undefined,
-        { featured: collab.partnerArtists }
-      );
-      if (!matched) {
+      const res = await resolvePlayableTrack({
+        title: collab.title,
+        artistName: collab.artistCredit,
+        duration: collab.duration,
+        recordingId: collab.recordingId,
+        releaseDate: collab.releaseDate,
+        featuredArtists: collab.partnerArtists,
+      });
+
+      if (!res.ok || !res.track) {
         setCollabError({
-          message: `No embeddable YouTube playback found for "${collab.title}".`,
-          searchUrl: fallbackSearchUrl,
+          message:
+            res.message ||
+            `No embeddable YouTube playback found for "${collab.title}".`,
+          searchUrl: res.externalSearchUrl,
         });
         return;
       }
 
       const enriched: Track = {
-        ...matched,
-        title: collab.title,
-        artistName: collab.artistCredit,
-        featuredArtists: collab.partnerArtists,
-        releaseDate: collab.releaseDate || matched.releaseDate,
+        ...res.track,
         musicBrainz: {
           recordingId: collab.recordingId,
           artistId: profile?.artistId || undefined,
@@ -172,22 +197,8 @@ export function ArtistProfileView() {
         metadataStatus: 'verified',
       };
 
+      registerTracks([enriched], true);
       playTrack(enriched.id, undefined, enriched);
-    } catch (err) {
-      if (err instanceof YouTubeServiceError) {
-        setCollabError({
-          message: err.message,
-          searchUrl: err.externalSearchUrl || fallbackSearchUrl,
-        });
-      } else {
-        setCollabError({
-          message:
-            err instanceof Error
-              ? err.message
-              : `Unable to match "${collab.title}" on YouTube.`,
-          searchUrl: fallbackSearchUrl,
-        });
-      }
     } finally {
       setMatchingCollabId(null);
     }
@@ -202,7 +213,7 @@ export function ArtistProfileView() {
         initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.35 }}
-        className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
+        className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
       >
         <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-8">
           <div className="flex items-center justify-between">
@@ -380,7 +391,7 @@ export function ArtistProfileView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.35 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
       <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-8">
         <div className="flex items-center justify-between gap-3">
@@ -509,13 +520,16 @@ export function ArtistProfileView() {
                   <span className="text-xs text-zinc-400">
                     {profile.popularityBasis === 'youtube-views'
                       ? 'Ranked by YouTube video views'
-                      : 'YouTube discovery order'}
+                      : profile.popularityBasis === 'musicbrainz-recordings'
+                        ? 'MusicBrainz catalog · Resolves playback on click'
+                        : 'Discography recordings'}
                   </span>
                 </div>
 
                 <div className="space-y-1">
                   {profile.popularTracks.map((track, idx) => {
                     const isActive = currentTrack.id === track.id;
+                    const isResolving = resolvingTrackId === track.id;
                     const liked = isFavoriteTrack(track.id);
                     const viewsLabel = formatViewCount(track.youtubeViewCount);
 
@@ -537,7 +551,9 @@ export function ArtistProfileView() {
                       >
                         <div className="flex items-center gap-3 min-w-0">
                           <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                            {isActive && isPlaying ? (
+                            {isResolving ? (
+                              <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
+                            ) : isActive && isPlaying ? (
                               <Pause className="w-3.5 h-3.5 text-white mx-auto" />
                             ) : (
                               idx + 1
@@ -809,106 +825,130 @@ export function ArtistProfileView() {
               </section>
             )}
 
-            {/* Official & Publisher Music Videos */}
-            {profile.musicVideos.length > 0 && (
+            {/* Official & Publisher Music Videos (only populated from cache or explicit user request) */}
+            {(profile.musicVideos.length > 0 || youtubeConfigured) && (
               <section>
-                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-4">
+                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
                   <div className="flex items-center gap-2">
                     <Film className="w-4 h-4 text-zinc-300" />
                     <h2 className="font-display text-lg font-semibold text-white">
                       Music Videos
                     </h2>
                   </div>
-                  <span className="text-xs text-zinc-400">
-                    Artist &amp; official publisher channels
-                  </span>
+                  {profile.musicVideos.length > 0 ? (
+                    <span className="text-xs text-zinc-400">
+                      Artist &amp; official publisher channels
+                    </span>
+                  ) : (
+                    <button
+                      type="button"
+                      onClick={handleLoadMusicVideos}
+                      disabled={loadingMusicVideos}
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 disabled:opacity-50 transition-colors"
+                    >
+                      {loadingMusicVideos ? (
+                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                      ) : (
+                        <Film className="w-3.5 h-3.5" />
+                      )}
+                      <span>
+                        {loadingMusicVideos ? 'Loading Videos...' : 'Load Music Videos'}
+                      </span>
+                    </button>
+                  )}
                 </div>
 
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {profile.musicVideos.map((mv) => {
-                    const isActive = currentTrack.id === mv.id;
-                    const liked = isFavoriteTrack(mv.id);
-                    const viewsLabel = formatViewCount(mv.youtubeViewCount);
+                {musicVideosError && (
+                  <p className="text-xs text-amber-200 mb-3">{musicVideosError}</p>
+                )}
 
-                    return (
-                      <div
-                        key={mv.id}
-                        className={`group rounded-2xl p-3 vybe-glass-subtle transition-colors ${
-                          isActive ? 'bg-white/15 ring-1 ring-white/25' : 'hover:bg-white/10'
-                        }`}
-                      >
-                        <button
-                          type="button"
-                          onClick={() =>
-                            isActive
-                              ? togglePlay()
-                              : playTrack(
-                                  mv.id,
-                                  profile.musicVideos.map((v) => v.id),
-                                  mv
-                                )
-                          }
-                          className="w-full text-left"
+                {profile.musicVideos.length > 0 && (
+                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                    {profile.musicVideos.map((mv) => {
+                      const isActive = currentTrack.id === mv.id;
+                      const liked = isFavoriteTrack(mv.id);
+                      const viewsLabel = formatViewCount(mv.youtubeViewCount);
+
+                      return (
+                        <div
+                          key={mv.id}
+                          className={`group rounded-2xl p-3 vybe-glass-subtle transition-colors ${
+                            isActive ? 'bg-white/15 ring-1 ring-white/25' : 'hover:bg-white/10'
+                          }`}
                         >
-                          <div className="relative aspect-video rounded-xl overflow-hidden bg-zinc-900 mb-3">
-                            <ArtworkImage
-                              src={mv.artwork}
-                              alt={mv.title}
-                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                            />
-                            <div className="absolute inset-0 bg-black/25 group-hover:bg-black/10 transition-colors flex items-center justify-center">
-                              <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/25 flex items-center justify-center">
-                                {isActive && isPlaying ? (
-                                  <Pause className="w-4 h-4 text-white" />
-                                ) : (
-                                  <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                                )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              isActive
+                                ? togglePlay()
+                                : playTrack(
+                                    mv.id,
+                                    profile.musicVideos.map((v) => v.id),
+                                    mv
+                                  )
+                            }
+                            className="w-full text-left"
+                          >
+                            <div className="relative aspect-video rounded-xl overflow-hidden bg-zinc-900 mb-3">
+                              <ArtworkImage
+                                src={mv.artwork}
+                                alt={mv.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                              <div className="absolute inset-0 bg-black/25 group-hover:bg-black/10 transition-colors flex items-center justify-center">
+                                <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/25 flex items-center justify-center">
+                                  {isActive && isPlaying ? (
+                                    <Pause className="w-4 h-4 text-white" />
+                                  ) : (
+                                    <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                  )}
+                                </div>
                               </div>
+                              <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono-tabular text-zinc-100">
+                                {formatTime(mv.duration)}
+                              </span>
                             </div>
-                            <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono-tabular text-zinc-100">
-                              {formatTime(mv.duration)}
-                            </span>
+
+                            <p className="font-display text-sm font-semibold text-white truncate">
+                              {mv.title}
+                            </p>
+                            <p className="text-xs text-zinc-400 truncate mt-0.5">
+                              {mv.originalChannel || mv.artistName}
+                              {viewsLabel ? ` · ${viewsLabel}` : ''}
+                            </p>
+                          </button>
+
+                          <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-end gap-1">
+                            <button
+                              type="button"
+                              onClick={() => toggleFavoriteTrack(mv.id, mv)}
+                              aria-label="Toggle favorite"
+                              className={`p-1.5 rounded-lg ${
+                                liked ? 'text-rose-400' : 'text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => addToQueue(mv.id, mv)}
+                              aria-label={`Add ${mv.title} to queue`}
+                              title="Add to queue"
+                              className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+                            >
+                              <ListPlus className="w-4 h-4" />
+                            </button>
+                            <AddToPlaylistButton
+                              trackId={mv.id}
+                              trackObj={mv}
+                              compact
+                            />
                           </div>
-
-                          <p className="font-display text-sm font-semibold text-white truncate">
-                            {mv.title}
-                          </p>
-                          <p className="text-xs text-zinc-400 truncate mt-0.5">
-                            {mv.originalChannel || mv.artistName}
-                            {viewsLabel ? ` · ${viewsLabel}` : ''}
-                          </p>
-                        </button>
-
-                        <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-end gap-1">
-                          <button
-                            type="button"
-                            onClick={() => toggleFavoriteTrack(mv.id, mv)}
-                            aria-label="Toggle favorite"
-                            className={`p-1.5 rounded-lg ${
-                              liked ? 'text-rose-400' : 'text-zinc-400 hover:text-white'
-                            }`}
-                          >
-                            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => addToQueue(mv.id, mv)}
-                            aria-label={`Add ${mv.title} to queue`}
-                            title="Add to queue"
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
-                          >
-                            <ListPlus className="w-4 h-4" />
-                          </button>
-                          <AddToPlaylistButton
-                            trackId={mv.id}
-                            trackObj={mv}
-                            compact
-                          />
                         </div>
-                      </div>
-                    );
-                  })}
-                </div>
+                      );
+                    })}
+                  </div>
+                )}
               </section>
             )}
 

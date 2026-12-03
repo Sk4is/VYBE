@@ -1,12 +1,12 @@
-import { Disc3, Loader2, Pause, Play, Search, UserCheck } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { AlertTriangle, Disc3, Loader2, Pause, Play, Search, UserCheck } from 'lucide-react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import {
-  MusicEntityArtistHit,
-  searchMusicEntities,
-} from '../services/metadataService';
+import { MusicEntityArtistHit } from '../services/metadataService';
 import { formatTime } from '../services/musicProvider';
-import { searchYouTubeMusic } from '../services/youtubeService';
+import {
+  SEARCH_DEBOUNCE_MS,
+  unifiedMusicSearch,
+} from '../services/musicSearchService';
 import { MusicBrainzReleaseGroup, Track } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -29,48 +29,58 @@ export function MusicHubPanels() {
   } = useVybe();
 
   const [loading, setLoading] = useState(false);
+  const [ytWarning, setYtWarning] = useState<string | null>(null);
   const [ytResults, setYtResults] = useState<Track[]>([]);
   const [mbArtists, setMbArtists] = useState<MusicEntityArtistHit[]>([]);
   const [mbReleases, setMbReleases] = useState<MusicBrainzReleaseGroup[]>([]);
+  const latestSearchIdRef = useRef(0);
 
   const q = searchQuery.trim();
   const sourceFilter = settings.activeMusicSource;
 
   useEffect(() => {
     if (!q) {
+      latestSearchIdRef.current += 1;
       setYtResults([]);
+      setYtWarning(null);
       setMbArtists([]);
       setMbReleases([]);
       setLoading(false);
       return;
     }
 
+    const searchId = ++latestSearchIdRef.current;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setLoading(true);
+      setYtWarning(null);
       try {
-        const [ytRes, entityRes] = await Promise.all([
-          youtubeConfigured && sourceFilter !== 'local-demo'
-            ? searchYouTubeMusic(q, 'songs', null, controller.signal).catch(
-                () => null
-              )
-            : Promise.resolve(null),
-          searchMusicEntities(q, controller.signal).catch(() => null),
-        ]);
-        if (controller.signal.aborted) return;
-
-        if (ytRes?.videos) {
-          registerTracks(ytRes.videos);
-          setYtResults(ytRes.videos);
-        } else {
-          setYtResults([]);
+        const res = await unifiedMusicSearch({
+          query: q,
+          filter: 'songs',
+          pageToken: null,
+          includeYouTube: youtubeConfigured && sourceFilter !== 'local-demo',
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || latestSearchIdRef.current !== searchId) {
+          return;
         }
-        setMbArtists(entityRes?.artists ?? []);
-        setMbReleases(entityRes?.releases ?? []);
+
+        if (res.videos.length > 0) {
+          registerTracks(res.videos);
+        }
+        setYtResults(res.videos);
+        setMbArtists(res.mbArtists);
+        setMbReleases(res.mbReleases);
+        if (res.ytError) {
+          setYtWarning(res.ytError.message);
+        }
       } finally {
-        if (!controller.signal.aborted) setLoading(false);
+        if (!controller.signal.aborted && latestSearchIdRef.current === searchId) {
+          setLoading(false);
+        }
       }
-    }, 380);
+    }, SEARCH_DEBOUNCE_MS);
 
     return () => {
       window.clearTimeout(timer);
@@ -138,6 +148,12 @@ export function MusicHubPanels() {
 
       {/* Scrollable Music-Only Discovery Content */}
       <div className="flex-1 overflow-y-auto vybe-scroll space-y-4 pr-1">
+        {ytWarning && (
+          <div className="px-3 py-2 rounded-xl bg-amber-500/15 border border-amber-400/25 flex items-start gap-2 text-[11px] text-amber-100">
+            <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+            <span>{ytWarning}</span>
+          </div>
+        )}
         {loading && (
           <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-300">
             <Loader2 className="w-4 h-4 animate-spin" />

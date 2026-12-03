@@ -25,6 +25,8 @@ import {
   resolveTrackMetadata,
 } from '../services/metadataService';
 import { localDemoProvider } from '../services/musicProvider';
+import { resolvePlayableTrack } from '../services/musicSearchService';
+import { fetchSpotifyStatus } from '../services/spotifyProvider';
 import {
   discoverYouTubeMusic,
   getYouTubeStatus,
@@ -53,10 +55,14 @@ import {
   Playlist,
   RepeatMode,
   RGBTuple,
+  SpotifyStatusInfo,
   ThemePalette,
   Track,
   TrackLyricsOverride,
   TrackMetadataOverride,
+  VideoDockCorner,
+  VideoSizePreset,
+  VideoWindowState,
   VisibilityMode,
   VisualMode,
   VybeSettings,
@@ -77,6 +83,28 @@ const prefersReducedMotionOS = () =>
   typeof window !== 'undefined' &&
   window.matchMedia?.('(prefers-reduced-motion: reduce)').matches;
 
+export const DEFAULT_VIDEO_WINDOW: VideoWindowState = {
+  xPct: 3.5,
+  yPct: 16,
+  widthPx: 440,
+  heightPx: 248,
+  sizePreset: 'medium',
+  dockCorner: 'free',
+  minimized: false,
+  hidden: false,
+  hasCustomPosition: false,
+  showSongInfo: true,
+};
+
+export const VIDEO_SIZE_PRESETS: Record<
+  Exclude<VideoSizePreset, 'custom'>,
+  { widthPx: number; heightPx: number }
+> = {
+  small: { widthPx: 320, heightPx: 180 },
+  medium: { widthPx: 440, heightPx: 248 },
+  large: { widthPx: 620, heightPx: 349 },
+};
+
 const DEFAULT_SETTINGS: VybeSettings = {
   visualMode: 'normal',
   backgroundMode: 'visualizer',
@@ -84,6 +112,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   layoutPreset: 'cinematic-minimal',
   layoutsByPreset: {},
   clockByPreset: {},
+  videoWindow: DEFAULT_VIDEO_WINDOW,
   activeMusicSource: 'all',
   orbitProgressRing: true,
   showClock: true,
@@ -110,23 +139,93 @@ const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
   LAYOUT_PRESETS.map((p) => p.id)
 );
 
+function clampVideoWindow(
+  raw?: Partial<VideoWindowState> | null
+): VideoWindowState {
+  const merged: VideoWindowState = {
+    ...DEFAULT_VIDEO_WINDOW,
+    ...(raw && typeof raw === 'object' ? raw : {}),
+  };
+
+  const validPreset: VideoSizePreset =
+    merged.sizePreset === 'small' ||
+    merged.sizePreset === 'medium' ||
+    merged.sizePreset === 'large' ||
+    merged.sizePreset === 'custom'
+      ? merged.sizePreset
+      : 'medium';
+
+  const validDock: VideoDockCorner =
+    merged.dockCorner === 'top-left' ||
+    merged.dockCorner === 'top-right' ||
+    merged.dockCorner === 'bottom-left' ||
+    merged.dockCorner === 'bottom-right' ||
+    merged.dockCorner === 'free'
+      ? merged.dockCorner
+      : 'free';
+
+  const rawW = Number.isFinite(merged.widthPx) ? merged.widthPx : 440;
+  const widthPx = Math.round(Math.max(240, Math.min(860, rawW)));
+  const rawH = Number.isFinite(merged.heightPx)
+    ? merged.heightPx
+    : Math.round((widthPx * 9) / 16);
+  const heightPx = Math.round(Math.max(135, Math.min(540, rawH)));
+
+  const vw =
+    typeof window !== 'undefined' ? Math.max(480, window.innerWidth) : 1280;
+  const vh =
+    typeof window !== 'undefined' ? Math.max(480, window.innerHeight) : 800;
+
+  const winWidthPct = (widthPx / vw) * 100;
+  const maxXPct = Math.max(1.5, 98.5 - winWidthPct);
+  const xPct = Number(
+    Math.max(
+      1.5,
+      Math.min(maxXPct, Number.isFinite(merged.xPct) ? merged.xPct : 3.5)
+    ).toFixed(2)
+  );
+
+  // Respect TopBar (~62px) and bottom PlaybackBar (~118px + footer)
+  const totalHeightPx = merged.minimized ? 44 : heightPx + (merged.showSongInfo ? 72 : 36);
+  const winHeightPct = (totalHeightPx / vh) * 100;
+  const minYPct = Math.max(7.5, (64 / vh) * 100);
+  const maxYPct = Math.max(minYPct, Math.min(82, 86 - winHeightPct));
+  const yPct = Number(
+    Math.max(
+      minYPct,
+      Math.min(maxYPct, Number.isFinite(merged.yPct) ? merged.yPct : 16)
+    ).toFixed(2)
+  );
+
+  return {
+    xPct,
+    yPct,
+    widthPx,
+    heightPx,
+    sizePreset: validPreset,
+    dockCorner: validDock,
+    minimized: Boolean(merged.minimized),
+    hidden: Boolean(merged.hidden),
+    hasCustomPosition: Boolean(merged.hasCustomPosition),
+    showSongInfo: merged.showSongInfo !== false,
+  };
+}
+
 function clampGeometry(
   moduleId: LayoutModuleId,
   geom: PanelGeometry
 ): PanelGeometry {
   const c = MODULE_CONSTRAINTS[moduleId];
-  const wPct = Math.max(
-    c.minW,
-    Math.min(c.maxW, geom.wPct ?? 26)
-  );
-  const hPct = Math.max(
-    c.minH,
-    Math.min(c.maxH, geom.hPct ?? 24)
-  );
+  const rawW = Number.isFinite(geom.wPct) ? (geom.wPct as number) : 26;
+  const rawH = Number.isFinite(geom.hPct) ? (geom.hPct as number) : 24;
+  const wPct = Math.max(c.minW, Math.min(c.maxW, rawW));
+  const hPct = Math.max(c.minH, Math.min(c.maxH, rawH));
   const halfW = wPct / 2;
   const halfH = hPct / 2;
-  const xPct = Math.max(halfW + 0.5, Math.min(99.5 - halfW, geom.xPct));
-  const yPct = Math.max(halfH + 6.5, Math.min(99.2 - halfH, geom.yPct));
+  const rawX = Number.isFinite(geom.xPct) ? geom.xPct : 50;
+  const rawY = Number.isFinite(geom.yPct) ? geom.yPct : 50;
+  const xPct = Math.max(halfW + 0.5, Math.min(99.5 - halfW, rawX));
+  const yPct = Math.max(halfH + 6.5, Math.min(99.2 - halfH, rawY));
   return {
     xPct: Number(xPct.toFixed(2)),
     yPct: Number(yPct.toFixed(2)),
@@ -176,6 +275,7 @@ function readNormalizedSettings(): VybeSettings {
     const validLyricsStyle =
       parsed.lyricsStyle === 'cinematic-3d' ||
       parsed.lyricsStyle === 'curved-carousel' ||
+      parsed.lyricsStyle === 'cinematic-reveal' ||
       parsed.lyricsStyle === 'smooth-flow' ||
       parsed.lyricsStyle === 'karaoke-glow' ||
       parsed.lyricsStyle === 'floating-depth' ||
@@ -262,6 +362,7 @@ function readNormalizedSettings(): VybeSettings {
       layoutPreset: validPreset,
       layoutsByPreset,
       clockByPreset,
+      videoWindow: clampVideoWindow(parsed.videoWindow),
       activeMusicSource: validMusicSource,
       orbitProgressRing:
         typeof parsed.orbitProgressRing === 'boolean'
@@ -329,6 +430,9 @@ interface VybeContextValue {
   youtubeConfigured: boolean;
   youtubeNotice: string | null;
   discoveredYouTubeTracks: Track[];
+  spotifyStatus: SpotifyStatusInfo | null;
+  refreshSpotifyStatus: () => Promise<void>;
+  resolvingTrackId: string | null;
   registerTracks: (newTracks: Track[], overwrite?: boolean) => void;
   getTrackById: (id: string) => Track | undefined;
   getAlbumById: (id: string) => Album | undefined;
@@ -472,6 +576,8 @@ interface VybeContextValue {
   setSelectedLayoutModule: (mod: LayoutModuleId | null) => void;
   snapToGrid: boolean;
   setSnapToGrid: (snap: boolean) => void;
+  preventLayoutOverlap: boolean;
+  setPreventLayoutOverlap: (prevent: boolean) => void;
   setLayoutPreset: (preset: LayoutPresetId) => void;
   getModuleGeometry: (moduleId: LayoutModuleId) => PanelGeometry;
   updateModuleGeometry: (
@@ -484,6 +590,12 @@ interface VybeContextValue {
   activeClockConfig: ClockConfig;
   updateClockConfig: (patch: Partial<ClockConfig>) => void;
   resetClockForPreset: () => void;
+
+  // Floating Video Window
+  updateVideoWindow: (patch: Partial<VideoWindowState>) => void;
+  resetVideoWindow: () => void;
+  toggleVideoWindowHidden: (hidden?: boolean) => void;
+  toggleVideoWindowMinimized: (minimized?: boolean) => void;
 
   // Interface Visibility
   isUiHidden: boolean;
@@ -530,12 +642,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     )
   );
 
-  // YouTube Discovery & Artist Releases state
+  // YouTube Discovery, Spotify Readiness & Artist Releases state
   const [youtubeConfigured, setYoutubeConfigured] = useState<boolean>(false);
   const [youtubeNotice, setYoutubeNotice] = useState<string | null>(null);
   const [discoveredYouTubeTracks, setDiscoveredYouTubeTracks] = useState<
     Track[]
   >([]);
+  const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusInfo | null>(
+    null
+  );
+  const [resolvingTrackId, setResolvingTrackId] = useState<string | null>(null);
   const [artistReleases, setArtistReleases] = useState<
     MusicBrainzReleaseGroup[]
   >([]);
@@ -599,6 +715,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [selectedLayoutModule, setSelectedLayoutModule] =
     useState<LayoutModuleId | null>(null);
   const [snapToGrid, setSnapToGrid] = useState<boolean>(false);
+  const [preventLayoutOverlap, setPreventLayoutOverlap] =
+    useState<boolean>(false);
 
   // Palette state
   const [activePalette, setActivePalette] = useState<ThemePalette>(
@@ -756,9 +874,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       : 0;
   }, [currentTrack.id, lyricsOverrides, activeLyricsVersionKey]);
 
-  // Check YouTube server status & load initial music discovery once
+  const refreshSpotifyStatus = useCallback(async () => {
+    const st = await fetchSpotifyStatus();
+    setSpotifyStatus(st);
+  }, []);
+
+  // Check YouTube & Spotify server status & load initial music discovery once
   useEffect(() => {
     const controller = new AbortController();
+    fetchSpotifyStatus(controller.signal).then((st) => {
+      if (!controller.signal.aborted) setSpotifyStatus(st);
+    });
+
     getYouTubeStatus(controller.signal).then(async ({ configured }) => {
       if (controller.signal.aborted) return;
       setYoutubeConfigured(configured);
@@ -1573,6 +1700,93 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [settings.volume, isMuted]);
 
+  const resolveAndActivateYouTubeTrack = useCallback(
+    async (
+      target: Track,
+      options?: {
+        queueSnapshot?: string[];
+        direction?: 1 | -1;
+        visitedIds?: Set<string>;
+      }
+    ) => {
+      setResolvingTrackId(target.id);
+      try {
+        const res = await resolvePlayableTrack({
+          title: target.title,
+          artistName: target.artistName,
+          albumTitle: target.albumTitle,
+          duration: target.duration,
+          artwork: target.officialArtwork || target.artwork,
+          recordingId: target.recordingId || target.musicBrainz?.recordingId,
+          releaseGroupId: target.musicBrainz?.releaseGroupId,
+          releaseType: target.releaseType,
+          releaseDate: target.releaseDate,
+          featuredArtists: target.featuredArtists,
+        });
+
+        if (res.ok && res.track) {
+          const resolved = res.track;
+          registerTracks([resolved], true);
+          setQueue((prev) =>
+            prev.map((id) => (id === target.id ? resolved.id : id))
+          );
+          verifiedSyncedTrackRef.current = null;
+          setPlaybackError(null);
+          setCurrentTrackId(resolved.id);
+          return;
+        }
+
+        // If advancing queue automatically and this single track wasn't found (non-quota), try next playable item
+        if (
+          res.status === 'not_found' &&
+          options?.direction &&
+          options.queueSnapshot &&
+          options.queueSnapshot.length > 1
+        ) {
+          const visited = options.visitedIds ?? new Set<string>([target.id]);
+          visited.add(target.id);
+          const idx = options.queueSnapshot.indexOf(target.id);
+          if (idx !== -1 && visited.size < options.queueSnapshot.length) {
+            const len = options.queueSnapshot.length;
+            const nextCandidateId =
+              options.queueSnapshot[(idx + options.direction + len) % len];
+            if (nextCandidateId && !visited.has(nextCandidateId)) {
+              const candidateTrack = getTrackById(nextCandidateId);
+              if (
+                candidateTrack &&
+                candidateTrack.sourceType === 'youtube' &&
+                !candidateTrack.youtubeVideoId
+              ) {
+                await resolveAndActivateYouTubeTrack(candidateTrack, {
+                  queueSnapshot: options.queueSnapshot,
+                  direction: options.direction,
+                  visitedIds: visited,
+                });
+                return;
+              }
+              if (candidateTrack) {
+                verifiedSyncedTrackRef.current = null;
+                setPlaybackError(null);
+                shouldAutoPlayDemoRef.current = true;
+                setCurrentTrackId(nextCandidateId);
+                return;
+              }
+            }
+          }
+        }
+
+        setIsPlaying(false);
+        setPlaybackError(
+          res.message ||
+            `No embeddable YouTube playback found for "${target.title}".`
+        );
+      } finally {
+        setResolvingTrackId((cur) => (cur === target.id ? null : cur));
+      }
+    },
+    [registerTracks, getTrackById]
+  );
+
   const nextTrack = useCallback(() => {
     if (queue.length === 0) return;
     const currentIdx = queue.indexOf(currentTrack.id);
@@ -1603,6 +1817,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       nextId = queue[currentIdx + 1];
     }
 
+    const nextTarget = getTrackById(nextId);
+    if (
+      nextTarget &&
+      nextTarget.sourceType === 'youtube' &&
+      !nextTarget.youtubeVideoId
+    ) {
+      void resolveAndActivateYouTubeTrack(nextTarget, {
+        queueSnapshot: queue,
+        direction: 1,
+      });
+      return;
+    }
+
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
@@ -1614,6 +1841,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     currentTrack.videoUrl,
     shuffle,
     repeat,
+    getTrackById,
+    resolveAndActivateYouTubeTrack,
   ]);
 
   // Bind HTML5 audio & authorized HTML5 video events
@@ -1768,6 +1997,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setQueue((prev) => [trackId, ...prev]);
       }
 
+      if (target.sourceType === 'youtube' && !target.youtubeVideoId) {
+        void resolveAndActivateYouTubeTrack(target);
+        return;
+      }
+
       if (target.sourceType === 'demo') {
         ensureAudioAnalyser();
         const mediaEl: HTMLMediaElement | null = target.videoUrl
@@ -1791,7 +2025,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       setCurrentTrackId(trackId);
     },
-    [registerTracks, getTrackById, queue, ensureAudioAnalyser, currentTrack.id]
+    [
+      registerTracks,
+      getTrackById,
+      queue,
+      ensureAudioAnalyser,
+      currentTrack.id,
+      resolveAndActivateYouTubeTrack,
+    ]
   );
 
   const playAlbum = useCallback(
@@ -1837,16 +2078,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (queue.length === 0) return;
     const currentIdx = queue.indexOf(currentTrack.id);
     const prevIdx = currentIdx <= 0 ? queue.length - 1 : currentIdx - 1;
+    const prevId = queue[prevIdx];
+    const prevTarget = getTrackById(prevId);
+    if (
+      prevTarget &&
+      prevTarget.sourceType === 'youtube' &&
+      !prevTarget.youtubeVideoId
+    ) {
+      void resolveAndActivateYouTubeTrack(prevTarget, {
+        queueSnapshot: queue,
+        direction: -1,
+      });
+      return;
+    }
+
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
-    setCurrentTrackId(queue[prevIdx]);
+    setCurrentTrackId(prevId);
   }, [
     currentTime,
     currentTrack.sourceType,
     currentTrack.videoUrl,
     currentTrack.id,
     queue,
+    getTrackById,
+    resolveAndActivateYouTubeTrack,
   ]);
 
   const seek = useCallback(
@@ -1878,7 +2135,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSettings((prev) => ({ ...prev, volume: clamped }));
   }, []);
 
-  const toggleMute = useCallback(() => setIsMuted((m) => !m), []);
+  const toggleMute = useCallback(() => {
+    setIsMuted((prevMuted) => {
+      const nextMuted = !prevMuted;
+      if (!nextMuted && volumeRef.current <= 0.01) {
+        setSettings((prev) => ({ ...prev, volume: 0.5 }));
+      }
+      return nextMuted;
+    });
+  }, []);
 
   const addToQueue = useCallback(
     (trackId: string, trackObj?: Track) => {
@@ -2485,6 +2750,66 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  // Floating Video Window customization & safe hide/restore (pauses YouTube when hidden)
+  const updateVideoWindow = useCallback((patch: Partial<VideoWindowState>) => {
+    setSettings((prev) => ({
+      ...prev,
+      videoWindow: clampVideoWindow({
+        ...prev.videoWindow,
+        ...patch,
+      }),
+    }));
+  }, []);
+
+  const resetVideoWindow = useCallback(() => {
+    setSettings((prev) => ({
+      ...prev,
+      videoWindow: clampVideoWindow({
+        ...DEFAULT_VIDEO_WINDOW,
+        hidden: false,
+      }),
+    }));
+  }, []);
+
+  const toggleVideoWindowHidden = useCallback(
+    (explicitHidden?: boolean) => {
+      setSettings((prev) => {
+        const nextHidden =
+          explicitHidden !== undefined
+            ? explicitHidden
+            : !prev.videoWindow.hidden;
+        if (nextHidden && currentTrack.sourceType === 'youtube') {
+          ytBridgeRef.current?.pause();
+        }
+        return {
+          ...prev,
+          videoWindow: {
+            ...prev.videoWindow,
+            hidden: nextHidden,
+            minimized: nextHidden ? prev.videoWindow.minimized : false,
+          },
+        };
+      });
+    },
+    [currentTrack.sourceType]
+  );
+
+  const toggleVideoWindowMinimized = useCallback(
+    (explicitMin?: boolean) => {
+      setSettings((prev) => ({
+        ...prev,
+        videoWindow: clampVideoWindow({
+          ...prev.videoWindow,
+          minimized:
+            explicitMin !== undefined
+              ? explicitMin
+              : !prev.videoWindow.minimized,
+        }),
+      }));
+    },
+    []
+  );
+
   // Configurable 3s / 5s Auto-hide timer (always paused while Edit Layout or menus are active)
   const autoHideDelayMs =
     settings.visibilityMode === 'auto-3s'
@@ -2587,6 +2912,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     youtubeConfigured,
     youtubeNotice,
     discoveredYouTubeTracks,
+    spotifyStatus,
+    refreshSpotifyStatus,
+    resolvingTrackId,
     registerTracks,
     getTrackById,
     getAlbumById,
@@ -2764,6 +3092,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSelectedLayoutModule,
     snapToGrid,
     setSnapToGrid,
+    preventLayoutOverlap,
+    setPreventLayoutOverlap,
     setLayoutPreset,
     getModuleGeometry,
     updateModuleGeometry,
@@ -2773,6 +3103,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     activeClockConfig,
     updateClockConfig,
     resetClockForPreset,
+    updateVideoWindow,
+    resetVideoWindow,
+    toggleVideoWindowHidden,
+    toggleVideoWindowMinimized,
     isUiHidden,
     revealControls,
     hideControlsManually,

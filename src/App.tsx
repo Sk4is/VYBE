@@ -170,14 +170,14 @@ function ModularHomeStage() {
   return settings.reducedMotion ? (
     <>{stageModules.map((mod) => renderModule(mod))}</>
   ) : (
-    <AnimatePresence mode="wait">
+    <AnimatePresence initial={false}>
       <motion.div
         key={settings.layoutPreset}
-        initial={{ opacity: 0, scale: 0.99 }}
-        animate={{ opacity: 1, scale: 1 }}
-        exit={{ opacity: 0, scale: 0.99 }}
-        transition={{ duration: 0.25, ease: 'easeOut' }}
-        className="w-full h-full pointer-events-none"
+        initial={{ opacity: 0 }}
+        animate={{ opacity: 1 }}
+        exit={{ opacity: 0 }}
+        transition={{ duration: 0.22, ease: 'easeOut' }}
+        className="absolute inset-0 w-full h-full pointer-events-none"
       >
         {stageModules.map((mod) => renderModule(mod))}
       </motion.div>
@@ -207,11 +207,9 @@ function VybeShell() {
   const isCanvasLyrics = settings.visualMode === 'canvas-lyrics';
   const hasYouTubeVideo =
     currentTrack.sourceType === 'youtube' && Boolean(currentTrack.youtubeVideoId);
+  const isVisibleYouTubeVideo = hasYouTubeVideo && !settings.videoWindow.hidden;
 
-  const isYouTubeVideoBgNormal =
-    isHomeNormal && settings.backgroundMode === 'video' && hasYouTubeVideo;
-
-  const isModularHome = isHomeNormal && !isYouTubeVideoBgNormal;
+  const isModularHome = isHomeNormal;
 
   // Exit layout edit mode if navigating away from modular home stage
   useEffect(() => {
@@ -287,27 +285,25 @@ function VybeShell() {
         return <SettingsView />;
       case 'home':
       default:
-        if (isYouTubeVideoBgNormal) {
-          return null;
-        }
         return <ModularHomeStage />;
     }
   };
 
   const showOuterQueueLayer =
-    !isModularHome && (isNormalMode || isCanvasLyrics) && activeView === 'home';
+    !isModularHome &&
+    isCanvasLyrics &&
+    activeView === 'home' &&
+    !isVisibleYouTubeVideo;
 
   const isVideoInteractiveStage =
     activeView === 'home' &&
-    settings.backgroundMode === 'video' &&
-    hasYouTubeVideo;
+    isVisibleYouTubeVideo &&
+    !isNormalMode;
 
   const stageTransitionKey = !isNormalMode
-    ? `mode-${settings.visualMode}`
+    ? 'mode-visual-stage'
     : activeView === 'home'
-      ? isYouTubeVideoBgNormal
-        ? 'home-yt-video'
-        : 'home-modular'
+      ? 'home-modular'
       : `view-${activeView}`;
 
   const playbackFadeClass = `transition-opacity duration-500 ease-out ${
@@ -353,14 +349,14 @@ function VybeShell() {
               {renderMainStage()}
             </div>
           ) : (
-            <AnimatePresence mode="wait" initial={false}>
+            <AnimatePresence initial={false}>
               <motion.div
                 key={stageTransitionKey}
-                initial={{ opacity: 0, scale: 0.99, y: 6 }}
-                animate={{ opacity: 1, scale: 1, y: 0 }}
-                exit={{ opacity: 0, scale: 0.992, y: -5 }}
-                transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
-                className={`w-full h-full flex items-center justify-center ${
+                initial={{ opacity: 0 }}
+                animate={{ opacity: 1 }}
+                exit={{ opacity: 0 }}
+                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                className={`absolute inset-0 w-full h-full flex items-center justify-center ${
                   isVideoInteractiveStage || isModularHome
                     ? 'pointer-events-none'
                     : 'pointer-events-auto'

@@ -180,8 +180,14 @@ export function ArtistInfoPanel() {
 }
 
 export function ArtistTracksPanel() {
-  const { currentTrack, isPlaying, playTrack, togglePlay, addToQueue } =
-    useVybe();
+  const {
+    currentTrack,
+    isPlaying,
+    playTrack,
+    togglePlay,
+    addToQueue,
+    resolvingTrackId,
+  } = useVybe();
   const data = useCurrentArtistStudioData();
 
   return (
@@ -204,6 +210,7 @@ export function ArtistTracksPanel() {
         ) : (
           data.popularTracks.slice(0, 12).map((tr, idx) => {
             const active = currentTrack.id === tr.id;
+            const isResolving = resolvingTrackId === tr.id;
             return (
               <div
                 key={tr.id}
@@ -222,7 +229,9 @@ export function ArtistTracksPanel() {
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-4 text-[11px] font-mono-tabular text-zinc-400 text-right shrink-0">
-                    {active && isPlaying ? (
+                    {isResolving ? (
+                      <Loader2 className="w-3 h-3 text-white animate-spin inline" />
+                    ) : active && isPlaying ? (
                       <Pause className="w-3 h-3 text-white inline" />
                     ) : active ? (
                       <Play className="w-3 h-3 text-white inline" />

@@ -35,11 +35,12 @@ export interface ThemePalette {
 }
 
 export type LyricStylePreset =
-  | 'cinematic-3d'
   | 'curved-carousel'
+  | 'cinematic-3d'
+  | 'floating-depth'
+  | 'cinematic-reveal'
   | 'smooth-flow'
   | 'karaoke-glow'
-  | 'floating-depth'
   | 'minimal';
 
 export type LyricSizeLevel = 'small' | 'medium' | 'large';
@@ -163,7 +164,7 @@ export interface ArtistProfileData {
   bioSource: string | null;
   image: string | null;
   imageSource: string | null;
-  popularityBasis: 'youtube-views' | 'discovery-order';
+  popularityBasis: 'youtube-views' | 'discovery-order' | 'musicbrainz-recordings';
   popularTracks: Track[];
   musicVideos: Track[];
   albums: MusicBrainzReleaseGroup[];
@@ -205,6 +206,8 @@ export interface Track {
   officialArtwork?: string | null;
   youtubeArtwork?: string;
   musicBrainz?: MusicBrainzInfo;
+  recordingId?: string;
+  resolutionStatus?: 'resolved' | 'unresolved' | 'resolving';
   metadataStatus?: 'pending' | 'verified' | 'unmatched' | 'manual';
   genre: string;
   sourceLabel: string;
@@ -342,6 +345,28 @@ export interface ClockConfig {
 
 export type MusicSourceFilter = 'all' | 'youtube' | 'local-demo';
 
+export type VideoSizePreset = 'small' | 'medium' | 'large' | 'custom';
+
+export type VideoDockCorner =
+  | 'free'
+  | 'top-left'
+  | 'top-right'
+  | 'bottom-left'
+  | 'bottom-right';
+
+export interface VideoWindowState {
+  xPct: number; // left edge % of viewport (0..100)
+  yPct: number; // top edge % of viewport (0..100)
+  widthPx: number;
+  heightPx: number;
+  sizePreset: VideoSizePreset;
+  dockCorner: VideoDockCorner;
+  minimized: boolean;
+  hidden: boolean;
+  hasCustomPosition: boolean;
+  showSongInfo: boolean;
+}
+
 export interface VybeSettings {
   visualMode: VisualMode;
   backgroundMode: BackgroundMode;
@@ -351,6 +376,7 @@ export interface VybeSettings {
     Record<LayoutPresetId, Partial<Record<LayoutModuleId, PanelGeometry>>>
   >;
   clockByPreset: Partial<Record<LayoutPresetId, ClockConfig>>;
+  videoWindow: VideoWindowState;
   activeMusicSource: MusicSourceFilter;
   orbitProgressRing: boolean;
   showClock: boolean;
@@ -380,10 +406,82 @@ export type ProviderId =
   | 'apple-music'
   | 'soundcloud';
 
+export interface MusicProviderCapabilityDetails {
+  search: boolean;
+  metadata: boolean;
+  artwork: boolean;
+  artistProfiles: boolean;
+  albumDiscovery: boolean;
+  playback: boolean;
+}
+
 export interface MusicProviderInfo {
   id: ProviderId;
   name: string;
-  status: 'connected' | 'not-configured';
+  status: 'connected' | 'not-configured' | 'pending-configuration';
   description: string;
+  authRequirement: string;
+  requiresSubscription?: boolean;
+  configReason?: string | null;
   capabilities: ('search' | 'playback' | 'metadata')[];
+  capabilityDetails: MusicProviderCapabilityDetails;
+}
+
+export interface SpotifyStatusInfo {
+  configured: boolean;
+  hasClientId: boolean;
+  hasRedirectUri: boolean;
+  authenticated: boolean;
+  displayName: string | null;
+  product: string | null;
+  expiresAt: number | null;
+  callbackPath: string;
+  reason: string | null;
+  requiredEnvVars: string[];
+}
+
+export interface VybeDiagnosticsSnapshot {
+  youtube: {
+    configured: boolean;
+    quotaExhausted: boolean;
+    quotaExhaustedUntil: number | null;
+    cooldownActive: boolean;
+    cooldownUntil: number | null;
+    quotaResetHint: string | null;
+    dateKeyPT: string;
+    requestsMade: number;
+    estimatedUnitsUsed: number;
+    dailyLimitReference: number;
+    requestsByEndpoint: Record<string, number>;
+    cacheHits: number;
+    cacheMisses: number;
+    staleHits: number;
+    negativeHits: number;
+    duplicatesPrevented: number;
+    retriesPerformed: number;
+    lastErrorCode: string | null;
+    lastErrorMessage: string | null;
+    lastErrorAt: number | null;
+    cacheEntries: number;
+    staleEntries: number;
+    timestamp: number;
+  };
+  spotify: SpotifyStatusInfo;
+  cache: {
+    memoryEntries: number;
+    persistentEntries: number;
+    inflightRequests: number;
+  };
+  client: {
+    cacheHits: number;
+    cacheMisses: number;
+    negativeHits: number;
+    duplicatesPrevented: number;
+    totalRequests: number;
+    quotaBlockedSkips: number;
+    lastError: string | null;
+    indexedDbEntries: number;
+    activeProvider: string;
+  };
+  timestamp: number;
 }

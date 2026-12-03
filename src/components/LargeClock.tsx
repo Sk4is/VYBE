@@ -1,11 +1,13 @@
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import { ClockFontStyle } from '../types/music';
+import { ClockConfig, ClockFontStyle } from '../types/music';
 
 interface LargeClockProps {
   embedded?: boolean;
   compact?: boolean;
+  configOverride?: ClockConfig;
+  previewMode?: boolean;
 }
 
 function getClockFontClass(style: ClockFontStyle): string {
@@ -26,7 +28,12 @@ function getClockFontClass(style: ClockFontStyle): string {
   }
 }
 
-export function LargeClock({ embedded = false, compact = false }: LargeClockProps) {
+export function LargeClock({
+  embedded = false,
+  compact = false,
+  configOverride,
+  previewMode = false,
+}: LargeClockProps) {
   const { activeClockConfig, activePalette, settings } = useVybe();
   const [now, setNow] = useState<Date>(() => new Date());
   const containerRef = useRef<HTMLDivElement | null>(null);
@@ -35,19 +42,19 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
     height: number;
   } | null>(null);
 
-  const cfg = activeClockConfig;
+  const cfg = configOverride ?? activeClockConfig;
 
   useEffect(() => {
-    if (!cfg.visible) return;
+    if (!cfg.visible && !previewMode) return;
     setNow(new Date());
     const intervalMs = cfg.showSeconds ? 1000 : 5000;
     const id = window.setInterval(() => setNow(new Date()), intervalMs);
     return () => window.clearInterval(id);
-  }, [cfg.visible, cfg.showSeconds]);
+  }, [cfg.visible, cfg.showSeconds, previewMode]);
 
   useEffect(() => {
     const el = containerRef.current;
-    if (!embedded || !el || typeof ResizeObserver === 'undefined') return;
+    if ((!embedded && !previewMode) || !el || typeof ResizeObserver === 'undefined') return;
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       if (rect.width > 0 && rect.height > 0) {
@@ -58,9 +65,9 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
     const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
-  }, [embedded, cfg.visible]);
+  }, [embedded, previewMode, cfg.visible]);
 
-  if (!cfg.visible) {
+  if (!cfg.visible && !previewMode) {
     return null;
   }
 
@@ -126,7 +133,7 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
 
   let effectivePx = compact ? Math.min(cfg.fontSizePx, 72) : cfg.fontSizePx;
 
-  if (embedded && containerSize) {
+  if ((embedded || previewMode) && containerSize) {
     const availW = Math.max(100, containerSize.width - (cfg.glassPanel ? 52 : 24));
     const availH = Math.max(
       48,
@@ -150,7 +157,7 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
   }
 
   const fontSizeCss =
-    embedded && containerSize
+    (embedded || previewMode) && containerSize
       ? `${effectivePx}px`
       : `clamp(38px, ${(effectivePx * 0.068).toFixed(2)}vw, ${effectivePx}px)`;
 
@@ -202,11 +209,13 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
   return (
     <div
       ref={containerRef}
-      data-testid="vybe-clock"
+      data-testid={previewMode ? 'vybe-clock-preview' : 'vybe-clock'}
       className={`select-none flex flex-col items-center justify-center text-center transition-all duration-500 ${
-        embedded ? 'w-full h-full px-3 py-2 overflow-hidden' : 'pointer-events-none'
+        embedded || previewMode
+          ? 'w-full h-full px-3 py-2 overflow-hidden'
+          : 'pointer-events-none'
       }`}
-      style={{ opacity: opacityValue }}
+      style={{ opacity: cfg.visible ? opacityValue : 0.25 }}
       aria-label={`Current time ${timeString}`}
     >
       <div

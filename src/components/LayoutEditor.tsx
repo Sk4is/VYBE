@@ -1,15 +1,17 @@
 import {
+  AlertTriangle,
   Check,
   Grid,
   Move,
   RotateCcw,
+  ShieldAlert,
   SlidersHorizontal,
   Trash2,
 } from 'lucide-react';
-import React, { createContext, useCallback, useContext, useState } from 'react';
+import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { LAYOUT_PRESETS, MODULE_CONSTRAINTS } from '../data/layoutPresets';
-import { LayoutModuleId, PanelGeometry } from '../types/music';
+import { LayoutModuleId } from '../types/music';
 
 export interface ActiveSnapGuides {
   verticalLinesPct: number[];
@@ -17,14 +19,35 @@ export interface ActiveSnapGuides {
   equalSpacingHint: string | null;
 }
 
+interface RectPct {
+  id: string;
+  label: string;
+  left: number;
+  right: number;
+  top: number;
+  bottom: number;
+}
+
+function rectsOverlap(a: RectPct, b: RectPct, marginPct = 0.4): boolean {
+  return !(
+    a.right + marginPct <= b.left ||
+    a.left >= b.right + marginPct ||
+    a.bottom + marginPct <= b.top ||
+    a.top >= b.bottom + marginPct
+  );
+}
+
 interface LayoutEditorContextValue {
   activeModules: LayoutModuleId[];
+  collidingModules: Partial<Record<LayoutModuleId, string[]>>;
   snapPosition: (
     moduleId: LayoutModuleId,
     rawX: number,
     rawY: number,
     wPct: number,
-    hPct: number
+    hPct: number,
+    prevX?: number,
+    prevY?: number
   ) => { xPct: number; yPct: number };
   clearGuides: () => void;
 }
@@ -48,12 +71,15 @@ export function LayoutEditorStage({
 }: LayoutEditorStageProps) {
   const {
     settings,
+    currentTrack,
     isEditingLayout,
     setIsEditingLayout,
     selectedLayoutModule,
     setSelectedLayoutModule,
     snapToGrid,
     setSnapToGrid,
+    preventLayoutOverlap,
+    setPreventLayoutOverlap,
     getModuleGeometry,
     resetSelectedModule,
     resetCurrentLayout,
@@ -76,13 +102,87 @@ export function LayoutEditorStage({
     });
   }, []);
 
+  // Build bounding boxes of all active modules + visible floating video window for collision checks
+  const getModuleRects = useCallback((): RectPct[] => {
+    const rects: RectPct[] = [];
+    for (const id of activeModules) {
+      const g = getModuleGeometry(id);
+      if (g.visible === false) continue;
+      const w = g.wPct ?? 24;
+      const h = g.hPct ?? 20;
+      rects.push({
+        id,
+        label: MODULE_CONSTRAINTS[id]?.label || id,
+        left: g.xPct - w / 2,
+        right: g.xPct + w / 2,
+        top: g.yPct - h / 2,
+        bottom: g.yPct + h / 2,
+      });
+    }
+
+    if (
+      currentTrack.sourceType === 'youtube' &&
+      !settings.videoWindow.hidden &&
+      typeof window !== 'undefined'
+    ) {
+      const vw = Math.max(480, window.innerWidth);
+      const vh = Math.max(480, window.innerHeight);
+      const vwState = settings.videoWindow;
+      const wPct = (vwState.widthPx / vw) * 100;
+      const totalH = vwState.minimized
+        ? 44
+        : vwState.heightPx + (vwState.showSongInfo ? 72 : 36);
+      const hPct = (totalH / vh) * 100;
+      rects.push({
+        id: 'videoWindow',
+        label: 'Video Player',
+        left: vwState.xPct,
+        right: vwState.xPct + wPct,
+        top: vwState.yPct,
+        bottom: vwState.yPct + hPct,
+      });
+    }
+    return rects;
+  }, [
+    activeModules,
+    getModuleGeometry,
+    currentTrack.sourceType,
+    settings.videoWindow,
+  ]);
+
+  const collidingModules = useMemo(() => {
+    const result: Partial<Record<LayoutModuleId, string[]>> = {};
+    if (!isEditingLayout) return result;
+    const rects = getModuleRects();
+    for (let i = 0; i < rects.length; i++) {
+      const a = rects[i];
+      if (a.id === 'videoWindow') continue;
+      const overlaps: string[] = [];
+      for (let j = 0; j < rects.length; j++) {
+        if (i === j) continue;
+        const b = rects[j];
+        if (rectsOverlap(a, b, 0.25)) {
+          overlaps.push(b.label);
+        }
+      }
+      if (overlaps.length > 0) {
+        result[a.id as LayoutModuleId] = overlaps;
+      }
+    }
+    return result;
+  }, [isEditingLayout, getModuleRects]);
+
+  const collisionCount = Object.keys(collidingModules).length;
+
   const snapPosition = useCallback(
     (
       moduleId: LayoutModuleId,
       rawX: number,
       rawY: number,
       wPct: number,
-      hPct: number
+      hPct: number,
+      prevX?: number,
+      prevY?: number
     ) => {
       const halfW = wPct / 2;
       const halfH = hPct / 2;
@@ -124,14 +224,7 @@ export function LayoutEditorStage({
       }
 
       // Sibling edge, center & equal-spacing snapping
-      const siblingRects: {
-        id: LayoutModuleId;
-        geom: PanelGeometry;
-        left: number;
-        right: number;
-        top: number;
-        bottom: number;
-      }[] = [];
+      const siblingRects: RectPct[] = [];
 
       for (const otherId of activeModules) {
         if (otherId === moduleId) continue;
@@ -141,7 +234,7 @@ export function LayoutEditorStage({
         const oh = og.hPct ?? 20;
         siblingRects.push({
           id: otherId,
-          geom: og,
+          label: MODULE_CONSTRAINTS[otherId]?.label || otherId,
           left: og.xPct - ow / 2,
           right: og.xPct + ow / 2,
           top: og.yPct - oh / 2,
@@ -190,6 +283,69 @@ export function LayoutEditorStage({
         }
       }
 
+      // Optional collision prevention: slide cleanly outside overlapping sibling boxes
+      if (preventLayoutOverlap) {
+        const pad = 0.8;
+        const candidate: RectPct = {
+          id: moduleId,
+          label: moduleId,
+          left: x - halfW,
+          right: x + halfW,
+          top: y - halfH,
+          bottom: y + halfH,
+        };
+
+        for (const sib of siblingRects) {
+          if (!rectsOverlap(candidate, sib, pad)) continue;
+          const pushLeftX = sib.left - pad - halfW;
+          const pushRightX = sib.right + pad + halfW;
+          const pushUpY = sib.top - pad - halfH;
+          const pushDownY = sib.bottom + pad + halfH;
+
+          const options: { nx: number; ny: number; dist: number }[] = [];
+          if (pushLeftX >= halfW + 0.5) {
+            options.push({ nx: pushLeftX, ny: y, dist: Math.abs(x - pushLeftX) });
+          }
+          if (pushRightX <= 99.5 - halfW) {
+            options.push({ nx: pushRightX, ny: y, dist: Math.abs(x - pushRightX) });
+          }
+          if (pushUpY >= halfH + 6.5) {
+            options.push({ nx: x, ny: pushUpY, dist: Math.abs(y - pushUpY) });
+          }
+          if (pushDownY <= 99.2 - halfH) {
+            options.push({ nx: x, ny: pushDownY, dist: Math.abs(y - pushDownY) });
+          }
+
+          options.sort((a, b) => a.dist - b.dist);
+          let resolved = false;
+          for (const opt of options) {
+            const testRect: RectPct = {
+              id: moduleId,
+              label: moduleId,
+              left: opt.nx - halfW,
+              right: opt.nx + halfW,
+              top: opt.ny - halfH,
+              bottom: opt.ny + halfH,
+            };
+            if (!siblingRects.some((s) => rectsOverlap(testRect, s, pad * 0.5))) {
+              x = opt.nx;
+              y = opt.ny;
+              candidate.left = x - halfW;
+              candidate.right = x + halfW;
+              candidate.top = y - halfH;
+              candidate.bottom = y + halfH;
+              resolved = true;
+              break;
+            }
+          }
+          if (!resolved && prevX !== undefined && prevY !== undefined) {
+            x = prevX;
+            y = prevY;
+            break;
+          }
+        }
+      }
+
       setGuides({
         verticalLinesPct: Array.from(new Set(vLines.map((n) => Number(n.toFixed(2))))),
         horizontalLinesPct: Array.from(
@@ -203,7 +359,7 @@ export function LayoutEditorStage({
         yPct: Math.max(halfH + 6.5, Math.min(99.2 - halfH, y)),
       };
     },
-    [activeModules, getModuleGeometry, snapToGrid]
+    [activeModules, getModuleGeometry, snapToGrid, preventLayoutOverlap]
   );
 
   const activePresetMeta =
@@ -212,7 +368,7 @@ export function LayoutEditorStage({
 
   return (
     <LayoutEditorContext.Provider
-      value={{ activeModules, snapPosition, clearGuides }}
+      value={{ activeModules, collidingModules, snapPosition, clearGuides }}
     >
       <div
         className="relative w-full h-full pointer-events-none"
@@ -307,6 +463,18 @@ export function LayoutEditorStage({
               )}
             </div>
 
+            {collisionCount > 0 && (
+              <div
+                role="status"
+                className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-amber-500/20 border border-amber-400/40 text-[11px] font-medium text-amber-200 whitespace-nowrap"
+              >
+                <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                <span>
+                  {collisionCount} {collisionCount === 1 ? 'panel overlaps' : 'panels overlap'}
+                </span>
+              </div>
+            )}
+
             <button
               type="button"
               onClick={() => setSnapToGrid(!snapToGrid)}
@@ -319,6 +487,21 @@ export function LayoutEditorStage({
             >
               <Grid className="w-3 h-3" />
               <span>Grid Snap</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setPreventLayoutOverlap(!preventLayoutOverlap)}
+              aria-pressed={preventLayoutOverlap}
+              title="Automatically prevent panels from overlapping while dragging"
+              className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+                preventLayoutOverlap
+                  ? 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/40'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <ShieldAlert className="w-3 h-3" />
+              <span>Prevent Overlap</span>
             </button>
 
             <button

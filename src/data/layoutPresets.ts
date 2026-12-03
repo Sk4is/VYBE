@@ -208,8 +208,8 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
   Partial<Record<LayoutModuleId, PanelGeometry>>
 > = {
   'cinematic-minimal': {
-    clock: { xPct: 50, yPct: 19, wPct: 30, hPct: 18, visible: true },
-    carousel: { xPct: 50, yPct: 52, wPct: 68, hPct: 38, visible: true },
+    clock: { xPct: 50, yPct: 18, wPct: 30, hPct: 16, visible: true },
+    carousel: { xPct: 58.5, yPct: 52, wPct: 68, hPct: 40, visible: true },
     queue: { xPct: 11.5, yPct: 50, wPct: 19, hPct: 52, visible: true },
     progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
     controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },
@@ -248,8 +248,8 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
     controls: { xPct: 50, yPct: 92.5, wPct: 66, hPct: 8.5, visible: true },
   },
   legacy: {
-    clock: { xPct: 50, yPct: 20, wPct: 28, hPct: 18, visible: true },
-    carousel: { xPct: 50, yPct: 54, wPct: 66, hPct: 38, visible: true },
+    clock: { xPct: 50, yPct: 18, wPct: 28, hPct: 16, visible: true },
+    carousel: { xPct: 58.5, yPct: 53, wPct: 66, hPct: 38, visible: true },
     queue: { xPct: 11.5, yPct: 50, wPct: 19, hPct: 54, visible: true },
     progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
     controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },

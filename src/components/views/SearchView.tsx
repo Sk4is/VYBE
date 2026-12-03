@@ -10,13 +10,14 @@ import {
   UserCheck,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
-import {
-  MusicEntityArtistHit,
-  searchMusicEntities,
-} from '../../services/metadataService';
+import { MusicEntityArtistHit } from '../../services/metadataService';
 import { formatTime } from '../../services/musicProvider';
+import {
+  SEARCH_DEBOUNCE_MS,
+  unifiedMusicSearch,
+} from '../../services/musicSearchService';
 import {
   searchYouTubeMusic,
   YouTubeServiceError,
@@ -60,20 +61,28 @@ export function SearchView() {
   const [filter, setFilter] = useState<SearchFilter>('all');
   const [ytLoading, setYtLoading] = useState(false);
   const [ytLoadingMore, setYtLoadingMore] = useState(false);
-  const [ytError, setYtError] = useState<string | null>(null);
+  const [ytError, setYtError] = useState<{
+    code: string;
+    message: string;
+    retryable: boolean;
+  } | null>(null);
+  const [retryCounter, setRetryCounter] = useState(0);
   const [ytVideos, setYtVideos] = useState<Track[]>([]);
   const [ytPlaylists, setYtPlaylists] = useState<YouTubePlaylistSummary[]>([]);
   const [ytChannels, setYtChannels] = useState<YouTubeChannelSummary[]>([]);
   const [mbArtists, setMbArtists] = useState<MusicEntityArtistHit[]>([]);
   const [mbReleases, setMbReleases] = useState<MusicBrainzReleaseGroup[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
+  const [usedCachedFallback, setUsedCachedFallback] = useState(false);
+  const latestSearchIdRef = useRef(0);
 
   const q = searchQuery.trim();
   const sourceFilter = settings.activeMusicSource;
 
-  // Debounced (400ms) server-side Music-Only YouTube + MusicBrainz entity search
+  // Debounced (600ms) centralized Music-Only search (YouTube + MusicBrainz + Persistent Cache)
   useEffect(() => {
     if (!q) {
+      latestSearchIdRef.current += 1;
       setYtVideos([]);
       setYtPlaylists([]);
       setYtChannels([]);
@@ -81,58 +90,52 @@ export function SearchView() {
       setMbReleases([]);
       setNextPageToken(null);
       setYtError(null);
+      setUsedCachedFallback(false);
       setYtLoading(false);
       return;
     }
 
+    const searchId = ++latestSearchIdRef.current;
     const controller = new AbortController();
     const timer = window.setTimeout(async () => {
       setYtLoading(true);
       setYtError(null);
+      setUsedCachedFallback(false);
       try {
-        const ytPromise =
-          youtubeConfigured && sourceFilter !== 'local-demo'
-            ? searchYouTubeMusic(q, filter, null, controller.signal)
-            : Promise.resolve(null);
-        const mbPromise = searchMusicEntities(q, controller.signal).catch(
-          () => null
-        );
-
-        const [res, mbRes] = await Promise.all([ytPromise, mbPromise]);
-        if (controller.signal.aborted) return;
-
-        if (res) {
-          registerTracks(res.videos);
-          setYtVideos(res.videos);
-          setYtPlaylists(res.playlists);
-          setYtChannels(res.channels);
-          setNextPageToken(res.nextPageToken);
-        } else {
-          setYtVideos([]);
-          setYtPlaylists([]);
-          setYtChannels([]);
-          setNextPageToken(null);
+        const res = await unifiedMusicSearch({
+          query: q,
+          filter,
+          pageToken: null,
+          includeYouTube: youtubeConfigured && sourceFilter !== 'local-demo',
+          signal: controller.signal,
+        });
+        if (controller.signal.aborted || latestSearchIdRef.current !== searchId) {
+          return;
         }
 
-        setMbArtists(mbRes?.artists ?? []);
-        setMbReleases(mbRes?.releases ?? []);
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        setYtError(
-          err instanceof YouTubeServiceError
-            ? err.message
-            : 'Unable to search YouTube right now.'
-        );
+        if (res.videos.length > 0) {
+          registerTracks(res.videos);
+        }
+        setYtVideos(res.videos);
+        setYtPlaylists(res.playlists);
+        setYtChannels(res.channels);
+        setNextPageToken(res.nextPageToken);
+        setMbArtists(res.mbArtists);
+        setMbReleases(res.mbReleases);
+        setYtError(res.ytError);
+        setUsedCachedFallback(res.usedCachedFallback);
       } finally {
-        if (!controller.signal.aborted) setYtLoading(false);
+        if (!controller.signal.aborted && latestSearchIdRef.current === searchId) {
+          setYtLoading(false);
+        }
       }
-    }, 400);
+    }, SEARCH_DEBOUNCE_MS);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [q, filter, youtubeConfigured, sourceFilter, registerTracks]);
+  }, [q, filter, youtubeConfigured, sourceFilter, registerTracks, retryCounter]);
 
   const handleLoadMore = async () => {
     if (!q || !nextPageToken || ytLoadingMore) return;
@@ -145,9 +148,13 @@ export function SearchView() {
       setYtChannels((prev) => [...prev, ...res.channels]);
       setNextPageToken(res.nextPageToken);
     } catch (err) {
-      setYtError(
-        err instanceof Error ? err.message : 'Unable to load more results.'
-      );
+      setYtError({
+        code: err instanceof YouTubeServiceError ? err.code : 'YOUTUBE_ERROR',
+        message:
+          err instanceof Error ? err.message : 'Unable to load more results.',
+        retryable:
+          err instanceof YouTubeServiceError ? err.retryable : true,
+      });
     } finally {
       setYtLoadingMore(false);
     }
@@ -208,7 +215,7 @@ export function SearchView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
       <div className="max-w-5xl mx-auto vybe-glass-floating rounded-3xl p-6 sm:p-8 space-y-7">
         {/* Header & Music-Only Search Filter */}
@@ -296,9 +303,36 @@ export function SearchView() {
         )}
 
         {ytError && (
-          <div className="rounded-2xl p-4 bg-amber-500/15 border border-amber-400/25 flex items-start gap-3 text-xs text-amber-100">
-            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-            <p>{ytError}</p>
+          <div className="rounded-2xl p-4 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+            <div className="flex items-start gap-3">
+              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+              <div>
+                <p className="font-semibold text-amber-200">
+                  {ytError.code === 'YOUTUBE_QUOTA_EXCEEDED'
+                    ? 'YouTube API Daily Quota Reached'
+                    : ytError.code === 'YOUTUBE_RATE_LIMITED'
+                      ? 'YouTube API Temporarily Rate-Limited'
+                      : ytError.code === 'YOUTUBE_AUTH_ERROR'
+                        ? 'YouTube API Configuration Error'
+                        : 'YouTube Search Unavailable'}
+                </p>
+                <p className="mt-0.5 text-amber-100/90">
+                  {ytError.message}
+                  {usedCachedFallback
+                    ? ' Displaying previously cached matches below.'
+                    : ''}
+                </p>
+              </div>
+            </div>
+            {ytError.retryable && (
+              <button
+                type="button"
+                onClick={() => setRetryCounter((c) => c + 1)}
+                className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 font-medium transition-colors"
+              >
+                Retry Search
+              </button>
+            )}
           </div>
         )}
 

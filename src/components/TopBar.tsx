@@ -14,23 +14,13 @@ export function TopBar() {
     activeClockConfig,
     isEditingLayout,
     setIsEditingLayout,
-    currentTrack,
     hideControlsManually,
   } = useVybe();
 
-  const isYouTubeVideoBgNormal =
-    activeView === 'home' &&
-    settings.visualMode === 'normal' &&
-    settings.backgroundMode === 'video' &&
-    currentTrack.sourceType === 'youtube' &&
-    Boolean(currentTrack.youtubeVideoId);
-
-  const isVideoBgNormal = isYouTubeVideoBgNormal;
+  const isVideoBgNormal = false;
 
   const canEditHomeLayout =
-    activeView === 'home' &&
-    settings.visualMode === 'normal' &&
-    !isYouTubeVideoBgNormal;
+    activeView === 'home' && settings.visualMode === 'normal';
 
   const [now, setNow] = useState<Date>(() => new Date());
 

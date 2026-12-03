@@ -15,7 +15,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { searchManualLyrics } from '../services/lyricsService';
 import { formatTime } from '../services/musicProvider';
-import { LyricLine, LyricsCandidate } from '../types/music';
+import { LyricLine, LyricsCandidate, LyricStylePreset } from '../types/music';
 
 interface LyricsEngineProps {
   variant?: 'scrolling' | 'dimensional-3d';
@@ -52,9 +52,9 @@ export function LyricsEngine({
   >({});
   const observersRef = useRef<Map<number, ResizeObserver>>(new Map());
 
-  // Track previous anchor to distinguish smooth sequential step vs distant user seek
+  // Track previous anchor safely in effect to distinguish smooth step vs distant user seek
   const prevAnchorRef = useRef<number>(0);
-  const isDistantSeekRef = useRef<boolean>(false);
+  const [isDistantSeek, setIsDistantSeek] = useState<boolean>(false);
 
   // Discreet manual lyrics picker & per-video offset sync panel
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -92,36 +92,35 @@ export function LyricsEngine({
   }, [lines, effectiveTime]);
 
   const baseAnchor = activeIndex >= 0 ? activeIndex : 0;
-  if (Math.abs(baseAnchor - prevAnchorRef.current) > 2) {
-    isDistantSeekRef.current = true;
-  } else if (baseAnchor !== prevAnchorRef.current) {
-    isDistantSeekRef.current = false;
-  }
+
   useEffect(() => {
+    const delta = Math.abs(baseAnchor - prevAnchorRef.current);
+    setIsDistantSeek(delta > 2);
     prevAnchorRef.current = baseAnchor;
   }, [baseAnchor]);
 
+  // Reset scroll & popovers strictly ONLY when switching tracks (never mid-song when MusicBrainz enriches metadata!)
   useEffect(() => {
     setManualScrolling(false);
     setPickerOpen(false);
     setOffsetOpen(false);
     setSyncPickMode(false);
     setSelectedSyncLineIdx(0);
-    setSearchTitle(currentTrack.title);
-    setSearchArtist(currentTrack.artistName);
-    setManualResults(lyricsState.candidates || []);
     setManualSearchError(null);
     setMeasuredHeights({});
     prevAnchorRef.current = 0;
+    setIsDistantSeek(false);
     if (containerRef.current) {
       containerRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [
-    currentTrack.id,
-    currentTrack.title,
-    currentTrack.artistName,
-    lyricsState.candidates,
-  ]);
+  }, [currentTrack.id]);
+
+  // Sync manual search defaults cleanly without interrupting playback scrolling
+  useEffect(() => {
+    setSearchTitle(currentTrack.title);
+    setSearchArtist(currentTrack.artistName);
+    setManualResults(lyricsState.candidates || []);
+  }, [currentTrack.title, currentTrack.artistName, lyricsState.candidates]);
 
   // Observe stage height so distant lines gracefully hide only if out of bounds
   useEffect(() => {
@@ -173,7 +172,7 @@ export function LyricsEngine({
     []
   );
 
-  // Smooth scrolling for Lyrics Only mode
+  // Smooth scrolling for Lyrics Only mode (re-centers on seek, offset, mode, or style switches)
   useEffect(() => {
     if (variant !== 'scrolling' || manualScrolling || syncPickMode) return;
     const container = containerRef.current;
@@ -204,6 +203,7 @@ export function LyricsEngine({
     syncPickMode,
     settings.reducedMotion,
     settings.lyricsFontSize,
+    settings.lyricsStyle,
   ]);
 
   const handleReturnToCurrent = () => {
@@ -383,7 +383,7 @@ export function LyricsEngine({
       : 0;
 
     return (
-      <div className="absolute bottom-14 right-3 left-3 sm:left-auto sm:w-[376px] z-40 vybe-glass rounded-2xl p-3.5 space-y-3 shadow-2xl">
+      <div className="absolute bottom-12 right-3 left-3 sm:left-auto sm:w-[376px] z-40 vybe-glass rounded-2xl p-3.5 space-y-3 shadow-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
           <div>
             <p className="text-xs font-semibold text-white">
@@ -762,13 +762,32 @@ export function LyricsEngine({
           rotateZ: 0,
           translateX: 0,
           translateZ: 0,
-          blurPx: isCenter ? 0 : absOff === 1 ? 1.2 : 2.5,
+          blurPx: isCenter ? 0 : absOff === 1 ? 1.0 : 2.2,
+          clipPath: undefined as string | undefined,
+        };
+      }
+
+      if (lyricStyle === 'cinematic-reveal') {
+        return {
+          scale: isCenter ? 1.04 : absOff === 1 ? 0.9 : 0.8,
+          opacity: isCenter
+            ? 1
+            : absOff === 1
+              ? inactiveBaseOpacity * 0.92
+              : inactiveBaseOpacity * 0.36,
+          rotateX: 0,
+          rotateY: 0,
+          rotateZ: 0,
+          translateX: isCenter ? 0 : offset < 0 ? -12 : 12,
+          translateZ: 0,
+          blurPx: isCenter ? 0 : absOff === 1 ? 0.35 : 0.9,
+          clipPath: isCenter ? 'inset(0 0% 0 0)' : 'inset(0 6% 0 0)',
         };
       }
 
       if (lyricStyle === 'karaoke-glow') {
         return {
-          scale: isCenter ? 1.06 : absOff === 1 ? 0.82 : 0.66,
+          scale: isCenter ? 1.07 : absOff === 1 ? 0.82 : 0.66,
           opacity: isCenter
             ? 1
             : absOff === 1
@@ -780,6 +799,7 @@ export function LyricsEngine({
           translateX: 0,
           translateZ: isCenter ? 46 : absOff === 1 ? -38 : -96,
           blurPx: isCenter ? 0 : absOff === 1 ? 0.35 : 1.1,
+          clipPath: undefined as string | undefined,
         };
       }
 
@@ -809,42 +829,45 @@ export function LyricsEngine({
           translateX: 0,
           translateZ: zDrum,
           blurPx: isCenter ? 0 : absOff === 1 ? 0.45 : absOff === 2 ? 1.25 : 2.3,
+          clipPath: undefined as string | undefined,
         };
       }
 
       if (lyricStyle === 'floating-depth') {
         return {
-          scale: isCenter ? 1.02 : absOff === 1 ? 0.77 : 0.56,
+          scale: isCenter ? 1.02 : absOff === 1 ? 0.82 : 0.64,
           opacity: isCenter
             ? 1
             : absOff === 1
-              ? inactiveBaseOpacity
-              : inactiveBaseOpacity * 0.44,
-          rotateX: isCenter ? 0 : offset * (absOff === 1 ? -16 : -26),
-          rotateY: isCenter ? 0 : offset * 6.5,
-          rotateZ: isCenter ? 0 : offset * -1.6,
+              ? Math.min(0.88, inactiveBaseOpacity * 1.15)
+              : inactiveBaseOpacity * 0.48,
+          rotateX: isCenter ? 0 : offset * (absOff === 1 ? -12 : -22),
+          rotateY: isCenter ? 0 : offset * 7,
+          rotateZ: isCenter ? 0 : offset * -1.4,
           translateX: isCenter
             ? 0
-            : Math.round(Math.sin(offset * 1.15) * (compactStage ? 16 : 34)),
-          translateZ: isCenter ? 100 : absOff === 1 ? -95 : -220,
-          blurPx: isCenter ? 0 : absOff === 1 ? 0.85 : 2.2,
+            : Math.round(Math.sin(offset * 1.2) * (compactStage ? 14 : 28)),
+          translateZ: isCenter ? 104 : absOff === 1 ? -90 : -210,
+          blurPx: isCenter ? 0 : absOff === 1 ? 0.55 : 1.6,
+          clipPath: undefined as string | undefined,
         };
       }
 
-      // Default: 'cinematic-3d'
+      // Depth Zoom ('cinematic-3d'): dramatic forward Z-zoom onto active lyric & deep Z recession on exit
       return {
-        scale: isCenter ? 1.02 : absOff === 1 ? 0.77 : 0.57,
+        scale: isCenter ? 1.08 : absOff === 1 ? 0.72 : 0.5,
         opacity: isCenter
           ? 1
           : absOff === 1
-            ? inactiveBaseOpacity
-            : inactiveBaseOpacity * 0.4,
-        rotateX: isCenter ? 0 : offset * (absOff === 1 ? -19 : -30),
-        rotateY: isCenter ? 0 : offset * 2.2,
+            ? inactiveBaseOpacity * 0.9
+            : inactiveBaseOpacity * 0.34,
+        rotateX: isCenter ? 0 : offset * (absOff === 1 ? -10 : -18),
+        rotateY: 0,
         rotateZ: 0,
         translateX: 0,
-        translateZ: isCenter ? 80 : absOff === 1 ? -64 : -165,
-        blurPx: isCenter ? 0 : absOff === 1 ? 0.65 : 1.75,
+        translateZ: isCenter ? 96 : absOff === 1 ? -115 : -250,
+        blurPx: isCenter ? 0 : absOff === 1 ? 0.85 : 2.2,
+        clipPath: undefined as string | undefined,
       };
     };
 
@@ -947,7 +970,7 @@ export function LyricsEngine({
       if (settings.reducedMotion) {
         return { duration: 0 };
       }
-      if (isDistantSeekRef.current) {
+      if (isDistantSeek) {
         return { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const };
       }
       if (settings.lyricsAnimationIntensity === 'low') {
@@ -970,165 +993,223 @@ export function LyricsEngine({
 
     return (
       <div
-        ref={stageRef}
         data-lyrics-style={lyricStyle}
-        className="relative w-full h-full flex items-center justify-center px-4 sm:px-8 select-none overflow-hidden"
-        style={{
-          perspective: isStagePerspective ? `${STAGE_PERSPECTIVE}px` : undefined,
-        }}
+        className="relative w-full h-full flex flex-col min-h-0 select-none"
       >
-        {/* Adjustable Contrast Backdrop Scrim */}
+        {/* Main Lyric Stage Viewport */}
         <div
-          className="absolute inset-4 rounded-3xl pointer-events-none transition-opacity duration-500"
+          ref={stageRef}
+          className="relative flex-1 min-h-0 w-full flex items-center justify-center px-4 sm:px-8 overflow-hidden"
           style={{
-            background: `radial-gradient(ellipse at center, rgba(5, 7, 12, ${contrastAlpha}) 0%, rgba(5, 7, 12, ${(contrastAlpha * 0.45).toFixed(2)}) 58%, transparent 100%)`,
-          }}
-          aria-hidden="true"
-        />
-
-        <div
-          className={`relative w-full ${
-            compactStage ? 'max-w-xl' : 'max-w-4xl'
-          } h-full flex items-center justify-center`}
-          style={{
-            transformStyle: isStagePerspective ? 'preserve-3d' : undefined,
+            perspective: isStagePerspective ? `${STAGE_PERSPECTIVE}px` : undefined,
           }}
         >
-          <AnimatePresence initial={false}>
-            {visibleOffsets.map((offset) => {
-              const lineIndex = baseAnchor + offset;
-              if (lineIndex < 0 || lineIndex >= lines.length) return null;
+          {/* Adjustable Contrast Backdrop Scrim */}
+          <div
+            className="absolute inset-4 rounded-3xl pointer-events-none transition-opacity duration-500"
+            style={{
+              background: `radial-gradient(ellipse at center, rgba(5, 7, 12, ${contrastAlpha}) 0%, rgba(5, 7, 12, ${(contrastAlpha * 0.45).toFixed(2)}) 58%, transparent 100%)`,
+            }}
+            aria-hidden="true"
+          />
 
-              const line = lines[lineIndex];
-              const isCenter = offset === 0 && activeIndex >= 0;
-              const absOff = Math.abs(offset);
-              const metrics = getStyleMetrics(offset);
-              const targetY = cssYPositions[offset];
-              const screenY = screenYPositions[offset];
-              const lineHalfH = getScreenHeight(offset) / 2;
+          <div
+            className={`relative w-full ${
+              compactStage ? 'max-w-xl' : 'max-w-4xl'
+            } h-full flex items-center justify-center`}
+            style={{
+              transformStyle: isStagePerspective ? 'preserve-3d' : undefined,
+            }}
+          >
+            <AnimatePresence initial={false}>
+              {visibleOffsets.map((offset) => {
+                const lineIndex = baseAnchor + offset;
+                if (lineIndex < 0 || lineIndex >= lines.length) return null;
 
-              // Only hide extreme outer lines (+/-2, +/-3) if container is too short to fit without clipping
-              if (
-                absOff >= 2 &&
-                Math.abs(screenY) + lineHalfH > maxSafeHalfSpan
-              ) {
-                return null;
-              }
+                const line = lines[lineIndex];
+                const isCenter = offset === 0 && activeIndex >= 0;
+                const absOff = Math.abs(offset);
+                const metrics = getStyleMetrics(offset);
+                const targetY = cssYPositions[offset];
+                const screenY = screenYPositions[offset];
+                const lineHalfH = getScreenHeight(offset) / 2;
 
-              const fontPx = getFontPx(line.text);
-              const edgeFadeMult =
-                absOff === 1 && Math.abs(screenY) + lineHalfH > maxSafeHalfSpan
-                  ? 0.72
-                  : 1;
+                // Only hide extreme outer lines (+/-2, +/-3) if container is too short to fit without clipping
+                if (
+                  absOff >= 2 &&
+                  Math.abs(screenY) + lineHalfH > maxSafeHalfSpan
+                ) {
+                  return null;
+                }
 
-              const textShadow = (() => {
-                if (!isCenter) return undefined;
-                if (lyricStyle === 'minimal') {
-                  return '0 2px 12px rgba(0, 0, 0, 0.35)';
-                }
-                if (lyricStyle === 'smooth-flow') {
-                  return '0 6px 24px rgba(0, 0, 0, 0.45), 0 0 28px rgba(var(--vybe-glow), 0.32)';
-                }
-                if (lyricStyle === 'karaoke-glow') {
-                  return '0 0 22px rgba(var(--vybe-accent), 0.88), 0 0 52px rgba(var(--vybe-glow), 0.8), 0 8px 24px rgba(0,0,0,0.6)';
-                }
-                if (lyricStyle === 'curved-carousel') {
-                  return '0 4px 22px rgba(0, 0, 0, 0.58), 0 0 42px rgba(var(--vybe-glow), 0.58)';
-                }
-                if (lyricStyle === 'floating-depth') {
-                  return '0 10px 34px rgba(0, 0, 0, 0.68), 0 0 42px rgba(var(--vybe-glow), 0.58)';
-                }
-                // cinematic-3d default
-                return '0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)';
-              })();
+                const fontPx = getFontPx(line.text);
+                const edgeFadeMult =
+                  absOff === 1 && Math.abs(screenY) + lineHalfH > maxSafeHalfSpan
+                    ? 0.72
+                    : 1;
 
-              return (
-                <motion.button
-                  key={`${currentTrack.id}-${lineIndex}`}
-                  ref={bindMeasuredLineRef(lineIndex)}
-                  type="button"
-                  data-lyric-offset={offset}
-                  onClick={() => seek(Math.max(0, line.time + lyricsOffset))}
-                  initial={
-                    settings.reducedMotion
-                      ? false
-                      : {
-                          opacity: 0,
-                          x: metrics.translateX,
-                          y: targetY + (offset >= 0 ? 52 : -52),
-                          z: metrics.translateZ - 40,
-                          rotateX: metrics.rotateX,
-                          scale: metrics.scale * 0.9,
-                        }
+                const textShadow = (() => {
+                  if (!isCenter) return undefined;
+                  if (lyricStyle === 'minimal') {
+                    return '0 2px 12px rgba(0, 0, 0, 0.35)';
                   }
-                  animate={{
-                    opacity: metrics.opacity * edgeFadeMult,
-                    x: metrics.translateX,
-                    y: targetY,
-                    z: metrics.translateZ,
-                    rotateX: metrics.rotateX,
-                    rotateY: metrics.rotateY,
-                    rotateZ: metrics.rotateZ,
-                    scale: metrics.scale,
-                  }}
-                  exit={
-                    settings.reducedMotion
-                      ? { opacity: 0 }
-                      : {
-                          opacity: 0,
-                          x: metrics.translateX,
-                          y: targetY + (offset <= 0 ? -58 : 58),
-                          z: metrics.translateZ - 50,
-                          scale: metrics.scale * 0.86,
-                        }
+                  if (lyricStyle === 'smooth-flow') {
+                    return '0 6px 24px rgba(0, 0, 0, 0.45), 0 0 28px rgba(var(--vybe-glow), 0.32)';
                   }
-                  transition={transitionConfig}
-                  style={{
-                    transformStyle: isStagePerspective
-                      ? 'preserve-3d'
-                      : undefined,
-                    filter:
-                      metrics.blurPx > 0
-                        ? `blur(${metrics.blurPx}px)`
-                        : undefined,
-                    zIndex: 40 - absOff * 10,
-                  }}
-                  className="absolute inset-x-0 mx-auto w-full max-w-3xl px-3 sm:px-6 text-center cursor-pointer focus-visible:outline-none"
-                >
-                  <span
-                    className={`block tracking-tight text-balance break-words leading-[1.18] ${
-                      lyricStyle === 'minimal'
-                        ? isCenter
-                          ? 'font-semibold text-white'
-                          : 'font-normal text-zinc-200 hover:text-white'
-                        : lyricStyle === 'smooth-flow'
-                          ? isCenter
-                            ? 'font-display font-semibold text-white'
-                            : 'font-display font-medium text-zinc-200 hover:text-white'
-                          : isCenter
-                            ? 'font-display font-extrabold text-white'
-                            : 'font-display font-bold text-zinc-100 hover:text-white'
-                    }`}
-                    style={{
-                      fontSize: `${fontPx}px`,
-                      color:
-                        lyricStyle === 'karaoke-glow' &&
-                        isCenter &&
-                        (!line.words || line.words.length === 0)
-                          ? 'rgb(var(--vybe-accent))'
-                          : undefined,
-                      textShadow,
+                  if (lyricStyle === 'cinematic-reveal') {
+                    return '0 4px 20px rgba(0,0,0,0.55), 0 0 32px rgba(var(--vybe-accent), 0.48)';
+                  }
+                  if (lyricStyle === 'karaoke-glow') {
+                    return '0 0 22px rgba(var(--vybe-accent), 0.88), 0 0 52px rgba(var(--vybe-glow), 0.8), 0 8px 24px rgba(0,0,0,0.6)';
+                  }
+                  if (lyricStyle === 'curved-carousel') {
+                    return '0 4px 22px rgba(0, 0, 0, 0.58), 0 0 42px rgba(var(--vybe-glow), 0.58)';
+                  }
+                  if (lyricStyle === 'floating-depth') {
+                    return '0 10px 34px rgba(0, 0, 0, 0.68), 0 0 42px rgba(var(--vybe-glow), 0.58)';
+                  }
+                  // cinematic-3d (Depth Zoom)
+                  return '0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)';
+                })();
+
+                const isFloatingCard = lyricStyle === 'floating-depth';
+                const isCinematicReveal = lyricStyle === 'cinematic-reveal';
+                const isDepthZoom = lyricStyle === 'cinematic-3d';
+
+                return (
+                  <motion.button
+                    key={`${currentTrack.id}-${lineIndex}`}
+                    ref={bindMeasuredLineRef(lineIndex)}
+                    type="button"
+                    data-lyric-offset={offset}
+                    onClick={() => seek(Math.max(0, line.time + lyricsOffset))}
+                    initial={
+                      settings.reducedMotion
+                        ? false
+                        : isCinematicReveal
+                          ? {
+                              opacity: 0,
+                              x: -28,
+                              y: targetY + 12,
+                              clipPath: 'inset(0 100% 0 0)',
+                              scale: metrics.scale * 0.96,
+                            }
+                          : isDepthZoom
+                            ? {
+                                opacity: 0,
+                                x: 0,
+                                y: targetY + (offset >= 0 ? 46 : -46),
+                                z: -260,
+                                rotateX: metrics.rotateX,
+                                scale: 0.45,
+                              }
+                            : {
+                                opacity: 0,
+                                x: metrics.translateX,
+                                y: targetY + (offset >= 0 ? 52 : -52),
+                                z: metrics.translateZ - 40,
+                                rotateX: metrics.rotateX,
+                                scale: metrics.scale * 0.9,
+                              }
+                    }
+                    animate={{
+                      opacity: metrics.opacity * edgeFadeMult,
+                      x: metrics.translateX,
+                      y: targetY,
+                      z: metrics.translateZ,
+                      rotateX: metrics.rotateX,
+                      rotateY: metrics.rotateY,
+                      rotateZ: metrics.rotateZ,
+                      scale: metrics.scale,
+                      ...(isCinematicReveal
+                        ? { clipPath: metrics.clipPath || 'inset(0 0% 0 0)' }
+                        : {}),
                     }}
+                    exit={
+                      settings.reducedMotion
+                        ? { opacity: 0 }
+                        : isCinematicReveal
+                          ? {
+                              opacity: 0,
+                              x: 24,
+                              y: targetY - 16,
+                              clipPath: 'inset(0 0 0 100%)',
+                            }
+                          : isDepthZoom
+                            ? {
+                                opacity: 0,
+                                y: targetY + (offset <= 0 ? -46 : 46),
+                                z: -260,
+                                scale: 0.55,
+                              }
+                            : {
+                                opacity: 0,
+                                x: metrics.translateX,
+                                y: targetY + (offset <= 0 ? -58 : 58),
+                                z: metrics.translateZ - 50,
+                                scale: metrics.scale * 0.86,
+                              }
+                    }
+                    transition={transitionConfig}
+                    style={{
+                      transformStyle: isStagePerspective
+                        ? 'preserve-3d'
+                        : undefined,
+                      filter:
+                        metrics.blurPx > 0
+                          ? `blur(${metrics.blurPx}px)`
+                          : undefined,
+                      zIndex: 40 - absOff * 10,
+                    }}
+                    className={`absolute inset-x-0 mx-auto w-full max-w-3xl text-center cursor-pointer focus-visible:outline-none ${
+                      isFloatingCard
+                        ? `px-5 py-3 rounded-2xl backdrop-blur-xl border transition-colors ${
+                            isCenter
+                              ? 'bg-white/[0.12] border-white/30 shadow-[0_20px_50px_rgba(0,0,0,0.55)]'
+                              : 'bg-white/[0.04] border-white/10'
+                          }`
+                        : 'px-3 sm:px-6'
+                    }`}
                   >
-                    {renderLineText(line, isCenter)}
-                  </span>
-                </motion.button>
-              );
-            })}
-          </AnimatePresence>
+                    <span
+                      className={`block tracking-tight text-balance break-words leading-[1.18] ${
+                        lyricStyle === 'minimal'
+                          ? isCenter
+                            ? 'font-semibold text-white'
+                            : 'font-normal text-zinc-200 hover:text-white'
+                          : lyricStyle === 'smooth-flow'
+                            ? isCenter
+                              ? 'font-display font-semibold text-white'
+                              : 'font-display font-medium text-zinc-200 hover:text-white'
+                            : isCenter
+                              ? 'font-display font-extrabold text-white'
+                              : 'font-display font-bold text-zinc-100 hover:text-white'
+                      }`}
+                      style={{
+                        fontSize: `${fontPx}px`,
+                        color:
+                          lyricStyle === 'karaoke-glow' &&
+                          isCenter &&
+                          (!line.words || line.words.length === 0)
+                            ? 'rgb(var(--vybe-accent))'
+                            : undefined,
+                        textShadow,
+                      }}
+                    >
+                      {renderLineText(line, isCenter)}
+                    </span>
+                  </motion.button>
+                );
+              })}
+            </AnimatePresence>
+          </div>
         </div>
 
-        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 opacity-75 hover:opacity-100 transition-opacity">
+        {/* Dedicated Non-Overlapping Bottom Sync Toolbar */}
+        <div
+          data-testid="lyrics-sync-toolbar"
+          className="shrink-0 pt-2 pb-1 px-3 flex items-center justify-center z-30"
+        >
           {renderUtilityControls()}
         </div>
 
@@ -1222,6 +1303,8 @@ export function LyricsEngine({
                 ? '0 0 24px rgba(var(--vybe-accent), 0.78), 0 0 42px rgba(var(--vybe-glow), 0.65)'
                 : '0 0 26px rgba(255, 255, 255, 0.42), 0 0 38px rgba(var(--vybe-glow), 0.55)';
 
+          const isFloatingCard = lyricStyle === 'floating-depth';
+
           return (
             <motion.button
               key={`${currentTrack.id}-${line.time}-${index}`}
@@ -1249,15 +1332,25 @@ export function LyricsEngine({
                     ? 1
                     : 1.02
                   : 0.985,
+                x:
+                  lyricStyle === 'cinematic-reveal' && isActive
+                    ? 6
+                    : 0,
               }}
               transition={{
                 duration: scrollDuration,
                 ease: [0.22, 1, 0.36, 1],
               }}
               style={{ filter: blurAmount }}
-              className={`block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 rounded-lg py-0.5 origin-left ${
-                isSyncSelected ? 'ring-1 ring-white/40 px-2 bg-white/10' : ''
-              }`}
+              className={`block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 origin-left transition-colors ${
+                isFloatingCard
+                  ? `rounded-2xl px-4 py-2.5 border ${
+                      isActive
+                        ? 'bg-white/[0.10] border-white/25'
+                        : 'bg-white/[0.03] border-white/10'
+                    }`
+                  : 'rounded-lg py-0.5'
+              } ${isSyncSelected ? 'ring-1 ring-white/40 px-2 bg-white/10' : ''}`}
             >
               <span
                 className={`block leading-snug tracking-tight transition-all duration-300 break-words ${
@@ -1293,9 +1386,12 @@ export function LyricsEngine({
         })}
       </div>
 
-      {/* Bottom Controls Row */}
-      <div className="absolute bottom-2 left-3 right-3 flex items-center justify-between gap-2 pointer-events-none">
-        <div className="pointer-events-auto">
+      {/* Dedicated Non-Overlapping Bottom Sync Toolbar (above playback bar) */}
+      <div
+        data-testid="lyrics-sync-toolbar"
+        className="shrink-0 pt-2 pb-1 px-3 flex items-center justify-between gap-2 z-30"
+      >
+        <div>
           {manualScrolling && (
             <button
               type="button"
@@ -1308,7 +1404,7 @@ export function LyricsEngine({
           )}
         </div>
 
-        <div className="pointer-events-auto opacity-85 hover:opacity-100 transition-opacity">
+        <div className="opacity-90 hover:opacity-100 transition-opacity">
           {renderUtilityControls()}
         </div>
       </div>
@@ -1321,6 +1417,150 @@ export function LyricsEngine({
 
       {renderOffsetPopover()}
       {renderPickerModal()}
+    </div>
+  );
+}
+
+const PREVIEW_SAMPLE_LINES = [
+  'Waves of golden static rising',
+  'Echoes drift across the night',
+  'Neon shadows hold the rhythm',
+  'Every pulse reveals the light',
+];
+
+export function LyricStyleAnimatedPreview({
+  styleId,
+  compact = false,
+}: {
+  styleId: LyricStylePreset;
+  compact?: boolean;
+}) {
+  const { settings } = useVybe();
+  const [step, setStep] = useState(0);
+
+  useEffect(() => {
+    if (settings.reducedMotion) return;
+    const ms =
+      settings.lyricsAnimationIntensity === 'low'
+        ? 2200
+        : settings.lyricsAnimationIntensity === 'high'
+          ? 1350
+          : 1700;
+    const id = window.setInterval(() => {
+      setStep((s) => (s + 1) % PREVIEW_SAMPLE_LINES.length);
+    }, ms);
+    return () => window.clearInterval(id);
+  }, [settings.reducedMotion, settings.lyricsAnimationIntensity]);
+
+  const durationSec = settings.reducedMotion
+    ? 0
+    : settings.lyricsAnimationIntensity === 'low'
+      ? 0.45
+      : settings.lyricsAnimationIntensity === 'high'
+        ? 0.72
+        : 0.56;
+
+  return (
+    <div
+      data-testid={`lyric-preview-${styleId}`}
+      className={`relative w-full overflow-hidden rounded-xl border border-white/10 flex items-center justify-center select-none ${
+        compact ? 'h-24' : 'h-32'
+      }`}
+      style={{
+        perspective: '520px',
+        background:
+          'radial-gradient(circle at 50% 45%, rgba(var(--vybe-primary), 0.22) 0%, rgba(10,12,20,0.88) 78%)',
+      }}
+    >
+      <div
+        className="relative w-full h-full flex items-center justify-center px-3"
+        style={{ transformStyle: 'preserve-3d' }}
+      >
+        {[-1, 0, 1].map((offset) => {
+          const idx =
+            (step + offset + PREVIEW_SAMPLE_LINES.length) %
+            PREVIEW_SAMPLE_LINES.length;
+          const isCenter = offset === 0;
+          const line = PREVIEW_SAMPLE_LINES[idx];
+
+          let y = offset * (compact ? 23 : 28);
+          let z = 0;
+          let rotX = 0;
+          let rotY = 0;
+          let x = 0;
+          let scale = isCenter ? 1 : 0.78;
+          let opacity = isCenter ? 1 : 0.42;
+
+          if (styleId === 'curved-carousel') {
+            rotX = offset * -24;
+            z = isCenter ? 28 : -24;
+            y = offset * (compact ? 22 : 26);
+          } else if (styleId === 'cinematic-3d') {
+            z = isCenter ? 36 : -68;
+            scale = isCenter ? 1.05 : 0.68;
+            opacity = isCenter ? 1 : 0.36;
+          } else if (styleId === 'floating-depth') {
+            z = isCenter ? 32 : -44;
+            x = isCenter ? 0 : offset * 10;
+            rotY = offset * 8;
+          } else if (styleId === 'cinematic-reveal') {
+            x = isCenter ? 0 : offset * 10;
+          } else if (styleId === 'karaoke-glow') {
+            scale = isCenter ? 1.04 : 0.76;
+          }
+
+          return (
+            <motion.div
+              key={`${styleId}-${idx}`}
+              initial={false}
+              animate={{
+                y,
+                z,
+                x,
+                rotateX: rotX,
+                rotateY: rotY,
+                scale,
+                opacity,
+                ...(styleId === 'cinematic-reveal'
+                  ? {
+                      clipPath: isCenter
+                        ? 'inset(0 0% 0 0)'
+                        : 'inset(0 18% 0 0)',
+                    }
+                  : {}),
+              }}
+              transition={{ duration: durationSec, ease: [0.22, 1, 0.36, 1] }}
+              className={`absolute inset-x-3 text-center truncate ${
+                styleId === 'floating-depth'
+                  ? `rounded-lg px-2.5 py-1 border ${
+                      isCenter
+                        ? 'bg-white/15 border-white/30'
+                        : 'bg-white/5 border-white/10'
+                    }`
+                  : ''
+              }`}
+            >
+              <span
+                className={`block truncate font-display ${
+                  compact ? 'text-[11px]' : 'text-xs sm:text-sm'
+                } ${isCenter ? 'font-bold text-white' : 'font-medium text-zinc-300'}`}
+                style={{
+                  color:
+                    styleId === 'karaoke-glow' && isCenter
+                      ? 'rgb(var(--vybe-accent))'
+                      : undefined,
+                  textShadow:
+                    styleId === 'karaoke-glow' && isCenter
+                      ? '0 0 16px rgba(var(--vybe-accent), 0.9)'
+                      : undefined,
+                }}
+              >
+                {line}
+              </span>
+            </motion.div>
+          );
+        })}
+      </div>
     </div>
   );
 }

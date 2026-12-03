@@ -11,6 +11,8 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Video,
+  VideoOff,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -103,6 +105,7 @@ export function PlaybackControlsCapsule({
     toggleFavoriteTrack,
     setVisualMode,
     setBackgroundMode,
+    toggleVideoWindowHidden,
     navigateTo,
   } = useVybe();
 
@@ -319,33 +322,55 @@ export function PlaybackControlsCapsule({
           disabled={!hasVideoTrack}
           onClick={() => {
             if (!hasVideoTrack) return;
-            setBackgroundMode(
-              settings.backgroundMode === 'video' ? 'visualizer' : 'video'
-            );
+            if (currentTrack.sourceType === 'youtube') {
+              toggleVideoWindowHidden();
+            } else {
+              setBackgroundMode(
+                settings.backgroundMode === 'video' ? 'visualizer' : 'video'
+              );
+            }
           }}
           aria-label={
             !hasVideoTrack
-              ? 'Video background unavailable for audio-only track'
-              : settings.backgroundMode === 'video'
-                ? 'Switch to Ambient Canvas'
-                : 'Switch to Video Background'
+              ? 'Video player unavailable for audio-only track'
+              : currentTrack.sourceType === 'youtube'
+                ? settings.videoWindow.hidden
+                  ? 'Show floating video window'
+                  : 'Hide floating video window'
+                : settings.backgroundMode === 'video'
+                  ? 'Switch to Ambient Canvas'
+                  : 'Switch to Video Background'
           }
           title={
             !hasVideoTrack
-              ? 'Ambient Canvas active (select a YouTube or local video track for Video Background)'
-              : settings.backgroundMode === 'video'
-                ? 'Switch to Ambient Canvas'
-                : 'Switch to Video Background'
+              ? 'Ambient Canvas active (select a YouTube or local video track for Video Player)'
+              : currentTrack.sourceType === 'youtube'
+                ? settings.videoWindow.hidden
+                  ? 'Show YouTube video window'
+                  : 'Hide YouTube video window'
+                : settings.backgroundMode === 'video'
+                  ? 'Switch to Ambient Canvas'
+                  : 'Switch to Video Background'
           }
-          className={`p-1.5 rounded-full transition-colors shrink-0 ${
+          className={`relative p-1.5 rounded-full transition-colors shrink-0 ${
             !hasVideoTrack
               ? 'opacity-30 cursor-not-allowed text-zinc-400'
-              : settings.backgroundMode === 'video'
-                ? 'bg-white/20 text-white'
-                : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              : currentTrack.sourceType === 'youtube'
+                ? !settings.videoWindow.hidden
+                  ? 'bg-white/20 text-white'
+                  : 'text-amber-300/90 hover:text-white hover:bg-white/10'
+                : settings.backgroundMode === 'video'
+                  ? 'bg-white/20 text-white'
+                  : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
           }`}
         >
-          {settings.backgroundMode === 'video' && hasVideoTrack ? (
+          {currentTrack.sourceType === 'youtube' ? (
+            settings.videoWindow.hidden ? (
+              <VideoOff className="w-3.5 h-3.5" />
+            ) : (
+              <Video className="w-3.5 h-3.5" />
+            )
+          ) : settings.backgroundMode === 'video' && hasVideoTrack ? (
             <Sparkles className="w-3.5 h-3.5" />
           ) : (
             <Film className="w-3.5 h-3.5" />

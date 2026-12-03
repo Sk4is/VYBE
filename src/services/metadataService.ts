@@ -5,6 +5,12 @@ import {
   MusicBrainzReleaseTrack,
   Track,
 } from '../types/music';
+import {
+  getPersistentCache,
+  recordClientDuplicatePrevented,
+  recordClientRequest,
+  setPersistentCache,
+} from './persistentCache';
 
 export interface ResolvedMetadataResponse {
   normalizedTitle: string;
@@ -17,49 +23,48 @@ export interface ResolvedMetadataResponse {
   officialArtwork: string | null;
 }
 
-const metadataCache = new Map<string, ResolvedMetadataResponse>();
-const artistReleasesCache = new Map<
-  string,
-  { artistId: string | null; artistName: string; releases: MusicBrainzReleaseGroup[] }
->();
-const releaseTracksCache = new Map<
-  string,
-  {
-    releaseGroupId: string;
-    title: string;
-    artistName: string;
-    primaryType: string;
-    releaseDate: string;
-    artwork: string | null;
-    tracks: MusicBrainzReleaseTrack[];
+const inflightMeta = new Map<string, Promise<unknown>>();
+
+function dedupeMeta<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = inflightMeta.get(key);
+  if (existing) {
+    recordClientDuplicatePrevented();
+    return existing as Promise<T>;
   }
->();
-const artistProfileCache = new Map<string, ArtistProfileData>();
+  recordClientRequest();
+  const p = fn().finally(() => {
+    inflightMeta.delete(key);
+  });
+  inflightMeta.set(key, p);
+  return p;
+}
 
 export async function resolveTrackMetadata(
   track: Track,
   signal?: AbortSignal
 ): Promise<ResolvedMetadataResponse> {
-  const key = `${track.id}:${track.title}:${track.artistName}`;
-  const hit = metadataCache.get(key);
+  const cacheKey = `metadata:${track.id}:${track.title.toLowerCase()}:${track.artistName.toLowerCase()}`;
+  const hit = await getPersistentCache<ResolvedMetadataResponse>(cacheKey);
   if (hit) return hit;
 
-  const params = new URLSearchParams({
-    title: track.originalTitle || track.title,
-    artist: track.artistName,
-    channel: track.originalChannel || '',
-    duration: String(Math.round(track.duration || 0)),
-  });
+  return dedupeMeta(cacheKey, async () => {
+    const params = new URLSearchParams({
+      title: track.originalTitle || track.title,
+      artist: track.artistName,
+      channel: track.originalChannel || '',
+      duration: String(Math.round(track.duration || 0)),
+    });
 
-  const res = await fetch(`/api/metadata/resolve?${params.toString()}`, {
-    signal,
+    const res = await fetch(`/api/metadata/resolve?${params.toString()}`, {
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error('Metadata resolution failed');
+    }
+    const data = (await res.json()) as ResolvedMetadataResponse;
+    await setPersistentCache(cacheKey, 'metadata', data);
+    return data;
   });
-  if (!res.ok) {
-    throw new Error('Metadata resolution failed');
-  }
-  const data = (await res.json()) as ResolvedMetadataResponse;
-  metadataCache.set(key, data);
-  return data;
 }
 
 export async function fetchArtistReleases(
@@ -71,28 +76,34 @@ export async function fetchArtistReleases(
   artistName: string;
   releases: MusicBrainzReleaseGroup[];
 }> {
-  const key = `${artistId || ''}:${artistName.trim().toLowerCase()}`;
-  const hit = artistReleasesCache.get(key);
-  if (hit) return hit;
-
-  const params = new URLSearchParams();
-  if (artistId) params.set('artistId', artistId);
-  if (artistName) params.set('artistName', artistName);
-
-  const res = await fetch(
-    `/api/musicbrainz/artist-releases?${params.toString()}`,
-    { signal }
-  );
-  if (!res.ok) {
-    throw new Error('Failed to load artist releases');
-  }
-  const data = (await res.json()) as {
+  const cacheKey = `artist:releases:${artistId || ''}:${artistName.trim().toLowerCase()}`;
+  const hit = await getPersistentCache<{
     artistId: string | null;
     artistName: string;
     releases: MusicBrainzReleaseGroup[];
-  };
-  artistReleasesCache.set(key, data);
-  return data;
+  }>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeMeta(cacheKey, async () => {
+    const params = new URLSearchParams();
+    if (artistId) params.set('artistId', artistId);
+    if (artistName) params.set('artistName', artistName);
+
+    const res = await fetch(
+      `/api/musicbrainz/artist-releases?${params.toString()}`,
+      { signal }
+    );
+    if (!res.ok) {
+      throw new Error('Failed to load artist releases');
+    }
+    const data = (await res.json()) as {
+      artistId: string | null;
+      artistName: string;
+      releases: MusicBrainzReleaseGroup[];
+    };
+    await setPersistentCache(cacheKey, 'album', data);
+    return data;
+  });
 }
 
 export async function fetchReleaseTracks(
@@ -107,17 +118,8 @@ export async function fetchReleaseTracks(
   artwork: string | null;
   tracks: MusicBrainzReleaseTrack[];
 }> {
-  const hit = releaseTracksCache.get(releaseGroupId);
-  if (hit) return hit;
-
-  const res = await fetch(
-    `/api/musicbrainz/release-tracks?releaseGroupId=${encodeURIComponent(releaseGroupId)}`,
-    { signal }
-  );
-  if (!res.ok) {
-    throw new Error('Failed to load release tracklist');
-  }
-  const data = (await res.json()) as {
+  const cacheKey = `album:tracks:${releaseGroupId}`;
+  const hit = await getPersistentCache<{
     releaseGroupId: string;
     title: string;
     artistName: string;
@@ -125,58 +127,56 @@ export async function fetchReleaseTracks(
     releaseDate: string;
     artwork: string | null;
     tracks: MusicBrainzReleaseTrack[];
-  };
-  releaseTracksCache.set(releaseGroupId, data);
-  return data;
-}
-
-export async function fetchArtistProfile(
-  artistName: string,
-  artistId?: string | null,
-  signal?: AbortSignal
-): Promise<ArtistProfileData> {
-  const key = `${artistId || ''}:${artistName.trim().toLowerCase()}`;
-  const hit = artistProfileCache.get(key);
+  }>(cacheKey);
   if (hit) return hit;
 
-  const params = new URLSearchParams();
-  if (artistId) params.set('artistId', artistId);
-  if (artistName) params.set('artistName', artistName);
-
-  const res = await fetch(`/api/artist/profile?${params.toString()}`, {
-    signal,
+  return dedupeMeta(cacheKey, async () => {
+    const res = await fetch(
+      `/api/musicbrainz/release-tracks?releaseGroupId=${encodeURIComponent(releaseGroupId)}`,
+      { signal }
+    );
+    if (!res.ok) {
+      throw new Error('Failed to load release tracklist');
+    }
+    const data = (await res.json()) as {
+      releaseGroupId: string;
+      title: string;
+      artistName: string;
+      primaryType: string;
+      releaseDate: string;
+      artwork: string | null;
+      tracks: MusicBrainzReleaseTrack[];
+    };
+    await setPersistentCache(cacheKey, 'album', data);
+    return data;
   });
-  if (!res.ok) {
-    throw new Error('Failed to load artist profile');
-  }
-  type ProfileVideoDto = {
-    id: string;
-    youtubeVideoId: string;
-    title: string;
-    originalTitle?: string;
-    originalChannel?: string;
-    featuredArtists?: string[];
-    artistId: string;
-    artistName: string;
-    channelTitle: string;
-    duration: number;
-    artwork: string;
-    youtubeArtwork?: string;
-    publishedAt: string;
-    embeddable: boolean;
-    isOfficialHint: boolean;
-    youtubeViewCount?: number | null;
-  };
+}
 
-  const raw = (await res.json()) as Omit<
-    ArtistProfileData,
-    'popularTracks' | 'musicVideos'
-  > & {
-    popularTracks: ProfileVideoDto[];
-    musicVideos?: ProfileVideoDto[];
-  };
+type ProfileTrackDto = {
+  id: string;
+  youtubeVideoId?: string;
+  title: string;
+  originalTitle?: string;
+  originalChannel?: string;
+  featuredArtists?: string[];
+  artistId: string;
+  artistName: string;
+  channelTitle: string;
+  albumTitle?: string;
+  duration: number;
+  artwork: string;
+  youtubeArtwork?: string;
+  publishedAt: string;
+  embeddable: boolean;
+  isOfficialHint: boolean;
+  youtubeViewCount?: number | null;
+  recordingId?: string;
+  resolutionStatus?: 'resolved' | 'unresolved';
+};
 
-  const mapProfileVideo = (dto: ProfileVideoDto): Track => ({
+function mapProfileTrackDto(dto: ProfileTrackDto, fallbackArtistId: string | null, fallbackName: string): Track {
+  const isResolved = Boolean(dto.youtubeVideoId);
+  return {
     id: dto.id,
     sourceType: 'youtube',
     youtubeVideoId: dto.youtubeVideoId,
@@ -186,42 +186,113 @@ export async function fetchArtistProfile(
     originalTitle: dto.originalTitle || dto.title,
     originalChannel: dto.originalChannel || dto.channelTitle,
     featuredArtists: dto.featuredArtists || [],
-    artistId: raw.artistId || dto.artistId,
+    artistId: fallbackArtistId || dto.artistId,
     channelId: dto.artistId,
-    artistName: dto.artistName || raw.name,
+    artistName: dto.artistName || fallbackName,
     albumId: dto.id,
-    albumTitle: dto.isOfficialHint
-      ? `${dto.artistName || raw.name} · Single`
-      : dto.channelTitle,
+    albumTitle:
+      dto.albumTitle ||
+      (dto.isOfficialHint
+        ? `${dto.artistName || fallbackName} · Single`
+        : dto.channelTitle),
     trackNumber: 1,
     duration: dto.duration || 180,
     artwork: dto.artwork,
     youtubeArtwork: dto.youtubeArtwork || dto.artwork,
-    officialArtwork: null,
-    metadataStatus: 'pending',
+    officialArtwork: dto.artwork || null,
+    metadataStatus: dto.recordingId ? 'verified' : 'pending',
+    recordingId: dto.recordingId,
+    resolutionStatus: isResolved ? 'resolved' : dto.resolutionStatus || 'unresolved',
+    musicBrainz: dto.recordingId
+      ? {
+          recordingId: dto.recordingId,
+          artistId: fallbackArtistId || undefined,
+          confidence: 'high',
+        }
+      : undefined,
     genre: dto.publishedAt?.slice(0, 4)
-      ? `YouTube · ${dto.publishedAt.slice(0, 4)}`
-      : 'YouTube Music',
-    sourceLabel: 'YouTube',
+      ? `Music · ${dto.publishedAt.slice(0, 4)}`
+      : 'MusicBrainz',
+    sourceLabel: isResolved ? 'YouTube' : 'MusicBrainz',
     youtubeViewCount: dto.youtubeViewCount ?? null,
     lyrics: null,
-  });
-
-  const mappedTracks: Track[] = (raw.popularTracks || []).map(mapProfileVideo);
-  const mappedMusicVideos: Track[] = (raw.musicVideos || []).map(mapProfileVideo);
-
-  const profile: ArtistProfileData = {
-    ...raw,
-    popularTracks: mappedTracks,
-    musicVideos: mappedMusicVideos,
-    albums: raw.albums || [],
-    eps: raw.eps || [],
-    singles: raw.singles || [],
-    singlesAndEps: raw.singlesAndEps || [],
-    collaborations: raw.collaborations || [],
   };
-  artistProfileCache.set(key, profile);
-  return profile;
+}
+
+export async function fetchArtistProfile(
+  artistName: string,
+  artistId?: string | null,
+  signal?: AbortSignal
+): Promise<ArtistProfileData> {
+  const cacheKey = `artist:profile:v3:${artistId || ''}:${artistName.trim().toLowerCase()}`;
+  const hit = await getPersistentCache<ArtistProfileData>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeMeta(cacheKey, async () => {
+    const params = new URLSearchParams();
+    if (artistId) params.set('artistId', artistId);
+    if (artistName) params.set('artistName', artistName);
+
+    const res = await fetch(`/api/artist/profile?${params.toString()}`, {
+      signal,
+    });
+    if (!res.ok) {
+      throw new Error('Failed to load artist profile');
+    }
+
+    const raw = (await res.json()) as Omit<
+      ArtistProfileData,
+      'popularTracks' | 'musicVideos'
+    > & {
+      popularTracks: ProfileTrackDto[];
+      musicVideos?: ProfileTrackDto[];
+    };
+
+    const mappedTracks: Track[] = (raw.popularTracks || []).map((dto) =>
+      mapProfileTrackDto(dto, raw.artistId, raw.name)
+    );
+    const mappedMusicVideos: Track[] = (raw.musicVideos || []).map((dto) =>
+      mapProfileTrackDto(dto, raw.artistId, raw.name)
+    );
+
+    const profile: ArtistProfileData = {
+      ...raw,
+      popularTracks: mappedTracks,
+      musicVideos: mappedMusicVideos,
+      albums: raw.albums || [],
+      eps: raw.eps || [],
+      singles: raw.singles || [],
+      singlesAndEps: raw.singlesAndEps || [],
+      collaborations: raw.collaborations || [],
+    };
+    await setPersistentCache(cacheKey, 'artist', profile);
+    return profile;
+  });
+}
+
+export async function fetchArtistMusicVideos(
+  artistName: string,
+  signal?: AbortSignal
+): Promise<Track[]> {
+  const cacheKey = `artist:mvs:${artistName.trim().toLowerCase()}`;
+  const hit = await getPersistentCache<Track[]>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeMeta(cacheKey, async () => {
+    const res = await fetch(
+      `/api/artist/music-videos?artistName=${encodeURIComponent(artistName)}`,
+      { signal }
+    );
+    if (!res.ok) {
+      throw new Error('Unable to load music videos right now.');
+    }
+    const raw = (await res.json()) as { musicVideos?: ProfileTrackDto[] };
+    const mapped = (raw.musicVideos || []).map((dto) =>
+      mapProfileTrackDto(dto, null, artistName)
+    );
+    await setPersistentCache(cacheKey, 'search', mapped);
+    return mapped;
+  });
 }
 
 export interface MusicEntityArtistHit {
@@ -231,11 +302,6 @@ export interface MusicEntityArtistHit {
   genres: string[];
 }
 
-const entitySearchCache = new Map<
-  string,
-  { artists: MusicEntityArtistHit[]; releases: MusicBrainzReleaseGroup[] }
->();
-
 export async function searchMusicEntities(
   query: string,
   signal?: AbortSignal
@@ -243,21 +309,26 @@ export async function searchMusicEntities(
   artists: MusicEntityArtistHit[];
   releases: MusicBrainzReleaseGroup[];
 }> {
-  const key = query.trim().toLowerCase();
-  if (!key) return { artists: [], releases: [] };
-  const hit = entitySearchCache.get(key);
-  if (hit) return hit;
-
-  const res = await fetch(`/api/music/entities?q=${encodeURIComponent(query)}`, {
-    signal,
-  });
-  if (!res.ok) {
-    return { artists: [], releases: [] };
-  }
-  const data = (await res.json()) as {
+  const key = `mb:entities:${query.trim().toLowerCase()}`;
+  if (!query.trim()) return { artists: [], releases: [] };
+  const hit = await getPersistentCache<{
     artists: MusicEntityArtistHit[];
     releases: MusicBrainzReleaseGroup[];
-  };
-  entitySearchCache.set(key, data);
-  return data;
+  }>(key);
+  if (hit) return hit;
+
+  return dedupeMeta(key, async () => {
+    const res = await fetch(`/api/music/entities?q=${encodeURIComponent(query)}`, {
+      signal,
+    });
+    if (!res.ok) {
+      return { artists: [], releases: [] };
+    }
+    const data = (await res.json()) as {
+      artists: MusicEntityArtistHit[];
+      releases: MusicBrainzReleaseGroup[];
+    };
+    await setPersistentCache(key, 'search', data);
+    return data;
+  });
 }

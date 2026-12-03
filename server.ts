@@ -1,4 +1,6 @@
 import 'dotenv/config';
+import crypto from 'node:crypto';
+import fs from 'node:fs';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
@@ -15,15 +17,208 @@ const MB_USER_AGENT =
 const LRCLIB_USER_AGENT = 'VYBE-Music-Player/1.0 (https://lrclib.net)';
 
 // -----------------------------------------------------------------------------
-// In-memory TTL Cache & Request Deduplication
+// Persistent Multi-Layer Cache (In-Memory + Disk Store) & Telemetry
 // -----------------------------------------------------------------------------
 interface CacheEntry<T> {
   value: T;
   expiresAt: number;
+  cachedAt: number;
+}
+
+const CACHE_DIR = path.resolve(__dirname, '.vybe-cache');
+const CACHE_FILE = path.resolve(CACHE_DIR, 'store.json');
+if (!CACHE_FILE.startsWith(`${CACHE_DIR}${path.sep}`)) {
+  throw new Error('Invalid cache path configuration');
 }
 
 const apiCache = new Map<string, CacheEntry<unknown>>();
+const staleApiCache = new Map<string, CacheEntry<unknown>>();
 const inflightRequests = new Map<string, Promise<unknown>>();
+
+type YouTubeEndpointKind =
+  | 'search'
+  | 'videos'
+  | 'playlistItems'
+  | 'channels'
+  | 'playlists';
+
+const YOUTUBE_ENDPOINT_COSTS: Record<YouTubeEndpointKind, number> = {
+  search: 100,
+  videos: 1,
+  playlistItems: 1,
+  channels: 1,
+  playlists: 1,
+};
+
+function getPacificDateKey(nowMs = Date.now()): string {
+  try {
+    return new Intl.DateTimeFormat('en-CA', {
+      timeZone: 'America/Los_Angeles',
+      year: 'numeric',
+      month: '2-digit',
+      day: '2-digit',
+    }).format(new Date(nowMs));
+  } catch {
+    return new Date(nowMs).toISOString().slice(0, 10);
+  }
+}
+
+const ytDiagnostics = {
+  dateKeyPT: getPacificDateKey(),
+  quotaExhaustedUntil: 0,
+  rateLimitCooldownUntil: 0,
+  lastErrorCode: null as string | null,
+  lastErrorMessage: null as string | null,
+  lastErrorAt: null as number | null,
+  requestsMade: 0,
+  estimatedUnitsUsed: 0,
+  requestsByEndpoint: {
+    search: 0,
+    videos: 0,
+    playlistItems: 0,
+    channels: 0,
+    playlists: 0,
+  } as Record<YouTubeEndpointKind, number>,
+  cacheHits: 0,
+  cacheMisses: 0,
+  staleHits: 0,
+  negativeHits: 0,
+  duplicatesPrevented: 0,
+  retriesPerformed: 0,
+};
+
+function resetDailyQuotaCountersIfNewDay(): void {
+  const today = getPacificDateKey();
+  if (ytDiagnostics.dateKeyPT !== today) {
+    ytDiagnostics.dateKeyPT = today;
+    ytDiagnostics.quotaExhaustedUntil = 0;
+    ytDiagnostics.requestsMade = 0;
+    ytDiagnostics.estimatedUnitsUsed = 0;
+    ytDiagnostics.requestsByEndpoint = {
+      search: 0,
+      videos: 0,
+      playlistItems: 0,
+      channels: 0,
+      playlists: 0,
+    };
+  }
+}
+
+const PERSISTABLE_PREFIXES = [
+  'yt:resolved:',
+  'yt:vid:',
+  'yt:search:',
+  'yt:discover:',
+  'yt:playlist:',
+  'yt:channel:',
+  'yt:neg:',
+  'artist:profile:',
+  'mb:',
+];
+
+function isPersistableKey(key: string): boolean {
+  return PERSISTABLE_PREFIXES.some((p) => key.startsWith(p));
+}
+
+let persistFlushTimer: ReturnType<typeof setTimeout> | null = null;
+
+function savePersistentStoreNow(): void {
+  try {
+    fs.mkdirSync(CACHE_DIR, { recursive: true });
+    const now = Date.now();
+    const persistedEntries: Record<string, CacheEntry<unknown>> = {};
+    let kept = 0;
+
+    // Prioritize resolved video mappings & profiles first
+    for (const [key, entry] of staleApiCache.entries()) {
+      if (!isPersistableKey(key)) continue;
+      if (now - entry.cachedAt > 30 * 24 * 60 * 60 * 1000) continue;
+      persistedEntries[key] = entry;
+      kept += 1;
+      if (kept >= 1500) break;
+    }
+
+    const payload = {
+      version: 1,
+      savedAt: now,
+      quota: {
+        dateKeyPT: ytDiagnostics.dateKeyPT,
+        quotaExhaustedUntil: ytDiagnostics.quotaExhaustedUntil,
+        requestsMade: ytDiagnostics.requestsMade,
+        estimatedUnitsUsed: ytDiagnostics.estimatedUnitsUsed,
+        requestsByEndpoint: ytDiagnostics.requestsByEndpoint,
+      },
+      entries: persistedEntries,
+    };
+
+    const tmpFile = path.resolve(CACHE_DIR, 'store.json.tmp');
+    fs.writeFileSync(tmpFile, JSON.stringify(payload), 'utf8');
+    fs.renameSync(tmpFile, CACHE_FILE);
+  } catch {
+    // Non-fatal in ephemeral or read-only containers
+  }
+}
+
+function schedulePersistentSave(immediate = false): void {
+  if (immediate) {
+    if (persistFlushTimer) {
+      clearTimeout(persistFlushTimer);
+      persistFlushTimer = null;
+    }
+    savePersistentStoreNow();
+    return;
+  }
+  if (persistFlushTimer) return;
+  persistFlushTimer = setTimeout(() => {
+    persistFlushTimer = null;
+    savePersistentStoreNow();
+  }, 1500);
+}
+
+function loadPersistentStore(): void {
+  try {
+    if (!fs.existsSync(CACHE_FILE)) return;
+    const raw = fs.readFileSync(CACHE_FILE, 'utf8');
+    const parsed = JSON.parse(raw) as {
+      quota?: {
+        dateKeyPT?: string;
+        quotaExhaustedUntil?: number;
+        requestsMade?: number;
+        estimatedUnitsUsed?: number;
+        requestsByEndpoint?: Partial<Record<YouTubeEndpointKind, number>>;
+      };
+      entries?: Record<string, CacheEntry<unknown>>;
+    };
+
+    const now = Date.now();
+    if (parsed.quota && parsed.quota.dateKeyPT === getPacificDateKey(now)) {
+      ytDiagnostics.quotaExhaustedUntil = Number(parsed.quota.quotaExhaustedUntil || 0);
+      ytDiagnostics.requestsMade = Number(parsed.quota.requestsMade || 0);
+      ytDiagnostics.estimatedUnitsUsed = Number(parsed.quota.estimatedUnitsUsed || 0);
+      if (parsed.quota.requestsByEndpoint) {
+        for (const k of Object.keys(YOUTUBE_ENDPOINT_COSTS) as YouTubeEndpointKind[]) {
+          ytDiagnostics.requestsByEndpoint[k] = Number(
+            parsed.quota.requestsByEndpoint[k] || 0
+          );
+        }
+      }
+    }
+
+    if (parsed.entries) {
+      for (const [key, entry] of Object.entries(parsed.entries)) {
+        if (!entry || typeof entry.cachedAt !== 'number') continue;
+        staleApiCache.set(key, entry);
+        if (entry.expiresAt > now) {
+          apiCache.set(key, entry);
+        }
+      }
+    }
+  } catch {
+    // Ignore corrupted cache file cleanly
+  }
+}
+
+loadPersistentStore();
 
 function getCached<T>(key: string): T | null {
   const entry = apiCache.get(key);
@@ -35,24 +230,58 @@ function getCached<T>(key: string): T | null {
   return entry.value as T;
 }
 
-function setCached<T>(key: string, value: T, ttlMs: number): void {
-  if (apiCache.size > 800) {
+function getStaleCached<T>(key: string, maxStaleMs = 24 * 60 * 60 * 1000): T | null {
+  const entry = staleApiCache.get(key);
+  if (!entry) return null;
+  if (Date.now() - entry.cachedAt > maxStaleMs) {
+    staleApiCache.delete(key);
+    return null;
+  }
+  return entry.value as T;
+}
+
+function setCached<T>(key: string, value: T, ttlMs: number, immediateFlush = false): void {
+  const now = Date.now();
+  if (apiCache.size > 1400) {
     const oldestKey = apiCache.keys().next().value;
     if (oldestKey) apiCache.delete(oldestKey);
   }
-  apiCache.set(key, { value, expiresAt: Date.now() + ttlMs });
+  if (staleApiCache.size > 1800) {
+    const oldestKey = staleApiCache.keys().next().value;
+    if (oldestKey) staleApiCache.delete(oldestKey);
+  }
+  const entry = { value, expiresAt: now + ttlMs, cachedAt: now };
+  apiCache.set(key, entry);
+  staleApiCache.set(key, entry);
+  if (isPersistableKey(key)) {
+    schedulePersistentSave(immediateFlush);
+  }
+}
+
+function deleteCachedByKey(key: string): void {
+  apiCache.delete(key);
+  staleApiCache.delete(key);
 }
 
 async function cachedFetch<T>(
   key: string,
   ttlMs: number,
-  fetcher: () => Promise<T>
+  fetcher: () => Promise<T>,
+  allowStaleFallback = false
 ): Promise<T> {
   const hit = getCached<T>(key);
-  if (hit !== null) return hit;
+  if (hit !== null) {
+    ytDiagnostics.cacheHits += 1;
+    return hit;
+  }
 
   const inflight = inflightRequests.get(key);
-  if (inflight) return inflight as Promise<T>;
+  if (inflight) {
+    ytDiagnostics.duplicatesPrevented += 1;
+    return inflight as Promise<T>;
+  }
+
+  ytDiagnostics.cacheMisses += 1;
 
   const promise = fetcher()
     .then((result) => {
@@ -62,6 +291,16 @@ async function cachedFetch<T>(
     })
     .catch((err) => {
       inflightRequests.delete(key);
+      if (allowStaleFallback) {
+        const stale = getStaleCached<T>(key);
+        if (stale !== null) {
+          ytDiagnostics.staleHits += 1;
+          if (typeof stale === 'object' && stale !== null && !Array.isArray(stale)) {
+            return { ...(stale as Record<string, unknown>), stale: true } as T;
+          }
+          return stale;
+        }
+      }
       throw err;
     });
 
@@ -813,54 +1052,249 @@ function formatCandidate(
 class HttpError extends Error {
   status: number;
   code: string;
-  constructor(status: number, code: string, message: string) {
+  retryable: boolean;
+  constructor(
+    status: number,
+    code: string,
+    message: string,
+    retryable = false
+  ) {
     super(message);
     this.status = status;
     this.code = code;
+    this.retryable = retryable;
   }
 }
 
-async function fetchYouTubeJson<T>(url: URL): Promise<T> {
-  const res = await fetch(url.toString(), {
-    signal: AbortSignal.timeout(8000),
-  });
-  const data = (await res.json()) as T & {
-    error?: {
-      code?: number;
-      message?: string;
-      errors?: Array<{ reason?: string; message?: string }>;
-    };
-  };
+function detectYouTubeEndpointKind(url: URL): YouTubeEndpointKind {
+  const p = url.pathname;
+  if (p.endsWith('/search')) return 'search';
+  if (p.endsWith('/playlistItems')) return 'playlistItems';
+  if (p.endsWith('/channels')) return 'channels';
+  if (p.endsWith('/playlists')) return 'playlists';
+  return 'videos';
+}
 
-  if (!res.ok) {
-    const reason = data?.error?.errors?.[0]?.reason || '';
-    if (
-      res.status === 403 &&
-      (reason === 'quotaExceeded' || reason === 'dailyLimitExceeded')
-    ) {
-      throw new HttpError(
-        429,
-        'YOUTUBE_QUOTA_EXCEEDED',
-        'YouTube API daily quota has been reached. Please try again later.'
-      );
-    }
+function isYouTubeQuotaBlocked(): boolean {
+  resetDailyQuotaCountersIfNewDay();
+  return Date.now() < ytDiagnostics.quotaExhaustedUntil;
+}
+
+function isYouTubeRateLimitedCooldown(): boolean {
+  return Date.now() < ytDiagnostics.rateLimitCooldownUntil;
+}
+
+async function fetchYouTubeJson<T>(
+  url: URL,
+  endpointOverride?: YouTubeEndpointKind
+): Promise<T> {
+  resetDailyQuotaCountersIfNewDay();
+
+  // Fail fast when daily quota is exhausted — never spend outbound calls or retries
+  if (isYouTubeQuotaBlocked()) {
     throw new HttpError(
-      res.status >= 400 && res.status < 600 ? res.status : 502,
-      'YOUTUBE_API_ERROR',
-      data?.error?.message || 'YouTube Data API request failed.'
+      429,
+      'YOUTUBE_QUOTA_EXCEEDED',
+      'YouTube Data API daily quota is in cooldown until midnight Pacific Time. Cached, MusicBrainz, and local tracks remain playable.',
+      false
     );
   }
 
-  return data;
+  // Respect transient rate-limit cooldown window to prevent burst retry storms
+  if (isYouTubeRateLimitedCooldown()) {
+    throw new HttpError(
+      429,
+      'YOUTUBE_RATE_LIMITED',
+      'YouTube API is in a short rate-limit cooldown. Using cached and MusicBrainz data automatically.',
+      true
+    );
+  }
+
+  const endpoint = endpointOverride || detectYouTubeEndpointKind(url);
+  const maxAttempts = 2; // Strictly bounded: 1 initial + at most 1 backoff retry for transient 429/5xx
+
+  for (let attempt = 0; attempt < maxAttempts; attempt++) {
+    ytDiagnostics.requestsMade += 1;
+    ytDiagnostics.requestsByEndpoint[endpoint] =
+      (ytDiagnostics.requestsByEndpoint[endpoint] || 0) + 1;
+    ytDiagnostics.estimatedUnitsUsed += YOUTUBE_ENDPOINT_COSTS[endpoint] || 1;
+    schedulePersistentSave(false);
+
+    let res: globalThis.Response;
+    try {
+      res = await fetch(url.toString(), {
+        signal: AbortSignal.timeout(8000),
+      });
+    } catch (networkErr) {
+      if (attempt < maxAttempts - 1) {
+        ytDiagnostics.retriesPerformed += 1;
+        const delayMs = 450 + Math.round(Math.random() * 250);
+        await new Promise((r) => setTimeout(r, delayMs));
+        continue;
+      }
+      ytDiagnostics.lastErrorCode = 'YOUTUBE_UPSTREAM_ERROR';
+      ytDiagnostics.lastErrorMessage =
+        networkErr instanceof Error && networkErr.name === 'TimeoutError'
+          ? 'YouTube Data API request timed out.'
+          : 'Temporary network error contacting YouTube Data API.';
+      ytDiagnostics.lastErrorAt = Date.now();
+      throw new HttpError(
+        504,
+        'YOUTUBE_UPSTREAM_ERROR',
+        ytDiagnostics.lastErrorMessage,
+        true
+      );
+    }
+
+    let data: (T & {
+      error?: {
+        code?: number;
+        message?: string;
+        errors?: Array<{ reason?: string; message?: string }>;
+      };
+    }) | null = null;
+
+    try {
+      data = (await res.json()) as T & {
+        error?: {
+          code?: number;
+          message?: string;
+          errors?: Array<{ reason?: string; message?: string }>;
+        };
+      };
+    } catch {
+      data = null;
+    }
+
+    if (res.ok && data) {
+      return data;
+    }
+
+    const reasons = (data?.error?.errors || [])
+      .map((e) => e.reason || '')
+      .filter(Boolean);
+    const primaryReason = reasons[0] || '';
+
+    // 1. Permanent Daily Quota Exceeded (zero retries; enter cooldown)
+    if (
+      reasons.some((r) =>
+        [
+          'quotaExceeded',
+          'dailyLimitExceeded',
+          'dailyLimitExceededUnreg',
+        ].includes(r)
+      )
+    ) {
+      ytDiagnostics.quotaExhaustedUntil = Date.now() + 6 * 60 * 60 * 1000;
+      ytDiagnostics.lastErrorCode = 'YOUTUBE_QUOTA_EXCEEDED';
+      ytDiagnostics.lastErrorMessage =
+        'YouTube Data API daily quota reached (resets at midnight Pacific Time).';
+      ytDiagnostics.lastErrorAt = Date.now();
+      schedulePersistentSave(true);
+      throw new HttpError(
+        429,
+        'YOUTUBE_QUOTA_EXCEEDED',
+        'YouTube Data API daily quota has been reached (resets at midnight Pacific Time). Cached and local catalog tracks remain playable.',
+        false
+      );
+    }
+
+    // 2. Permanent API Key / Configuration Error (zero retries)
+    if (
+      reasons.some((r) =>
+        ['keyInvalid', 'accessNotConfigured', 'ipRefererBlocked'].includes(r)
+      )
+    ) {
+      ytDiagnostics.lastErrorCode = 'YOUTUBE_AUTH_ERROR';
+      ytDiagnostics.lastErrorMessage =
+        data?.error?.message || 'YouTube Data API key is invalid or restricted.';
+      ytDiagnostics.lastErrorAt = Date.now();
+      throw new HttpError(
+        403,
+        'YOUTUBE_AUTH_ERROR',
+        ytDiagnostics.lastErrorMessage,
+        false
+      );
+    }
+
+    // 3. Transient Rate Limits or Upstream 5xx (single bounded backoff + short cooldown)
+    const isTransientRateOrUpstream =
+      res.status === 429 ||
+      res.status === 503 ||
+      res.status === 500 ||
+      res.status === 502 ||
+      reasons.some((r) =>
+        [
+          'rateLimitExceeded',
+          'userRateLimitExceeded',
+          'servingLimitExceeded',
+          'backendError',
+        ].includes(r)
+      );
+
+    if (isTransientRateOrUpstream) {
+      const retryAfterSec = Number(res.headers.get('retry-after') || '0');
+      if (attempt < maxAttempts - 1 && retryAfterSec <= 3) {
+        ytDiagnostics.retriesPerformed += 1;
+        const backoffMs =
+          retryAfterSec > 0
+            ? retryAfterSec * 1000
+            : 550 + Math.round(Math.random() * 250);
+        await new Promise((r) => setTimeout(r, backoffMs));
+        continue;
+      }
+
+      const cooldownSec = Math.max(8, Math.min(30, retryAfterSec || 12));
+      ytDiagnostics.rateLimitCooldownUntil = Date.now() + cooldownSec * 1000;
+      const code =
+        res.status === 429 || primaryReason.toLowerCase().includes('ratelimit')
+          ? 'YOUTUBE_RATE_LIMITED'
+          : 'YOUTUBE_UPSTREAM_ERROR';
+      ytDiagnostics.lastErrorCode = code;
+      ytDiagnostics.lastErrorMessage =
+        code === 'YOUTUBE_RATE_LIMITED'
+          ? 'YouTube API is temporarily rate-limiting requests. Wait a few seconds and retry.'
+          : data?.error?.message || 'YouTube Data API is temporarily unavailable.';
+      ytDiagnostics.lastErrorAt = Date.now();
+      throw new HttpError(
+        code === 'YOUTUBE_RATE_LIMITED' ? 429 : 503,
+        code,
+        ytDiagnostics.lastErrorMessage,
+        true
+      );
+    }
+
+    ytDiagnostics.lastErrorCode = 'YOUTUBE_API_ERROR';
+    ytDiagnostics.lastErrorMessage =
+      data?.error?.message || 'YouTube Data API request failed.';
+    ytDiagnostics.lastErrorAt = Date.now();
+    throw new HttpError(
+      res.status >= 400 && res.status < 600 ? res.status : 502,
+      'YOUTUBE_API_ERROR',
+      ytDiagnostics.lastErrorMessage,
+      false
+    );
+  }
+
+  throw new HttpError(
+    503,
+    'YOUTUBE_UPSTREAM_ERROR',
+    'YouTube Data API request failed after retries.',
+    true
+  );
 }
 
 function handleApiError(res: Response, err: unknown): void {
   if (err instanceof HttpError) {
-    res.status(err.status).json({ error: err.code, message: err.message });
+    res.status(err.status).json({
+      error: err.code,
+      message: err.message,
+      retryable: err.retryable,
+    });
     return;
   }
   const msg = err instanceof Error ? err.message : 'Unexpected server error';
-  res.status(500).json({ error: 'INTERNAL_ERROR', message: msg });
+  res.status(500).json({ error: 'INTERNAL_ERROR', message: msg, retryable: false });
 }
 
 interface YouTubeVideoApiItem {
@@ -1010,32 +1444,260 @@ async function hydrateVideosByIds(
   const result = new Map<string, ReturnType<typeof mapVideoItem>>();
   if (unique.length === 0) return result;
 
+  const missing: string[] = [];
+  for (const id of unique) {
+    const cachedVideo = getCached<ReturnType<typeof mapVideoItem>>(`yt:vid:${id}`);
+    if (cachedVideo) {
+      ytDiagnostics.cacheHits += 1;
+      result.set(id, cachedVideo);
+    } else {
+      missing.push(id);
+    }
+  }
+
+  if (missing.length === 0) return result;
+
   const url = new URL('https://www.googleapis.com/youtube/v3/videos');
   url.searchParams.set('part', 'snippet,contentDetails,status,statistics');
-  url.searchParams.set('id', unique.join(','));
+  url.searchParams.set('id', missing.join(','));
   url.searchParams.set('key', apiKey);
 
-  const data = await fetchYouTubeJson<{ items?: YouTubeVideoApiItem[] }>(url);
+  const data = await fetchYouTubeJson<{ items?: YouTubeVideoApiItem[] }>(
+    url,
+    'videos'
+  );
   for (const item of data.items || []) {
-    result.set(item.id, mapVideoItem(item));
+    const mapped = mapVideoItem(item);
+    setCached(`yt:vid:${item.id}`, mapped, 24 * 60 * 60 * 1000);
+    result.set(item.id, mapped);
   }
   return result;
+}
+
+// -----------------------------------------------------------------------------
+// Spotify OAuth 2.0 PKCE Configuration & Session Store (No Secrets Exposed)
+// -----------------------------------------------------------------------------
+interface SpotifyPendingAuth {
+  codeVerifier: string;
+  redirectUri: string;
+  createdAt: number;
+}
+
+interface SpotifySession {
+  accessToken: string;
+  refreshToken?: string;
+  expiresAt: number;
+  scope: string;
+  displayName?: string;
+  product?: string;
+}
+
+const spotifyPendingAuth = new Map<string, SpotifyPendingAuth>();
+const spotifySessions = new Map<string, SpotifySession>();
+
+function getSpotifyConfig() {
+  const clientId = (process.env.SPOTIFY_CLIENT_ID || '').trim();
+  const clientSecret = (process.env.SPOTIFY_CLIENT_SECRET || '').trim();
+  const redirectUriRaw = (process.env.SPOTIFY_REDIRECT_URI || '').trim();
+
+  let validRedirectUri = '';
+  let redirectError: string | null = null;
+  if (redirectUriRaw) {
+    try {
+      const parsed = new URL(redirectUriRaw);
+      const isHttps = parsed.protocol === 'https:';
+      const isLocal =
+        parsed.protocol === 'http:' &&
+        (parsed.hostname === 'localhost' || parsed.hostname === '127.0.0.1');
+      if (isHttps || isLocal) {
+        validRedirectUri = parsed.toString();
+      } else {
+        redirectError =
+          'SPOTIFY_REDIRECT_URI must use HTTPS (or http://localhost for local development).';
+      }
+    } catch {
+      redirectError = 'SPOTIFY_REDIRECT_URI is not a valid URL.';
+    }
+  }
+
+  const configured = Boolean(clientId && validRedirectUri);
+  let reason: string | null = null;
+  if (!clientId && !redirectUriRaw) {
+    reason =
+      'Pending configuration: set SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI after finalizing a permanent deployment URL.';
+  } else if (!clientId) {
+    reason = 'Missing SPOTIFY_CLIENT_ID environment variable.';
+  } else if (!redirectUriRaw) {
+    reason =
+      'Pending redirect URI: set SPOTIFY_REDIRECT_URI and register it in your Spotify Developer Dashboard.';
+  } else if (redirectError) {
+    reason = redirectError;
+  }
+
+  return {
+    clientId,
+    clientSecret,
+    redirectUri: validRedirectUri,
+    configured,
+    hasClientId: Boolean(clientId),
+    hasRedirectUri: Boolean(validRedirectUri),
+    reason,
+  };
+}
+
+function parseCookies(req: Request): Record<string, string> {
+  const header = req.headers.cookie || '';
+  const out: Record<string, string> = {};
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    const v = part.slice(eq + 1).trim();
+    if (k) {
+      try {
+        out[k] = decodeURIComponent(v);
+      } catch {
+        out[k] = v;
+      }
+    }
+  }
+  return out;
+}
+
+function getSpotifySessionFromReq(req: Request): {
+  sid: string | null;
+  session: SpotifySession | null;
+} {
+  const cookies = parseCookies(req);
+  const sid = cookies.vybe_sp_sid || null;
+  if (!sid) return { sid: null, session: null };
+  const sess = spotifySessions.get(sid) || null;
+  return { sid, session: sess };
+}
+
+function getSpotifyPublicStatus(req?: Request) {
+  const cfg = getSpotifyConfig();
+  const sessInfo = req ? getSpotifySessionFromReq(req) : { sid: null, session: null };
+  const authenticated = Boolean(
+    sessInfo.session &&
+      (Date.now() < sessInfo.session.expiresAt || sessInfo.session.refreshToken)
+  );
+  return {
+    configured: cfg.configured,
+    hasClientId: cfg.hasClientId,
+    hasRedirectUri: cfg.hasRedirectUri,
+    authenticated,
+    displayName: authenticated ? sessInfo.session?.displayName || null : null,
+    product: authenticated ? sessInfo.session?.product || null : null,
+    expiresAt: authenticated ? sessInfo.session?.expiresAt || null : null,
+    callbackPath: '/api/spotify/callback',
+    reason: cfg.reason,
+    requiredEnvVars: ['SPOTIFY_CLIENT_ID', 'SPOTIFY_REDIRECT_URI'],
+  };
+}
+
+function renderOAuthPopupHtml(payload: {
+  type: 'SPOTIFY_AUTH_SUCCESS' | 'SPOTIFY_AUTH_ERROR';
+  message: string;
+}): string {
+  const safeMsg = payload.message.replace(/[<>&"']/g, '');
+  const serialized = JSON.stringify({
+    type: payload.type,
+    message: payload.message,
+  }).replace(/</g, '\\u003c');
+  return `<!doctype html>
+<html lang="en">
+<head><meta charset="utf-8"><title>VYBE Spotify Authorization</title></head>
+<body style="background:#090b10;color:#e4e4e7;font-family:system-ui,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
+  <div style="text-align:center;padding:24px;max-width:360px">
+    <p style="font-size:14px;line-height:1.5">${safeMsg}</p>
+  </div>
+  <script>
+    (function () {
+      try {
+        if (window.opener) {
+          window.opener.postMessage(${serialized}, '*');
+        }
+      } catch (e) {}
+      setTimeout(function () { window.close(); }, 250);
+    })();
+  </script>
+</body>
+</html>`;
 }
 
 async function createServer() {
   const app = express();
   app.disable('x-powered-by');
+  app.use(express.json({ limit: '32kb' }));
 
   // Health & configuration status (never exposes secret values)
   app.get('/api/health', (_req: Request, res: Response) => {
-    res.json({ ok: true, youtubeConfigured: Boolean(getYouTubeKey()) });
+    res.json({
+      ok: true,
+      youtubeConfigured: Boolean(getYouTubeKey()),
+      spotifyConfigured: getSpotifyConfig().configured,
+    });
   });
 
   app.get('/api/youtube/status', (_req: Request, res: Response) => {
     res.json({ configured: Boolean(getYouTubeKey()) });
   });
 
-  // 1. Low-cost Music Discovery (chart=mostPopular costs 1 quota unit)
+  function buildYouTubeDiagnosticsSnapshot() {
+    resetDailyQuotaCountersIfNewDay();
+    const configured = Boolean(getYouTubeKey());
+    const now = Date.now();
+    const quotaExhausted = now < ytDiagnostics.quotaExhaustedUntil;
+    const cooldownActive = now < ytDiagnostics.rateLimitCooldownUntil;
+    return {
+      configured,
+      quotaExhausted,
+      quotaExhaustedUntil: quotaExhausted ? ytDiagnostics.quotaExhaustedUntil : null,
+      cooldownActive,
+      cooldownUntil: cooldownActive ? ytDiagnostics.rateLimitCooldownUntil : null,
+      quotaResetHint: quotaExhausted
+        ? 'Daily YouTube Data API quota resets at midnight Pacific Time.'
+        : null,
+      dateKeyPT: ytDiagnostics.dateKeyPT,
+      requestsMade: ytDiagnostics.requestsMade,
+      estimatedUnitsUsed: ytDiagnostics.estimatedUnitsUsed,
+      dailyLimitReference: 10000,
+      requestsByEndpoint: { ...ytDiagnostics.requestsByEndpoint },
+      cacheHits: ytDiagnostics.cacheHits,
+      cacheMisses: ytDiagnostics.cacheMisses,
+      staleHits: ytDiagnostics.staleHits,
+      negativeHits: ytDiagnostics.negativeHits,
+      duplicatesPrevented: ytDiagnostics.duplicatesPrevented,
+      retriesPerformed: ytDiagnostics.retriesPerformed,
+      lastErrorCode: ytDiagnostics.lastErrorCode,
+      lastErrorMessage: ytDiagnostics.lastErrorMessage,
+      lastErrorAt: ytDiagnostics.lastErrorAt,
+      cacheEntries: apiCache.size,
+      staleEntries: staleApiCache.size,
+      timestamp: now,
+    };
+  }
+
+  app.get('/api/youtube/diagnostics', (_req: Request, res: Response) => {
+    res.json(buildYouTubeDiagnosticsSnapshot());
+  });
+
+  app.get('/api/diagnostics', (req: Request, res: Response) => {
+    res.json({
+      youtube: buildYouTubeDiagnosticsSnapshot(),
+      spotify: getSpotifyPublicStatus(req),
+      cache: {
+        memoryEntries: apiCache.size,
+        persistentEntries: Array.from(staleApiCache.keys()).filter(isPersistableKey)
+          .length,
+        inflightRequests: inflightRequests.size,
+      },
+      timestamp: Date.now(),
+    });
+  });
+
+  // 1. Low-cost Music Discovery (chart=mostPopular costs 1 quota unit, cached 1h)
   app.get('/api/youtube/discover', async (req: Request, res: Response) => {
     const apiKey = getYouTubeKey();
     if (!apiKey) {
@@ -1052,7 +1714,7 @@ async function createServer() {
     try {
       const payload = await cachedFetch(
         `yt:discover:${region}`,
-        15 * 60 * 1000,
+        60 * 60 * 1000,
         async () => {
           const url = new URL('https://www.googleapis.com/youtube/v3/videos');
           url.searchParams.set('part', 'snippet,contentDetails,status');
@@ -1064,14 +1726,15 @@ async function createServer() {
 
           const data = await fetchYouTubeJson<{
             items?: YouTubeVideoApiItem[];
-          }>(url);
+          }>(url, 'videos');
 
           const tracks = (data.items || [])
             .map(mapVideoItem)
             .filter((t) => t.embeddable && t.duration > 30);
 
           return { tracks };
-        }
+        },
+        true
       );
 
       res.json(payload);
@@ -1080,7 +1743,7 @@ async function createServer() {
     }
   });
 
-  // 2. Real YouTube Music Search (songs/videos, playlists, channels, pagination)
+  // 2. Real YouTube Music Search (single search call + persistent cache + negative cache)
   app.get('/api/youtube/search', async (req: Request, res: Response) => {
     const apiKey = getYouTubeKey();
     if (!apiKey) {
@@ -1110,152 +1773,149 @@ async function createServer() {
       ? pageTokenRaw
       : '';
 
-    const cacheKey = `yt:search:${filter}:${rawQ.toLowerCase()}:${pageToken}`;
+    const normalizedQ = normalizeCompare(rawQ) || rawQ.toLowerCase();
+    const cacheKey = `yt:search:${filter}:${normalizedQ}:${pageToken}`;
+    const negKey = `yt:neg:search:${filter}:${normalizedQ}:${pageToken}`;
+
+    const negHit = getCached<{
+      videos: [];
+      playlists: [];
+      channels: [];
+      nextPageToken: null;
+      negativeCached: true;
+    }>(negKey);
+    if (negHit) {
+      ytDiagnostics.negativeHits += 1;
+      res.json(negHit);
+      return;
+    }
 
     try {
-      const payload = await cachedFetch(cacheKey, 10 * 60 * 1000, async () => {
-        const searchUrl = new URL(
-          'https://www.googleapis.com/youtube/v3/search'
-        );
-        searchUrl.searchParams.set('part', 'snippet');
-        searchUrl.searchParams.set('q', rawQ);
-        searchUrl.searchParams.set('maxResults', '12');
-        searchUrl.searchParams.set('safeSearch', 'moderate');
-        searchUrl.searchParams.set('key', apiKey);
-        if (pageToken) searchUrl.searchParams.set('pageToken', pageToken);
+      const payload = await cachedFetch(
+        cacheKey,
+        30 * 60 * 1000,
+        async () => {
+          const searchUrl = new URL(
+            'https://www.googleapis.com/youtube/v3/search'
+          );
+          searchUrl.searchParams.set('part', 'snippet');
+          searchUrl.searchParams.set('q', rawQ);
+          searchUrl.searchParams.set('maxResults', '12');
+          searchUrl.searchParams.set('safeSearch', 'moderate');
+          searchUrl.searchParams.set('key', apiKey);
+          if (pageToken) searchUrl.searchParams.set('pageToken', pageToken);
 
-        if (filter === 'songs') {
-          searchUrl.searchParams.set('type', 'video');
-          searchUrl.searchParams.set('videoCategoryId', '10');
-          searchUrl.searchParams.set('videoEmbeddable', 'true');
-        } else if (filter === 'playlists') {
-          searchUrl.searchParams.set('type', 'playlist');
-        } else if (filter === 'channels') {
-          searchUrl.searchParams.set('type', 'channel');
-        } else {
-          searchUrl.searchParams.set('type', 'video,playlist,channel');
-        }
-
-        interface SearchApiItem {
-          id?: {
-            kind?: string;
-            videoId?: string;
-            playlistId?: string;
-            channelId?: string;
-          };
-          snippet?: {
-            title?: string;
-            description?: string;
-            channelId?: string;
-            channelTitle?: string;
-            publishedAt?: string;
-            thumbnails?: Record<string, { url?: string }>;
-          };
-        }
-
-        const data = await fetchYouTubeJson<{
-          nextPageToken?: string;
-          items?: SearchApiItem[];
-        }>(searchUrl);
-
-        const items = data.items || [];
-        const videoIds = items
-          .map((i) => i.id?.videoId)
-          .filter((id): id is string => Boolean(id));
-
-        const hydratedMap = await hydrateVideosByIds(videoIds, apiKey);
-
-        let scoredVideos = videoIds
-          .map((id) => hydratedMap.get(id))
-          .filter((v): v is NonNullable<typeof v> => Boolean(v))
-          .map((item) => ({ item, score: scoreMusicSearchItem(item, rawQ) }));
-
-        let musicOnly = scoredVideos
-          .filter((entry) => entry.score > 0.5)
-          .sort((a, b) => b.score - a.score)
-          .map((entry) => entry.item);
-
-        // If broad 'all' search returned mostly non-music items (e.g. ambiguous title like "Halo"),
-        // run a targeted Music-category (videoCategoryId=10) fallback query cleanly.
-        if (filter === 'all' && musicOnly.length < 3 && !pageToken) {
-          try {
-            const musicFallbackUrl = new URL(
-              'https://www.googleapis.com/youtube/v3/search'
-            );
-            musicFallbackUrl.searchParams.set('part', 'snippet');
-            musicFallbackUrl.searchParams.set('q', `${rawQ}`);
-            musicFallbackUrl.searchParams.set('type', 'video');
-            musicFallbackUrl.searchParams.set('videoCategoryId', '10');
-            musicFallbackUrl.searchParams.set('videoEmbeddable', 'true');
-            musicFallbackUrl.searchParams.set('maxResults', '12');
-            musicFallbackUrl.searchParams.set('key', apiKey);
-
-            const fbData = await fetchYouTubeJson<{ items?: SearchApiItem[] }>(
-              musicFallbackUrl
-            );
-            const fbIds = (fbData.items || [])
-              .map((i) => i.id?.videoId)
-              .filter((id): id is string => Boolean(id));
-            const fbHydrated = await hydrateVideosByIds(fbIds, apiKey);
-            const mergedMap = new Map<string, ReturnType<typeof mapVideoItem>>();
-            for (const entry of scoredVideos) {
-              if (entry.score > -20) mergedMap.set(entry.item.youtubeVideoId, entry.item);
-            }
-            for (const fid of fbIds) {
-              const fbItem = fbHydrated.get(fid);
-              if (fbItem) mergedMap.set(fid, fbItem);
-            }
-            scoredVideos = Array.from(mergedMap.values()).map((item) => ({
-              item,
-              score: scoreMusicSearchItem(item, rawQ),
-            }));
-            musicOnly = scoredVideos
-              .filter((entry) => entry.score > 0.2)
-              .sort((a, b) => b.score - a.score)
-              .map((entry) => entry.item);
-          } catch {
-            // Retain primary scored pool as fallback
+          if (filter === 'songs') {
+            searchUrl.searchParams.set('type', 'video');
+            searchUrl.searchParams.set('videoCategoryId', '10');
+            searchUrl.searchParams.set('videoEmbeddable', 'true');
+          } else if (filter === 'playlists') {
+            searchUrl.searchParams.set('type', 'playlist');
+          } else if (filter === 'channels') {
+            searchUrl.searchParams.set('type', 'channel');
+          } else {
+            searchUrl.searchParams.set('type', 'video,playlist,channel');
           }
-        }
 
-        // Preserve plausible music fallback for obscure queries if strict threshold left nothing
-        const videos =
-          musicOnly.length > 0
-            ? musicOnly
-            : scoredVideos
-                .filter((entry) => entry.score > -30)
-                .sort((a, b) => b.score - a.score)
-                .map((entry) => entry.item);
+          interface SearchApiItem {
+            id?: {
+              kind?: string;
+              videoId?: string;
+              playlistId?: string;
+              channelId?: string;
+            };
+            snippet?: {
+              title?: string;
+              description?: string;
+              channelId?: string;
+              channelTitle?: string;
+              publishedAt?: string;
+              thumbnails?: Record<string, { url?: string }>;
+            };
+          }
 
-        const playlists = items
-          .filter((i) => Boolean(i.id?.playlistId))
-          .map((i) => ({
-            id: i.id!.playlistId!,
-            title: i.snippet?.title || 'YouTube Playlist',
-            channelTitle: i.snippet?.channelTitle || '',
-            description: i.snippet?.description || '',
-            artwork: getThumbnailUrl(i.snippet?.thumbnails),
-          }));
+          const data = await fetchYouTubeJson<{
+            nextPageToken?: string;
+            items?: SearchApiItem[];
+          }>(searchUrl, 'search');
 
-        const channels = items
-          .filter((i) => Boolean(i.id?.channelId))
-          .map((i) => ({
-            id: i.id!.channelId!,
-            name: (i.snippet?.title || 'Artist Channel').replace(
-              /\s*-\s*Topic$/i,
-              ''
-            ),
-            description: i.snippet?.description || '',
-            artwork: getThumbnailUrl(i.snippet?.thumbnails),
-          }));
+          const items = data.items || [];
+          const videoIds = items
+            .map((i) => i.id?.videoId)
+            .filter((id): id is string => Boolean(id));
 
-        return {
-          videos,
-          playlists,
-          channels,
-          nextPageToken: data.nextPageToken || null,
-        };
-      });
+          const hydratedMap = await hydrateVideosByIds(videoIds, apiKey);
+
+          const scoredVideos = videoIds
+            .map((id) => hydratedMap.get(id))
+            .filter((v): v is NonNullable<typeof v> => Boolean(v))
+            .map((item) => ({ item, score: scoreMusicSearchItem(item, rawQ) }));
+
+          const musicOnly = scoredVideos
+            .filter((entry) => entry.score > 0.5)
+            .sort((a, b) => b.score - a.score)
+            .map((entry) => entry.item);
+
+          // Never trigger a second 100-unit search call automatically; keep best plausible items
+          const videos =
+            musicOnly.length > 0
+              ? musicOnly
+              : scoredVideos
+                  .filter((entry) => entry.score > -30)
+                  .sort((a, b) => b.score - a.score)
+                  .map((entry) => entry.item);
+
+          const playlists = items
+            .filter((i) => Boolean(i.id?.playlistId))
+            .map((i) => ({
+              id: i.id!.playlistId!,
+              title: i.snippet?.title || 'YouTube Playlist',
+              channelTitle: i.snippet?.channelTitle || '',
+              description: i.snippet?.description || '',
+              artwork: getThumbnailUrl(i.snippet?.thumbnails),
+            }));
+
+          const channels = items
+            .filter((i) => Boolean(i.id?.channelId))
+            .map((i) => ({
+              id: i.id!.channelId!,
+              name: (i.snippet?.title || 'Artist Channel').replace(
+                /\s*-\s*Topic$/i,
+                ''
+              ),
+              description: i.snippet?.description || '',
+              artwork: getThumbnailUrl(i.snippet?.thumbnails),
+            }));
+
+          const result = {
+            videos,
+            playlists,
+            channels,
+            nextPageToken: data.nextPageToken || null,
+          };
+
+          if (
+            videos.length === 0 &&
+            playlists.length === 0 &&
+            channels.length === 0
+          ) {
+            setCached(
+              negKey,
+              {
+                videos: [],
+                playlists: [],
+                channels: [],
+                nextPageToken: null,
+                negativeCached: true,
+              },
+              10 * 60 * 1000
+            );
+          }
+
+          return result;
+        },
+        true
+      );
 
       res.json(payload);
     } catch (err) {
@@ -1263,22 +1923,16 @@ async function createServer() {
     }
   });
 
-  // 3. Match a specific MusicBrainz recording track to a verified playable YouTube video (multi-query fallback)
+  // 3. Match a specific recording/track to a verified playable YouTube video
+  // Checks persistent resolved-video cache + negative cache BEFORE calling YouTube Search!
   app.get('/api/youtube/match-track', async (req: Request, res: Response) => {
-    const apiKey = getYouTubeKey();
-    if (!apiKey) {
-      res.status(503).json({
-        error: 'YOUTUBE_API_KEY_MISSING',
-        message: 'Server YOUTUBE_API_KEY secret is not configured.',
-      });
-      return;
-    }
-
     const title = String(req.query.title || '').trim();
     const artist = String(req.query.artist || '').trim();
     const album = String(req.query.album || '').trim();
     const featuredRaw = String(req.query.featured || '').trim();
     const excludeRaw = String(req.query.excludeIds || '').trim();
+    const recordingIdRaw = String(req.query.recordingId || '').trim();
+    const softMode = req.query.soft === '1' || req.query.soft === 'true';
     const targetDur = Number(req.query.duration || 0);
 
     if (!title || !artist) {
@@ -1288,6 +1942,10 @@ async function createServer() {
       });
       return;
     }
+
+    const mbUuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const recordingId = mbUuidRegex.test(recordingIdRaw) ? recordingIdRaw : '';
 
     const excludeIds = Array.from(
       new Set(
@@ -1321,212 +1979,353 @@ async function createServer() {
       `${primaryArtist} ${cleanTitle}`
     )}`;
 
-    const cacheKey = `yt:match:v2:${normalizeCompare(artist)}:${normalizeCompare(title)}:${normalizeCompare(album)}:${normalizeCompare(featuredList.join(' '))}:${excludeIds.join(',')}:${Math.round(targetDur)}`;
+    const resolvedRecKey = recordingId ? `yt:resolved:rec:${recordingId}` : '';
+    const resolvedTrackKey = `yt:resolved:track:${normalizeCompare(primaryArtist)}::${normalizeCompare(cleanTitle)}`;
 
-    try {
-      const payload = await cachedFetch(cacheKey, 20 * 60 * 1000, async () => {
-        const queries: Array<{ q: string; category: string | null }> = [
-          { q: `${primaryArtist} ${cleanTitle}`, category: '10' },
-          { q: `${primaryArtist} ${cleanTitle} official audio`, category: '10' },
-          {
-            q: `${primaryArtist} ${cleanTitle} official music video`,
-            category: '10',
-          },
-        ];
+    // Step 0: Check long-lived persistent resolved video mapping (0 quota cost if video metadata cached)
+    const apiKey = getYouTubeKey();
+    const candidateResolvedIds = [
+      resolvedRecKey ? getCached<string>(resolvedRecKey) : null,
+      getCached<string>(resolvedTrackKey),
+    ].filter((vid): vid is string => Boolean(vid && !excludeSet.has(vid)));
 
-        if (featuredList.length > 0) {
-          queries.push({
-            q: `${primaryArtist} ${featuredList[0]} ${cleanTitle}`,
-            category: '10',
-          });
+    for (const resolvedVid of candidateResolvedIds) {
+      const cachedVideo = getCached<ReturnType<typeof mapVideoItem>>(
+        `yt:vid:${resolvedVid}`
+      );
+      if (cachedVideo && cachedVideo.embeddable) {
+        ytDiagnostics.cacheHits += 1;
+        res.json({ matched: true, track: cachedVideo, cached: true });
+        return;
+      }
+      if (apiKey && !isYouTubeQuotaBlocked() && !isYouTubeRateLimitedCooldown()) {
+        try {
+          const hydrated = await hydrateVideosByIds([resolvedVid], apiKey);
+          const item = hydrated.get(resolvedVid);
+          if (item && item.embeddable) {
+            res.json({ matched: true, track: item, cached: true });
+            return;
+          }
+        } catch {
+          // Fall through gracefully
         }
-        if (album) {
-          queries.push({
-            q: `${primaryArtist} ${cleanTitle} ${album}`,
-            category: '10',
-          });
-        }
-        queries.push({
-          q: `${primaryArtist} ${cleanTitle} audio`,
-          category: null,
-        });
+      }
+    }
 
-        // Deduplicate queries while preserving order
-        const seenQueries = new Set<string>();
-        const uniqueQueries = queries.filter((entry) => {
-          const key = `${entry.category || 'any'}:${normalizeCompare(entry.q)}`;
-          if (seenQueries.has(key)) return false;
-          seenQueries.add(key);
-          return true;
-        });
-
-        const wantsRemix = /\bremix\b/i.test(title);
-        const wantsLive = /\b(live|concert|unplugged|tiny\s*desk|colors)\b/i.test(
-          title
-        );
-        const wantsCover = /\b(cover|karaoke|instrumental|slowed|reverb|nightcore|acoustic)\b/i.test(
-          title
-        );
-
-        const candidatePool = new Map<string, ReturnType<typeof mapVideoItem>>();
-        let bestTrack: ReturnType<typeof mapVideoItem> | null = null;
-        let bestScore = 0;
-
-        const scoreCandidate = (item: ReturnType<typeof mapVideoItem>): number => {
-          if (!item.embeddable || excludeSet.has(item.youtubeVideoId)) {
-            return -1;
-          }
-          if (item.duration > 0 && item.duration < 30) {
-            return -1;
-          }
-
-          const rawCombined = `${item.originalTitle} ${item.originalChannel}`;
-          const lower = rawCombined.toLowerCase();
-
-          if (
-            /\b(cover|karaoke|reaction|nightcore|slowed|reverb|8d\s*audio|1\s*hour|10\s*hours|tutorial|guitar\s*lesson|piano\s*lesson|drum\s*cover|type\s*beat|chipmunk|mashup|fancam)\b/i.test(
-              lower
-            ) &&
-            !wantsCover
-          ) {
-            return -1;
-          }
-          if (/\bremix\b/i.test(item.originalTitle) && !wantsRemix) {
-            return -1;
-          }
-
-          const titleSim = Math.max(
-            tokenSimilarity(title, item.title),
-            tokenSimilarity(cleanTitle, item.title),
-            tokenSimilarity(cleanTitle, item.originalTitle) * 0.9
-          );
-
-          const normPrimaryArtist = normalizeCompare(primaryArtist);
-          const normFullArtist = normalizeCompare(artist);
-          const normRawCombined = normalizeCompare(rawCombined);
-
-          const artistSim = Math.max(
-            tokenSimilarity(artist, item.artistName),
-            tokenSimilarity(primaryArtist, item.artistName),
-            tokenSimilarity(primaryArtist, cleanChannelAsArtist(item.originalChannel)),
-            item.featuredArtists.some(
-              (f) => tokenSimilarity(primaryArtist, f) >= 0.72
-            )
-              ? 0.86
-              : 0,
-            normPrimaryArtist && normRawCombined.includes(normPrimaryArtist)
-              ? 0.85
-              : 0,
-            normFullArtist && normRawCombined.includes(normFullArtist) ? 0.9 : 0
-          );
-
-          if (titleSim < 0.5 || artistSim < 0.45) {
-            return -1;
-          }
-
-          let score = titleSim * 0.48 + artistSim * 0.34;
-
-          if (/-\s*Topic$/i.test(item.originalChannel) || /VEVO$/i.test(item.originalChannel)) {
-            score += 0.14;
-          } else if (item.isOfficialHint || isTrustedMusicPublisherChannel(item.originalChannel)) {
-            score += 0.11;
-          }
-
-          if (/\bofficial\s*(audio|music\s*video|video|visualizer)\b/i.test(item.originalTitle)) {
-            score += 0.05;
-          }
-
-          if (
-            !wantsLive &&
-            /\b(live\s*(at|from|in|concert|performance|session)|concert)\b/i.test(
-              item.originalTitle
-            )
-          ) {
-            score -= 0.22;
-          }
-
-          if (targetDur > 0 && item.duration > 0) {
-            const diff = Math.abs(item.duration - targetDur);
-            if (diff <= 10) score += 0.1;
-            else if (diff <= 25) score += 0.06;
-            else if (diff > 180) score -= 0.28;
-            else if (diff > 90) score -= 0.12;
-          }
-
-          return score;
-        };
-
-        for (const query of uniqueQueries) {
-          const searchUrl = new URL(
-            'https://www.googleapis.com/youtube/v3/search'
-          );
-          searchUrl.searchParams.set('part', 'snippet');
-          searchUrl.searchParams.set('q', query.q);
-          searchUrl.searchParams.set('type', 'video');
-          if (query.category) {
-            searchUrl.searchParams.set('videoCategoryId', query.category);
-          }
-          searchUrl.searchParams.set('videoEmbeddable', 'true');
-          searchUrl.searchParams.set('maxResults', '8');
-          searchUrl.searchParams.set('key', apiKey);
-
-          let videoIds: string[] = [];
-          try {
-            const data = await fetchYouTubeJson<{
-              items?: Array<{ id?: { videoId?: string } }>;
-            }>(searchUrl);
-            videoIds = (data.items || [])
-              .map((i) => i.id?.videoId)
-              .filter(
-                (id): id is string =>
-                  typeof id === 'string' &&
-                  id.length > 0 &&
-                  !excludeSet.has(id) &&
-                  !candidatePool.has(id)
-              );
-          } catch {
-            continue;
-          }
-
-          if (videoIds.length > 0) {
-            const hydrated = await hydrateVideosByIds(videoIds, apiKey);
-            for (const vid of videoIds) {
-              const item = hydrated.get(vid);
-              if (!item) continue;
-              candidatePool.set(vid, item);
-              const score = scoreCandidate(item);
-              if (score > bestScore) {
-                bestScore = score;
-                bestTrack = item;
-              }
-            }
-          }
-
-          // Stop early on strong high-confidence embeddable match
-          if (bestTrack && bestScore >= 0.8) {
-            break;
-          }
-        }
-
-        return {
-          track: bestScore >= 0.58 ? bestTrack : null,
-          externalSearchUrl,
-        };
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'YOUTUBE_API_KEY_MISSING',
+        message: 'Server YOUTUBE_API_KEY secret is not configured.',
+        externalSearchUrl,
       });
+      return;
+    }
 
-      if (!payload.track) {
+    const cacheKey = `yt:match:v3:${normalizeCompare(primaryArtist)}:${normalizeCompare(cleanTitle)}:${normalizeCompare(album)}:${excludeIds.join(',')}:${Math.round(targetDur)}`;
+    const negKey = `yt:neg:match:${normalizeCompare(primaryArtist)}:${normalizeCompare(cleanTitle)}:${excludeIds.join(',')}`;
+
+    const negHit = getCached<{ externalSearchUrl: string }>(negKey);
+    if (negHit) {
+      ytDiagnostics.negativeHits += 1;
+      if (softMode) {
+        res.json({
+          matched: false,
+          status: 'not_found',
+          track: null,
+          externalSearchUrl: negHit.externalSearchUrl || externalSearchUrl,
+          message: `No embeddable YouTube recording found for "${title}" by ${artist}.`,
+        });
+      } else {
         res.status(404).json({
           error: 'MATCH_NOT_FOUND',
           message: `No embeddable YouTube recording found for "${title}" by ${artist}.`,
-          externalSearchUrl: payload.externalSearchUrl || externalSearchUrl,
+          externalSearchUrl: negHit.externalSearchUrl || externalSearchUrl,
         });
+      }
+      return;
+    }
+
+    try {
+      const payload = await cachedFetch(
+        cacheKey,
+        6 * 60 * 60 * 1000,
+        async () => {
+          const queries: Array<{ q: string; category: string | null }> = [
+            { q: `${primaryArtist} ${cleanTitle}`, category: '10' },
+            { q: `${primaryArtist} ${cleanTitle} official audio`, category: '10' },
+          ];
+
+          if (featuredList.length > 0) {
+            queries[0] = {
+              q: `${primaryArtist} ${cleanTitle} ${featuredList[0]}`,
+              category: '10',
+            };
+          }
+
+          // Strict cap of at most 2 search queries per uncached track match
+          const seenQueries = new Set<string>();
+          const uniqueQueries = queries
+            .filter((entry) => {
+              const key = `${entry.category || 'any'}:${normalizeCompare(entry.q)}`;
+              if (seenQueries.has(key)) return false;
+              seenQueries.add(key);
+              return true;
+            })
+            .slice(0, 2);
+
+          const wantsRemix = /\bremix\b/i.test(title);
+          const wantsLive = /\b(live|concert|unplugged|tiny\s*desk|colors)\b/i.test(
+            title
+          );
+          const wantsCover =
+            /\b(cover|karaoke|instrumental|slowed|reverb|nightcore|acoustic)\b/i.test(
+              title
+            );
+
+          const candidatePool = new Map<string, ReturnType<typeof mapVideoItem>>();
+          let bestTrack: ReturnType<typeof mapVideoItem> | null = null;
+          let bestScore = 0;
+
+          const scoreCandidate = (item: ReturnType<typeof mapVideoItem>): number => {
+            if (!item.embeddable || excludeSet.has(item.youtubeVideoId)) {
+              return -1;
+            }
+            if (item.duration > 0 && item.duration < 30) {
+              return -1;
+            }
+
+            const rawCombined = `${item.originalTitle} ${item.originalChannel}`;
+            const lower = rawCombined.toLowerCase();
+
+            if (
+              /\b(cover|karaoke|reaction|nightcore|slowed|reverb|8d\s*audio|1\s*hour|10\s*hours|tutorial|guitar\s*lesson|piano\s*lesson|drum\s*cover|type\s*beat|chipmunk|mashup|fancam|interview)\b/i.test(
+                lower
+              ) &&
+              !wantsCover
+            ) {
+              return -1;
+            }
+            if (/\bremix\b/i.test(item.originalTitle) && !wantsRemix) {
+              return -1;
+            }
+
+            const titleSim = Math.max(
+              tokenSimilarity(title, item.title),
+              tokenSimilarity(cleanTitle, item.title),
+              tokenSimilarity(cleanTitle, item.originalTitle) * 0.9
+            );
+
+            const normPrimaryArtist = normalizeCompare(primaryArtist);
+            const normFullArtist = normalizeCompare(artist);
+            const normRawCombined = normalizeCompare(rawCombined);
+
+            const artistSim = Math.max(
+              tokenSimilarity(artist, item.artistName),
+              tokenSimilarity(primaryArtist, item.artistName),
+              tokenSimilarity(primaryArtist, cleanChannelAsArtist(item.originalChannel)),
+              item.featuredArtists.some(
+                (f) => tokenSimilarity(primaryArtist, f) >= 0.72
+              )
+                ? 0.86
+                : 0,
+              normPrimaryArtist && normRawCombined.includes(normPrimaryArtist)
+                ? 0.85
+                : 0,
+              normFullArtist && normRawCombined.includes(normFullArtist) ? 0.9 : 0
+            );
+
+            if (titleSim < 0.5 || artistSim < 0.45) {
+              return -1;
+            }
+
+            let score = titleSim * 0.48 + artistSim * 0.34;
+
+            if (/-\s*Topic$/i.test(item.originalChannel) || /VEVO$/i.test(item.originalChannel)) {
+              score += 0.14;
+            } else if (
+              item.isOfficialHint ||
+              isTrustedMusicPublisherChannel(item.originalChannel)
+            ) {
+              score += 0.11;
+            }
+
+            if (
+              /\bofficial\s*(audio|music\s*video|video|visualizer)\b/i.test(
+                item.originalTitle
+              )
+            ) {
+              score += 0.05;
+            }
+
+            if (
+              !wantsLive &&
+              /\b(live\s*(at|from|in|concert|performance|session)|concert)\b/i.test(
+                item.originalTitle
+              )
+            ) {
+              score -= 0.22;
+            }
+
+            if (targetDur > 0 && item.duration > 0) {
+              const diff = Math.abs(item.duration - targetDur);
+              if (diff <= 10) score += 0.1;
+              else if (diff <= 25) score += 0.06;
+              else if (diff > 180) score -= 0.28;
+              else if (diff > 90) score -= 0.12;
+            }
+
+            return score;
+          };
+
+          for (const query of uniqueQueries) {
+            const searchUrl = new URL(
+              'https://www.googleapis.com/youtube/v3/search'
+            );
+            searchUrl.searchParams.set('part', 'snippet');
+            searchUrl.searchParams.set('q', query.q);
+            searchUrl.searchParams.set('type', 'video');
+            if (query.category) {
+              searchUrl.searchParams.set('videoCategoryId', query.category);
+            }
+            searchUrl.searchParams.set('videoEmbeddable', 'true');
+            searchUrl.searchParams.set('maxResults', '8');
+            searchUrl.searchParams.set('key', apiKey);
+
+            let videoIds: string[] = [];
+            try {
+              const data = await fetchYouTubeJson<{
+                items?: Array<{ id?: { videoId?: string } }>;
+              }>(searchUrl, 'search');
+              videoIds = (data.items || [])
+                .map((i) => i.id?.videoId)
+                .filter(
+                  (id): id is string =>
+                    typeof id === 'string' &&
+                    id.length > 0 &&
+                    !excludeSet.has(id) &&
+                    !candidatePool.has(id)
+                );
+            } catch (err) {
+              if (
+                err instanceof HttpError &&
+                (err.code === 'YOUTUBE_QUOTA_EXCEEDED' ||
+                  err.code === 'YOUTUBE_AUTH_ERROR' ||
+                  err.code === 'YOUTUBE_RATE_LIMITED')
+              ) {
+                throw err;
+              }
+              continue;
+            }
+
+            if (videoIds.length > 0) {
+              const hydrated = await hydrateVideosByIds(videoIds, apiKey);
+              for (const vid of videoIds) {
+                const item = hydrated.get(vid);
+                if (!item) continue;
+                candidatePool.set(vid, item);
+                const score = scoreCandidate(item);
+                if (score > bestScore) {
+                  bestScore = score;
+                  bestTrack = item;
+                }
+              }
+            }
+
+            // Stop early on any confident embeddable match
+            if (bestTrack && bestScore >= 0.65) {
+              break;
+            }
+          }
+
+          const matchedTrack = bestScore >= 0.56 ? bestTrack : null;
+          if (matchedTrack) {
+            const THIRTY_DAYS = 30 * 24 * 60 * 60 * 1000;
+            if (resolvedRecKey) {
+              setCached(resolvedRecKey, matchedTrack.youtubeVideoId, THIRTY_DAYS, true);
+            }
+            setCached(resolvedTrackKey, matchedTrack.youtubeVideoId, THIRTY_DAYS, true);
+          }
+
+          return {
+            track: matchedTrack,
+            externalSearchUrl,
+          };
+        },
+        true
+      );
+
+      if (!payload.track) {
+        setCached(negKey, { externalSearchUrl }, 12 * 60 * 1000);
+        if (softMode) {
+          res.json({
+            matched: false,
+            status: 'not_found',
+            track: null,
+            externalSearchUrl: payload.externalSearchUrl || externalSearchUrl,
+            message: `No embeddable YouTube recording found for "${title}" by ${artist}.`,
+          });
+        } else {
+          res.status(404).json({
+            error: 'MATCH_NOT_FOUND',
+            message: `No embeddable YouTube recording found for "${title}" by ${artist}.`,
+            externalSearchUrl: payload.externalSearchUrl || externalSearchUrl,
+          });
+        }
         return;
       }
 
-      res.json({ track: payload.track });
+      res.json({ matched: true, track: payload.track });
     } catch (err) {
+      if (softMode && err instanceof HttpError) {
+        res.status(err.status).json({
+          matched: false,
+          status:
+            err.code === 'YOUTUBE_QUOTA_EXCEEDED'
+              ? 'quota_exhausted'
+              : err.code === 'YOUTUBE_RATE_LIMITED'
+                ? 'rate_limited'
+                : 'error',
+          error: err.code,
+          message: err.message,
+          retryable: err.retryable,
+          track: null,
+          externalSearchUrl,
+        });
+        return;
+      }
       handleApiError(res, err);
     }
+  });
+
+  // 3b. Invalidate a broken/removed/unembeddable cached YouTube video ID
+  app.post('/api/youtube/invalidate', (req: Request, res: Response) => {
+    const body = (req.body || {}) as {
+      videoId?: unknown;
+      recordingId?: unknown;
+      artist?: unknown;
+      title?: unknown;
+    };
+    const videoId = typeof body.videoId === 'string' ? body.videoId.trim() : '';
+    if (!/^[A-Za-z0-9_-]{6,32}$/.test(videoId)) {
+      res.status(400).json({ error: 'INVALID_ID', message: 'Valid videoId is required.' });
+      return;
+    }
+
+    deleteCachedByKey(`yt:vid:${videoId}`);
+
+    for (const [k, entry] of staleApiCache.entries()) {
+      if (k.startsWith('yt:resolved:') && entry.value === videoId) {
+        deleteCachedByKey(k);
+      } else if (k.startsWith('yt:match:')) {
+        const val = entry.value as { track?: { youtubeVideoId?: string } | null } | null;
+        if (val?.track?.youtubeVideoId === videoId) {
+          deleteCachedByKey(k);
+        }
+      }
+    }
+
+    schedulePersistentSave(true);
+    res.json({ ok: true, invalidatedVideoId: videoId });
   });
 
   // 4. YouTube Playlist Items
@@ -1551,7 +2350,7 @@ async function createServer() {
     try {
       const payload = await cachedFetch(
         `yt:playlist:${id}`,
-        10 * 60 * 1000,
+        30 * 60 * 1000,
         async () => {
           const metaUrl = new URL(
             'https://www.googleapis.com/youtube/v3/playlists'
@@ -1607,7 +2406,8 @@ async function createServer() {
               '',
             tracks,
           };
-        }
+        },
+        true
       );
 
       res.json(payload);
@@ -1616,7 +2416,7 @@ async function createServer() {
     }
   });
 
-  // 5. YouTube Channel / Artist Videos
+  // 5. YouTube Channel / Artist Videos (2-unit channels + playlistItems uploads instead of 100-unit search!)
   app.get('/api/youtube/channel', async (req: Request, res: Response) => {
     const apiKey = getYouTubeKey();
     if (!apiKey) {
@@ -1638,51 +2438,56 @@ async function createServer() {
     try {
       const payload = await cachedFetch(
         `yt:channel:${id}`,
-        15 * 60 * 1000,
+        60 * 60 * 1000,
         async () => {
           const chUrl = new URL(
             'https://www.googleapis.com/youtube/v3/channels'
           );
-          chUrl.searchParams.set('part', 'snippet,statistics');
+          chUrl.searchParams.set('part', 'snippet,statistics,contentDetails');
           chUrl.searchParams.set('id', id);
           chUrl.searchParams.set('key', apiKey);
 
-          const videosSearchUrl = new URL(
-            'https://www.googleapis.com/youtube/v3/search'
-          );
-          videosSearchUrl.searchParams.set('part', 'snippet');
-          videosSearchUrl.searchParams.set('channelId', id);
-          videosSearchUrl.searchParams.set('type', 'video');
-          videosSearchUrl.searchParams.set('order', 'viewCount');
-          videosSearchUrl.searchParams.set('maxResults', '12');
-          videosSearchUrl.searchParams.set('key', apiKey);
-
-          const [chData, vidSearch] = await Promise.all([
-            fetchYouTubeJson<{
-              items?: Array<{
-                snippet?: {
-                  title?: string;
-                  description?: string;
-                  country?: string;
-                  thumbnails?: Record<string, { url?: string }>;
-                };
-                statistics?: { subscriberCount?: string };
-              }>;
-            }>(chUrl),
-            fetchYouTubeJson<{
-              items?: Array<{ id?: { videoId?: string } }>;
-            }>(videosSearchUrl),
-          ]);
+          const chData = await fetchYouTubeJson<{
+            items?: Array<{
+              snippet?: {
+                title?: string;
+                description?: string;
+                country?: string;
+                thumbnails?: Record<string, { url?: string }>;
+              };
+              statistics?: { subscriberCount?: string };
+              contentDetails?: {
+                relatedPlaylists?: { uploads?: string };
+              };
+            }>;
+          }>(chUrl, 'channels');
 
           const ch = chData.items?.[0];
-          const videoIds = (vidSearch.items || [])
-            .map((v) => v.id?.videoId)
-            .filter((vid): vid is string => Boolean(vid));
+          const uploadsId = ch?.contentDetails?.relatedPlaylists?.uploads;
+          let videoIds: string[] = [];
+
+          if (uploadsId) {
+            const plUrl = new URL(
+              'https://www.googleapis.com/youtube/v3/playlistItems'
+            );
+            plUrl.searchParams.set('part', 'contentDetails');
+            plUrl.searchParams.set('playlistId', uploadsId);
+            plUrl.searchParams.set('maxResults', '15');
+            plUrl.searchParams.set('key', apiKey);
+
+            const plData = await fetchYouTubeJson<{
+              items?: Array<{ contentDetails?: { videoId?: string } }>;
+            }>(plUrl, 'playlistItems');
+            videoIds = (plData.items || [])
+              .map((v) => v.contentDetails?.videoId)
+              .filter((vid): vid is string => Boolean(vid));
+          }
 
           const hydrated = await hydrateVideosByIds(videoIds, apiKey);
           const tracks = videoIds
             .map((vid) => hydrated.get(vid))
-            .filter((t): t is NonNullable<typeof t> => Boolean(t));
+            .filter((t): t is NonNullable<typeof t> => Boolean(t && t.embeddable))
+            .sort((a, b) => (b.youtubeViewCount || 0) - (a.youtubeViewCount || 0));
 
           return {
             id,
@@ -1699,7 +2504,8 @@ async function createServer() {
               '',
             tracks,
           };
-        }
+        },
+        true
       );
 
       res.json(payload);
@@ -2410,182 +3216,119 @@ async function createServer() {
           }
         }
 
-        // Fetch playable YouTube Popular Tracks & Music Videos (including third-party publishers like Lyrical Lemonade, VEVO, labels)
-        let popularTracks: Array<ReturnType<typeof mapVideoItem>> = [];
-        let musicVideos: Array<ReturnType<typeof mapVideoItem>> = [];
-        let popularityBasis: 'youtube-views' | 'discovery-order' =
-          'discovery-order';
-        const apiKey = getYouTubeKey();
+        // MusicBrainz-first Popular Tracks (ZERO automatic YouTube search quota spent!).
+        // Attach cached YouTube video IDs if previously resolved; otherwise mark unresolved for lazy playback.
+        const popularTracks: Array<Record<string, unknown>> = [];
+        const musicVideos: Array<ReturnType<typeof mapVideoItem>> = [];
+        let popularityBasis: 'youtube-views' | 'discovery-order' | 'musicbrainz-recordings' =
+          'musicbrainz-recordings';
 
-        const matchesArtistVideo = (v: ReturnType<typeof mapVideoItem>): boolean => {
-          const normArtist = normalizeCompare(artistName);
-          if (!normArtist) return false;
-          const artistSim = tokenSimilarity(v.artistName, artistName);
-          const chanSim = tokenSimilarity(
-            cleanChannelAsArtist(v.originalChannel),
-            artistName
-          );
-          const featMatch = v.featuredArtists.some(
-            (f) => tokenSimilarity(f, artistName) >= 0.72
-          );
-          const titleHas = normalizeCompare(v.originalTitle).includes(normArtist);
-          return artistSim >= 0.65 || chanSim >= 0.65 || featMatch || titleHas;
-        };
+        const defaultArtistArtwork =
+          artistImage ||
+          albums.find((a) => a.artwork)?.artwork ||
+          eps.find((e) => e.artwork)?.artwork ||
+          singles.find((s) => s.artwork)?.artwork ||
+          '';
 
-        const isCleanMusicUpload = (v: ReturnType<typeof mapVideoItem>): boolean => {
-          if (!v.embeddable || v.duration <= 35) return false;
-          return !/\b(reaction|review|interview|type\s*beat|karaoke|guitar\s*lesson|piano\s*tutorial|slowed|reverb|nightcore|1\s*hour)\b/i.test(
-            v.originalTitle
-          );
-        };
+        const seenPopTitles = new Set<string>();
+        const releaseArtMap = new Map<string, string>();
+        for (const rel of [...albums, ...eps, ...singles]) {
+          if (rel.artwork) releaseArtMap.set(normalizeCompare(rel.title), rel.artwork);
+        }
 
-        if (apiKey && artistName) {
+        if (mbArtistId) {
           try {
-            const sUrl = new URL('https://www.googleapis.com/youtube/v3/search');
-            sUrl.searchParams.set('part', 'snippet');
-            sUrl.searchParams.set('q', `${artistName}`);
-            sUrl.searchParams.set('type', 'video');
-            sUrl.searchParams.set('videoCategoryId', '10');
-            sUrl.searchParams.set('videoEmbeddable', 'true');
-            sUrl.searchParams.set('maxResults', '14');
-            sUrl.searchParams.set('key', apiKey);
-
-            const sData = await fetchYouTubeJson<{
-              items?: Array<{ id?: { videoId?: string } }>;
-            }>(sUrl);
-            const ids = (sData.items || [])
-              .map((i) => i.id?.videoId)
-              .filter((id): id is string => Boolean(id));
-
-            const hydrated = await hydrateVideosByIds(ids, apiKey);
-            const allVids = ids
-              .map((id) => hydrated.get(id))
-              .filter((v): v is NonNullable<typeof v> =>
-                Boolean(v && isCleanMusicUpload(v))
-              );
-
-            const filteredVids = allVids.filter(matchesArtistVideo);
-            const chosen = filteredVids.length > 0 ? filteredVids : allVids;
-            const hasViews = chosen.some(
-              (v) => typeof v.youtubeViewCount === 'number' && v.youtubeViewCount > 0
+            const topRecUrl = new URL('https://musicbrainz.org/ws/2/recording');
+            topRecUrl.searchParams.set('query', `arid:${mbArtistId}`);
+            topRecUrl.searchParams.set('limit', '35');
+            topRecUrl.searchParams.set('fmt', 'json');
+            const topRecData = await mbFetchJson<{ recordings?: MbRecordingItem[] }>(
+              topRecUrl
             );
-            if (hasViews) {
-              popularityBasis = 'youtube-views';
-              chosen.sort(
-                (a, b) => (b.youtubeViewCount || 0) - (a.youtubeViewCount || 0)
-              );
-            }
-            popularTracks = chosen.slice(0, 8);
-          } catch {
-            popularTracks = [];
-          }
 
-          // Dedicated Music Videos query (catches VEVO, official artist uploads, AND third-party publishers like Lyrical Lemonade)
-          try {
-            const mvQueries = [
-              { q: `${artistName} official music video`, category: '10' },
-              { q: `${artistName} music video`, category: null as string | null },
-            ];
-            const collectedMvIds: string[] = [];
-            const mvMap = new Map<string, ReturnType<typeof mapVideoItem>>();
-
-            for (let idx = 0; idx < mvQueries.length; idx++) {
-              const mq = mvQueries[idx];
-              const mvUrl = new URL(
-                'https://www.googleapis.com/youtube/v3/search'
-              );
-              mvUrl.searchParams.set('part', 'snippet');
-              mvUrl.searchParams.set('q', mq.q);
-              mvUrl.searchParams.set('type', 'video');
-              if (mq.category) {
-                mvUrl.searchParams.set('videoCategoryId', mq.category);
+            for (const rec of topRecData.recordings || []) {
+              const recTitle = (rec.title || '').trim();
+              const normTitle = normalizeCompare(recTitle);
+              if (!normTitle || seenPopTitles.has(normTitle)) continue;
+              if (/\b(instrumental|karaoke|interview|commentary|sped\s*up|slowed)\b/i.test(recTitle)) {
+                continue;
               }
-              mvUrl.searchParams.set('videoEmbeddable', 'true');
-              mvUrl.searchParams.set('maxResults', '14');
-              mvUrl.searchParams.set('key', apiKey);
+              seenPopTitles.add(normTitle);
 
-              const mvData = await fetchYouTubeJson<{
-                items?: Array<{ id?: { videoId?: string } }>;
-              }>(mvUrl);
-              const batchIds = (mvData.items || [])
-                .map((i) => i.id?.videoId)
+              const credits = rec['artist-credit'] || [];
+              const feat = credits
+                .slice(1)
+                .map((c) => (c.artist?.name || c.name || '').trim())
                 .filter(
-                  (id): id is string =>
-                    typeof id === 'string' && id.length > 0 && !mvMap.has(id)
+                  (n) => n && normalizeCompare(n) !== normalizeCompare(artistName)
                 );
 
-              if (batchIds.length > 0) {
-                const hydratedMv = await hydrateVideosByIds(batchIds, apiKey);
-                for (const id of batchIds) {
-                  const v = hydratedMv.get(id);
-                  if (!v) continue;
-                  // Skip auto-generated Topic static album tracks in the Music Videos section
-                  if (/-\s*Topic$/i.test(v.originalChannel)) continue;
-                  if (!isCleanMusicUpload(v)) continue;
-                  if (!matchesArtistVideo(v)) continue;
+              const relTitle = rec.releases?.[0]?.title || '';
+              const relArtwork =
+                releaseArtMap.get(normalizeCompare(relTitle)) || defaultArtistArtwork;
+              const durSec = rec.length ? Math.round(rec.length / 1000) : 0;
 
-                  const looksLikeVideo =
-                    /\b(official\s*(music\s*)?video|music\s*video|official\s*video|visualizer|dir(?:ected)?\.?\s*by|shot\s*by|mv)\b/i.test(
-                      v.originalTitle
-                    ) ||
-                    /VEVO$/i.test(v.originalChannel) ||
-                    isTrustedMusicPublisherChannel(v.originalChannel) ||
-                    tokenSimilarity(
-                      cleanChannelAsArtist(v.originalChannel),
-                      artistName
-                    ) >= 0.65;
+              // Check persistent resolved-video cache (0 quota cost)
+              const resolvedVid =
+                getCached<string>(`yt:resolved:rec:${rec.id}`) ||
+                getCached<string>(
+                  `yt:resolved:track:${normalizeCompare(artistName)}::${normTitle}`
+                );
+              const cachedVideo = resolvedVid
+                ? getCached<ReturnType<typeof mapVideoItem>>(`yt:vid:${resolvedVid}`)
+                : null;
 
-                  if (!looksLikeVideo) continue;
-                  mvMap.set(id, v);
-                  collectedMvIds.push(id);
-                }
-              }
-
-              if (collectedMvIds.length >= 24) break;
-            }
-
-            const dedupedMvs: Array<ReturnType<typeof mapVideoItem>> = [];
-            const seenMvTitles = new Set<string>();
-            const mvList = collectedMvIds
-              .map((id) => mvMap.get(id)!)
-              .sort((a, b) => {
-                const mvTier = (item: ReturnType<typeof mapVideoItem>) => {
-                  let tier = 0;
-                  if (
-                    /\b(official\s*(music\s*)?video|dir(?:ected)?\.?\s*by|shot\s*by)\b/i.test(
-                      item.originalTitle
-                    )
-                  ) {
-                    tier += 2;
-                  }
-                  if (
-                    isTrustedMusicPublisherChannel(item.originalChannel) ||
-                    /VEVO$/i.test(item.originalChannel)
-                  ) {
-                    tier += 2;
-                  }
-                  if (/\blyric(s)?\s*video\b/i.test(item.originalTitle)) {
-                    tier -= 2;
-                  }
-                  return Math.min(3, tier);
-                };
-                const diffTier = mvTier(b) - mvTier(a);
-                if (diffTier !== 0 && (a.youtubeViewCount || 0) < 5_000_000 && (b.youtubeViewCount || 0) < 5_000_000) {
-                  return diffTier;
-                }
-                return (b.youtubeViewCount || 0) - (a.youtubeViewCount || 0);
+              popularTracks.push({
+                id: cachedVideo ? cachedVideo.id : `mb-rec-${rec.id}`,
+                youtubeVideoId: cachedVideo?.youtubeVideoId || undefined,
+                embeddable: cachedVideo ? cachedVideo.embeddable : true,
+                isOfficialHint: cachedVideo ? cachedVideo.isOfficialHint : true,
+                title: recTitle,
+                originalTitle: cachedVideo?.originalTitle || recTitle,
+                originalChannel: cachedVideo?.originalChannel || artistName,
+                featuredArtists: feat,
+                artistId: mbArtistId,
+                artistName,
+                channelTitle: artistName,
+                albumTitle: relTitle || 'Recording',
+                duration: cachedVideo?.duration || durSec || 180,
+                artwork: relArtwork || cachedVideo?.artwork || '',
+                youtubeArtwork: cachedVideo?.youtubeArtwork || '',
+                publishedAt: rec.releases?.[0]?.date || '',
+                youtubeViewCount: cachedVideo?.youtubeViewCount ?? null,
+                recordingId: rec.id,
+                resolutionStatus: cachedVideo ? 'resolved' : 'unresolved',
               });
 
-            for (const mv of mvList) {
-              const titleKey = normalizeCompare(mv.title);
-              if (!titleKey || seenMvTitles.has(titleKey)) continue;
-              seenMvTitles.add(titleKey);
-              dedupedMvs.push(mv);
-              if (dedupedMvs.length >= 12) break;
+              if (popularTracks.length >= 10) break;
             }
-            musicVideos = dedupedMvs;
           } catch {
-            musicVideos = [];
+            // Non-fatal: discography & bio still render
+          }
+        }
+
+        // Include any already-cached YouTube music videos for this artist (0 quota cost)
+        const normArtistName = normalizeCompare(artistName);
+        if (normArtistName) {
+          for (const [k, entry] of staleApiCache.entries()) {
+            if (!k.startsWith('yt:vid:')) continue;
+            const v = entry.value as ReturnType<typeof mapVideoItem> | undefined;
+            if (!v || !v.embeddable || v.duration <= 35) continue;
+            if (/-\s*Topic$/i.test(v.originalChannel)) continue;
+            const matches =
+              tokenSimilarity(v.artistName, artistName) >= 0.72 ||
+              tokenSimilarity(cleanChannelAsArtist(v.originalChannel), artistName) >=
+                0.72;
+            const looksMv = /\b(official\s*(music\s*)?video|visualizer|mv)\b/i.test(
+              v.originalTitle
+            );
+            if (matches && looksMv) {
+              musicVideos.push(v);
+              if (musicVideos.length >= 6) break;
+            }
+          }
+          if (popularTracks.some((t) => typeof t.youtubeViewCount === 'number')) {
+            popularityBasis = 'youtube-views';
           }
         }
 
@@ -2594,7 +3337,9 @@ async function createServer() {
             albums.find((a) => a.artwork)?.artwork ||
             eps.find((e) => e.artwork)?.artwork ||
             singles.find((s) => s.artwork)?.artwork ||
-            popularTracks[0]?.artwork ||
+            (typeof popularTracks[0]?.artwork === 'string'
+              ? popularTracks[0].artwork
+              : null) ||
             musicVideos[0]?.artwork ||
             null;
           if (fallbackArt) {
@@ -2625,8 +3370,77 @@ async function createServer() {
           singlesAndEps,
           collaborations,
         };
-      });
+      }, true);
 
+      res.json(payload);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // 8c. Explicit User-Triggered Artist Music Videos Lookup (never runs automatically)
+  app.get('/api/artist/music-videos', async (req: Request, res: Response) => {
+    const artistName = String(req.query.artistName || '').trim();
+    if (!artistName || artistName.length > 120) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'artistName is required.',
+      });
+      return;
+    }
+
+    const apiKey = getYouTubeKey();
+    if (!apiKey) {
+      res.status(503).json({
+        error: 'YOUTUBE_API_KEY_MISSING',
+        message: 'Server YOUTUBE_API_KEY secret is not configured.',
+      });
+      return;
+    }
+
+    const cacheKey = `yt:artist-mvs:${normalizeCompare(artistName)}`;
+    try {
+      const payload = await cachedFetch(
+        cacheKey,
+        6 * 60 * 60 * 1000,
+        async () => {
+          const mvUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+          mvUrl.searchParams.set('part', 'snippet');
+          mvUrl.searchParams.set('q', `${artistName} official music video`);
+          mvUrl.searchParams.set('type', 'video');
+          mvUrl.searchParams.set('videoCategoryId', '10');
+          mvUrl.searchParams.set('videoEmbeddable', 'true');
+          mvUrl.searchParams.set('maxResults', '12');
+          mvUrl.searchParams.set('key', apiKey);
+
+          const mvData = await fetchYouTubeJson<{
+            items?: Array<{ id?: { videoId?: string } }>;
+          }>(mvUrl, 'search');
+
+          const ids = (mvData.items || [])
+            .map((i) => i.id?.videoId)
+            .filter((id): id is string => Boolean(id));
+          const hydrated = await hydrateVideosByIds(ids, apiKey);
+
+          const musicVideos = ids
+            .map((id) => hydrated.get(id))
+            .filter((v): v is NonNullable<typeof v> => {
+              if (!v || !v.embeddable || v.duration <= 35) return false;
+              if (/-\s*Topic$/i.test(v.originalChannel)) return false;
+              return (
+                tokenSimilarity(v.artistName, artistName) >= 0.6 ||
+                tokenSimilarity(
+                  cleanChannelAsArtist(v.originalChannel),
+                  artistName
+                ) >= 0.6
+              );
+            })
+            .slice(0, 9);
+
+          return { musicVideos };
+        },
+        true
+      );
       res.json(payload);
     } catch (err) {
       handleApiError(res, err);
@@ -3026,6 +3840,321 @@ async function createServer() {
       res.send(buf);
     } catch {
       res.status(502).send('Thumbnail fetch failed');
+    }
+  });
+
+  // 12. Modular Spotify OAuth 2.0 PKCE + Web API Proxy Routes
+  // Strictly disabled until SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI are explicitly configured.
+  app.get('/api/spotify/status', (req: Request, res: Response) => {
+    res.json(getSpotifyPublicStatus(req));
+  });
+
+  app.get('/api/spotify/auth/url', (_req: Request, res: Response) => {
+    const cfg = getSpotifyConfig();
+    if (!cfg.configured) {
+      res.status(503).json({
+        error: 'SPOTIFY_NOT_CONFIGURED',
+        message:
+          cfg.reason ||
+          'Spotify OAuth is pending configuration of SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI.',
+      });
+      return;
+    }
+
+    // Prune expired pending auth states
+    const now = Date.now();
+    for (const [k, v] of spotifyPendingAuth.entries()) {
+      if (now - v.createdAt > 10 * 60 * 1000) spotifyPendingAuth.delete(k);
+    }
+
+    const state = crypto.randomBytes(24).toString('base64url');
+    const codeVerifier = crypto.randomBytes(48).toString('base64url');
+    const codeChallenge = crypto
+      .createHash('sha256')
+      .update(codeVerifier)
+      .digest('base64url');
+
+    spotifyPendingAuth.set(state, {
+      codeVerifier,
+      redirectUri: cfg.redirectUri,
+      createdAt: now,
+    });
+
+    const scopes = [
+      'streaming',
+      'user-read-email',
+      'user-read-private',
+      'user-read-playback-state',
+      'user-modify-playback-state',
+    ].join(' ');
+
+    const authUrl = new URL('https://accounts.spotify.com/authorize');
+    authUrl.searchParams.set('response_type', 'code');
+    authUrl.searchParams.set('client_id', cfg.clientId);
+    authUrl.searchParams.set('redirect_uri', cfg.redirectUri);
+    authUrl.searchParams.set('scope', scopes);
+    authUrl.searchParams.set('state', state);
+    authUrl.searchParams.set('code_challenge_method', 'S256');
+    authUrl.searchParams.set('code_challenge', codeChallenge);
+
+    res.json({ url: authUrl.toString(), state });
+  });
+
+  const handleSpotifyCallback = async (req: Request, res: Response) => {
+    const errParam = String(req.query.error || '').trim();
+    const code = String(req.query.code || '').trim();
+    const state = String(req.query.state || '').trim();
+
+    if (errParam) {
+      res.status(400).send(
+        renderOAuthPopupHtml({
+          type: 'SPOTIFY_AUTH_ERROR',
+          message: `Spotify authorization denied: ${errParam}`,
+        })
+      );
+      return;
+    }
+
+    const pending = state ? spotifyPendingAuth.get(state) : undefined;
+    if (state) spotifyPendingAuth.delete(state);
+
+    if (!pending || Date.now() - pending.createdAt > 10 * 60 * 1000) {
+      res.status(400).send(
+        renderOAuthPopupHtml({
+          type: 'SPOTIFY_AUTH_ERROR',
+          message: 'Spotify authorization state expired or invalid. Please retry.',
+        })
+      );
+      return;
+    }
+
+    const cfg = getSpotifyConfig();
+    if (!cfg.configured || !code) {
+      res.status(400).send(
+        renderOAuthPopupHtml({
+          type: 'SPOTIFY_AUTH_ERROR',
+          message: 'Spotify OAuth configuration or authorization code missing.',
+        })
+      );
+      return;
+    }
+
+    try {
+      const params = new URLSearchParams({
+        grant_type: 'authorization_code',
+        code,
+        redirect_uri: pending.redirectUri,
+        client_id: cfg.clientId,
+        code_verifier: pending.codeVerifier,
+      });
+      if (cfg.clientSecret) {
+        params.set('client_secret', cfg.clientSecret);
+      }
+
+      const tokenRes = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString(),
+        signal: AbortSignal.timeout(8000),
+      });
+
+      if (!tokenRes.ok) {
+        res.status(400).send(
+          renderOAuthPopupHtml({
+            type: 'SPOTIFY_AUTH_ERROR',
+            message: 'Spotify token exchange failed. Verify redirect URI & Client ID.',
+          })
+        );
+        return;
+      }
+
+      const tokenJson = (await tokenRes.json()) as {
+        access_token: string;
+        refresh_token?: string;
+        expires_in?: number;
+        scope?: string;
+      };
+
+      let displayName: string | undefined;
+      let product: string | undefined;
+      try {
+        const meRes = await fetch('https://api.spotify.com/v1/me', {
+          headers: { Authorization: `Bearer ${tokenJson.access_token}` },
+          signal: AbortSignal.timeout(5000),
+        });
+        if (meRes.ok) {
+          const me = (await meRes.json()) as {
+            display_name?: string;
+            product?: string;
+          };
+          displayName = me.display_name;
+          product = me.product;
+        }
+      } catch {
+        // Optional profile hydration
+      }
+
+      const sid = crypto.randomBytes(24).toString('base64url');
+      spotifySessions.set(sid, {
+        accessToken: tokenJson.access_token,
+        refreshToken: tokenJson.refresh_token,
+        expiresAt: Date.now() + Number(tokenJson.expires_in || 3600) * 1000,
+        scope: tokenJson.scope || '',
+        displayName,
+        product,
+      });
+
+      res.setHeader(
+        'Set-Cookie',
+        `vybe_sp_sid=${encodeURIComponent(sid)}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=2592000`
+      );
+      res.send(
+        renderOAuthPopupHtml({
+          type: 'SPOTIFY_AUTH_SUCCESS',
+          message: 'Spotify connected cleanly. Returning to VYBE...',
+        })
+      );
+    } catch {
+      res.status(502).send(
+        renderOAuthPopupHtml({
+          type: 'SPOTIFY_AUTH_ERROR',
+          message: 'Network error completing Spotify authorization.',
+        })
+      );
+    }
+  };
+
+  app.get(
+    ['/api/spotify/callback', '/api/spotify/callback/'],
+    handleSpotifyCallback
+  );
+
+  async function ensureFreshSpotifyToken(req: Request): Promise<string | null> {
+    const { sid, session } = getSpotifySessionFromReq(req);
+    if (!sid || !session) return null;
+    if (Date.now() < session.expiresAt - 60_000) {
+      return session.accessToken;
+    }
+    if (!session.refreshToken) {
+      spotifySessions.delete(sid);
+      return null;
+    }
+    const cfg = getSpotifyConfig();
+    if (!cfg.clientId) return null;
+
+    try {
+      const params = new URLSearchParams({
+        grant_type: 'refresh_token',
+        refresh_token: session.refreshToken,
+        client_id: cfg.clientId,
+      });
+      if (cfg.clientSecret) {
+        params.set('client_secret', cfg.clientSecret);
+      }
+      const r = await fetch('https://accounts.spotify.com/api/token', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+        body: params.toString(),
+        signal: AbortSignal.timeout(8000),
+      });
+      if (!r.ok) {
+        spotifySessions.delete(sid);
+        return null;
+      }
+      const data = (await r.json()) as {
+        access_token: string;
+        refresh_token?: string;
+        expires_in?: number;
+        scope?: string;
+      };
+      session.accessToken = data.access_token;
+      if (data.refresh_token) session.refreshToken = data.refresh_token;
+      session.expiresAt = Date.now() + Number(data.expires_in || 3600) * 1000;
+      return session.accessToken;
+    } catch {
+      return null;
+    }
+  }
+
+  app.post('/api/spotify/refresh', async (req: Request, res: Response) => {
+    const token = await ensureFreshSpotifyToken(req);
+    if (!token) {
+      res.status(401).json({
+        error: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'No active Spotify session to refresh.',
+      });
+      return;
+    }
+    res.json({ ok: true, status: getSpotifyPublicStatus(req) });
+  });
+
+  app.post('/api/spotify/disconnect', (req: Request, res: Response) => {
+    const { sid } = getSpotifySessionFromReq(req);
+    if (sid) spotifySessions.delete(sid);
+    res.setHeader(
+      'Set-Cookie',
+      'vybe_sp_sid=; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=0'
+    );
+    res.json({ ok: true });
+  });
+
+  app.get('/api/spotify/token', async (req: Request, res: Response) => {
+    const token = await ensureFreshSpotifyToken(req);
+    if (!token) {
+      res.status(401).json({
+        error: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'Spotify session is not connected.',
+      });
+      return;
+    }
+    const { session } = getSpotifySessionFromReq(req);
+    res.json({
+      accessToken: token,
+      expiresAt: session?.expiresAt || Date.now() + 3600_000,
+    });
+  });
+
+  app.get('/api/spotify/search', async (req: Request, res: Response) => {
+    const token = await ensureFreshSpotifyToken(req);
+    if (!token) {
+      res.status(401).json({
+        error: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'Connect a Spotify account before searching Spotify catalog.',
+      });
+      return;
+    }
+    const q = String(req.query.q || '').trim();
+    if (!q || q.length > 120) {
+      res.status(400).json({ error: 'INVALID_QUERY', message: 'Valid query required.' });
+      return;
+    }
+    try {
+      const payload = await cachedFetch(
+        `sp:search:${normalizeCompare(q)}`,
+        10 * 60 * 1000,
+        async () => {
+          const spUrl = new URL('https://api.spotify.com/v1/search');
+          spUrl.searchParams.set('q', q);
+          spUrl.searchParams.set('type', 'track,artist,album');
+          spUrl.searchParams.set('limit', '10');
+          const r = await fetch(spUrl.toString(), {
+            headers: { Authorization: `Bearer ${token}` },
+            signal: AbortSignal.timeout(7000),
+          });
+          if (!r.ok) {
+            throw new HttpError(
+              r.status,
+              r.status === 429 ? 'SPOTIFY_RATE_LIMITED' : 'SPOTIFY_API_ERROR',
+              'Spotify catalog request failed.',
+              r.status === 429
+            );
+          }
+          return await r.json();
+        }
+      );
+      res.json(payload);
+    } catch (err) {
+      handleApiError(res, err);
     }
   });
 

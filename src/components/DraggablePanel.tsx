@@ -39,6 +39,8 @@ export function DraggablePanel({
   const geom = getModuleGeometry(moduleId);
   const constraint = MODULE_CONSTRAINTS[moduleId];
   const isSelected = isEditingLayout && selectedLayoutModule === moduleId;
+  const overlapsWith = editorCtx?.collidingModules?.[moduleId] ?? [];
+  const hasCollision = isEditingLayout && overlapsWith.length > 0;
 
   const dragStateRef = useRef<{
     startX: number;
@@ -90,7 +92,9 @@ export function DraggablePanel({
             rawX,
             rawY,
             dragStateRef.current.origWPct,
-            dragStateRef.current.origHPct
+            dragStateRef.current.origHPct,
+            geom.xPct,
+            geom.yPct
           )
         : { xPct: rawX, yPct: rawY };
 
@@ -245,9 +249,11 @@ export function DraggablePanel({
       className={`fixed transition-[box-shadow] duration-200 ${
         isEditingLayout
           ? `pointer-events-auto cursor-grab active:cursor-grabbing rounded-2xl ${
-              isSelected
-                ? 'ring-2 ring-amber-300/90 shadow-[0_0_28px_rgba(251,191,36,0.28)]'
-                : 'ring-1 ring-white/30 hover:ring-white/60'
+              hasCollision
+                ? 'ring-2 ring-rose-400/90 shadow-[0_0_24px_rgba(251,113,133,0.35)]'
+                : isSelected
+                  ? 'ring-2 ring-amber-300/90 shadow-[0_0_28px_rgba(251,191,36,0.28)]'
+                  : 'ring-1 ring-white/30 hover:ring-white/60'
             }`
           : allowPointerEventsInNormal
             ? 'pointer-events-auto'
@@ -266,10 +272,23 @@ export function DraggablePanel({
       {/* Edit Mode Overlay Badge + Resize Handles */}
       {isEditingLayout && (
         <>
-          <div className="absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/80 border border-white/20 text-[10px] font-medium text-white whitespace-nowrap flex items-center gap-1 shadow-lg pointer-events-none">
-            <GripHorizontal className="w-3 h-3 text-amber-300" />
+          <div
+            className={`absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md border text-[10px] font-medium whitespace-nowrap flex items-center gap-1 shadow-lg pointer-events-none ${
+              hasCollision
+                ? 'bg-rose-950/90 border-rose-400/60 text-rose-100'
+                : 'bg-black/80 border-white/20 text-white'
+            }`}
+          >
+            <GripHorizontal
+              className={`w-3 h-3 ${hasCollision ? 'text-rose-300' : 'text-amber-300'}`}
+            />
             <span>{constraint.label}</span>
-            {(dragging || resizing || isSelected) && (
+            {hasCollision && (
+              <span className="text-rose-300 font-semibold">
+                · Overlaps {overlapsWith[0]}
+              </span>
+            )}
+            {(dragging || resizing || isSelected) && !hasCollision && (
               <span className="text-zinc-400 font-mono-tabular">
                 {Math.round(wPct)}%×{Math.round(hPct)}%
               </span>

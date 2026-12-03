@@ -1,6 +1,17 @@
-import { Move, RotateCcw, Upload } from 'lucide-react';
+import {
+  Activity,
+  Check,
+  ChevronDown,
+  ChevronUp,
+  Database,
+  Move,
+  RefreshCw,
+  RotateCcw,
+  Trash2,
+  Upload,
+} from 'lucide-react';
 import { motion } from 'motion/react';
-import { useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import {
   CLOCK_FONT_STYLES,
@@ -8,9 +19,16 @@ import {
   LAYOUT_PRESETS,
 } from '../../data/layoutPresets';
 import { getRegisteredProviders } from '../../services/musicProvider';
+import { fetchDiagnosticsSnapshot } from '../../services/musicSearchService';
+import { clearAllPersistentCache } from '../../services/persistentCache';
+import {
+  disconnectSpotify,
+  startSpotifyAuthPopup,
+} from '../../services/spotifyProvider';
 import {
   BackgroundMode,
   ClockColorSource,
+  ClockConfig,
   ClockFormat,
   ClockSizePreset,
   LyricIntensityLevel,
@@ -19,7 +37,10 @@ import {
   MusicSourceFilter,
   VisibilityMode,
   VisualMode,
+  VybeDiagnosticsSnapshot,
 } from '../../types/music';
+import { LargeClock } from '../LargeClock';
+import { LyricStyleAnimatedPreview } from '../LyricsEngine';
 
 export function SettingsView() {
   const {
@@ -39,6 +60,8 @@ export function SettingsView() {
     setVolume,
     audioAnalyserAvailable,
     youtubeConfigured,
+    spotifyStatus,
+    refreshSpotifyStatus,
     currentTrack,
     isPlaying,
     playLocalMediaFile,
@@ -46,13 +69,108 @@ export function SettingsView() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [confirmResetAll, setConfirmResetAll] = useState(false);
-  const providers = getRegisteredProviders(youtubeConfigured);
+  const [spotifyBusy, setSpotifyBusy] = useState(false);
+  const [spotifyActionMsg, setSpotifyActionMsg] = useState<string | null>(null);
+  const [diagOpen, setDiagOpen] = useState(false);
+  const [diagLoading, setDiagLoading] = useState(false);
+  const [diagSnapshot, setDiagSnapshot] =
+    useState<VybeDiagnosticsSnapshot | null>(null);
+  const [cacheClearedNote, setCacheClearedNote] = useState<string | null>(null);
+
+  const providers = getRegisteredProviders(youtubeConfigured, spotifyStatus);
+
+  const loadDiagnostics = async () => {
+    setDiagLoading(true);
+    try {
+      const snap = await fetchDiagnosticsSnapshot(settings.activeMusicSource);
+      setDiagSnapshot(snap);
+    } finally {
+      setDiagLoading(false);
+    }
+  };
+
+  useEffect(() => {
+    if (diagOpen) {
+      void loadDiagnostics();
+    }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [diagOpen]);
+
+  const handleSpotifyConnect = async () => {
+    if (spotifyBusy) return;
+    setSpotifyBusy(true);
+    setSpotifyActionMsg(null);
+    try {
+      const res = await startSpotifyAuthPopup();
+      if (!res.ok) {
+        setSpotifyActionMsg(res.message || 'Spotify authorization did not complete.');
+      } else {
+        setSpotifyActionMsg(res.message || 'Spotify account connected.');
+      }
+      await refreshSpotifyStatus();
+    } finally {
+      setSpotifyBusy(false);
+    }
+  };
+
+  const handleSpotifyDisconnect = async () => {
+    if (spotifyBusy) return;
+    setSpotifyBusy(true);
+    setSpotifyActionMsg(null);
+    try {
+      await disconnectSpotify();
+      await refreshSpotifyStatus();
+      setSpotifyActionMsg('Spotify disconnected.');
+    } finally {
+      setSpotifyBusy(false);
+    }
+  };
+
+  const [draftClock, setDraftClock] = useState<ClockConfig>(
+    () => activeClockConfig
+  );
+  const savedClockSnapshotRef = useRef<ClockConfig>(activeClockConfig);
+  const lastPresetRef = useRef(settings.layoutPreset);
+  const resetRequestedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      lastPresetRef.current !== settings.layoutPreset ||
+      resetRequestedRef.current
+    ) {
+      lastPresetRef.current = settings.layoutPreset;
+      resetRequestedRef.current = false;
+      setDraftClock(activeClockConfig);
+      savedClockSnapshotRef.current = activeClockConfig;
+    }
+  }, [settings.layoutPreset, activeClockConfig]);
+
+  const updateDraftClock = (partial: Partial<ClockConfig>) => {
+    setDraftClock((prev) => ({ ...prev, ...partial }));
+  };
+
+  const clockHasChanges =
+    JSON.stringify(draftClock) !== JSON.stringify(activeClockConfig);
+
+  const handleApplyClock = () => {
+    updateClockConfig(draftClock);
+    savedClockSnapshotRef.current = draftClock;
+  };
+
+  const handleCancelClock = () => {
+    setDraftClock(savedClockSnapshotRef.current);
+  };
+
+  const handleResetClock = () => {
+    resetRequestedRef.current = true;
+    resetClockForPreset();
+  };
 
   const visualModes: { id: VisualMode; title: string; desc: string }[] = [
     {
       id: 'normal',
       title: 'Normal Player',
-      desc: 'Main stage with album carousel (Ambient Canvas), fullscreen local video, or official YouTube stage.',
+      desc: 'Main stage with album carousel (Ambient Canvas), customizable floating YouTube window, or local HTML5 video.',
     },
     {
       id: 'canvas-lyrics',
@@ -62,7 +180,7 @@ export function SettingsView() {
     {
       id: 'lyrics-only',
       title: 'Lyrics Only',
-      desc: 'Artwork or video on the left with smooth scrolling lyrics on the right.',
+      desc: 'Artwork or floating video on the left with smooth scrolling lyrics on the right.',
     },
   ];
 
@@ -74,12 +192,12 @@ export function SettingsView() {
     {
       id: 'visualizer',
       title: 'Ambient Canvas (Default)',
-      desc: 'Fluid animated WebGL gradients driven by true song colors, 3D album carousel, and compact YouTube dock.',
+      desc: 'Fluid animated WebGL gradients driven by true song colors behind the 3D carousel and floating YouTube player.',
     },
     {
       id: 'video',
-      title: 'Video Background / Stage',
-      desc: 'Edge-to-edge fullscreen <video> background behind all UI for local HTML5 video files, or a compliant unobstructed YouTube stage.',
+      title: 'Local Video Background + Floating Video',
+      desc: 'Edge-to-edge fullscreen <video> background for local HTML5 video files while YouTube remains an unobstructed floating window.',
     },
   ];
 
@@ -89,34 +207,34 @@ export function SettingsView() {
     desc: string;
   }[] = [
     {
-      id: 'cinematic-3d',
-      title: 'Cinematic 3D (Default)',
-      desc: 'Bold rounded typography, soft extrusion, layered shadows, and 3D depth tilt.',
-    },
-    {
       id: 'curved-carousel',
-      title: 'Curved 3D Carousel',
-      desc: '5–7 lines arcing smoothly along a vertical cylindrical drum with radial tilt and depth blur.',
+      title: 'Curved 3D Cylinder',
+      desc: 'Arcing phrases rotating along a vertical 3D cylindrical drum with radial tilt and depth blur.',
     },
     {
-      id: 'smooth-flow',
-      title: 'Smooth Flow',
-      desc: 'Softer typography, subtle blur on inactive lines, and calm vertical glide.',
-    },
-    {
-      id: 'karaoke-glow',
-      title: 'Karaoke Glow',
-      desc: 'Energetic neon glow tinted with song accent colors and crisp active emphasis.',
+      id: 'cinematic-3d',
+      title: 'Depth Zoom',
+      desc: 'Bold rounded typography surging forward along the Z-axis as older lines recede into deep space.',
     },
     {
       id: 'floating-depth',
-      title: 'Floating Depth',
-      desc: 'Orbital lateral drift and deeper Z-axis spatial rotation across phrases.',
+      title: 'Floating Cards',
+      desc: 'Frosted spatial glass phrase cards with subtle lateral drift and 3D depth separation.',
     },
     {
-      id: 'minimal',
-      title: 'Minimal',
-      desc: 'Clean understated typography with smooth fades and zero heavy shadows.',
+      id: 'cinematic-reveal',
+      title: 'Cinematic Reveal',
+      desc: 'Crisp left-to-right mask reveal sweep accented by song luminance.',
+    },
+    {
+      id: 'smooth-flow',
+      title: 'Continuous Flow',
+      desc: 'Soft editorial typography with calm vertical glide and gentle depth blur on inactive lines.',
+    },
+    {
+      id: 'karaoke-glow',
+      title: 'Karaoke Neon',
+      desc: 'Energetic neon glow tinted by song accent colors with per-word timing highlight when available.',
     },
   ];
 
@@ -153,30 +271,12 @@ export function SettingsView() {
     isPlaying &&
     settings.borderAudioReactive;
 
-  const previewInactiveAlpha = Math.max(
-    0.15,
-    Math.min(0.75, settings.lyricsInactiveOpacity / 100)
-  );
-  const previewBackdropAlpha =
-    settings.lyricsBackdropContrast === 'high'
-      ? 0.65
-      : settings.lyricsBackdropContrast === 'low'
-        ? 0.16
-        : 0.38;
-
-  const previewFontClass =
-    settings.lyricsFontSize === 'small'
-      ? 'text-lg sm:text-xl'
-      : settings.lyricsFontSize === 'large'
-        ? 'text-2xl sm:text-3xl'
-        : 'text-xl sm:text-2xl';
-
   return (
     <motion.div
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
       <div className="max-w-4xl mx-auto vybe-glass-floating rounded-3xl p-6 sm:p-8 space-y-8">
         <div className="border-b border-white/10 pb-5">
@@ -380,7 +480,7 @@ export function SettingsView() {
             })}
           </div>
           <p className="text-[11px] text-zinc-400 leading-relaxed">
-            Video playback architecture: Authorized local HTML5 videos (.mp4, .webm, .mov) render edge-to-edge fullscreen behind Clock, Lyrics, Queue &amp; Web Audio reactive borders. Official YouTube IFrame playback remains uncropped and unobstructed in compliance with YouTube Terms without covering native controls, branding, or ads.
+            Video playback architecture: The Ambient Canvas always remains active as the visual stage. Local HTML5 videos (.mp4, .webm, .mov) can fill the background behind Clock, Lyrics, Queue &amp; reactive borders, while official YouTube IFrame playback renders in a customizable, draggable, resizable floating window without altering or obscuring native YouTube controls.
           </p>
         </section>
 
@@ -395,7 +495,7 @@ export function SettingsView() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
             {lyricStyles.map((preset) => {
               const active = settings.lyricsStyle === preset.id;
               return (
@@ -403,98 +503,48 @@ export function SettingsView() {
                   key={preset.id}
                   type="button"
                   onClick={() => updateSettings({ lyricsStyle: preset.id })}
-                  className={`p-3.5 rounded-2xl text-left transition-all border ${
+                  className={`p-3 rounded-2xl text-left transition-all border flex flex-col gap-2.5 ${
                     active
-                      ? 'bg-white/15 border-white/30'
+                      ? 'bg-white/15 border-white/35 shadow-lg'
                       : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
                   }`}
                 >
-                  <p className="text-xs font-semibold text-white">
-                    {preset.title}
-                  </p>
-                  <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
-                    {preset.desc}
-                  </p>
+                  <LyricStyleAnimatedPreview styleId={preset.id} compact />
+                  <div>
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-xs font-semibold text-white">
+                        {preset.title}
+                      </p>
+                      {active && (
+                        <span className="text-[10px] font-semibold text-emerald-300">
+                          Active
+                        </span>
+                      )}
+                    </div>
+                    <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
+                      {preset.desc}
+                    </p>
+                  </div>
                 </button>
               );
             })}
           </div>
 
-          {/* Live Lyrics Style Preview */}
-          <div
-            className="rounded-2xl border border-white/10 p-5 text-center space-y-2 overflow-hidden"
-            style={{
-              background: `radial-gradient(ellipse at center, rgba(4, 6, 12, ${previewBackdropAlpha}) 0%, rgba(12, 14, 22, 0.45) 100%)`,
-            }}
-          >
-            <p className="text-[10px] uppercase tracking-widest text-zinc-400 mb-1">
-              Live Style Preview · {lyricStyles.find((s) => s.id === settings.lyricsStyle)?.title}
-            </p>
-            <p
-              className="text-sm font-medium text-zinc-200 transition-all"
-              style={{
-                opacity: previewInactiveAlpha,
-                filter:
-                  settings.lyricsStyle === 'smooth-flow'
-                    ? 'blur(0.9px)'
-                    : settings.lyricsStyle === 'curved-carousel'
-                      ? 'blur(0.45px)'
-                      : undefined,
-                transform:
-                  settings.lyricsStyle === 'curved-carousel'
-                    ? 'perspective(520px) rotateX(20deg) scale(0.88)'
-                    : settings.lyricsStyle === 'floating-depth'
-                      ? 'perspective(500px) rotateX(12deg) translateX(-10px) scale(0.88)'
-                      : undefined,
-              }}
-            >
-              Drifting slowly through the quiet city glow
-            </p>
-            <p
-              className={`transition-all ${previewFontClass} ${
-                settings.lyricsStyle === 'minimal'
-                  ? 'font-semibold text-white'
-                  : settings.lyricsStyle === 'smooth-flow'
-                    ? 'font-display font-semibold text-white'
-                    : 'font-display font-extrabold text-white'
-              }`}
-              style={{
-                color:
-                  settings.lyricsStyle === 'karaoke-glow'
-                    ? 'rgb(var(--vybe-accent))'
-                    : undefined,
-                textShadow:
-                  settings.lyricsStyle === 'minimal'
-                    ? 'none'
-                    : settings.lyricsStyle === 'karaoke-glow'
-                      ? '0 0 20px rgba(var(--vybe-accent), 0.85), 0 0 38px rgba(var(--vybe-glow), 0.7)'
-                      : settings.lyricsStyle === 'smooth-flow'
-                        ? '0 4px 18px rgba(0,0,0,0.45)'
-                        : '0 2px 0 rgba(0,0,0,0.34), 0 6px 0 rgba(0,0,0,0.22), 0 14px 30px rgba(0,0,0,0.6), 0 0 36px rgba(var(--vybe-glow), 0.65)',
-              }}
-            >
-              Every frequency shimmers in neon light
-            </p>
-            <p
-              className="text-sm font-medium text-zinc-200 transition-all"
-              style={{
-                opacity: previewInactiveAlpha,
-                filter:
-                  settings.lyricsStyle === 'smooth-flow'
-                    ? 'blur(0.9px)'
-                    : settings.lyricsStyle === 'curved-carousel'
-                      ? 'blur(0.45px)'
-                      : undefined,
-                transform:
-                  settings.lyricsStyle === 'curved-carousel'
-                    ? 'perspective(520px) rotateX(-20deg) scale(0.88)'
-                    : settings.lyricsStyle === 'floating-depth'
-                      ? 'perspective(500px) rotateX(-12deg) translateX(10px) scale(0.88)'
-                      : undefined,
-              }}
-            >
-              Waiting for the next chord to arrive
-            </p>
+          {/* Live Selected Lyrics Style Preview */}
+          <div className="rounded-2xl border border-white/10 p-4 space-y-2.5 bg-white/[0.03]">
+            <div className="flex items-center justify-between gap-2">
+              <p className="text-[11px] uppercase tracking-widest text-zinc-400">
+                Active Style Animation Preview ·{' '}
+                <span className="text-white font-semibold">
+                  {lyricStyles.find((s) => s.id === settings.lyricsStyle)?.title ||
+                    settings.lyricsStyle}
+                </span>
+              </p>
+              <span className="text-[11px] text-zinc-400">
+                Intensity: {settings.lyricsAnimationIntensity}
+              </span>
+            </div>
+            <LyricStyleAnimatedPreview styleId={settings.lyricsStyle} />
           </div>
 
           <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
@@ -651,37 +701,97 @@ export function SettingsView() {
           </div>
         </section>
 
-        {/* Advanced Clock Appearance (Persisted per Interface Preset) */}
+        {/* Advanced Clock Appearance (Live Preview + Apply/Cancel/Reset per Preset) */}
         <section className="space-y-4">
           <div className="flex flex-wrap items-center justify-between gap-3">
             <div>
-              <h2 className="font-display text-base font-semibold text-white">
-                Clock Appearance
-              </h2>
-              <p className="text-xs text-zinc-400">
-                Typography, scaling, colors, glass panel &amp; depth effects saved independently for{' '}
-                {LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset)?.name}.
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-display text-base font-semibold text-white">
+                  Clock Appearance
+                </h2>
+                {clockHasChanges && (
+                  <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30">
+                    Unsaved changes
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Live preview &amp; customization saved independently for{' '}
+                <span className="text-zinc-200 font-medium">
+                  {LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset)?.name}
+                </span>
+                .
               </p>
             </div>
-            <button
-              type="button"
-              onClick={resetClockForPreset}
-              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
-            >
-              <RotateCcw className="w-3.5 h-3.5" />
-              <span>Reset Clock</span>
-            </button>
+            <div className="flex flex-wrap items-center gap-2">
+              <button
+                type="button"
+                onClick={handleCancelClock}
+                disabled={!clockHasChanges}
+                className="px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+              >
+                Cancel
+              </button>
+              <button
+                type="button"
+                onClick={handleApplyClock}
+                disabled={!clockHasChanges}
+                className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+              >
+                <Check className="w-3.5 h-3.5" />
+                <span>Apply</span>
+              </button>
+              <button
+                type="button"
+                onClick={handleResetClock}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>Reset Clock</span>
+              </button>
+            </div>
+          </div>
+
+          {/* Live Interactive Clock Stage Preview */}
+          <div
+            data-testid="live-clock-preview"
+            className="relative rounded-2xl border border-white/15 overflow-hidden min-h-[210px] sm:min-h-[240px] flex items-center justify-center p-6"
+            style={{
+              background:
+                'radial-gradient(ellipse at 25% 30%, rgba(var(--vybe-primary), 0.38) 0%, transparent 62%), radial-gradient(ellipse at 78% 70%, rgba(var(--vybe-glow), 0.30) 0%, transparent 60%), #070910',
+            }}
+          >
+            {currentTrack.artwork && (
+              <img
+                src={currentTrack.artwork}
+                alt=""
+                aria-hidden="true"
+                className="absolute inset-0 w-full h-full object-cover opacity-25 blur-2xl scale-110 pointer-events-none"
+              />
+            )}
+            <div className="relative z-10 w-full flex items-center justify-center">
+              {draftClock.visible ? (
+                <LargeClock configOverride={draftClock} previewMode />
+              ) : (
+                <div className="text-center py-8 text-xs text-zinc-400">
+                  Clock is hidden for this preset. Enable &ldquo;Show clock&rdquo; below to preview.
+                </div>
+              )}
+            </div>
+            <span className="absolute top-3 left-3 z-20 px-2 py-0.5 rounded-md text-[10px] font-medium bg-black/45 text-zinc-300 border border-white/10 backdrop-blur-md">
+              Live Preview
+            </span>
           </div>
 
           {/* 6 Typography Styles */}
           <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
             {CLOCK_FONT_STYLES.map((styleOpt) => {
-              const active = activeClockConfig.fontStyle === styleOpt.id;
+              const active = draftClock.fontStyle === styleOpt.id;
               return (
                 <button
                   key={styleOpt.id}
                   type="button"
-                  onClick={() => updateClockConfig({ fontStyle: styleOpt.id })}
+                  onClick={() => updateDraftClock({ fontStyle: styleOpt.id })}
                   className={`p-3 rounded-2xl text-left transition-all border ${
                     active
                       ? 'bg-white/15 border-white/35'
@@ -710,17 +820,17 @@ export function SettingsView() {
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={activeClockConfig.visible}
+                  aria-checked={draftClock.visible}
                   onClick={() =>
-                    updateClockConfig({ visible: !activeClockConfig.visible })
+                    updateDraftClock({ visible: !draftClock.visible })
                   }
                   className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
-                    activeClockConfig.visible ? 'bg-white/80' : 'bg-white/15'
+                    draftClock.visible ? 'bg-white/80' : 'bg-white/15'
                   }`}
                 >
                   <span
                     className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                      activeClockConfig.visible ? 'translate-x-5' : 'translate-x-0'
+                      draftClock.visible ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
@@ -733,9 +843,9 @@ export function SettingsView() {
                     <button
                       key={fmt}
                       type="button"
-                      onClick={() => updateClockConfig({ format: fmt })}
+                      onClick={() => updateDraftClock({ format: fmt })}
                       className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                        activeClockConfig.format === fmt
+                        draftClock.format === fmt
                           ? 'bg-white/20 text-white'
                           : 'text-zinc-400 hover:text-white'
                       }`}
@@ -751,19 +861,19 @@ export function SettingsView() {
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={activeClockConfig.showSeconds}
+                  aria-checked={draftClock.showSeconds}
                   onClick={() =>
-                    updateClockConfig({
-                      showSeconds: !activeClockConfig.showSeconds,
+                    updateDraftClock({
+                      showSeconds: !draftClock.showSeconds,
                     })
                   }
                   className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
-                    activeClockConfig.showSeconds ? 'bg-white/80' : 'bg-white/15'
+                    draftClock.showSeconds ? 'bg-white/80' : 'bg-white/15'
                   }`}
                 >
                   <span
                     className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                      activeClockConfig.showSeconds
+                      draftClock.showSeconds
                         ? 'translate-x-5'
                         : 'translate-x-0'
                     }`}
@@ -776,17 +886,17 @@ export function SettingsView() {
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={activeClockConfig.showDate}
+                  aria-checked={draftClock.showDate}
                   onClick={() =>
-                    updateClockConfig({ showDate: !activeClockConfig.showDate })
+                    updateDraftClock({ showDate: !draftClock.showDate })
                   }
                   className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
-                    activeClockConfig.showDate ? 'bg-white/80' : 'bg-white/15'
+                    draftClock.showDate ? 'bg-white/80' : 'bg-white/15'
                   }`}
                 >
                   <span
                     className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                      activeClockConfig.showDate ? 'translate-x-5' : 'translate-x-0'
+                      draftClock.showDate ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
@@ -804,13 +914,13 @@ export function SettingsView() {
                         key={sz}
                         type="button"
                         onClick={() =>
-                          updateClockConfig({
+                          updateDraftClock({
                             sizePreset: sz,
                             fontSizePx: CLOCK_SIZE_PRESET_PX[sz],
                           })
                         }
                         className={`px-3 py-1 rounded-lg text-xs font-medium capitalize transition-colors ${
-                          activeClockConfig.sizePreset === sz
+                          draftClock.sizePreset === sz
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
@@ -826,15 +936,15 @@ export function SettingsView() {
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
                     <span>Font size</span>
-                    <span className="font-mono-tabular">{activeClockConfig.fontSizePx}px</span>
+                    <span className="font-mono-tabular">{draftClock.fontSizePx}px</span>
                   </div>
                   <input
                     type="range"
                     min={36}
                     max={180}
-                    value={activeClockConfig.fontSizePx}
+                    value={draftClock.fontSizePx}
                     onChange={(e) =>
-                      updateClockConfig({ fontSizePx: Number(e.target.value) })
+                      updateDraftClock({ fontSizePx: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -844,7 +954,7 @@ export function SettingsView() {
                   <div className="flex justify-between">
                     <span>Letter spacing</span>
                     <span className="font-mono-tabular">
-                      {activeClockConfig.letterSpacingEm.toFixed(2)}em
+                      {draftClock.letterSpacingEm.toFixed(2)}em
                     </span>
                   </div>
                   <input
@@ -852,9 +962,9 @@ export function SettingsView() {
                     min={-0.04}
                     max={0.24}
                     step={0.01}
-                    value={activeClockConfig.letterSpacingEm}
+                    value={draftClock.letterSpacingEm}
                     onChange={(e) =>
-                      updateClockConfig({
+                      updateDraftClock({
                         letterSpacingEm: Number(e.target.value),
                       })
                     }
@@ -866,7 +976,7 @@ export function SettingsView() {
                   <div className="flex justify-between">
                     <span>Line height</span>
                     <span className="font-mono-tabular">
-                      {activeClockConfig.lineHeight.toFixed(2)}
+                      {draftClock.lineHeight.toFixed(2)}
                     </span>
                   </div>
                   <input
@@ -874,9 +984,9 @@ export function SettingsView() {
                     min={0.78}
                     max={1.25}
                     step={0.02}
-                    value={activeClockConfig.lineHeight}
+                    value={draftClock.lineHeight}
                     onChange={(e) =>
-                      updateClockConfig({ lineHeight: Number(e.target.value) })
+                      updateDraftClock({ lineHeight: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -886,7 +996,7 @@ export function SettingsView() {
                   <div className="flex justify-between">
                     <span>Horizontal scale</span>
                     <span className="font-mono-tabular">
-                      {activeClockConfig.scaleX.toFixed(2)}×
+                      {draftClock.scaleX.toFixed(2)}×
                     </span>
                   </div>
                   <input
@@ -894,9 +1004,9 @@ export function SettingsView() {
                     min={0.75}
                     max={1.35}
                     step={0.05}
-                    value={activeClockConfig.scaleX}
+                    value={draftClock.scaleX}
                     onChange={(e) =>
-                      updateClockConfig({ scaleX: Number(e.target.value) })
+                      updateDraftClock({ scaleX: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -906,7 +1016,7 @@ export function SettingsView() {
                   <div className="flex justify-between">
                     <span>Vertical scale</span>
                     <span className="font-mono-tabular">
-                      {activeClockConfig.scaleY.toFixed(2)}×
+                      {draftClock.scaleY.toFixed(2)}×
                     </span>
                   </div>
                   <input
@@ -914,9 +1024,9 @@ export function SettingsView() {
                     min={0.75}
                     max={1.35}
                     step={0.05}
-                    value={activeClockConfig.scaleY}
+                    value={draftClock.scaleY}
                     onChange={(e) =>
-                      updateClockConfig({ scaleY: Number(e.target.value) })
+                      updateDraftClock({ scaleY: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -925,15 +1035,15 @@ export function SettingsView() {
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
                     <span>Date size</span>
-                    <span className="font-mono-tabular">{activeClockConfig.dateSize}px</span>
+                    <span className="font-mono-tabular">{draftClock.dateSize}px</span>
                   </div>
                   <input
                     type="range"
                     min={10}
                     max={20}
-                    value={activeClockConfig.dateSize}
+                    value={draftClock.dateSize}
                     onChange={(e) =>
-                      updateClockConfig({ dateSize: Number(e.target.value) })
+                      updateDraftClock({ dateSize: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -958,9 +1068,9 @@ export function SettingsView() {
                     <button
                       key={cs.id}
                       type="button"
-                      onClick={() => updateClockConfig({ colorSource: cs.id })}
+                      onClick={() => updateDraftClock({ colorSource: cs.id })}
                       className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                        activeClockConfig.colorSource === cs.id
+                        draftClock.colorSource === cs.id
                           ? 'bg-white/20 text-white'
                           : 'bg-white/[0.06] text-zinc-400 hover:text-white'
                       }`}
@@ -968,13 +1078,13 @@ export function SettingsView() {
                       {cs.label}
                     </button>
                   ))}
-                  {activeClockConfig.colorSource === 'custom' && (
+                  {draftClock.colorSource === 'custom' && (
                     <input
                       type="color"
                       aria-label="Custom clock hex color"
-                      value={activeClockConfig.customColor}
+                      value={draftClock.customColor}
                       onChange={(e) =>
-                        updateClockConfig({ customColor: e.target.value })
+                        updateDraftClock({ customColor: e.target.value })
                       }
                       className="w-8 h-7 rounded cursor-pointer bg-transparent border border-white/20"
                     />
@@ -985,9 +1095,9 @@ export function SettingsView() {
                   <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={activeClockConfig.gradientText}
+                      checked={draftClock.gradientText}
                       onChange={(e) =>
-                        updateClockConfig({ gradientText: e.target.checked })
+                        updateDraftClock({ gradientText: e.target.checked })
                       }
                       className="accent-white rounded"
                     />
@@ -996,9 +1106,9 @@ export function SettingsView() {
                   <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                     <input
                       type="checkbox"
-                      checked={activeClockConfig.glassPanel}
+                      checked={draftClock.glassPanel}
                       onChange={(e) =>
-                        updateClockConfig({ glassPanel: e.target.checked })
+                        updateDraftClock({ glassPanel: e.target.checked })
                       }
                       className="accent-white rounded"
                     />
@@ -1011,15 +1121,15 @@ export function SettingsView() {
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
                     <span>Clock opacity</span>
-                    <span className="font-mono-tabular">{activeClockConfig.opacity}%</span>
+                    <span className="font-mono-tabular">{draftClock.opacity}%</span>
                   </div>
                   <input
                     type="range"
                     min={20}
                     max={100}
-                    value={activeClockConfig.opacity}
+                    value={draftClock.opacity}
                     onChange={(e) =>
-                      updateClockConfig({ opacity: Number(e.target.value) })
+                      updateDraftClock({ opacity: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -1028,15 +1138,15 @@ export function SettingsView() {
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
                     <span>Soft glow</span>
-                    <span className="font-mono-tabular">{activeClockConfig.glowIntensity}%</span>
+                    <span className="font-mono-tabular">{draftClock.glowIntensity}%</span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={100}
-                    value={activeClockConfig.glowIntensity}
+                    value={draftClock.glowIntensity}
                     onChange={(e) =>
-                      updateClockConfig({ glowIntensity: Number(e.target.value) })
+                      updateDraftClock({ glowIntensity: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -1045,15 +1155,15 @@ export function SettingsView() {
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
                     <span>Shadow depth</span>
-                    <span className="font-mono-tabular">{activeClockConfig.shadowDepth}%</span>
+                    <span className="font-mono-tabular">{draftClock.shadowDepth}%</span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={100}
-                    value={activeClockConfig.shadowDepth}
+                    value={draftClock.shadowDepth}
                     onChange={(e) =>
-                      updateClockConfig({ shadowDepth: Number(e.target.value) })
+                      updateDraftClock({ shadowDepth: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -1062,15 +1172,15 @@ export function SettingsView() {
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
                     <span>3D extrusion</span>
-                    <span className="font-mono-tabular">{activeClockConfig.extrusion}%</span>
+                    <span className="font-mono-tabular">{draftClock.extrusion}%</span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={100}
-                    value={activeClockConfig.extrusion}
+                    value={draftClock.extrusion}
                     onChange={(e) =>
-                      updateClockConfig({ extrusion: Number(e.target.value) })
+                      updateDraftClock({ extrusion: Number(e.target.value) })
                     }
                     className="w-full accent-white"
                   />
@@ -1080,16 +1190,16 @@ export function SettingsView() {
                   <div className="flex justify-between">
                     <span>Mirror reflection</span>
                     <span className="font-mono-tabular">
-                      {activeClockConfig.reflectionIntensity}%
+                      {draftClock.reflectionIntensity}%
                     </span>
                   </div>
                   <input
                     type="range"
                     min={0}
                     max={100}
-                    value={activeClockConfig.reflectionIntensity}
+                    value={draftClock.reflectionIntensity}
                     onChange={(e) =>
-                      updateClockConfig({
+                      updateDraftClock({
                         reflectionIntensity: Number(e.target.value),
                       })
                     }
@@ -1100,14 +1210,14 @@ export function SettingsView() {
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
                     <span>
-                      {activeClockConfig.glassPanel
+                      {draftClock.glassPanel
                         ? 'Glass transparency'
                         : 'Backdrop contrast'}
                     </span>
                     <span className="font-mono-tabular">
-                      {activeClockConfig.glassPanel
-                        ? activeClockConfig.glassTransparency
-                        : activeClockConfig.backdropContrast}
+                      {draftClock.glassPanel
+                        ? draftClock.glassTransparency
+                        : draftClock.backdropContrast}
                       %
                     </span>
                   </div>
@@ -1116,13 +1226,13 @@ export function SettingsView() {
                     min={0}
                     max={100}
                     value={
-                      activeClockConfig.glassPanel
-                        ? activeClockConfig.glassTransparency
-                        : activeClockConfig.backdropContrast
+                      draftClock.glassPanel
+                        ? draftClock.glassTransparency
+                        : draftClock.backdropContrast
                     }
                     onChange={(e) =>
-                      updateClockConfig(
-                        activeClockConfig.glassPanel
+                      updateDraftClock(
+                        draftClock.glassPanel
                           ? { glassTransparency: Number(e.target.value) }
                           : { backdropContrast: Number(e.target.value) }
                       )
@@ -1494,33 +1604,329 @@ export function SettingsView() {
             </div>
           </div>
           <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-            {providers.map((provider) => (
-              <div
-                key={provider.id}
-                className="vybe-glass-subtle rounded-2xl p-4 space-y-1.5"
-              >
-                <div className="flex items-center justify-between gap-2">
-                  <p className="text-sm font-medium text-white">
-                    {provider.name}
-                  </p>
-                  <span
-                    className={`text-[11px] font-medium ${
-                      provider.status === 'connected'
-                        ? 'text-emerald-300'
-                        : 'text-zinc-400'
-                    }`}
-                  >
-                    {provider.status === 'connected'
-                      ? 'Active'
-                      : 'Not Configured'}
-                  </span>
+            {providers.map((provider) => {
+              const capEntries = [
+                { key: 'search', label: 'Search' },
+                { key: 'metadata', label: 'Metadata' },
+                { key: 'artwork', label: 'Artwork' },
+                { key: 'artistProfiles', label: 'Artists' },
+                { key: 'albumDiscovery', label: 'Albums' },
+                { key: 'playback', label: 'Playback' },
+              ] as const;
+
+              return (
+                <div
+                  key={provider.id}
+                  className="vybe-glass-subtle rounded-2xl p-4 space-y-2.5 flex flex-col justify-between"
+                >
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <p className="text-sm font-medium text-white">
+                        {provider.name}
+                      </p>
+                      <span
+                        className={`text-[11px] font-medium ${
+                          provider.status === 'connected'
+                            ? 'text-emerald-300'
+                            : provider.status === 'pending-configuration'
+                              ? 'text-amber-300'
+                              : 'text-zinc-400'
+                        }`}
+                      >
+                        {provider.status === 'connected'
+                          ? 'Connected'
+                          : provider.status === 'pending-configuration'
+                            ? 'Pending Config'
+                            : 'Not Configured'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-400 leading-relaxed">
+                      {provider.description}
+                    </p>
+                    {provider.id === 'spotify' && provider.configReason && !spotifyStatus?.authenticated && (
+                      <p className="text-[11px] text-amber-200/85 leading-snug">
+                        {provider.configReason}
+                      </p>
+                    )}
+                  </div>
+
+                  <div className="space-y-2 pt-2 border-t border-white/10">
+                    {provider.id === 'spotify' && (
+                      <div className="space-y-1">
+                        {spotifyStatus?.authenticated ? (
+                          <button
+                            type="button"
+                            onClick={handleSpotifyDisconnect}
+                            disabled={spotifyBusy}
+                            className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-rose-500/20 text-zinc-100 hover:text-rose-100 disabled:opacity-50 transition-colors"
+                          >
+                            {spotifyBusy ? 'Disconnecting...' : 'Disconnect Spotify'}
+                          </button>
+                        ) : (
+                          <button
+                            type="button"
+                            onClick={handleSpotifyConnect}
+                            disabled={!spotifyStatus?.configured || spotifyBusy}
+                            title={
+                              spotifyStatus?.configured
+                                ? 'Connect Spotify account via OAuth PKCE'
+                                : 'Configure SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI on the server to enable'
+                            }
+                            className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 disabled:bg-white/[0.05] disabled:text-zinc-400 disabled:cursor-not-allowed transition-colors"
+                          >
+                            {spotifyBusy
+                              ? 'Opening Spotify...'
+                              : spotifyStatus?.configured
+                                ? 'Connect Spotify'
+                                : 'Pending Deployment URL'}
+                          </button>
+                        )}
+                        {spotifyActionMsg && (
+                          <p className="text-[10px] text-zinc-300">
+                            {spotifyActionMsg}
+                          </p>
+                        )}
+                      </div>
+                    )}
+
+                    <div className="flex flex-wrap gap-1">
+                      {capEntries.map(({ key, label }) => {
+                        const supported = provider.capabilityDetails[key];
+                        return (
+                          <span
+                            key={key}
+                            className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
+                              supported
+                                ? 'bg-white/10 text-zinc-200'
+                                : 'bg-white/[0.03] text-zinc-500 line-through'
+                            }`}
+                          >
+                            {label}
+                          </span>
+                        );
+                      })}
+                    </div>
+                    <p className="text-[10px] text-zinc-400">
+                      Auth: {provider.authRequirement}
+                    </p>
+                  </div>
                 </div>
-                <p className="text-xs text-zinc-400 leading-relaxed">
-                  {provider.description}
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Collapsible Developer Diagnostics */}
+        <section className="space-y-3 pt-2 border-t border-white/10">
+          <button
+            type="button"
+            onClick={() => setDiagOpen((o) => !o)}
+            aria-expanded={diagOpen}
+            className="w-full flex items-center justify-between gap-3 py-1 text-left group"
+          >
+            <div className="flex items-center gap-2.5">
+              <Activity className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
+              <div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  Developer Diagnostics
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  API quota consumption, persistent cache efficiency, deduplication, and provider readiness (no secrets exposed).
                 </p>
               </div>
-            ))}
-          </div>
+            </div>
+            <span className="p-1.5 rounded-lg bg-white/[0.06] text-zinc-300">
+              {diagOpen ? (
+                <ChevronUp className="w-4 h-4" />
+              ) : (
+                <ChevronDown className="w-4 h-4" />
+              )}
+            </span>
+          </button>
+
+          {diagOpen && (
+            <div className="vybe-glass-subtle rounded-2xl p-4 space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <span className="text-xs text-zinc-300">
+                  Active Music Source:{' '}
+                  <strong className="text-white">
+                    {settings.activeMusicSource}
+                  </strong>
+                </span>
+                <div className="flex items-center gap-2">
+                  <button
+                    type="button"
+                    onClick={loadDiagnostics}
+                    disabled={diagLoading}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 text-white disabled:opacity-50 transition-colors"
+                  >
+                    <RefreshCw
+                      className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`}
+                    />
+                    <span>Refresh</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={async () => {
+                      await clearAllPersistentCache();
+                      setCacheClearedNote('Local IndexedDB cache cleared.');
+                      void loadDiagnostics();
+                    }}
+                    className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/[0.07] hover:bg-rose-500/20 text-zinc-200 hover:text-rose-100 transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5" />
+                    <span>Clear Local Cache</span>
+                  </button>
+                </div>
+              </div>
+
+              {cacheClearedNote && (
+                <p className="text-[11px] text-emerald-300">{cacheClearedNote}</p>
+              )}
+
+              {!diagSnapshot ? (
+                <p className="text-xs text-zinc-400">
+                  {diagLoading
+                    ? 'Loading telemetry...'
+                    : 'Diagnostics unavailable right now.'}
+                </p>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
+                  {/* YouTube Quota & Requests */}
+                  <div className="rounded-xl bg-black/25 border border-white/10 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white">
+                        YouTube Data API
+                      </span>
+                      <span
+                        className={`text-[10px] font-mono-tabular ${
+                          diagSnapshot.youtube.quotaExhausted
+                            ? 'text-rose-300'
+                            : diagSnapshot.youtube.configured
+                              ? 'text-emerald-300'
+                              : 'text-zinc-400'
+                        }`}
+                      >
+                        {diagSnapshot.youtube.quotaExhausted
+                          ? 'QUOTA BLOCKED'
+                          : diagSnapshot.youtube.configured
+                            ? 'CONFIGURED'
+                            : 'NOT CONFIGURED'}
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-y-1 text-[11px] text-zinc-300 font-mono-tabular">
+                      <span className="text-zinc-400">Outbound Requests:</span>
+                      <span className="text-right">
+                        {diagSnapshot.youtube.requestsMade}
+                      </span>
+                      <span className="text-zinc-400">Estimated Quota:</span>
+                      <span className="text-right">
+                        {diagSnapshot.youtube.estimatedUnitsUsed} /{' '}
+                        {diagSnapshot.youtube.dailyLimitReference}
+                      </span>
+                      <span className="text-zinc-400">Search Calls (100u):</span>
+                      <span className="text-right">
+                        {diagSnapshot.youtube.requestsByEndpoint?.search ?? 0}
+                      </span>
+                      <span className="text-zinc-400">Video/List Calls (1u):</span>
+                      <span className="text-right">
+                        {(diagSnapshot.youtube.requestsByEndpoint?.videos ?? 0) +
+                          (diagSnapshot.youtube.requestsByEndpoint?.playlistItems ?? 0) +
+                          (diagSnapshot.youtube.requestsByEndpoint?.channels ?? 0) +
+                          (diagSnapshot.youtube.requestsByEndpoint?.playlists ?? 0)}
+                      </span>
+                      <span className="text-zinc-400">Retries / Cooldown:</span>
+                      <span className="text-right">
+                        {diagSnapshot.youtube.retriesPerformed} /{' '}
+                        {diagSnapshot.youtube.cooldownActive ? 'Active' : 'Idle'}
+                      </span>
+                    </div>
+                    {diagSnapshot.youtube.lastErrorCode && (
+                      <p className="text-[11px] text-amber-200 pt-1 border-t border-white/10">
+                        Last Error: {diagSnapshot.youtube.lastErrorCode}
+                        {diagSnapshot.youtube.lastErrorMessage
+                          ? ` — ${diagSnapshot.youtube.lastErrorMessage}`
+                          : ''}
+                      </p>
+                    )}
+                  </div>
+
+                  {/* Server & Client Cache Efficiency */}
+                  <div className="rounded-xl bg-black/25 border border-white/10 p-3.5 space-y-2">
+                    <div className="flex items-center justify-between">
+                      <span className="font-semibold text-white flex items-center gap-1.5">
+                        <Database className="w-3.5 h-3.5 text-zinc-400" />
+                        <span>Cache &amp; Deduplication</span>
+                      </span>
+                      <span className="text-[10px] font-mono-tabular text-zinc-400">
+                        {diagSnapshot.cache.persistentEntries} disk entries
+                      </span>
+                    </div>
+                    <div className="grid grid-cols-2 gap-y-1 text-[11px] text-zinc-300 font-mono-tabular">
+                      <span className="text-zinc-400">Server Hits / Misses:</span>
+                      <span className="text-right">
+                        {diagSnapshot.youtube.cacheHits} /{' '}
+                        {diagSnapshot.youtube.cacheMisses}
+                      </span>
+                      <span className="text-zinc-400">Server Stale / Neg:</span>
+                      <span className="text-right">
+                        {diagSnapshot.youtube.staleHits} /{' '}
+                        {diagSnapshot.youtube.negativeHits}
+                      </span>
+                      <span className="text-zinc-400">Server Deduplicated:</span>
+                      <span className="text-right">
+                        {diagSnapshot.youtube.duplicatesPrevented}
+                      </span>
+                      <span className="text-zinc-400">Client IDB Hits / Miss:</span>
+                      <span className="text-right">
+                        {diagSnapshot.client.cacheHits} /{' '}
+                        {diagSnapshot.client.cacheMisses}
+                      </span>
+                      <span className="text-zinc-400">Client Deduplicated:</span>
+                      <span className="text-right">
+                        {diagSnapshot.client.duplicatesPrevented}
+                      </span>
+                      <span className="text-zinc-400">Quota-Gate Skips:</span>
+                      <span className="text-right">
+                        {diagSnapshot.client.quotaBlockedSkips}
+                      </span>
+                    </div>
+                  </div>
+
+                  {/* Spotify OAuth Readiness */}
+                  <div className="sm:col-span-2 rounded-xl bg-black/25 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
+                    <div className="space-y-0.5">
+                      <p className="font-semibold text-white">
+                        Spotify Integration Readiness
+                      </p>
+                      <p className="text-zinc-400">
+                        Client ID:{' '}
+                        {diagSnapshot.spotify.hasClientId ? 'Set' : 'Missing'} ·
+                        Redirect URI:{' '}
+                        {diagSnapshot.spotify.hasRedirectUri ? 'Set' : 'Missing'}{' '}
+                        · Callback Path: {diagSnapshot.spotify.callbackPath}
+                      </p>
+                    </div>
+                    <span
+                      className={`px-2 py-0.5 rounded font-mono-tabular ${
+                        diagSnapshot.spotify.authenticated
+                          ? 'bg-emerald-500/20 text-emerald-200'
+                          : diagSnapshot.spotify.configured
+                            ? 'bg-sky-500/20 text-sky-200'
+                            : 'bg-amber-500/20 text-amber-200'
+                      }`}
+                    >
+                      {diagSnapshot.spotify.authenticated
+                        ? 'AUTHENTICATED'
+                        : diagSnapshot.spotify.configured
+                          ? 'READY FOR AUTH'
+                          : 'PENDING DEPLOYMENT URL'}
+                    </span>
+                  </div>
+                </div>
+              )}
+            </div>
+          )}
         </section>
       </div>
     </motion.div>

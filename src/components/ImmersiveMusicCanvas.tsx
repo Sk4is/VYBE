@@ -224,13 +224,11 @@ export function ImmersiveMusicCanvas() {
   const pointerRef = useRef({ nx: 0, ny: 0, tx: 0, ty: 0 });
 
   const isLyricsOnly = settings.visualMode === 'lyrics-only';
-  const hasYouTubeVideo =
-    currentTrack.sourceType === 'youtube' && Boolean(currentTrack.youtubeVideoId);
   const hasHtml5Video = Boolean(currentTrack.videoUrl);
   const isVideoBg =
     activeView === 'home' &&
     settings.backgroundMode === 'video' &&
-    (hasYouTubeVideo || hasHtml5Video);
+    hasHtml5Video;
   const intensity = Math.max(0, Math.min(1, settings.backgroundIntensity / 100));
   const motionEnabled = !settings.reducedMotion && intensity > 0.03 && !isVideoBg;
 

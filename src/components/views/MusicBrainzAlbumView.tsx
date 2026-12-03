@@ -4,11 +4,8 @@ import { useEffect, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { fetchReleaseTracks } from '../../services/metadataService';
 import { formatTime } from '../../services/musicProvider';
-import {
-  matchYouTubeRecording,
-  YouTubeServiceError,
-} from '../../services/youtubeService';
-import { MusicBrainzReleaseTrack } from '../../types/music';
+import { resolvePlayableTrack } from '../../services/musicSearchService';
+import { MusicBrainzReleaseTrack, Track } from '../../types/music';
 import { ArtworkImage } from '../ArtworkImage';
 
 function extractFeaturedForTrack(
@@ -36,6 +33,7 @@ export function MusicBrainzAlbumView() {
     selectedMbReleaseId,
     currentTrack,
     playTrack,
+    registerTracks,
     navigateTo,
     settings,
   } = useVybe();
@@ -43,6 +41,7 @@ export function MusicBrainzAlbumView() {
   const [loading, setLoading] = useState(true);
   const [error, setError] = useState<string | null>(null);
   const [matchingTrackId, setMatchingTrackId] = useState<string | null>(null);
+  const [resolvedMap, setResolvedMap] = useState<Record<string, Track>>({});
   const [matchError, setMatchError] = useState<{
     message: string;
     searchUrl: string;
@@ -86,6 +85,12 @@ export function MusicBrainzAlbumView() {
 
   const handlePlayReleaseTrack = async (tr: MusicBrainzReleaseTrack) => {
     if (!releaseData) return;
+    const cachedTrack = resolvedMap[tr.id];
+    if (cachedTrack) {
+      playTrack(cachedTrack.id, undefined, cachedTrack);
+      return;
+    }
+
     setMatchingTrackId(tr.id);
     setMatchError(null);
 
@@ -95,65 +100,35 @@ export function MusicBrainzAlbumView() {
       releaseData.artistName,
       tr.title
     );
-    const fallbackSearchUrl = `https://www.youtube.com/results?search_query=${encodeURIComponent(
-      `${trackArtist} ${tr.title}`
-    )}`;
 
     try {
-      const matched = await matchYouTubeRecording(
-        tr.title,
-        trackArtist,
-        tr.duration,
-        undefined,
-        {
-          album: releaseData.title,
-          featured,
-        }
-      );
-      if (!matched) {
+      const res = await resolvePlayableTrack({
+        title: tr.title,
+        artistName: trackArtist,
+        albumTitle: releaseData.title,
+        duration: tr.duration,
+        artwork: releaseData.artwork,
+        recordingId: tr.recordingId,
+        releaseGroupId: releaseData.releaseGroupId,
+        releaseType: releaseData.primaryType,
+        releaseDate: releaseData.releaseDate,
+        featuredArtists: featured,
+      });
+
+      if (!res.ok || !res.track) {
         setMatchError({
-          message: `No embeddable YouTube playback found for "${tr.title}".`,
-          searchUrl: fallbackSearchUrl,
+          message:
+            res.message ||
+            `No embeddable YouTube playback found for "${tr.title}".`,
+          searchUrl: res.externalSearchUrl,
         });
         return;
       }
 
-      // Preserve MusicBrainz & Cover Art Archive official release artwork and metadata cleanly
-      const enriched = {
-        ...matched,
-        title: tr.title,
-        artistName: trackArtist,
-        featuredArtists:
-          featured.length > 0 ? featured : matched.featuredArtists,
-        albumTitle: releaseData.title,
-        releaseType: releaseData.primaryType,
-        releaseDate: releaseData.releaseDate,
-        officialArtwork: releaseData.artwork,
-        artwork: releaseData.artwork || matched.artwork,
-        musicBrainz: {
-          recordingId: tr.recordingId,
-          releaseGroupId: releaseData.releaseGroupId,
-          confidence: 'high' as const,
-        },
-        metadataStatus: 'verified' as const,
-      };
-
+      const enriched = res.track;
+      setResolvedMap((prev) => ({ ...prev, [tr.id]: enriched }));
+      registerTracks([enriched], true);
       playTrack(enriched.id, undefined, enriched);
-    } catch (err) {
-      if (err instanceof YouTubeServiceError) {
-        setMatchError({
-          message: err.message,
-          searchUrl: err.externalSearchUrl || fallbackSearchUrl,
-        });
-      } else {
-        setMatchError({
-          message:
-            err instanceof Error
-              ? err.message
-              : `Unable to match "${tr.title}" on YouTube.`,
-          searchUrl: fallbackSearchUrl,
-        });
-      }
     } finally {
       setMatchingTrackId(null);
     }
@@ -164,7 +139,7 @@ export function MusicBrainzAlbumView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
       <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8">
         <div className="mb-6 flex items-center justify-between">
