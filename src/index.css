@@ -11,6 +11,9 @@
     --font-display: 'Outfit', system-ui, sans-serif;
     --font-sans: 'Plus Jakarta Sans', system-ui, sans-serif;
     --font-clock: 'Barlow Condensed', system-ui, sans-serif;
+    --font-clock-serif: 'Cormorant Garamond', Georgia, serif;
+    --font-clock-mono: 'JetBrains Mono', monospace;
+    --font-clock-neon: 'Antonio', sans-serif;
   }
 
   html,
@@ -32,6 +35,21 @@
 
 .font-clock {
   font-family: var(--font-clock);
+  font-variant-numeric: tabular-nums;
+}
+
+.font-clock-serif {
+  font-family: var(--font-clock-serif);
+  font-variant-numeric: tabular-nums;
+}
+
+.font-clock-mono {
+  font-family: var(--font-clock-mono);
+  font-variant-numeric: tabular-nums;
+}
+
+.font-clock-neon {
+  font-family: var(--font-clock-neon);
   font-variant-numeric: tabular-nums;
 }
 
@@ -143,23 +161,39 @@
 .vybe-glass {
   background: linear-gradient(
     180deg,
-    rgba(22, 25, 34, 0.44) 0%,
-    rgba(11, 13, 19, 0.46) 100%
+    rgba(20, 23, 32, 0.38) 0%,
+    rgba(10, 12, 18, 0.44) 100%
   );
-  backdrop-filter: blur(26px) saturate(145%);
-  -webkit-backdrop-filter: blur(26px) saturate(145%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.2),
-    0 20px 50px rgba(0, 0, 0, 0.45);
+    inset 0 1px 0 rgba(255, 255, 255, 0.16),
+    0 20px 52px rgba(0, 0, 0, 0.42);
 }
 
 .vybe-glass-subtle {
-  background: rgba(16, 18, 24, 0.28);
-  backdrop-filter: blur(18px) saturate(135%);
-  -webkit-backdrop-filter: blur(18px) saturate(135%);
-  border: 1px solid rgba(255, 255, 255, 0.1);
-  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.14);
+  background: rgba(14, 16, 22, 0.24);
+  backdrop-filter: blur(16px) saturate(135%);
+  -webkit-backdrop-filter: blur(16px) saturate(135%);
+  border: 1px solid rgba(255, 255, 255, 0.09);
+  box-shadow: inset 0 1px 0 rgba(255, 255, 255, 0.12);
+}
+
+.vybe-glass-floating {
+  background: linear-gradient(
+    155deg,
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(14, 16, 24, 0.28) 45%,
+    rgba(8, 10, 15, 0.38) 100%
+  );
+  backdrop-filter: blur(22px) saturate(145%);
+  -webkit-backdrop-filter: blur(22px) saturate(145%);
+  border: 1px solid rgba(255, 255, 255, 0.11);
+  box-shadow:
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    0 24px 56px -14px rgba(0, 0, 0, 0.55),
+    0 0 28px -12px rgba(var(--vybe-glow), 0.2);
 }
 
 /* Sculpted curved convex 3D bottom playback capsule */
@@ -167,65 +201,65 @@
   position: relative;
   background: linear-gradient(
     180deg,
-    rgba(255, 255, 255, 0.12) 0%,
-    rgba(18, 20, 28, 0.44) 26%,
-    rgba(9, 11, 17, 0.56) 100%
+    rgba(255, 255, 255, 0.1) 0%,
+    rgba(16, 18, 26, 0.38) 28%,
+    rgba(8, 10, 16, 0.5) 100%
   );
-  backdrop-filter: blur(28px) saturate(155%);
-  -webkit-backdrop-filter: blur(28px) saturate(155%);
-  border: 1px solid rgba(255, 255, 255, 0.16);
+  backdrop-filter: blur(24px) saturate(150%);
+  -webkit-backdrop-filter: blur(24px) saturate(150%);
+  border: 1px solid rgba(255, 255, 255, 0.14);
   box-shadow:
-    inset 0 1.5px 0 rgba(255, 255, 255, 0.3),
-    inset 0 -1.5px 0 rgba(0, 0, 0, 0.45),
-    inset 0 12px 24px -14px rgba(var(--vybe-accent), 0.22),
-    0 24px 56px -12px rgba(0, 0, 0, 0.65),
-    0 0 38px -14px rgba(var(--vybe-glow), 0.34);
-  transform: perspective(1100px) rotateX(3.2deg);
+    inset 0 1.5px 0 rgba(255, 255, 255, 0.26),
+    inset 0 -1.5px 0 rgba(0, 0, 0, 0.42),
+    inset 0 12px 24px -14px rgba(var(--vybe-accent), 0.2),
+    0 22px 54px -12px rgba(0, 0, 0, 0.62),
+    0 0 36px -14px rgba(var(--vybe-glow), 0.3);
+  transform: perspective(1100px) rotateX(2.6deg);
   transform-origin: center bottom;
   transition: transform 0.35s ease, box-shadow 0.45s ease;
 }
 
 .vybe-glass-curved-bar:hover {
-  transform: perspective(1100px) rotateX(1.2deg);
+  transform: perspective(1100px) rotateX(0.8deg);
 }
 
 /* Curved floating spatial left queue panel */
 .vybe-glass-curved-panel {
   background: linear-gradient(
     145deg,
-    rgba(255, 255, 255, 0.09) 0%,
-    rgba(14, 16, 23, 0.34) 38%,
-    rgba(8, 10, 15, 0.44) 100%
+    rgba(255, 255, 255, 0.07) 0%,
+    rgba(14, 16, 23, 0.26) 40%,
+    rgba(8, 10, 15, 0.36) 100%
   );
-  backdrop-filter: blur(24px) saturate(145%);
-  -webkit-backdrop-filter: blur(24px) saturate(145%);
-  border: 1px solid rgba(255, 255, 255, 0.13);
+  backdrop-filter: blur(22px) saturate(140%);
+  -webkit-backdrop-filter: blur(22px) saturate(140%);
+  border: 1px solid rgba(255, 255, 255, 0.1);
   box-shadow:
-    inset 0 1px 0 rgba(255, 255, 255, 0.24),
-    inset -1px 0 0 rgba(255, 255, 255, 0.08),
-    inset 0 -1px 0 rgba(0, 0, 0, 0.4),
-    12px 24px 48px -12px rgba(0, 0, 0, 0.56),
-    0 0 28px -12px rgba(var(--vybe-glow), 0.24);
+    inset 0 1px 0 rgba(255, 255, 255, 0.18),
+    inset -1px 0 0 rgba(255, 255, 255, 0.06),
+    inset 0 -1px 0 rgba(0, 0, 0, 0.35),
+    12px 24px 48px -12px rgba(0, 0, 0, 0.5),
+    0 0 26px -12px rgba(var(--vybe-glow), 0.2);
 }
 
 @media (min-width: 1024px) {
   .vybe-glass-curved-panel {
-    transform: perspective(1050px) rotateY(4.5deg);
+    transform: perspective(1050px) rotateY(4deg);
     transform-origin: left center;
     transition: transform 0.4s ease, box-shadow 0.4s ease;
   }
 
   .vybe-glass-curved-panel:hover {
-    transform: perspective(1050px) rotateY(1.2deg);
+    transform: perspective(1050px) rotateY(1deg);
   }
 }
 
 .vybe-transport-well {
-  background: rgba(0, 0, 0, 0.26);
-  border: 1px solid rgba(255, 255, 255, 0.09);
+  background: rgba(0, 0, 0, 0.22);
+  border: 1px solid rgba(255, 255, 255, 0.08);
   box-shadow:
-    inset 0 2px 6px rgba(0, 0, 0, 0.45),
-    0 1px 0 rgba(255, 255, 255, 0.08);
+    inset 0 2px 6px rgba(0, 0, 0, 0.42),
+    0 1px 0 rgba(255, 255, 255, 0.07);
 }
 
 .vybe-btn-depth {

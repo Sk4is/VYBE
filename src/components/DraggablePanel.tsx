@@ -1,0 +1,325 @@
+import { GripHorizontal } from 'lucide-react';
+import React, { useRef, useState } from 'react';
+import { useVybe } from '../context/VybeContext';
+import { MODULE_CONSTRAINTS } from '../data/layoutPresets';
+import { LayoutModuleId } from '../types/music';
+import { useLayoutEditorContext } from './LayoutEditor';
+
+type ResizeDir = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e';
+
+interface DraggablePanelProps {
+  moduleId: LayoutModuleId;
+  children: React.ReactNode;
+  className?: string;
+  zIndex?: number;
+  allowPointerEventsInNormal?: boolean;
+}
+
+export function DraggablePanel({
+  moduleId,
+  children,
+  className = '',
+  zIndex = 24,
+  allowPointerEventsInNormal = true,
+}: DraggablePanelProps) {
+  const {
+    isEditingLayout,
+    selectedLayoutModule,
+    setSelectedLayoutModule,
+    getModuleGeometry,
+    updateModuleGeometry,
+  } = useVybe();
+
+  const editorCtx = useLayoutEditorContext();
+  const [dragging, setDragging] = useState(false);
+  const [resizing, setResizing] = useState(false);
+
+  const geom = getModuleGeometry(moduleId);
+  const constraint = MODULE_CONSTRAINTS[moduleId];
+  const isSelected = isEditingLayout && selectedLayoutModule === moduleId;
+
+  const dragStateRef = useRef<{
+    startX: number;
+    startY: number;
+    origXPct: number;
+    origYPct: number;
+    origWPct: number;
+    origHPct: number;
+  } | null>(null);
+
+  if (geom.visible === false) {
+    return null;
+  }
+
+  const wPct = geom.wPct ?? 24;
+  const hPct = geom.hPct ?? 24;
+
+  const startDrag = (e: React.PointerEvent) => {
+    if (!isEditingLayout) return;
+    if ((e.target as HTMLElement)?.dataset?.resizeHandle) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    setSelectedLayoutModule(moduleId);
+    setDragging(true);
+
+    const vw = Math.max(320, window.innerWidth);
+    const vh = Math.max(320, window.innerHeight);
+
+    dragStateRef.current = {
+      startX: e.clientX,
+      startY: e.clientY,
+      origXPct: geom.xPct,
+      origYPct: geom.yPct,
+      origWPct: wPct,
+      origHPct: hPct,
+    };
+
+    const handleMove = (ev: PointerEvent) => {
+      if (!dragStateRef.current) return;
+      const dxPct = ((ev.clientX - dragStateRef.current.startX) / vw) * 100;
+      const dyPct = ((ev.clientY - dragStateRef.current.startY) / vh) * 100;
+      const rawX = dragStateRef.current.origXPct + dxPct;
+      const rawY = dragStateRef.current.origYPct + dyPct;
+
+      const snapped = editorCtx
+        ? editorCtx.snapPosition(
+            moduleId,
+            rawX,
+            rawY,
+            dragStateRef.current.origWPct,
+            dragStateRef.current.origHPct
+          )
+        : { xPct: rawX, yPct: rawY };
+
+      updateModuleGeometry(moduleId, {
+        xPct: snapped.xPct,
+        yPct: snapped.yPct,
+      });
+    };
+
+    const handleUp = () => {
+      dragStateRef.current = null;
+      setDragging(false);
+      editorCtx?.clearGuides();
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
+  const startResize = (dir: ResizeDir, e: React.PointerEvent) => {
+    if (!isEditingLayout || !constraint.resizable) return;
+    e.preventDefault();
+    e.stopPropagation();
+
+    setSelectedLayoutModule(moduleId);
+    setResizing(true);
+
+    const vw = Math.max(320, window.innerWidth);
+    const vh = Math.max(320, window.innerHeight);
+
+    const startX = e.clientX;
+    const startY = e.clientY;
+    const origX = geom.xPct;
+    const origY = geom.yPct;
+    const origW = wPct;
+    const origH = hPct;
+
+    const handleMove = (ev: PointerEvent) => {
+      const dxPct = ((ev.clientX - startX) / vw) * 100;
+      const dyPct = ((ev.clientY - startY) / vh) * 100;
+
+      let nextW = origW;
+      let nextH = origH;
+      let nextX = origX;
+      let nextY = origY;
+
+      if (dir.includes('e')) {
+        nextW = Math.max(
+          constraint.minW,
+          Math.min(constraint.maxW, origW + dxPct * 2)
+        );
+      } else if (dir.includes('w')) {
+        nextW = Math.max(
+          constraint.minW,
+          Math.min(constraint.maxW, origW - dxPct * 2)
+        );
+      }
+
+      if (dir.includes('s')) {
+        nextH = Math.max(
+          constraint.minH,
+          Math.min(constraint.maxH, origH + dyPct * 2)
+        );
+      } else if (dir.includes('n')) {
+        nextH = Math.max(
+          constraint.minH,
+          Math.min(constraint.maxH, origH - dyPct * 2)
+        );
+      }
+
+      // If single-edge resize feels better anchored from opposite edge: keep symmetric or nudge slightly
+      if (dir === 'e' || dir === 'w') {
+        nextX = origX;
+      }
+      if (dir === 'n' || dir === 's') {
+        nextY = origY;
+      }
+
+      updateModuleGeometry(moduleId, {
+        xPct: nextX,
+        yPct: nextY,
+        wPct: nextW,
+        hPct: nextH,
+      });
+    };
+
+    const handleUp = () => {
+      setResizing(false);
+      window.removeEventListener('pointermove', handleMove);
+      window.removeEventListener('pointerup', handleUp);
+    };
+
+    window.addEventListener('pointermove', handleMove);
+    window.addEventListener('pointerup', handleUp);
+  };
+
+  const handleKeyDown = (e: React.KeyboardEvent) => {
+    if (!isEditingLayout) return;
+    const step = e.shiftKey ? 0.25 : 1.0;
+    let dx = 0;
+    let dy = 0;
+    if (e.key === 'ArrowLeft') dx = -step;
+    else if (e.key === 'ArrowRight') dx = step;
+    else if (e.key === 'ArrowUp') dy = -step;
+    else if (e.key === 'ArrowDown') dy = step;
+    else return;
+
+    e.preventDefault();
+    e.stopPropagation();
+    setSelectedLayoutModule(moduleId);
+    updateModuleGeometry(moduleId, {
+      xPct: geom.xPct + dx,
+      yPct: geom.yPct + dy,
+    });
+  };
+
+  return (
+    <div
+      data-layout-module={moduleId}
+      role={isEditingLayout ? 'region' : undefined}
+      aria-label={isEditingLayout ? `${constraint.label} layout panel` : undefined}
+      tabIndex={isEditingLayout ? 0 : undefined}
+      onKeyDown={handleKeyDown}
+      onPointerDown={startDrag}
+      style={{
+        left: `${geom.xPct}%`,
+        top: `${geom.yPct}%`,
+        width: `${wPct}%`,
+        height: `${hPct}%`,
+        transform: 'translate(-50%, -50%)',
+        zIndex: isEditingLayout
+          ? dragging || resizing
+            ? 55
+            : isSelected
+              ? 40
+              : zIndex
+          : zIndex,
+      }}
+      className={`fixed transition-[box-shadow] duration-200 ${
+        isEditingLayout
+          ? `pointer-events-auto cursor-grab active:cursor-grabbing rounded-2xl ${
+              isSelected
+                ? 'ring-2 ring-amber-300/90 shadow-[0_0_28px_rgba(251,191,36,0.28)]'
+                : 'ring-1 ring-white/30 hover:ring-white/60'
+            }`
+          : allowPointerEventsInNormal
+            ? 'pointer-events-auto'
+            : 'pointer-events-none'
+      } ${className}`}
+    >
+      {/* Content container: during Edit Layout, child buttons ignore clicks so whole panel drags cleanly */}
+      <div
+        className={`w-full h-full ${
+          isEditingLayout ? 'pointer-events-none select-none' : ''
+        }`}
+      >
+        {children}
+      </div>
+
+      {/* Edit Mode Overlay Badge + Resize Handles */}
+      {isEditingLayout && (
+        <>
+          <div className="absolute -top-6 left-1/2 -translate-x-1/2 px-2 py-0.5 rounded-md bg-black/80 border border-white/20 text-[10px] font-medium text-white whitespace-nowrap flex items-center gap-1 shadow-lg pointer-events-none">
+            <GripHorizontal className="w-3 h-3 text-amber-300" />
+            <span>{constraint.label}</span>
+            {(dragging || resizing || isSelected) && (
+              <span className="text-zinc-400 font-mono-tabular">
+                {Math.round(wPct)}%×{Math.round(hPct)}%
+              </span>
+            )}
+          </div>
+
+          {constraint.resizable && (
+            <>
+              {(
+                [
+                  {
+                    dir: 'nw' as ResizeDir,
+                    cls: '-top-1.5 -left-1.5 cursor-nwse-resize',
+                  },
+                  {
+                    dir: 'ne' as ResizeDir,
+                    cls: '-top-1.5 -right-1.5 cursor-nesw-resize',
+                  },
+                  {
+                    dir: 'sw' as ResizeDir,
+                    cls: '-bottom-1.5 -left-1.5 cursor-nesw-resize',
+                  },
+                  {
+                    dir: 'se' as ResizeDir,
+                    cls: '-bottom-1.5 -right-1.5 cursor-nwse-resize',
+                  },
+                ] as const
+              ).map((h) => (
+                <button
+                  key={h.dir}
+                  type="button"
+                  data-resize-handle="true"
+                  aria-label={`Resize ${constraint.label} ${h.dir}`}
+                  onPointerDown={(e) => startResize(h.dir, e)}
+                  className={`absolute ${h.cls} w-3.5 h-3.5 rounded-full bg-white border-2 border-zinc-900 shadow-md hover:scale-125 transition-transform pointer-events-auto`}
+                />
+              ))}
+
+              {/* Subtle horizontal & vertical edge handles */}
+              <div
+                data-resize-handle="true"
+                onPointerDown={(e) => startResize('e', e)}
+                className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-7 rounded-full bg-white/70 hover:bg-white cursor-ew-resize pointer-events-auto"
+              />
+              <div
+                data-resize-handle="true"
+                onPointerDown={(e) => startResize('w', e)}
+                className="absolute top-1/2 -left-1 -translate-y-1/2 w-2 h-7 rounded-full bg-white/70 hover:bg-white cursor-ew-resize pointer-events-auto"
+              />
+              <div
+                data-resize-handle="true"
+                onPointerDown={(e) => startResize('s', e)}
+                className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white/70 hover:bg-white cursor-ns-resize pointer-events-auto"
+              />
+              <div
+                data-resize-handle="true"
+                onPointerDown={(e) => startResize('n', e)}
+                className="absolute -top-1 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white/70 hover:bg-white cursor-ns-resize pointer-events-auto"
+              />
+            </>
+          )}
+        </>
+      )}
+    </div>
+  );
+}

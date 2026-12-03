@@ -218,17 +218,19 @@ void main() {
 `;
 
 export function ImmersiveMusicCanvas() {
-  const { currentTrack, settings, isPlaying, readAudioBands } = useVybe();
+  const { currentTrack, settings, isPlaying, readAudioBands, activeView } =
+    useVybe();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
   const pointerRef = useRef({ nx: 0, ny: 0, tx: 0, ty: 0 });
 
   const isLyricsOnly = settings.visualMode === 'lyrics-only';
   const isVideoBg =
+    activeView === 'home' &&
     settings.backgroundMode === 'video' &&
     currentTrack.sourceType === 'youtube' &&
-    !isLyricsOnly;
+    Boolean(currentTrack.youtubeVideoId);
   const intensity = Math.max(0, Math.min(1, settings.backgroundIntensity / 100));
-  const motionEnabled = !settings.reducedMotion && intensity > 0.03;
+  const motionEnabled = !settings.reducedMotion && intensity > 0.03 && !isVideoBg;
 
   const trackVisualSignature = useMemo(() => {
     const seedInt = hashSeed(
@@ -539,7 +541,9 @@ export function ImmersiveMusicCanvas() {
 
   return (
     <div
-      className="fixed inset-0 z-0 overflow-hidden bg-[#040509] pointer-events-none select-none"
+      className={`fixed inset-0 z-0 overflow-hidden bg-[#040509] pointer-events-none select-none transition-opacity duration-500 ${
+        isVideoBg ? 'opacity-0' : 'opacity-100'
+      }`}
       aria-hidden="true"
     >
       <canvas ref={canvasRef} className="absolute inset-0 w-full h-full block" />

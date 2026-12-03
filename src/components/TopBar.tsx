@@ -1,4 +1,5 @@
-import { ArrowLeft, EyeOff, Search, Settings, X } from 'lucide-react';
+import { ArrowLeft, EyeOff, Move, Search, Settings, X } from 'lucide-react';
+import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 
 export function TopBar() {
@@ -10,8 +11,51 @@ export function TopBar() {
     searchQuery,
     setSearchQuery,
     settings,
+    activeClockConfig,
+    isEditingLayout,
+    setIsEditingLayout,
+    currentTrack,
     hideControlsManually,
   } = useVybe();
+
+  const isVideoBgNormal =
+    activeView === 'home' &&
+    settings.visualMode === 'normal' &&
+    settings.backgroundMode === 'video' &&
+    currentTrack.sourceType === 'youtube' &&
+    Boolean(currentTrack.youtubeVideoId);
+
+  const canEditHomeLayout =
+    activeView === 'home' &&
+    settings.visualMode === 'normal' &&
+    !isVideoBgNormal;
+
+  const [now, setNow] = useState<Date>(() => new Date());
+
+  useEffect(() => {
+    if (!isVideoBgNormal || !activeClockConfig.visible) return;
+    setNow(new Date());
+    const id = window.setInterval(
+      () => setNow(new Date()),
+      activeClockConfig.showSeconds ? 1000 : 5000
+    );
+    return () => window.clearInterval(id);
+  }, [
+    isVideoBgNormal,
+    activeClockConfig.visible,
+    activeClockConfig.showSeconds,
+  ]);
+
+  const hours24 = now.getHours();
+  const minutes = now.getMinutes().toString().padStart(2, '0');
+  const seconds = now.getSeconds().toString().padStart(2, '0');
+  const displayHour =
+    activeClockConfig.format === '24h'
+      ? hours24.toString().padStart(2, '0')
+      : String(hours24 % 12 || 12);
+  const compactTime = activeClockConfig.showSeconds
+    ? `${displayHour}:${minutes}:${seconds}`
+    : `${displayHour}:${minutes}`;
 
   const handleSearchChange = (val: string) => {
     setSearchQuery(val);
@@ -84,9 +128,22 @@ export function TopBar() {
         </nav>
       </div>
 
-      {/* Right: Compact Search + Immersive Hide + Settings */}
+      {/* Right: Optional Reserved Clock (Video Bg) + Search + Edit Layout + Immersive Hide + Settings */}
       <div className="flex items-center gap-2.5 shrink-0">
-        <div className="relative w-44 sm:w-60">
+        {isVideoBgNormal && activeClockConfig.visible && (
+          <time
+            aria-label={`Current time ${compactTime}`}
+            className="hidden sm:inline-block font-clock text-xl font-light tracking-wider text-zinc-100 tabular-nums px-2 select-none"
+            style={{
+              opacity: Math.max(0.35, activeClockConfig.opacity / 100),
+              textShadow: '0 0 18px rgba(var(--vybe-glow), 0.45)',
+            }}
+          >
+            {compactTime}
+          </time>
+        )}
+
+        <div className="relative w-40 sm:w-56">
           <Search
             className="w-3.5 h-3.5 text-zinc-300/80 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
             aria-hidden="true"
@@ -100,7 +157,7 @@ export function TopBar() {
                 navigateTo('search');
               }
             }}
-            placeholder="Search..."
+            placeholder="Search music..."
             aria-label="Global music search"
             className="w-full pl-8 pr-7 py-1.5 rounded-xl text-xs text-zinc-100 placeholder:text-zinc-400 vybe-glass-subtle focus:outline-none focus:ring-1 focus:ring-white/30 transition-all"
           />
@@ -116,7 +173,26 @@ export function TopBar() {
           )}
         </div>
 
-        {settings.visibilityMode === 'manual-immersive' && (
+        {canEditHomeLayout && (
+          <button
+            type="button"
+            onClick={() => setIsEditingLayout(!isEditingLayout)}
+            aria-pressed={isEditingLayout}
+            title="Drag, snap, and resize layout panels"
+            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+              isEditingLayout
+                ? 'bg-white text-zinc-950 font-semibold shadow'
+                : 'text-zinc-200 vybe-glass-subtle hover:bg-white/15'
+            }`}
+          >
+            <Move className="w-3.5 h-3.5" />
+            <span className="hidden lg:inline">
+              {isEditingLayout ? 'Done' : 'Edit Layout'}
+            </span>
+          </button>
+        )}
+
+        {settings.visibilityMode === 'manual-immersive' && !isEditingLayout && (
           <button
             type="button"
             onClick={hideControlsManually}
@@ -130,9 +206,10 @@ export function TopBar() {
 
         <button
           type="button"
-          onClick={() =>
-            navigateTo(activeView === 'settings' ? 'home' : 'settings')
-          }
+          onClick={() => {
+            if (isEditingLayout) setIsEditingLayout(false);
+            navigateTo(activeView === 'settings' ? 'home' : 'settings');
+          }}
           aria-label="Open settings"
           className={`p-2 rounded-xl vybe-glass-subtle transition-colors shrink-0 ${
             activeView === 'settings'

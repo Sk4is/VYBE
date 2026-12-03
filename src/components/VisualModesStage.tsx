@@ -5,54 +5,28 @@ import { LargeClock } from './LargeClock';
 import { LyricsEngine } from './LyricsEngine';
 
 export function VisualModesStage() {
-  const { settings, currentTrack, currentAlbum, navigateTo, isQueueOpen, isUiHidden } = useVybe();
+  const { settings, currentTrack, currentAlbum, navigateTo, isUiHidden } =
+    useVybe();
 
   const isYouTubeVideoActive =
     settings.backgroundMode === 'video' &&
     currentTrack.sourceType === 'youtube' &&
     Boolean(currentTrack.youtubeVideoId);
 
+  const featuredLine =
+    currentTrack.featuredArtists && currentTrack.featuredArtists.length > 0
+      ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
+      : currentTrack.artistName;
+
   // MODE 2 — CANVAS + LYRICS
   if (settings.visualMode === 'canvas-lyrics') {
     if (isYouTubeVideoActive) {
-      // Compliant side-by-side layout: FullscreenVideoStage sits on the left, dedicated synchronized lyrics on the right
+      // Video Background occupies the dominant left/center viewport at z-[2];
+      // customizable synchronized lyrics sit cleanly in the unobstructed right stage.
       return (
-        <div className="w-full h-full flex flex-col lg:flex-row lg:items-center lg:justify-end pt-[320px] sm:pt-[410px] lg:pt-[70px] pb-28 px-4 sm:px-8">
-          <div
-            className={`w-full h-full min-h-[220px] max-h-[68vh] lg:max-h-[74vh] flex flex-col rounded-3xl vybe-glass-subtle p-4 sm:p-6 ${
-              isQueueOpen && !isUiHidden
-                ? 'lg:w-[calc(62vw-320px)] lg:min-w-[340px]'
-                : 'lg:w-[44vw] xl:w-[42vw]'
-            }`}
-          >
-            <div className="shrink-0 flex items-center justify-between gap-3 border-b border-white/10 pb-2.5 mb-2">
-              <div className="min-w-0">
-                <p className="text-xs font-semibold text-white truncate">
-                  {currentTrack.title}
-                </p>
-                <button
-                  type="button"
-                  onClick={() =>
-                    navigateTo('artist', {
-                      artistId: currentTrack.musicBrainz?.artistId,
-                      artistName: currentTrack.artistName,
-                    })
-                  }
-                  className="text-[11px] text-zinc-400 hover:text-white hover:underline underline-offset-2 truncate block text-left"
-                >
-                  {currentTrack.artistName}
-                </button>
-              </div>
-              {settings.showClock && (
-                <div className="hidden xl:block shrink-0 scale-[0.38] origin-right -my-8">
-                  <LargeClock />
-                </div>
-              )}
-            </div>
-
-            <div className="flex-1 min-h-0">
-              <LyricsEngine variant="scrolling" />
-            </div>
+        <div className="w-full h-full pointer-events-none flex flex-col justify-end lg:flex-row lg:items-center lg:justify-end pt-14 pb-28 px-4 sm:px-6">
+          <div className="pointer-events-auto w-full h-[41%] lg:h-full lg:w-[38%] min-h-[200px] flex flex-col justify-center">
+            <LyricsEngine variant="dimensional-3d" compactStage />
           </div>
         </div>
       );
@@ -71,11 +45,44 @@ export function VisualModesStage() {
     );
   }
 
-  // MODE 3 — LYRICS ONLY (Preserved: left official album artwork + right scrolling lyrics)
-  const featuredLine =
-    currentTrack.featuredArtists && currentTrack.featuredArtists.length > 0
-      ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
-      : currentTrack.artistName;
+  // MODE 3 — LYRICS ONLY (Preserved: left media/artwork + right scrolling lyrics)
+  if (isYouTubeVideoActive) {
+    // In Video Background mode, FullscreenVideoStage occupies the left media zone cleanly (no duplicate corner dock).
+    return (
+      <div className="w-full h-full pointer-events-none max-w-7xl mx-auto px-5 sm:px-10 pt-14 pb-28 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-end lg:items-center">
+        <div className="lg:col-span-5 flex flex-col items-center justify-end h-full pb-2 pointer-events-none">
+          {!isUiHidden && (
+            <div className="pointer-events-auto mt-auto text-center max-w-xs">
+              <h2 className="font-display text-base sm:text-lg font-semibold text-white tracking-tight truncate">
+                {currentTrack.title}
+              </h2>
+              <button
+                type="button"
+                onClick={() =>
+                  navigateTo('artist', {
+                    artistId: currentTrack.musicBrainz?.artistId,
+                    artistName: currentTrack.artistName,
+                  })
+                }
+                className="text-xs sm:text-sm text-zinc-300/80 hover:text-white hover:underline underline-offset-2 transition-colors mt-0.5 truncate max-w-full block mx-auto"
+              >
+                {featuredLine}
+              </button>
+              {currentTrack.albumTitle && (
+                <p className="text-[11px] text-zinc-400/80 truncate mt-0.5">
+                  {currentTrack.albumTitle}
+                </p>
+              )}
+            </div>
+          )}
+        </div>
+
+        <div className="lg:col-span-7 h-[42vh] lg:h-full min-h-[220px] lg:max-h-[68vh] pointer-events-auto">
+          <LyricsEngine variant="scrolling" />
+        </div>
+      </div>
+    );
+  }
 
   return (
     <div className="w-full h-full max-w-6xl mx-auto px-6 sm:px-12 pt-14 pb-28 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">

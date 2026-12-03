@@ -9,7 +9,11 @@ import {
 import { useVybe } from '../context/VybeContext';
 import { ArtworkImage } from './ArtworkImage';
 
-export function QueuePanel() {
+interface QueuePanelProps {
+  embedded?: boolean;
+}
+
+export function QueuePanel({ embedded = false }: QueuePanelProps) {
   const {
     queue,
     getTrackById,
@@ -36,7 +40,11 @@ export function QueuePanel() {
   return (
     <aside
       aria-label="Playback queue"
-      className="fixed left-4 sm:left-5 top-1/2 -translate-y-1/2 z-30 flex flex-col w-64 xl:w-72 max-h-[54vh] rounded-3xl overflow-hidden vybe-glass-curved-panel"
+      className={
+        embedded
+          ? 'w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel'
+          : 'fixed left-4 sm:left-5 top-1/2 -translate-y-1/2 z-30 flex flex-col w-64 xl:w-72 max-h-[54vh] rounded-3xl overflow-hidden vybe-glass-curved-panel'
+      }
     >
       <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
         <div className="min-w-0">

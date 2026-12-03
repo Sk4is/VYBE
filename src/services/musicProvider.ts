@@ -15,10 +15,11 @@ class LocalDemoProvider implements MusicProviderAdapter {
   readonly id: ProviderId = 'local-demo';
   readonly info: MusicProviderInfo = {
     id: 'local-demo',
-    name: 'VYBE Demo Audio Engine',
+    name: 'Local & Demo Audio',
     status: 'connected',
+    capabilities: ['playback', 'metadata'],
     description:
-      'Accessible synthesized demonstration audio supporting real Web Audio AnalyserNode waveform borders.',
+      'Authorized local audio files & synthesized demo tracks with live Web Audio AnalyserNode spectrum.',
   };
 
   getTracks(): Track[] {
@@ -34,6 +35,7 @@ class LocalDemoProvider implements MusicProviderAdapter {
   }
 
   resolveAudioUrl(track: Track): string | null {
+    if (track.audioUrl) return track.audioUrl;
     if (!track.synth) return null;
     return getOrCreateDemoAudioUrl(track.id, track.duration, track.synth);
   }
@@ -45,19 +47,37 @@ export function getRegisteredProviders(youtubeConfigured: boolean): MusicProvide
   return [
     {
       id: 'youtube',
-      name: 'YouTube Data API v3 + IFrame Player',
+      name: 'YouTube Music & Video',
       status: youtubeConfigured ? 'connected' : 'not-configured',
+      capabilities: ['search', 'playback'],
       description: youtubeConfigured
-        ? 'Active server-side discovery and official compliant YouTube IFrame playback.'
-        : 'Server YOUTUBE_API_KEY secret not detected; add it in AI Studio Secrets to enable YouTube search & playback.',
+        ? 'Connected server-side music search and official compliant YouTube IFrame Player API playback.'
+        : 'Server YOUTUBE_API_KEY secret not detected; add it in Secrets to enable YouTube search & playback.',
     },
     localDemoProvider.info,
     {
       id: 'spotify',
-      name: 'Spotify Web Playback',
+      name: 'Spotify',
       status: 'not-configured',
+      capabilities: ['search', 'metadata'],
       description:
-        'Modular adapter slot ready for future OAuth + Web Playback SDK integration.',
+        'Not connected. Extensible adapter slot ready for Spotify OAuth + Web Playback SDK (requires Premium playback rights).',
+    },
+    {
+      id: 'apple-music',
+      name: 'Apple Music',
+      status: 'not-configured',
+      capabilities: ['search', 'metadata'],
+      description:
+        'Not connected. Adapter slot reserved for MusicKit JS developer token & subscriber authentication.',
+    },
+    {
+      id: 'soundcloud',
+      name: 'SoundCloud',
+      status: 'not-configured',
+      capabilities: ['search', 'playback'],
+      description:
+        'Not connected. Adapter slot reserved for SoundCloud OAuth client integration.',
     },
   ];
 }

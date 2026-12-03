@@ -862,6 +862,8 @@ interface YouTubeVideoApiItem {
     channelId?: string;
     channelTitle?: string;
     publishedAt?: string;
+    categoryId?: string;
+    liveBroadcastContent?: string;
     thumbnails?: Record<string, { url?: string }>;
   };
   contentDetails?: {
@@ -873,6 +875,86 @@ interface YouTubeVideoApiItem {
   statistics?: {
     viewCount?: string;
   };
+}
+
+const NON_MUSIC_NOISE_REGEX =
+  /\b(gameplay|walkthrough|playthrough|let'?s\s*play|speedrun|boss\s*fight|gaming|fortnite|minecraft|roblox|valorant|elden\s*ring|gta|reaction|reacts\s*to|first\s*time\s*hearing|interview|podcast|full\s*episode|tutorial|guitar\s*lesson|piano\s*lesson|drum\s*cover|chord\s*lesson|how\s*to\s*play|movie\s*clip|scene\s*from|official\s*trailer|teaser\s*trailer|unboxing|vlog|review|10\s*hours|1\s*hour\s*loop|8d\s*audio|nightcore|chipmunk|type\s*beat|free\s*beat|karaoke|instrumental\s*cover)\b/i;
+
+function scoreMusicSearchItem(
+  item: ReturnType<typeof mapVideoItem>,
+  query: string
+): number {
+  if (!item.embeddable) return -99;
+  if (item.duration > 0 && item.duration < 32) return -99;
+
+  const qLower = query.toLowerCase();
+  const combined = `${item.originalTitle} ${item.originalChannel}`;
+  const lower = combined.toLowerCase();
+
+  // Exclude live streams unless user explicitly asked for live
+  if (
+    item.liveBroadcastContent === 'live' &&
+    !/\b(live|radio|stream|concert|session)\b/i.test(qLower)
+  ) {
+    return -50;
+  }
+
+  // Exclude/heavily penalize obvious non-music content unless query specifically requested it
+  if (NON_MUSIC_NOISE_REGEX.test(lower)) {
+    const queryAsksForIt =
+      /\b(remix|live|cover|karaoke|instrumental|reaction|interview|lesson|tutorial|beat|trailer)\b/i.test(
+        qLower
+      );
+    if (!queryAsksForIt) {
+      return -40;
+    }
+  }
+
+  // Unlikely long compilations (>45 min) unless album/mix/concert requested
+  if (
+    item.duration > 2700 &&
+    !/\b(album|mix|playlist|concert|set|symphony|full)\b/i.test(qLower)
+  ) {
+    return -25;
+  }
+
+  let score = 0;
+
+  // YouTube Music category (10)
+  if (item.categoryId === '10') {
+    score += 4.5;
+  } else if (item.categoryId && !item.isOfficialHint) {
+    score -= 5.0;
+  }
+
+  // Prioritize official artist uploads, Topic, VEVO, and trusted publishers
+  if (/-\s*Topic$/i.test(item.originalChannel)) score += 4.2;
+  if (/VEVO$/i.test(item.originalChannel)) score += 4.0;
+  if (TRUSTED_MUSIC_PUBLISHER_REGEX.test(item.originalChannel)) score += 3.6;
+  if (/\bOfficial\b/i.test(item.originalChannel)) score += 2.6;
+  if (
+    /\bofficial\s*(music\s*video|audio|video|lyric\s*video|visualizer)\b/i.test(
+      item.originalTitle
+    )
+  ) {
+    score += 2.5;
+  }
+  if (item.isOfficialHint) score += 1.5;
+
+  // Query relevance against cleaned music title + artist
+  const sim = Math.max(
+    tokenSimilarity(query, `${item.artistName} ${item.title}`),
+    tokenSimilarity(query, item.originalTitle) * 0.92,
+    tokenSimilarity(query, item.artistName) * 0.85
+  );
+  score += sim * 4.0;
+
+  // Plausible track duration (1m .. 10m)
+  if (item.duration >= 70 && item.duration <= 600) {
+    score += 1.0;
+  }
+
+  return score;
 }
 
 function mapVideoItem(item: YouTubeVideoApiItem) {
@@ -904,6 +986,8 @@ function mapVideoItem(item: YouTubeVideoApiItem) {
     artwork: youtubeArtwork,
     youtubeArtwork,
     publishedAt: item.snippet?.publishedAt || '',
+    categoryId: item.snippet?.categoryId || '',
+    liveBroadcastContent: item.snippet?.liveBroadcastContent || 'none',
     embeddable: item.status?.embeddable !== false,
     isOfficialHint: isOfficial,
     youtubeViewCount,
@@ -1073,10 +1157,67 @@ async function createServer() {
 
         const hydratedMap = await hydrateVideosByIds(videoIds, apiKey);
 
-        const videos = videoIds
+        let scoredVideos = videoIds
           .map((id) => hydratedMap.get(id))
           .filter((v): v is NonNullable<typeof v> => Boolean(v))
-          .sort((a, b) => Number(b.isOfficialHint) - Number(a.isOfficialHint));
+          .map((item) => ({ item, score: scoreMusicSearchItem(item, rawQ) }));
+
+        let musicOnly = scoredVideos
+          .filter((entry) => entry.score > 0.5)
+          .sort((a, b) => b.score - a.score)
+          .map((entry) => entry.item);
+
+        // If broad 'all' search returned mostly non-music items (e.g. ambiguous title like "Halo"),
+        // run a targeted Music-category (videoCategoryId=10) fallback query cleanly.
+        if (filter === 'all' && musicOnly.length < 3 && !pageToken) {
+          try {
+            const musicFallbackUrl = new URL(
+              'https://www.googleapis.com/youtube/v3/search'
+            );
+            musicFallbackUrl.searchParams.set('part', 'snippet');
+            musicFallbackUrl.searchParams.set('q', `${rawQ}`);
+            musicFallbackUrl.searchParams.set('type', 'video');
+            musicFallbackUrl.searchParams.set('videoCategoryId', '10');
+            musicFallbackUrl.searchParams.set('videoEmbeddable', 'true');
+            musicFallbackUrl.searchParams.set('maxResults', '12');
+            musicFallbackUrl.searchParams.set('key', apiKey);
+
+            const fbData = await fetchYouTubeJson<{ items?: SearchApiItem[] }>(
+              musicFallbackUrl
+            );
+            const fbIds = (fbData.items || [])
+              .map((i) => i.id?.videoId)
+              .filter((id): id is string => Boolean(id));
+            const fbHydrated = await hydrateVideosByIds(fbIds, apiKey);
+            const mergedMap = new Map<string, ReturnType<typeof mapVideoItem>>();
+            for (const entry of scoredVideos) {
+              if (entry.score > -20) mergedMap.set(entry.item.youtubeVideoId, entry.item);
+            }
+            for (const fid of fbIds) {
+              const fbItem = fbHydrated.get(fid);
+              if (fbItem) mergedMap.set(fid, fbItem);
+            }
+            scoredVideos = Array.from(mergedMap.values()).map((item) => ({
+              item,
+              score: scoreMusicSearchItem(item, rawQ),
+            }));
+            musicOnly = scoredVideos
+              .filter((entry) => entry.score > 0.2)
+              .sort((a, b) => b.score - a.score)
+              .map((entry) => entry.item);
+          } catch {
+            // Retain primary scored pool as fallback
+          }
+        }
+
+        // Preserve plausible music fallback for obscure queries if strict threshold left nothing
+        const videos =
+          musicOnly.length > 0
+            ? musicOnly
+            : scoredVideos
+                .filter((entry) => entry.score > -30)
+                .sort((a, b) => b.score - a.score)
+                .map((entry) => entry.item);
 
         const playlists = items
           .filter((i) => Boolean(i.id?.playlistId))
@@ -2708,6 +2849,89 @@ async function createServer() {
           .map((item) => formatCandidate(item, item.syncedLyrics ? 1 : 0.7));
 
         return { candidates };
+      });
+
+      res.json(payload);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // 10b. MusicBrainz Music-First Entity Discovery (Artists & Albums/EPs/Singles)
+  app.get('/api/music/entities', async (req: Request, res: Response) => {
+    const rawQ = String(req.query.q || '').trim();
+    if (!rawQ || rawQ.length > 120) {
+      res.status(400).json({
+        error: 'INVALID_QUERY',
+        message: 'Query must be between 1 and 120 characters.',
+      });
+      return;
+    }
+
+    const escaped = escapeMbTerm(rawQ);
+    if (!escaped) {
+      res.json({ artists: [], releases: [] });
+      return;
+    }
+
+    const cacheKey = `mb:entities:${normalizeCompare(escaped)}`;
+    try {
+      const payload = await cachedFetch(cacheKey, 20 * 60 * 1000, async () => {
+        const artistUrl = new URL('https://musicbrainz.org/ws/2/artist');
+        artistUrl.searchParams.set('query', escaped);
+        artistUrl.searchParams.set('limit', '4');
+        artistUrl.searchParams.set('fmt', 'json');
+
+        const rgUrl = new URL('https://musicbrainz.org/ws/2/release-group');
+        rgUrl.searchParams.set('query', `${escaped} AND (primarytype:album OR primarytype:ep OR primarytype:single)`);
+        rgUrl.searchParams.set('limit', '6');
+        rgUrl.searchParams.set('fmt', 'json');
+
+        const [artistData, rgData] = await Promise.all([
+          mbFetchJson<{
+            artists?: Array<{
+              id: string;
+              name: string;
+              disambiguation?: string;
+              country?: string;
+              tags?: Array<{ name: string }>;
+            }>;
+          }>(artistUrl).catch(() => ({ artists: [] })),
+          mbFetchJson<{
+            'release-groups'?: Array<{
+              id: string;
+              title: string;
+              'primary-type'?: string;
+              'first-release-date'?: string;
+              'artist-credit'?: MbArtistCredit[];
+            }>;
+          }>(rgUrl).catch(() => ({ 'release-groups': [] })),
+        ]);
+
+        const artists = (artistData.artists || []).slice(0, 4).map((a) => ({
+          id: a.id,
+          name: a.name,
+          disambiguation: a.disambiguation || a.country || '',
+          genres: (a.tags || []).slice(0, 3).map((t) => t.name),
+        }));
+
+        const releases = await Promise.all(
+          (rgData['release-groups'] || []).slice(0, 5).map(async (rg) => {
+            const ac = rg['artist-credit']?.[0];
+            const art = await resolveCoverArtForRelease(rg.id);
+            return {
+              id: rg.id,
+              title: rg.title,
+              artistId: ac?.artist?.id || '',
+              artistName: ac?.artist?.name || ac?.name || 'Artist',
+              primaryType: rg['primary-type'] || 'Album',
+              releaseDate: rg['first-release-date'] || '',
+              artwork: art,
+            };
+          })
+        );
+
+        return { artists, releases };
       });
 
       res.json(payload);

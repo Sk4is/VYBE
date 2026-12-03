@@ -1,10 +1,27 @@
 import { Eye } from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
 import { useEffect } from 'react';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
+import {
+  ArtistInfoPanel,
+  ArtistReleasesPanel,
+  ArtistTracksPanel,
+} from './components/ArtistStudioPanels';
 import { AudioReactiveBorder } from './components/AudioReactiveBorder';
+import { DraggablePanel } from './components/DraggablePanel';
 import { ImmersiveMusicCanvas } from './components/ImmersiveMusicCanvas';
 import { LargeClock } from './components/LargeClock';
-import { PlaybackBar } from './components/PlaybackBar';
+import { LayoutEditorStage } from './components/LayoutEditor';
+import { LyricsEngine } from './components/LyricsEngine';
+import { MusicHubPanels } from './components/MusicHubPanels';
+import { MusicSourceSelector } from './components/MusicSourceSelector';
+import { NowPlayingCard } from './components/NowPlayingCard';
+import { OrbitPlayer } from './components/OrbitPlayer';
+import {
+  PlaybackBar,
+  PlaybackControlsCapsule,
+  PlaybackProgressBar,
+} from './components/PlaybackBar';
 import { QueuePanel } from './components/QueuePanel';
 import { TopBar } from './components/TopBar';
 import { VisualModesStage } from './components/VisualModesStage';
@@ -19,6 +36,172 @@ import { SettingsView } from './components/views/SettingsView';
 import { YouTubeChannelView } from './components/views/YouTubeChannelView';
 import { YouTubePlaylistView } from './components/views/YouTubePlaylistView';
 import { VybeProvider, useVybe } from './context/VybeContext';
+import { LAYOUT_PRESETS } from './data/layoutPresets';
+import { LayoutModuleId } from './types/music';
+
+function ModularHomeStage() {
+  const { settings, isUiHidden, isQueueOpen, isEditingLayout } = useVybe();
+  const presetMeta =
+    LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset) ??
+    LAYOUT_PRESETS[0];
+  const modules = presetMeta.modules;
+
+  const fadeClass = `transition-opacity duration-500 ease-out ${
+    isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
+  }`;
+
+  const renderModule = (mod: LayoutModuleId) => {
+    switch (mod) {
+      case 'clock':
+        return (
+          <DraggablePanel
+            key="clock"
+            moduleId="clock"
+            zIndex={22}
+            allowPointerEventsInNormal={false}
+          >
+            <LargeClock embedded />
+          </DraggablePanel>
+        );
+      case 'queue':
+        if (!isQueueOpen && !isEditingLayout) return null;
+        return (
+          <DraggablePanel key="queue" moduleId="queue" zIndex={26}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              {isQueueOpen ? (
+                <QueuePanel embedded />
+              ) : (
+                <div className="w-full h-full rounded-3xl vybe-glass-floating flex items-center justify-center text-xs text-zinc-300 px-3 text-center">
+                  Queue (currently hidden)
+                </div>
+              )}
+            </div>
+          </DraggablePanel>
+        );
+      case 'carousel':
+        return (
+          <DraggablePanel key="carousel" moduleId="carousel" zIndex={24}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <AlbumCarousel3D embedded />
+            </div>
+          </DraggablePanel>
+        );
+      case 'orbit':
+        return (
+          <DraggablePanel key="orbit" moduleId="orbit" zIndex={24}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <OrbitPlayer />
+            </div>
+          </DraggablePanel>
+        );
+      case 'nowPlaying':
+        return (
+          <DraggablePanel key="nowPlaying" moduleId="nowPlaying" zIndex={25}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <NowPlayingCard />
+            </div>
+          </DraggablePanel>
+        );
+      case 'lyrics':
+        return (
+          <DraggablePanel key="lyrics" moduleId="lyrics" zIndex={24}>
+            <div
+              className={`w-full h-full vybe-glass-floating rounded-3xl p-3 overflow-hidden ${fadeClass}`}
+            >
+              <LyricsEngine variant="scrolling" compactStage />
+            </div>
+          </DraggablePanel>
+        );
+      case 'sourceSelector':
+        return (
+          <DraggablePanel
+            key="sourceSelector"
+            moduleId="sourceSelector"
+            zIndex={25}
+          >
+            <div className={`w-full h-full ${fadeClass}`}>
+              <MusicSourceSelector />
+            </div>
+          </DraggablePanel>
+        );
+      case 'searchPanel':
+        return (
+          <DraggablePanel key="searchPanel" moduleId="searchPanel" zIndex={24}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <MusicHubPanels />
+            </div>
+          </DraggablePanel>
+        );
+      case 'artistInfo':
+        return (
+          <DraggablePanel key="artistInfo" moduleId="artistInfo" zIndex={25}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <ArtistInfoPanel />
+            </div>
+          </DraggablePanel>
+        );
+      case 'artistTracks':
+        return (
+          <DraggablePanel key="artistTracks" moduleId="artistTracks" zIndex={24}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <ArtistTracksPanel />
+            </div>
+          </DraggablePanel>
+        );
+      case 'artistReleases':
+        return (
+          <DraggablePanel
+            key="artistReleases"
+            moduleId="artistReleases"
+            zIndex={24}
+          >
+            <div className={`w-full h-full ${fadeClass}`}>
+              <ArtistReleasesPanel />
+            </div>
+          </DraggablePanel>
+        );
+      case 'progress':
+        return (
+          <DraggablePanel key="progress" moduleId="progress" zIndex={30}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <PlaybackProgressBar embedded />
+            </div>
+          </DraggablePanel>
+        );
+      case 'controls':
+        return (
+          <DraggablePanel key="controls" moduleId="controls" zIndex={30}>
+            <div className={`w-full h-full ${fadeClass}`}>
+              <PlaybackControlsCapsule embedded />
+            </div>
+          </DraggablePanel>
+        );
+      default:
+        return null;
+    }
+  };
+
+  return (
+    <LayoutEditorStage activeModules={modules}>
+      {settings.reducedMotion ? (
+        <>{modules.map((mod) => renderModule(mod))}</>
+      ) : (
+        <AnimatePresence mode="wait">
+          <motion.div
+            key={settings.layoutPreset}
+            initial={{ opacity: 0, scale: 0.99 }}
+            animate={{ opacity: 1, scale: 1 }}
+            exit={{ opacity: 0, scale: 0.99 }}
+            transition={{ duration: 0.25, ease: 'easeOut' }}
+            className="w-full h-full pointer-events-none"
+          >
+            {modules.map((mod) => renderModule(mod))}
+          </motion.div>
+        </AnimatePresence>
+      )}
+    </LayoutEditorStage>
+  );
+}
 
 function VybeShell() {
   const {
@@ -26,6 +209,8 @@ function VybeShell() {
     currentTrack,
     settings,
     isUiHidden,
+    isEditingLayout,
+    setIsEditingLayout,
     revealControls,
     hideControlsManually,
     togglePlay,
@@ -40,6 +225,15 @@ function VybeShell() {
     currentTrack.sourceType === 'youtube' &&
     Boolean(currentTrack.youtubeVideoId);
 
+  const isModularHome = isHomeNormal && !isVideoBg;
+
+  // Exit layout edit mode if navigating away from modular home stage
+  useEffect(() => {
+    if (!isModularHome && isEditingLayout) {
+      setIsEditingLayout(false);
+    }
+  }, [isModularHome, isEditingLayout, setIsEditingLayout]);
+
   // Global keyboard shortcuts: Space (play/pause), Escape / 'i' (reveal/toggle immersive UI)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -50,11 +244,16 @@ function VybeShell() {
       if (e.code === 'Space') {
         e.preventDefault();
         togglePlay();
-      } else if (e.key === 'Escape' && isUiHidden) {
-        revealControls();
+      } else if (e.key === 'Escape') {
+        if (isEditingLayout) {
+          setIsEditingLayout(false);
+        } else if (isUiHidden) {
+          revealControls();
+        }
       } else if (
         (e.key === 'i' || e.key === 'I') &&
-        settings.visibilityMode === 'manual-immersive'
+        settings.visibilityMode === 'manual-immersive' &&
+        !isEditingLayout
       ) {
         if (isUiHidden) {
           revealControls();
@@ -69,6 +268,8 @@ function VybeShell() {
   }, [
     togglePlay,
     isUiHidden,
+    isEditingLayout,
+    setIsEditingLayout,
     revealControls,
     hideControlsManually,
     settings.visibilityMode,
@@ -101,63 +302,43 @@ function VybeShell() {
       case 'home':
       default:
         if (isVideoBg) {
-          // Large Video Stage occupies the center viewport unobstructed; keep optional compact clock & carousel switch cleanly out of the player box
-          return (
-            <div className="w-full h-full pointer-events-none relative">
-              {settings.showClock && !isUiHidden && (
-                <div className="hidden xl:block fixed right-7 top-[68px] z-20 opacity-80">
-                  <div className="scale-[0.44] origin-top-right">
-                    <LargeClock />
-                  </div>
-                </div>
-              )}
-            </div>
-          );
+          return null;
         }
-
-        return (
-          <div className="w-full h-full flex flex-col items-center justify-center pt-12 pb-24 px-4 pointer-events-none">
-            {/* Large Top-Center Clock remains visible even when Normal HUD auto-hides */}
-            <div className="shrink-0 mb-2">
-              <LargeClock />
-            </div>
-
-            {/* Curved 3D Album Carousel centered horizontally relative to full viewport */}
-            <div
-              className={`w-full transition-opacity duration-500 ease-out ${
-                isUiHidden
-                  ? 'opacity-0 pointer-events-none'
-                  : 'opacity-100 pointer-events-auto'
-              }`}
-            >
-              <AlbumCarousel3D />
-            </div>
-          </div>
-        );
+        return <ModularHomeStage />;
     }
   };
 
-  const showQueueLayer =
-    (isNormalMode || isCanvasLyrics) && activeView === 'home';
+  const showOuterQueueLayer =
+    !isModularHome && (isNormalMode || isCanvasLyrics) && activeView === 'home';
+
+  const isVideoInteractiveStage =
+    activeView === 'home' &&
+    settings.backgroundMode === 'video' &&
+    currentTrack.sourceType === 'youtube' &&
+    Boolean(currentTrack.youtubeVideoId);
 
   return (
     <div
-      className={`relative w-screen h-screen overflow-hidden ${
+      className={`relative w-screen h-screen overflow-hidden bg-[#040509] ${
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
     >
-      {/* Fullscreen Immersive WebGL Music Visualizer Canvas (z-0) */}
+      {/* Fullscreen Immersive WebGL Music Visualizer Canvas (z-0, yields to Video Background when active) */}
       <ImmersiveMusicCanvas />
 
       {/* Organic Audio-Reactive Screen Perimeter Waves (z-10, always visible) */}
       <AudioReactiveBorder />
 
-      {/* Center Stage Layer (fixed inset-0 z-20): always centered relative to full viewport width */}
+      {/* Center Stage Layer (fixed inset-0 z-20) */}
       <main
         className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out ${
+          isVideoInteractiveStage || isModularHome ? 'pointer-events-none' : ''
+        } ${
           !isHomeNormal && isNormalMode && isUiHidden
             ? 'opacity-0 pointer-events-none'
-            : 'opacity-100 pointer-events-auto'
+            : isVideoInteractiveStage || isModularHome
+              ? 'opacity-100'
+              : 'opacity-100 pointer-events-auto'
         }`}
       >
         {renderMainStage()}
@@ -174,8 +355,8 @@ function VybeShell() {
         <TopBar />
       </div>
 
-      {/* Left Floating Queue Overlay (independent fixed layer; never shifts center stage) */}
-      {showQueueLayer && (
+      {/* Left Floating Queue Overlay (for Video Background & Canvas+Lyrics when not modular home) */}
+      {showOuterQueueLayer && (
         <div
           className={`transition-opacity duration-500 ease-out ${
             isUiHidden
@@ -187,16 +368,18 @@ function VybeShell() {
         </div>
       )}
 
-      {/* Floating Bottom Playback Capsule (fixed bottom-0 z-30, centered relative to full viewport) */}
-      <div
-        className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
-          isUiHidden
-            ? 'opacity-0 pointer-events-none'
-            : 'opacity-100 pointer-events-auto'
-        }`}
-      >
-        <PlaybackBar />
-      </div>
+      {/* Floating Bottom Playback Capsule (shown on subviews, lyrics modes & Video Background; modular presets render draggable progress & controls directly) */}
+      {!isModularHome && (
+        <div
+          className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
+            isUiHidden
+              ? 'opacity-0 pointer-events-none'
+              : 'opacity-100 pointer-events-auto'
+          }`}
+        >
+          <PlaybackBar />
+        </div>
+      )}
 
       {/* Compliant Official YouTube IFrame Player (persistent & visible when YouTube track is active) */}
       <YouTubePlayerController />

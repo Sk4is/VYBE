@@ -30,14 +30,26 @@ import {
   getYouTubeStatus,
 } from '../services/youtubeService';
 import {
+  createDefaultClockConfig,
+  DEFAULT_LAYOUT_GEOMETRIES,
+  getModuleDefaultGeometry,
+  LAYOUT_PRESETS,
+  MODULE_CONSTRAINTS,
+} from '../data/layoutPresets';
+import {
   Album,
   AppView,
   Artist,
   AudioBandLevels,
   BackgroundMode,
+  ClockConfig,
+  LayoutModuleId,
+  LayoutPresetId,
   LyricsCandidate,
   LyricsState,
   MusicBrainzReleaseGroup,
+  MusicSourceFilter,
+  PanelGeometry,
   Playlist,
   RepeatMode,
   RGBTuple,
@@ -58,7 +70,7 @@ const STORAGE_KEYS = {
   trackCache: 'vybe_saved_tracks_v1',
   lyricsOverrides: 'vybe_lyrics_overrides_v1',
   metadataOverrides: 'vybe_metadata_overrides_v1',
-  videoDefaultMigration: 'vybe_video_stage_default_v2',
+  ambientDefaultMigration: 'vybe_ambient_default_v3',
 } as const;
 
 const prefersReducedMotionOS = () =>
@@ -67,18 +79,62 @@ const prefersReducedMotionOS = () =>
 
 const DEFAULT_SETTINGS: VybeSettings = {
   visualMode: 'normal',
-  backgroundMode: 'video',
+  backgroundMode: 'visualizer',
   visibilityMode: 'always',
+  layoutPreset: 'cinematic-minimal',
+  layoutsByPreset: {},
+  clockByPreset: {},
+  activeMusicSource: 'all',
+  orbitProgressRing: true,
   showClock: true,
   clockFormat: '12h',
   clockOpacity: 78,
   borderEnabled: true,
-  borderIntensity: 68,
+  borderIntensity: 72,
   borderAudioReactive: true,
+  borderSensitivity: 75,
+  borderGlowIntensity: 68,
+  borderWaveAmplitude: 68,
+  showAudioDiagnostic: false,
   backgroundIntensity: 85,
+  lyricsStyle: 'cinematic-3d',
+  lyricsFontSize: 'medium',
+  lyricsAnimationIntensity: 'medium',
+  lyricsBackdropContrast: 'medium',
+  lyricsInactiveOpacity: 42,
   reducedMotion: prefersReducedMotionOS(),
   volume: 0.75,
 };
+
+const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
+  LAYOUT_PRESETS.map((p) => p.id)
+);
+
+function clampGeometry(
+  moduleId: LayoutModuleId,
+  geom: PanelGeometry
+): PanelGeometry {
+  const c = MODULE_CONSTRAINTS[moduleId];
+  const wPct = Math.max(
+    c.minW,
+    Math.min(c.maxW, geom.wPct ?? 26)
+  );
+  const hPct = Math.max(
+    c.minH,
+    Math.min(c.maxH, geom.hPct ?? 24)
+  );
+  const halfW = wPct / 2;
+  const halfH = hPct / 2;
+  const xPct = Math.max(halfW + 0.5, Math.min(99.5 - halfW, geom.xPct));
+  const yPct = Math.max(halfH + 6.5, Math.min(99.2 - halfH, geom.yPct));
+  return {
+    xPct: Number(xPct.toFixed(2)),
+    yPct: Number(yPct.toFixed(2)),
+    wPct: Number(wPct.toFixed(2)),
+    hPct: Number(hPct.toFixed(2)),
+    visible: geom.visible !== false,
+  };
+}
 
 function readNormalizedSettings(): VybeSettings {
   try {
@@ -99,16 +155,102 @@ function readNormalizedSettings(): VybeSettings {
       visibilityMode = 'auto-3s';
     }
 
-    // One-time migration so Video Stage becomes default for existing sessions while respecting future toggles
+    // Preserve Ambient Canvas as default; migrate away from forced v2 video override once
     let backgroundMode: BackgroundMode =
-      parsed.backgroundMode === 'visualizer' ? 'visualizer' : 'video';
+      parsed.backgroundMode === 'video' ? 'video' : 'visualizer';
     try {
-      if (!localStorage.getItem(STORAGE_KEYS.videoDefaultMigration)) {
-        backgroundMode = 'video';
-        localStorage.setItem(STORAGE_KEYS.videoDefaultMigration, '1');
+      const hadForcedVideo = localStorage.getItem('vybe_video_stage_default_v2');
+      const didAmbientRestore = localStorage.getItem(
+        STORAGE_KEYS.ambientDefaultMigration
+      );
+      if (hadForcedVideo && !didAmbientRestore) {
+        backgroundMode = 'visualizer';
+        localStorage.setItem(STORAGE_KEYS.ambientDefaultMigration, '1');
+      } else if (!didAmbientRestore) {
+        localStorage.setItem(STORAGE_KEYS.ambientDefaultMigration, '1');
       }
     } catch {
       // Ignore storage access errors
+    }
+
+    const validLyricsStyle =
+      parsed.lyricsStyle === 'cinematic-3d' ||
+      parsed.lyricsStyle === 'smooth-flow' ||
+      parsed.lyricsStyle === 'karaoke-glow' ||
+      parsed.lyricsStyle === 'floating-depth' ||
+      parsed.lyricsStyle === 'minimal'
+        ? parsed.lyricsStyle
+        : DEFAULT_SETTINGS.lyricsStyle;
+
+    const validFontSize =
+      parsed.lyricsFontSize === 'small' ||
+      parsed.lyricsFontSize === 'medium' ||
+      parsed.lyricsFontSize === 'large'
+        ? parsed.lyricsFontSize
+        : DEFAULT_SETTINGS.lyricsFontSize;
+
+    const validAnimInt =
+      parsed.lyricsAnimationIntensity === 'low' ||
+      parsed.lyricsAnimationIntensity === 'medium' ||
+      parsed.lyricsAnimationIntensity === 'high'
+        ? parsed.lyricsAnimationIntensity
+        : DEFAULT_SETTINGS.lyricsAnimationIntensity;
+
+    const validContrast =
+      parsed.lyricsBackdropContrast === 'low' ||
+      parsed.lyricsBackdropContrast === 'medium' ||
+      parsed.lyricsBackdropContrast === 'high'
+        ? parsed.lyricsBackdropContrast
+        : DEFAULT_SETTINGS.lyricsBackdropContrast;
+
+    const validPreset: LayoutPresetId =
+      parsed.layoutPreset && VALID_LAYOUT_PRESETS.has(parsed.layoutPreset)
+        ? parsed.layoutPreset
+        : DEFAULT_SETTINGS.layoutPreset;
+
+    const validMusicSource: MusicSourceFilter =
+      parsed.activeMusicSource === 'youtube' ||
+      parsed.activeMusicSource === 'local-demo'
+        ? parsed.activeMusicSource
+        : 'all';
+
+    const layoutsByPreset: VybeSettings['layoutsByPreset'] = {};
+    if (parsed.layoutsByPreset && typeof parsed.layoutsByPreset === 'object') {
+      for (const [presetKey, modMap] of Object.entries(parsed.layoutsByPreset)) {
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !modMap) {
+          continue;
+        }
+        const safeModMap: Partial<Record<LayoutModuleId, PanelGeometry>> = {};
+        for (const [modKey, geom] of Object.entries(modMap)) {
+          if (
+            geom &&
+            typeof geom === 'object' &&
+            typeof geom.xPct === 'number' &&
+            typeof geom.yPct === 'number' &&
+            modKey in MODULE_CONSTRAINTS
+          ) {
+            safeModMap[modKey as LayoutModuleId] = clampGeometry(
+              modKey as LayoutModuleId,
+              geom
+            );
+          }
+        }
+        layoutsByPreset[presetKey as LayoutPresetId] = safeModMap;
+      }
+    }
+
+    const clockByPreset: VybeSettings['clockByPreset'] = {};
+    if (parsed.clockByPreset && typeof parsed.clockByPreset === 'object') {
+      for (const [presetKey, cfg] of Object.entries(parsed.clockByPreset)) {
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !cfg) {
+          continue;
+        }
+        const base = createDefaultClockConfig(presetKey as LayoutPresetId);
+        clockByPreset[presetKey as LayoutPresetId] = {
+          ...base,
+          ...cfg,
+        };
+      }
     }
 
     return {
@@ -116,6 +258,18 @@ function readNormalizedSettings(): VybeSettings {
       ...parsed,
       visibilityMode,
       backgroundMode,
+      layoutPreset: validPreset,
+      layoutsByPreset,
+      clockByPreset,
+      activeMusicSource: validMusicSource,
+      orbitProgressRing:
+        typeof parsed.orbitProgressRing === 'boolean'
+          ? parsed.orbitProgressRing
+          : DEFAULT_SETTINGS.orbitProgressRing,
+      lyricsStyle: validLyricsStyle,
+      lyricsFontSize: validFontSize,
+      lyricsAnimationIntensity: validAnimInt,
+      lyricsBackdropContrast: validContrast,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -168,6 +322,7 @@ interface VybeContextValue {
   tracks: Track[];
   albums: Album[];
   artists: Artist[];
+  localAudioTracks: Track[];
   carouselEntries: CarouselEntry[];
   artistReleasesLoading: boolean;
   youtubeConfigured: boolean;
@@ -233,9 +388,10 @@ interface VybeContextValue {
     override: TrackMetadataOverride
   ) => void;
 
-  // Real Web Audio Analyser reader
+  // Real Web Audio Analyser reader & authorized local audio loader
   readAudioBands: () => AudioBandLevels;
   audioAnalyserAvailable: boolean;
+  playLocalAudioFile: (file: File) => void;
 
   // Carousel selection
   carouselIndex: number;
@@ -305,6 +461,26 @@ interface VybeContextValue {
   setBackgroundMode: (mode: BackgroundMode) => void;
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
+
+  // Modular Interface Presets, Drag-and-Drop Editor & Clock Customization
+  isEditingLayout: boolean;
+  setIsEditingLayout: (editing: boolean) => void;
+  selectedLayoutModule: LayoutModuleId | null;
+  setSelectedLayoutModule: (mod: LayoutModuleId | null) => void;
+  snapToGrid: boolean;
+  setSnapToGrid: (snap: boolean) => void;
+  setLayoutPreset: (preset: LayoutPresetId) => void;
+  getModuleGeometry: (moduleId: LayoutModuleId) => PanelGeometry;
+  updateModuleGeometry: (
+    moduleId: LayoutModuleId,
+    patch: Partial<PanelGeometry>
+  ) => void;
+  resetSelectedModule: () => void;
+  resetCurrentLayout: () => void;
+  resetAllLayouts: () => void;
+  activeClockConfig: ClockConfig;
+  updateClockConfig: (patch: Partial<ClockConfig>) => void;
+  resetClockForPreset: () => void;
 
   // Interface Visibility
   isUiHidden: boolean;
@@ -412,10 +588,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
 
-  // Visibility state
+  // Visibility & Layout Editor state
   const [autoHidden, setAutoHidden] = useState<boolean>(false);
   const [manualHidden, setManualHidden] = useState<boolean>(false);
   const [menuInteracting, setMenuInteracting] = useState<boolean>(false);
+  const [isEditingLayout, setIsEditingLayoutState] = useState<boolean>(false);
+  const [selectedLayoutModule, setSelectedLayoutModule] =
+    useState<LayoutModuleId | null>(null);
+  const [snapToGrid, setSnapToGrid] = useState<boolean>(false);
 
   // Palette state
   const [activePalette, setActivePalette] = useState<ThemePalette>(
@@ -424,11 +604,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const currentPaletteRef = useRef<ThemePalette>(DEMO_ALBUMS[0].fallbackPalette);
   const paletteAnimRef = useRef<number | null>(null);
 
-  // Persistent Audio + Web Audio AnalyserNode refs (for accessible demo audio)
+  // Persistent Audio + Web Audio AnalyserNode refs (for accessible demo & local audio)
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const timeBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
+  const audioTrackerRef = useRef({
+    peakBass: 0.25,
+    peakMid: 0.2,
+    peakTreble: 0.16,
+    peakRms: 0.18,
+    movingEnergy: 0.1,
+    transient: 0,
+    spectrum: new Array(24).fill(0) as number[],
+  });
+  const [localAudioTracks, setLocalAudioTracks] = useState<Track[]>([]);
   const [audioAnalyserAvailable, setAudioAnalyserAvailable] =
     useState<boolean>(false);
   const loadedDemoTrackIdRef = useRef<string | null>(null);
@@ -441,10 +632,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const albums = useMemo(() => localDemoProvider.getAlbums(), []);
   const artists = useMemo(() => localDemoProvider.getArtists(), []);
 
-  // Combined normalized track lookup (Demo + discovered/cached YouTube + user overrides)
+  // Combined normalized track lookup (Demo + local audio + discovered/cached YouTube + user overrides)
   const allTracksMap = useMemo(() => {
     const map = new Map<string, Track>();
     for (const t of demoTracks) map.set(t.id, t);
+    for (const t of localAudioTracks) map.set(t.id, t);
     for (const t of discoveredYouTubeTracks) map.set(t.id, t);
     for (const t of Object.values(savedTrackMap)) {
       map.set(t.id, t);
@@ -466,7 +658,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
 
     return map;
-  }, [demoTracks, savedTrackMap, discoveredYouTubeTracks, metadataOverrides]);
+  }, [
+    demoTracks,
+    localAudioTracks,
+    savedTrackMap,
+    discoveredYouTubeTracks,
+    metadataOverrides,
+  ]);
 
   const tracks = useMemo(
     () => Array.from(allTracksMap.values()),
@@ -1053,8 +1251,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const ctx = new AudioCtx();
       const source = ctx.createMediaElementSource(audio);
       const analyser = ctx.createAnalyser();
-      analyser.fftSize = 256;
-      analyser.smoothingTimeConstant = 0.82;
+      analyser.fftSize = 1024;
+      analyser.smoothingTimeConstant = 0.62;
 
       source.connect(analyser);
       analyser.connect(ctx.destination);
@@ -1064,59 +1262,156 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       freqBufferRef.current = new Uint8Array(
         new ArrayBuffer(analyser.frequencyBinCount)
       );
+      timeBufferRef.current = new Uint8Array(
+        new ArrayBuffer(analyser.fftSize)
+      );
       setAudioAnalyserAvailable(true);
     } catch {
       setAudioAnalyserAvailable(false);
     }
   }, []);
 
-  // Read live Bass, Midrange, Treble bands strictly when accessible local audio is playing
+  // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from accessible audio
   const readAudioBands = useCallback((): AudioBandLevels => {
+    const emptyBands: AudioBandLevels = {
+      bass: 0,
+      mid: 0,
+      treble: 0,
+      overall: 0,
+      transient: 0,
+      spectrum: audioTrackerRef.current.spectrum,
+      live: false,
+    };
+
     if (currentTrack.sourceType !== 'demo') {
-      return { bass: 0, mid: 0, treble: 0, overall: 0, live: false };
+      return emptyBands;
     }
 
     const analyser = analyserRef.current;
-    const buffer = freqBufferRef.current;
+    const freqBuffer = freqBufferRef.current;
+    const timeBuffer = timeBufferRef.current;
     const audio = audioRef.current;
+    const ctx = audioCtxRef.current;
 
     if (
       !analyser ||
-      !buffer ||
+      !freqBuffer ||
+      !timeBuffer ||
       !audio ||
       audio.paused ||
       !settings.borderAudioReactive ||
-      audioCtxRef.current?.state !== 'running'
+      ctx?.state !== 'running'
     ) {
-      return { bass: 0, mid: 0, treble: 0, overall: 0, live: false };
+      return emptyBands;
     }
 
-    analyser.getByteFrequencyData(buffer);
-    const len = buffer.length;
-    if (len === 0) {
-      return { bass: 0, mid: 0, treble: 0, overall: 0, live: false };
-    }
+    analyser.getByteFrequencyData(freqBuffer);
+    analyser.getByteTimeDomainData(timeBuffer);
+
+    const len = freqBuffer.length;
+    if (len === 0) return emptyBands;
+
+    const sampleRate = ctx.sampleRate || 44100;
+    const binHz = sampleRate / 2 / len;
+
+    const bassStart = Math.max(1, Math.floor(25 / binHz));
+    const bassEnd = Math.max(bassStart + 1, Math.ceil(180 / binHz));
+    const midEnd = Math.max(bassEnd + 1, Math.ceil(2200 / binHz));
+    const trebleEnd = Math.min(len, Math.ceil(10000 / binHz));
 
     let bassSum = 0;
-    const bassEnd = Math.min(len, 6);
-    for (let i = 0; i < bassEnd; i++) bassSum += buffer[i];
+    let bassPeak = 0;
+    for (let i = bassStart; i < bassEnd; i++) {
+      const v = freqBuffer[i] / 255;
+      bassSum += v;
+      if (v > bassPeak) bassPeak = v;
+    }
+    const bassMean = bassSum / Math.max(1, bassEnd - bassStart);
+    const bassRaw = bassMean * 0.55 + bassPeak * 0.45;
 
     let midSum = 0;
-    const midEnd = Math.min(len, 30);
-    for (let i = bassEnd; i < midEnd; i++) midSum += buffer[i];
+    for (let i = bassEnd; i < midEnd; i++) {
+      midSum += freqBuffer[i] / 255;
+    }
+    const midRaw = midSum / Math.max(1, midEnd - bassEnd);
 
     let trebleSum = 0;
-    const trebleEnd = Math.min(len, 76);
-    for (let i = midEnd; i < trebleEnd; i++) trebleSum += buffer[i];
+    let treblePeak = 0;
+    for (let i = midEnd; i < trebleEnd; i++) {
+      const v = freqBuffer[i] / 255;
+      trebleSum += v;
+      if (v > treblePeak) treblePeak = v;
+    }
+    const trebleMean = trebleSum / Math.max(1, trebleEnd - midEnd);
+    const trebleRaw = trebleMean * 0.6 + treblePeak * 0.4;
 
-    const bass = bassEnd > 0 ? bassSum / (bassEnd * 255) : 0;
-    const mid = midEnd > bassEnd ? midSum / ((midEnd - bassEnd) * 255) : 0;
-    const treble =
-      trebleEnd > midEnd ? trebleSum / ((trebleEnd - midEnd) * 255) : 0;
-    const overall = bass * 0.5 + mid * 0.32 + treble * 0.18;
+    // True time-domain RMS loudness
+    let sqSum = 0;
+    for (let i = 0; i < timeBuffer.length; i++) {
+      const centered = (timeBuffer[i] - 128) / 128;
+      sqSum += centered * centered;
+    }
+    const rmsRaw = Math.min(1, Math.sqrt(sqSum / timeBuffer.length) * 2.4);
 
-    return { bass, mid, treble, overall, live: true };
-  }, [currentTrack.sourceType, settings.borderAudioReactive]);
+    // Adaptive normalization & transient onset detection
+    const tr = audioTrackerRef.current;
+    tr.peakBass = Math.max(bassRaw, tr.peakBass * 0.995, 0.16);
+    tr.peakMid = Math.max(midRaw, tr.peakMid * 0.995, 0.12);
+    tr.peakTreble = Math.max(trebleRaw, tr.peakTreble * 0.995, 0.1);
+    tr.peakRms = Math.max(rmsRaw, tr.peakRms * 0.995, 0.14);
+
+    const sens = 0.45 + (settings.borderSensitivity / 100) * 1.15;
+    const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+
+    const bass = clamp01((bassRaw / tr.peakBass) * sens * 0.86);
+    const mid = clamp01((midRaw / tr.peakMid) * sens * 0.84);
+    const treble = clamp01((trebleRaw / tr.peakTreble) * sens * 0.84);
+    const overall = clamp01((rmsRaw / tr.peakRms) * sens * 0.85);
+
+    const instantEnergy = bassRaw * 0.55 + rmsRaw * 0.3 + trebleRaw * 0.15;
+    const energyDelta = instantEnergy - tr.movingEnergy;
+    tr.movingEnergy = tr.movingEnergy * 0.86 + instantEnergy * 0.14;
+
+    if (energyDelta > 0.024 && instantEnergy > tr.movingEnergy * 1.12) {
+      const spike = clamp01(energyDelta * 6.2 * sens);
+      tr.transient = Math.max(tr.transient * 0.65, spike);
+    } else {
+      tr.transient *= 0.85;
+    }
+
+    // 24 log-spaced normalized spectrum bins (30 Hz .. 8500 Hz)
+    const minHz = 30;
+    const maxHz = Math.min(8500, sampleRate * 0.45);
+    const ratio = maxHz / minHz;
+    for (let b = 0; b < 24; b++) {
+      const fLo = minHz * Math.pow(ratio, b / 24);
+      const fHi = minHz * Math.pow(ratio, (b + 1) / 24);
+      const iLo = Math.max(1, Math.floor(fLo / binHz));
+      const iHi = Math.min(len - 1, Math.max(iLo, Math.ceil(fHi / binHz)));
+      let peak = 0;
+      for (let k = iLo; k <= iHi; k++) {
+        const val = freqBuffer[k] / 255;
+        if (val > peak) peak = val;
+      }
+      const norm = clamp01(peak * sens * 0.92);
+      const atk = norm > tr.spectrum[b] ? 0.48 : 0.18;
+      tr.spectrum[b] = tr.spectrum[b] + (norm - tr.spectrum[b]) * atk;
+    }
+
+    return {
+      bass,
+      mid,
+      treble,
+      overall,
+      transient: tr.transient,
+      spectrum: tr.spectrum,
+      live: true,
+    };
+  }, [
+    currentTrack.sourceType,
+    settings.borderAudioReactive,
+    settings.borderSensitivity,
+  ]);
 
   // Switch between Demo Audio and YouTube IFrame cleanly (only react on track id / source change)
   const prevSourceSwitchIdRef = useRef<string | null>(null);
@@ -1834,7 +2129,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   // Settings
   const updateSettings = useCallback((patch: Partial<VybeSettings>) => {
-    setSettings((prev) => ({ ...prev, ...patch }));
+    setSettings((prev) => {
+      const next = { ...prev, ...patch };
+      // Keep per-preset clockConfig synchronized when legacy top-level clock fields change
+      if (
+        patch.showClock !== undefined ||
+        patch.clockFormat !== undefined ||
+        patch.clockOpacity !== undefined
+      ) {
+        const preset = next.layoutPreset;
+        const baseClock =
+          next.clockByPreset[preset] ?? createDefaultClockConfig(preset);
+        next.clockByPreset = {
+          ...next.clockByPreset,
+          [preset]: {
+            ...baseClock,
+            visible: patch.showClock ?? baseClock.visible,
+            format: patch.clockFormat ?? baseClock.format,
+            opacity: patch.clockOpacity ?? baseClock.opacity,
+          },
+        };
+      }
+      return next;
+    });
   }, []);
 
   const setVisualMode = useCallback((visualMode: VisualMode) => {
@@ -1851,7 +2168,175 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setManualHidden(visibilityMode === 'manual-immersive');
   }, []);
 
-  // Configurable 3s / 5s Auto-hide timer
+  // Modular Layout Presets, Editor & Per-Preset Clock Configuration
+  const setIsEditingLayout = useCallback((editing: boolean) => {
+    setIsEditingLayoutState(editing);
+    if (!editing) {
+      setSelectedLayoutModule(null);
+    } else {
+      setAutoHidden(false);
+      setManualHidden(false);
+    }
+  }, []);
+
+  const setLayoutPreset = useCallback((preset: LayoutPresetId) => {
+    // Switching presets must NEVER interrupt playback, reload tracks, or clear queue/lyrics
+    setSelectedLayoutModule(null);
+    setSettings((prev) => {
+      const presetClock =
+        prev.clockByPreset[preset] ?? createDefaultClockConfig(preset);
+      return {
+        ...prev,
+        layoutPreset: preset,
+        showClock: presetClock.visible,
+        clockFormat: presetClock.format,
+        clockOpacity: presetClock.opacity,
+      };
+    });
+  }, []);
+
+  const getModuleGeometry = useCallback(
+    (moduleId: LayoutModuleId): PanelGeometry => {
+      const preset = settings.layoutPreset;
+      const custom = settings.layoutsByPreset?.[preset]?.[moduleId];
+      const base = custom ?? getModuleDefaultGeometry(preset, moduleId);
+      return clampGeometry(moduleId, base);
+    },
+    [settings.layoutPreset, settings.layoutsByPreset]
+  );
+
+  const updateModuleGeometry = useCallback(
+    (moduleId: LayoutModuleId, patch: Partial<PanelGeometry>) => {
+      setSettings((prev) => {
+        const preset = prev.layoutPreset;
+        const current =
+          prev.layoutsByPreset?.[preset]?.[moduleId] ??
+          getModuleDefaultGeometry(preset, moduleId);
+        const merged = clampGeometry(moduleId, { ...current, ...patch });
+        return {
+          ...prev,
+          layoutsByPreset: {
+            ...prev.layoutsByPreset,
+            [preset]: {
+              ...(prev.layoutsByPreset?.[preset] ?? {}),
+              [moduleId]: merged,
+            },
+          },
+        };
+      });
+    },
+    []
+  );
+
+  const resetSelectedModule = useCallback(() => {
+    if (!selectedLayoutModule) return;
+    setSettings((prev) => {
+      const preset = prev.layoutPreset;
+      const existingMap = { ...(prev.layoutsByPreset?.[preset] ?? {}) };
+      delete existingMap[selectedLayoutModule];
+      return {
+        ...prev,
+        layoutsByPreset: {
+          ...prev.layoutsByPreset,
+          [preset]: existingMap,
+        },
+      };
+    });
+  }, [selectedLayoutModule]);
+
+  const resetCurrentLayout = useCallback(() => {
+    setSelectedLayoutModule(null);
+    setSettings((prev) => {
+      const preset = prev.layoutPreset;
+      const nextLayouts = { ...prev.layoutsByPreset };
+      delete nextLayouts[preset];
+      return {
+        ...prev,
+        layoutsByPreset: nextLayouts,
+      };
+    });
+  }, []);
+
+  const resetAllLayouts = useCallback(() => {
+    setSelectedLayoutModule(null);
+    setSettings((prev) => ({
+      ...prev,
+      layoutsByPreset: {},
+    }));
+  }, []);
+
+  const activeClockConfig: ClockConfig = useMemo(() => {
+    const preset = settings.layoutPreset;
+    const stored = settings.clockByPreset?.[preset];
+    if (stored) {
+      return stored;
+    }
+    return {
+      ...createDefaultClockConfig(preset),
+      visible: settings.showClock,
+      format: settings.clockFormat,
+      opacity: settings.clockOpacity,
+    };
+  }, [
+    settings.layoutPreset,
+    settings.clockByPreset,
+    settings.showClock,
+    settings.clockFormat,
+    settings.clockOpacity,
+  ]);
+
+  const updateClockConfig = useCallback((patch: Partial<ClockConfig>) => {
+    setSettings((prev) => {
+      const preset = prev.layoutPreset;
+      const current =
+        prev.clockByPreset?.[preset] ??
+        ({
+          ...createDefaultClockConfig(preset),
+          visible: prev.showClock,
+          format: prev.clockFormat,
+          opacity: prev.clockOpacity,
+        } satisfies ClockConfig);
+      const nextClock: ClockConfig = {
+        ...current,
+        ...patch,
+      };
+      return {
+        ...prev,
+        showClock: nextClock.visible,
+        clockFormat: nextClock.format,
+        clockOpacity: nextClock.opacity,
+        clockByPreset: {
+          ...prev.clockByPreset,
+          [preset]: nextClock,
+        },
+      };
+    });
+  }, []);
+
+  const resetClockForPreset = useCallback(() => {
+    setSettings((prev) => {
+      const preset = prev.layoutPreset;
+      const nextClocks = { ...prev.clockByPreset };
+      delete nextClocks[preset];
+      const nextLayouts = { ...prev.layoutsByPreset };
+      if (nextLayouts[preset]) {
+        const modMap = { ...nextLayouts[preset] };
+        delete modMap.clock;
+        nextLayouts[preset] = modMap;
+      }
+      const freshClock = createDefaultClockConfig(preset);
+      return {
+        ...prev,
+        showClock: freshClock.visible,
+        clockFormat: freshClock.format,
+        clockOpacity: freshClock.opacity,
+        clockByPreset: nextClocks,
+        layoutsByPreset: nextLayouts,
+      };
+    });
+  }, []);
+
+  // Configurable 3s / 5s Auto-hide timer (always paused while Edit Layout or menus are active)
   const autoHideDelayMs =
     settings.visibilityMode === 'auto-3s'
       ? 3000
@@ -1860,7 +2345,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         : 0;
 
   useEffect(() => {
-    if (autoHideDelayMs === 0) {
+    if (autoHideDelayMs === 0 || isEditingLayout) {
       setAutoHidden(false);
       return;
     }
@@ -1881,12 +2366,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const scheduleHide = () => {
       if (timeoutId !== null) window.clearTimeout(timeoutId);
-      if (menuInteracting || activeView === 'settings' || isInputFocused()) {
+      if (
+        menuInteracting ||
+        isEditingLayout ||
+        activeView === 'settings' ||
+        isInputFocused()
+      ) {
         setAutoHidden(false);
         return;
       }
       timeoutId = window.setTimeout(() => {
-        if (!isInputFocused()) {
+        if (!isInputFocused() && !isEditingLayout) {
           setAutoHidden(true);
         }
       }, autoHideDelayMs);
@@ -1911,7 +2401,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('keydown', handleActivity);
       window.removeEventListener('wheel', handleActivity);
     };
-  }, [autoHideDelayMs, menuInteracting, activeView]);
+  }, [autoHideDelayMs, menuInteracting, isEditingLayout, activeView]);
 
   const revealControls = useCallback(() => {
     setAutoHidden(false);
@@ -1919,14 +2409,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const hideControlsManually = useCallback(() => {
-    if (settings.visibilityMode === 'manual-immersive') {
+    if (settings.visibilityMode === 'manual-immersive' && !isEditingLayout) {
       setManualHidden(true);
     }
-  }, [settings.visibilityMode]);
+  }, [settings.visibilityMode, isEditingLayout]);
 
-  const isUiHidden =
-    settings.visibilityMode === 'auto-3s' ||
-    settings.visibilityMode === 'auto-5s'
+  const isUiHidden = isEditingLayout
+    ? false
+    : settings.visibilityMode === 'auto-3s' ||
+        settings.visibilityMode === 'auto-5s'
       ? autoHidden
       : settings.visibilityMode === 'manual-immersive'
         ? manualHidden
@@ -1934,10 +2425,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
 
+  // Keep DEFAULT_LAYOUT_GEOMETRIES referenced so module defaults always stay aligned
+  void DEFAULT_LAYOUT_GEOMETRIES;
+
   const value: VybeContextValue = {
     tracks,
     albums,
     artists,
+    localAudioTracks,
     carouselEntries,
     artistReleasesLoading,
     youtubeConfigured,
@@ -1987,6 +2482,37 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     updateTrackMetadataOverride,
     readAudioBands,
     audioAnalyserAvailable,
+    playLocalAudioFile: (file: File) => {
+      const url = URL.createObjectURL(file);
+      const cleanName = file.name.replace(/\.[^.]+$/, '');
+      const parts = cleanName.split(/\s+[-–—]\s+/);
+      const artistName = parts.length >= 2 ? parts[0].trim() : 'Local Audio';
+      const title =
+        parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
+      const trackId = `local-${Date.now()}`;
+      const localTrack: Track = {
+        id: trackId,
+        sourceType: 'demo',
+        audioUrl: url,
+        title: title || 'Local Audio Track',
+        artistId: 'art-local',
+        artistName: artistName || 'Local File',
+        albumId: DEMO_ALBUMS[0].id,
+        albumTitle: 'Local Audio Session',
+        trackNumber: 1,
+        duration: 180,
+        artwork: DEMO_ALBUMS[0].artwork,
+        genre: 'Local File',
+        sourceLabel: 'Authorized Local File (Web Audio Analyser)',
+        lyrics: null,
+      };
+      setLocalAudioTracks((prev) => [localTrack, ...prev]);
+      ensureAudioAnalyser();
+      shouldAutoPlayDemoRef.current = true;
+      setPlaybackError(null);
+      setQueue((prev) => [trackId, ...prev]);
+      setCurrentTrackId(trackId);
+    },
     carouselIndex,
     setCarouselIndex,
     favorites,
@@ -2021,6 +2547,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setBackgroundMode,
     setVisibilityMode,
     activePalette,
+    isEditingLayout,
+    setIsEditingLayout,
+    selectedLayoutModule,
+    setSelectedLayoutModule,
+    snapToGrid,
+    setSnapToGrid,
+    setLayoutPreset,
+    getModuleGeometry,
+    updateModuleGeometry,
+    resetSelectedModule,
+    resetCurrentLayout,
+    resetAllLayouts,
+    activeClockConfig,
+    updateClockConfig,
+    resetClockForPreset,
     isUiHidden,
     revealControls,
     hideControlsManually,

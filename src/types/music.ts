@@ -34,17 +34,36 @@ export interface ThemePalette {
   deep?: RGBTuple;
 }
 
+export type LyricStylePreset =
+  | 'cinematic-3d'
+  | 'smooth-flow'
+  | 'karaoke-glow'
+  | 'floating-depth'
+  | 'minimal';
+
+export type LyricSizeLevel = 'small' | 'medium' | 'large';
+export type LyricIntensityLevel = 'low' | 'medium' | 'high';
+
 export interface AudioBandLevels {
-  bass: number; // 0..1
-  mid: number; // 0..1
-  treble: number; // 0..1
-  overall: number; // 0..1
+  bass: number; // 0..1 normalized low-frequency energy
+  mid: number; // 0..1 normalized mid-frequency energy
+  treble: number; // 0..1 normalized high-frequency energy
+  overall: number; // 0..1 RMS loudness
+  transient: number; // 0..1 onset/transient intensity
+  spectrum: number[]; // normalized multi-band spectrum slices (0..1)
   live: boolean; // true only when real AnalyserNode is reading active accessible audio
+}
+
+export interface LyricWordTiming {
+  time: number;
+  endTime?: number;
+  text: string;
 }
 
 export interface LyricLine {
   time: number;
   text: string;
+  words?: LyricWordTiming[];
 }
 
 export interface LyricsCandidate {
@@ -191,6 +210,7 @@ export interface Track {
   youtubeViewCount?: number | null;
   lyrics: LyricLine[] | null;
   synth?: SynthProfile;
+  audioUrl?: string;
 }
 
 export interface Album {
@@ -248,26 +268,119 @@ export interface YouTubeSearchResponse {
   nextPageToken: string | null;
 }
 
+export type LayoutPresetId =
+  | 'cinematic-minimal'
+  | 'orbit-player'
+  | 'floating-studio'
+  | 'music-hub'
+  | 'artist-studio'
+  | 'legacy';
+
+export type LayoutModuleId =
+  | 'clock'
+  | 'queue'
+  | 'carousel'
+  | 'orbit'
+  | 'controls'
+  | 'progress'
+  | 'lyrics'
+  | 'nowPlaying'
+  | 'sourceSelector'
+  | 'searchPanel'
+  | 'artistInfo'
+  | 'artistTracks'
+  | 'artistReleases';
+
+export interface PanelGeometry {
+  xPct: number; // 0..100 center or top-left anchor depending on module, normalized to viewport width
+  yPct: number; // 0..100 normalized to viewport height
+  wPct?: number; // optional width in % of viewport
+  hPct?: number; // optional height in % of viewport
+  visible?: boolean;
+}
+
+export type ClockFontStyle =
+  | 'cinematic-thin'
+  | 'crystal-glass'
+  | 'neon-glow'
+  | 'digital-minimal'
+  | 'bold-modern'
+  | 'classic-elegant';
+
+export type ClockSizePreset = 'small' | 'medium' | 'large' | 'xlarge';
+
+export type ClockColorSource = 'song' | 'artwork' | 'custom';
+
+export interface ClockConfig {
+  visible: boolean;
+  format: ClockFormat;
+  showSeconds: boolean;
+  showDate: boolean;
+  dateSize: number; // 10..20 px
+  fontStyle: ClockFontStyle;
+  sizePreset: ClockSizePreset;
+  fontSizePx: number; // 44..168 px
+  letterSpacingEm: number; // -0.04..0.24
+  scaleX: number; // 0.75..1.35 (readable proportions)
+  scaleY: number; // 0.75..1.35
+  lineHeight: number; // 0.78..1.25
+  colorSource: ClockColorSource;
+  customColor: string; // hex
+  gradientText: boolean;
+  opacity: number; // 20..100
+  glassPanel: boolean;
+  glassTransparency: number; // 0..80
+  glowIntensity: number; // 0..100
+  shadowDepth: number; // 0..100
+  extrusion: number; // 0..100
+  reflectionIntensity: number; // 0..100
+  backdropContrast: number; // 0..100
+}
+
+export type MusicSourceFilter = 'all' | 'youtube' | 'local-demo';
+
 export interface VybeSettings {
   visualMode: VisualMode;
   backgroundMode: BackgroundMode;
   visibilityMode: VisibilityMode;
+  layoutPreset: LayoutPresetId;
+  layoutsByPreset: Partial<
+    Record<LayoutPresetId, Partial<Record<LayoutModuleId, PanelGeometry>>>
+  >;
+  clockByPreset: Partial<Record<LayoutPresetId, ClockConfig>>;
+  activeMusicSource: MusicSourceFilter;
+  orbitProgressRing: boolean;
   showClock: boolean;
   clockFormat: ClockFormat;
   clockOpacity: number; // 20-100
   borderEnabled: boolean;
   borderIntensity: number; // 0-100
   borderAudioReactive: boolean;
+  borderSensitivity: number; // 0-100
+  borderGlowIntensity: number; // 0-100
+  borderWaveAmplitude: number; // 0-100
+  showAudioDiagnostic: boolean;
   backgroundIntensity: number; // 0-100
+  lyricsStyle: LyricStylePreset;
+  lyricsFontSize: LyricSizeLevel;
+  lyricsAnimationIntensity: LyricIntensityLevel;
+  lyricsBackdropContrast: LyricIntensityLevel;
+  lyricsInactiveOpacity: number; // 15-75
   reducedMotion: boolean;
   volume: number; // 0-1
 }
 
-export type ProviderId = 'youtube' | 'local-demo' | 'spotify';
+export type ProviderId =
+  | 'youtube'
+  | 'local-demo'
+  | 'spotify'
+  | 'apple-music'
+  | 'soundcloud';
 
 export interface MusicProviderInfo {
   id: ProviderId;
   name: string;
   status: 'connected' | 'not-configured';
   description: string;
+  capabilities: ('search' | 'playback' | 'metadata')[];
 }

@@ -12,12 +12,18 @@ import {
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
+import {
+  MusicEntityArtistHit,
+  searchMusicEntities,
+} from '../../services/metadataService';
 import { formatTime } from '../../services/musicProvider';
 import {
   searchYouTubeMusic,
   YouTubeServiceError,
 } from '../../services/youtubeService';
 import {
+  MusicBrainzReleaseGroup,
+  MusicSourceFilter,
   Track,
   YouTubeChannelSummary,
   YouTubePlaylistSummary,
@@ -48,6 +54,7 @@ export function SearchView() {
     toggleFavoriteTrack,
     navigateTo,
     settings,
+    updateSettings,
   } = useVybe();
 
   const [filter, setFilter] = useState<SearchFilter>('all');
@@ -57,16 +64,21 @@ export function SearchView() {
   const [ytVideos, setYtVideos] = useState<Track[]>([]);
   const [ytPlaylists, setYtPlaylists] = useState<YouTubePlaylistSummary[]>([]);
   const [ytChannels, setYtChannels] = useState<YouTubeChannelSummary[]>([]);
+  const [mbArtists, setMbArtists] = useState<MusicEntityArtistHit[]>([]);
+  const [mbReleases, setMbReleases] = useState<MusicBrainzReleaseGroup[]>([]);
   const [nextPageToken, setNextPageToken] = useState<string | null>(null);
 
   const q = searchQuery.trim();
+  const sourceFilter = settings.activeMusicSource;
 
-  // Debounced (420ms) server-side YouTube search with AbortController cancellation
+  // Debounced (400ms) server-side Music-Only YouTube + MusicBrainz entity search
   useEffect(() => {
-    if (!q || !youtubeConfigured) {
+    if (!q) {
       setYtVideos([]);
       setYtPlaylists([]);
       setYtChannels([]);
+      setMbArtists([]);
+      setMbReleases([]);
       setNextPageToken(null);
       setYtError(null);
       setYtLoading(false);
@@ -78,18 +90,32 @@ export function SearchView() {
       setYtLoading(true);
       setYtError(null);
       try {
-        const res = await searchYouTubeMusic(
-          q,
-          filter,
-          null,
-          controller.signal
+        const ytPromise =
+          youtubeConfigured && sourceFilter !== 'local-demo'
+            ? searchYouTubeMusic(q, filter, null, controller.signal)
+            : Promise.resolve(null);
+        const mbPromise = searchMusicEntities(q, controller.signal).catch(
+          () => null
         );
+
+        const [res, mbRes] = await Promise.all([ytPromise, mbPromise]);
         if (controller.signal.aborted) return;
-        registerTracks(res.videos);
-        setYtVideos(res.videos);
-        setYtPlaylists(res.playlists);
-        setYtChannels(res.channels);
-        setNextPageToken(res.nextPageToken);
+
+        if (res) {
+          registerTracks(res.videos);
+          setYtVideos(res.videos);
+          setYtPlaylists(res.playlists);
+          setYtChannels(res.channels);
+          setNextPageToken(res.nextPageToken);
+        } else {
+          setYtVideos([]);
+          setYtPlaylists([]);
+          setYtChannels([]);
+          setNextPageToken(null);
+        }
+
+        setMbArtists(mbRes?.artists ?? []);
+        setMbReleases(mbRes?.releases ?? []);
       } catch (err) {
         if (controller.signal.aborted) return;
         setYtError(
@@ -100,13 +126,13 @@ export function SearchView() {
       } finally {
         if (!controller.signal.aborted) setYtLoading(false);
       }
-    }, 420);
+    }, 400);
 
     return () => {
       window.clearTimeout(timer);
       controller.abort();
     };
-  }, [q, filter, youtubeConfigured, registerTracks]);
+  }, [q, filter, youtubeConfigured, sourceFilter, registerTracks]);
 
   const handleLoadMore = async () => {
     if (!q || !nextPageToken || ytLoadingMore) return;
@@ -168,11 +194,14 @@ export function SearchView() {
     };
   }, [q, discoveredYouTubeTracks, tracks, artists, albums, playlists]);
 
-  const displayedSongs = q
-    ? ytVideos.length > 0
-      ? ytVideos
-      : localResults.songs
-    : localResults.songs;
+  const displayedSongs =
+    sourceFilter === 'local-demo'
+      ? localResults.songs
+      : q
+        ? ytVideos.length > 0
+          ? ytVideos
+          : localResults.songs
+        : localResults.songs;
 
   return (
     <motion.div
@@ -181,8 +210,8 @@ export function SearchView() {
       transition={{ duration: 0.3 }}
       className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
     >
-      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-7">
-        {/* Header & Search Filter */}
+      <div className="max-w-5xl mx-auto vybe-glass-floating rounded-3xl p-6 sm:p-8 space-y-7">
+        {/* Header & Music-Only Search Filter */}
         <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
@@ -190,20 +219,44 @@ export function SearchView() {
             </h1>
             <p className="text-xs sm:text-sm text-zinc-400 mt-1">
               {youtubeConfigured
-                ? 'Search official tracks, music videos, playlists, and channels via YouTube.'
+                ? 'Music-only discovery: official tracks, artists, albums, EPs, singles & playlists.'
                 : 'Local demonstration catalog active.'}
             </p>
           </div>
 
           <div className="flex items-center gap-2 flex-wrap">
-            {youtubeConfigured && (
+            {/* Active Source Filter */}
+            <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
+              {(
+                [
+                  { id: 'all', label: 'All Sources' },
+                  { id: 'youtube', label: 'YouTube' },
+                  { id: 'local-demo', label: 'Local & Demo' },
+                ] as { id: MusicSourceFilter; label: string }[]
+              ).map((src) => (
+                <button
+                  key={src.id}
+                  type="button"
+                  onClick={() => updateSettings({ activeMusicSource: src.id })}
+                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                    sourceFilter === src.id
+                      ? 'bg-white/20 text-white'
+                      : 'text-zinc-400 hover:text-white'
+                  }`}
+                >
+                  {src.label}
+                </button>
+              ))}
+            </div>
+
+            {youtubeConfigured && sourceFilter !== 'local-demo' && (
               <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
                 {(
                   [
                     { id: 'all', label: 'All' },
                     { id: 'songs', label: 'Songs' },
                     { id: 'playlists', label: 'Playlists' },
-                    { id: 'channels', label: 'Artists' },
+                    { id: 'channels', label: 'Channels' },
                   ] as { id: SearchFilter; label: string }[]
                 ).map((item) => (
                   <button
@@ -256,13 +309,141 @@ export function SearchView() {
           </div>
         ) : (
           <>
+            {/* MusicBrainz & Demo Artists */}
+            {q && (mbArtists.length > 0 || localResults.artists.length > 0) && (
+              <section>
+                <h2 className="font-display text-lg font-semibold text-white mb-3">
+                  Artists
+                </h2>
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
+                  {mbArtists.map((artist) => (
+                    <button
+                      key={artist.id}
+                      type="button"
+                      onClick={() =>
+                        navigateTo('artist', {
+                          artistId: artist.id,
+                          artistName: artist.name,
+                        })
+                      }
+                      className="flex items-center gap-3 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors text-left"
+                    >
+                      <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
+                        <UserCheck className="w-4 h-4 text-zinc-200" />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          {artist.name}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {artist.disambiguation ||
+                            artist.genres?.slice(0, 2).join(' · ') ||
+                            'Official Music Artist'}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                  {localResults.artists.map((artist) => (
+                    <button
+                      key={artist.id}
+                      type="button"
+                      onClick={() =>
+                        navigateTo('artist', {
+                          artistId: artist.id,
+                          artistName: artist.name,
+                        })
+                      }
+                      className="flex items-center gap-3 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors text-left"
+                    >
+                      <div className="w-10 h-10 rounded-full overflow-hidden shrink-0">
+                        <ArtworkImage
+                          src={artist.artwork}
+                          alt={artist.name}
+                          className="w-full h-full object-cover"
+                        />
+                      </div>
+                      <div className="min-w-0">
+                        <p className="text-sm font-semibold text-white truncate">
+                          {artist.name}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {artist.genres.slice(0, 2).join(' · ')}
+                        </p>
+                      </div>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
+            {/* MusicBrainz Albums, EPs & Singles */}
+            {q && (mbReleases.length > 0 || localResults.albums.length > 0) && (
+              <section>
+                <h2 className="font-display text-lg font-semibold text-white mb-3">
+                  Albums, EPs &amp; Singles
+                </h2>
+                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
+                  {mbReleases.map((rel) => (
+                    <button
+                      key={rel.id}
+                      type="button"
+                      onClick={() =>
+                        navigateTo('mb-album', { mbReleaseId: rel.id })
+                      }
+                      className="group text-left p-2.5 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors"
+                    >
+                      <div className="aspect-square rounded-xl overflow-hidden mb-2 bg-zinc-900 flex items-center justify-center">
+                        {rel.artwork ? (
+                          <ArtworkImage
+                            src={rel.artwork}
+                            alt={rel.title}
+                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                          />
+                        ) : (
+                          <Disc3 className="w-6 h-6 text-zinc-500" />
+                        )}
+                      </div>
+                      <p className="text-xs font-semibold text-white truncate">
+                        {rel.title}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        {rel.artistName} · {rel.primaryType}
+                      </p>
+                    </button>
+                  ))}
+                  {localResults.albums.map((album) => (
+                    <button
+                      key={album.id}
+                      type="button"
+                      onClick={() => navigateTo('album', { albumId: album.id })}
+                      className="group text-left p-2.5 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors"
+                    >
+                      <div className="aspect-square rounded-xl overflow-hidden mb-2">
+                        <ArtworkImage
+                          src={album.artwork}
+                          alt={album.title}
+                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                        />
+                      </div>
+                      <p className="text-xs font-semibold text-white truncate">
+                        {album.title}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        {album.artistName} · Demo Album
+                      </p>
+                    </button>
+                  ))}
+                </div>
+              </section>
+            )}
+
             {/* Songs & Videos */}
             {displayedSongs.length > 0 && (
               <section>
                 <h2 className="font-display text-lg font-semibold text-white mb-3">
                   {q
-                    ? ytVideos.length > 0
-                      ? 'YouTube Tracks & Music Videos'
+                    ? sourceFilter !== 'local-demo' && ytVideos.length > 0
+                      ? 'Music Tracks & Official Videos'
                       : 'Local Demo Matches'
                     : discoveredYouTubeTracks.length > 0
                       ? 'Trending Music on YouTube'
@@ -531,6 +712,8 @@ export function SearchView() {
             {/* Empty Search State */}
             {q &&
               displayedSongs.length === 0 &&
+              mbArtists.length === 0 &&
+              mbReleases.length === 0 &&
               ytPlaylists.length === 0 &&
               ytChannels.length === 0 && (
                 <div className="py-16 flex flex-col items-center text-center text-zinc-400">

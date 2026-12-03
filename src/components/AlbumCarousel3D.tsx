@@ -12,7 +12,11 @@ function getCircularOffset(index: number, active: number, total: number): number
   return diff;
 }
 
-export function AlbumCarousel3D() {
+export function AlbumCarousel3D({
+  embedded = false,
+}: {
+  embedded?: boolean;
+}) {
   const {
     carouselEntries,
     carouselIndex,
@@ -66,9 +70,11 @@ export function AlbumCarousel3D() {
     return (
       <section
         aria-label="Loading artist discography"
-        className="relative flex flex-col items-center justify-center w-full py-6"
+        className={`relative flex flex-col items-center justify-center w-full ${
+          embedded ? 'h-full' : 'py-6'
+        }`}
       >
-        <div className="w-[194px] h-[194px] xl:w-[206px] xl:h-[206px] rounded-xl vybe-glass-subtle flex flex-col items-center justify-center gap-2.5">
+        <div className="w-[186px] h-[186px] xl:w-[200px] xl:h-[200px] rounded-xl vybe-glass-subtle flex flex-col items-center justify-center gap-2.5">
           <Loader2 className="w-6 h-6 text-zinc-200 animate-spin" />
           <span className="text-[11px] text-zinc-300 px-3 text-center">
             Loading {currentTrack.artistName} releases...
@@ -96,11 +102,13 @@ export function AlbumCarousel3D() {
     <section
       aria-label="Curved 3D artist album carousel"
       onWheel={handleWheel}
-      className="relative flex flex-col items-center justify-center w-full select-none py-1"
+      className={`relative flex flex-col items-center justify-center w-full select-none ${
+        embedded ? 'h-full' : 'py-1'
+      }`}
     >
       {/* Compact Curved CoverFlow 3D Perspective Stage */}
       <div
-        className="relative w-full max-w-4xl h-[232px] sm:h-[248px] xl:h-[264px] flex items-center justify-center"
+        className="relative w-full max-w-4xl h-[218px] sm:h-[238px] xl:h-[256px] flex items-center justify-center"
         style={{
           perspective: '1320px',
           transformStyle: 'preserve-3d',

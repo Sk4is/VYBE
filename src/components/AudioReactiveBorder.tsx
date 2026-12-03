@@ -12,29 +12,44 @@ function readCssRgbVar(name: string, fallback: string): string {
 type EdgeSide = 'top' | 'bottom' | 'left' | 'right';
 
 export function AudioReactiveBorder() {
-  const { settings, readAudioBands, isPlaying, currentTrack, audioAnalyserAvailable } =
-    useVybe();
+  const {
+    settings,
+    readAudioBands,
+    isPlaying,
+    currentTrack,
+    audioAnalyserAvailable,
+    isUiHidden,
+  } = useVybe();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const intensity = Math.max(0, Math.min(1, settings.borderIntensity / 100));
-  const enabled = settings.borderEnabled && intensity > 0.01;
-  const diagnosticMode =
+  const masterIntensity = Math.max(0, Math.min(1, settings.borderIntensity / 100));
+  const glowScale = Math.max(0, Math.min(1.3, settings.borderGlowIntensity / 100));
+  const ampScale = Math.max(0.08, Math.min(1.35, settings.borderWaveAmplitude / 100));
+  const enabled = settings.borderEnabled && masterIntensity > 0.01;
+
+  const isRealAnalysisActive =
     currentTrack.sourceType === 'demo' &&
     audioAnalyserAvailable &&
     isPlaying &&
-    settings.borderAudioReactive
-      ? 'REAL AUDIO ANALYSIS'
-      : 'AMBIENT FALLBACK';
+    settings.borderAudioReactive;
+
+  const diagnosticMode = isRealAnalysisActive
+    ? 'REAL AUDIO ANALYSIS'
+    : 'AMBIENT FALLBACK';
 
   const stateRef = useRef({
     isPlaying,
-    intensity,
+    masterIntensity,
+    glowScale,
+    ampScale,
     reducedMotion: settings.reducedMotion,
     audioReactive: settings.borderAudioReactive,
   });
   stateRef.current = {
     isPlaying,
-    intensity,
+    masterIntensity,
+    glowScale,
+    ampScale,
     reducedMotion: settings.reducedMotion,
     audioReactive: settings.borderAudioReactive,
   };
@@ -61,13 +76,16 @@ export function AudioReactiveBorder() {
     resize();
     window.addEventListener('resize', resize);
 
-    let smoothBass = 0.2;
-    let smoothMid = 0.14;
-    let smoothTreble = 0.1;
+    let smoothBass = 0.08;
+    let smoothMid = 0.06;
+    let smoothTreble = 0.05;
+    let smoothOverall = 0.08;
+    let smoothTransient = 0;
     let phase1 = 0;
     let phase2 = 2.1;
     let phase3 = 4.2;
     let lastTime = performance.now();
+    const smoothSpec = new Array(24).fill(0) as number[];
 
     const handleVisibility = () => {
       if (!document.hidden) {
@@ -76,7 +94,19 @@ export function AudioReactiveBorder() {
     };
     document.addEventListener('visibilitychange', handleVisibility);
 
-    // Fine organic waveform displacement (2px to ~14px inward from screen perimeter)
+    // Sample live spectrum symmetrically along an edge so low->mid->high bins dance organically
+    const sampleSpectrumAt = (u: number, seed: number): number => {
+      // Mirror from center (0.5) outward so corners taper cleanly and bass blooms centrally
+      const distFromCenter = Math.abs(u - 0.5) * 2;
+      const shifted = (distFromCenter + (seed * 0.17) % 0.35) % 1;
+      const fIdx = shifted * (smoothSpec.length - 1);
+      const i0 = Math.floor(fIdx);
+      const i1 = Math.min(smoothSpec.length - 1, i0 + 1);
+      const frac = fIdx - i0;
+      return smoothSpec[i0] * (1 - frac) + smoothSpec[i1] * frac;
+    };
+
+    // Thin organic waveform displacement (2px calm baseline up to ~18px peak on drops)
     const sampleThinEdgeOffset = (
       u: number,
       edgeSeed: number,
@@ -84,38 +114,46 @@ export function AudioReactiveBorder() {
       ampBass: number,
       ampMid: number,
       ampTreble: number,
+      ampSpectrum: number,
+      hasLiveSpectrum: boolean,
       p1: number,
       p2: number,
       p3: number
     ) => {
+      const edgeTaper = Math.pow(Math.sin(u * Math.PI), 0.72);
+      if (edgeTaper < 0.01) return baseMargin;
+
       const packetA = (Math.sin(p1 * 0.34 + edgeSeed) + 1) * 0.5;
       const packetB = (Math.cos(p1 * 0.23 + edgeSeed * 1.9) + 1) * 0.5;
       const localizedEnv =
-        0.38 +
-        0.62 * Math.exp(-Math.pow((u - packetA) * 5.2, 2)) +
-        0.48 * Math.exp(-Math.pow((u - packetB) * 6.4, 2));
+        0.35 +
+        0.65 * Math.exp(-Math.pow((u - packetA) * 5.0, 2)) +
+        0.48 * Math.exp(-Math.pow((u - packetB) * 6.2, 2));
 
       const lowWave =
-        (Math.sin(u * Math.PI * 5.0 + p1 + edgeSeed) * 0.5 + 0.5) *
+        (Math.sin(u * Math.PI * 4.5 + p1 + edgeSeed) * 0.5 + 0.5) *
         ampBass *
         localizedEnv;
       const midWave =
-        (Math.sin(u * Math.PI * 11.0 + p2 * 1.15 + edgeSeed * 0.7) * 0.55 +
-          Math.cos(u * Math.PI * 17.0 - p2 * 0.9) * 0.45 +
+        (Math.sin(u * Math.PI * 10.0 + p2 * 1.15 + edgeSeed * 0.7) * 0.55 +
+          Math.cos(u * Math.PI * 16.0 - p2 * 0.9) * 0.45 +
           0.5) *
         ampMid *
-        0.55;
+        0.52;
       const microRipple =
-        (Math.sin(u * Math.PI * 29.0 + p3 * 1.35 + edgeSeed) * 0.5 + 0.5) *
+        (Math.sin(u * Math.PI * 28.0 + p3 * 1.35 + edgeSeed) * 0.5 + 0.5) *
         ampTreble;
 
-      // Taper smoothly right at screen corners for crisp continuity
-      const edgeTaper = 0.45 + 0.55 * Math.sin(u * Math.PI);
+      const specLift = hasLiveSpectrum
+        ? sampleSpectrumAt(u, edgeSeed) *
+          (0.65 + 0.35 * Math.sin(u * Math.PI * 14.0 + p2 * 0.8)) *
+          ampSpectrum
+        : 0;
 
-      return Math.max(
-        1.5,
-        baseMargin + (lowWave + midWave + microRipple) * edgeTaper
-      );
+      const total =
+        baseMargin + (lowWave + midWave + microRipple + specLift) * edgeTaper;
+
+      return Math.max(1.5, Math.min(22, total));
     };
 
     const drawThinNeonEdge = (
@@ -125,6 +163,8 @@ export function AudioReactiveBorder() {
       ampBass: number,
       ampMid: number,
       ampTreble: number,
+      ampSpectrum: number,
+      hasLiveSpectrum: boolean,
       lineRgb: string,
       glowRgb: string,
       lineAlpha: number,
@@ -133,7 +173,7 @@ export function AudioReactiveBorder() {
       washAlpha: number,
       phaseShift: number
     ) => {
-      const steps = 84;
+      const steps = 92;
       const isHoriz = side === 'top' || side === 'bottom';
       const span = isHoriz ? width : height;
       const pts: Array<{ x: number; y: number }> = [];
@@ -149,6 +189,8 @@ export function AudioReactiveBorder() {
           ampBass,
           ampMid,
           ampTreble,
+          ampSpectrum,
+          hasLiveSpectrum,
           phase1 + phaseShift,
           phase2 - phaseShift * 0.7,
           phase3 + phaseShift * 1.2
@@ -161,8 +203,8 @@ export function AudioReactiveBorder() {
         else pts.push({ x: width - off, y: pos });
       }
 
-      // 1. Subtle ultra-thin inner halo wash (stays within ~2-16px of edge)
-      if (washAlpha > 0.005) {
+      // 1. Delicate inner halo wash strictly bounded near the thin perimeter
+      if (washAlpha > 0.004) {
         ctx.beginPath();
         if (side === 'top') ctx.moveTo(0, 0);
         else if (side === 'bottom') ctx.moveTo(0, height);
@@ -198,7 +240,7 @@ export function AudioReactiveBorder() {
         ctx.fill();
       }
 
-      // 2. Fine luminous neon filament
+      // 2. Razor-thin luminous neon waveform filament
       ctx.beginPath();
       ctx.moveTo(pts[0].x, pts[0].y);
       for (let i = 0; i < pts.length - 1; i++) {
@@ -211,7 +253,7 @@ export function AudioReactiveBorder() {
       ctx.lineWidth = lineWidth;
       ctx.lineCap = 'round';
       ctx.lineJoin = 'round';
-      ctx.shadowColor = `rgba(${glowRgb}, ${Math.min(0.85, lineAlpha * 1.15).toFixed(3)})`;
+      ctx.shadowColor = `rgba(${glowRgb}, ${Math.min(0.92, lineAlpha * 1.2).toFixed(3)})`;
       ctx.shadowBlur = glowRadius;
       ctx.stroke();
       ctx.shadowBlur = 0;
@@ -229,46 +271,83 @@ export function AudioReactiveBorder() {
 
       const {
         isPlaying: playing,
-        intensity: int,
+        masterIntensity: masterInt,
+        glowScale: gScale,
+        ampScale: aScale,
         reducedMotion,
         audioReactive,
       } = stateRef.current;
 
       const bands = audioReactive
         ? readAudioBands()
-        : { bass: 0, mid: 0, treble: 0, overall: 0, live: false };
+        : {
+            bass: 0,
+            mid: 0,
+            treble: 0,
+            overall: 0,
+            transient: 0,
+            spectrum: smoothSpec,
+            live: false,
+          };
 
       if (reducedMotion) {
-        smoothBass = 0.16;
-        smoothMid = 0.1;
-        smoothTreble = 0.06;
+        smoothBass = 0.08;
+        smoothMid = 0.05;
+        smoothTreble = 0.03;
+        smoothOverall = 0.1;
+        smoothTransient = 0;
+        for (let i = 0; i < smoothSpec.length; i++) smoothSpec[i] *= 0.85;
       } else if (bands.live) {
-        // Real Web Audio AnalyserNode frequency response for authorized local demo audio
-        const attack = bands.bass > smoothBass ? 0.36 : 0.14;
-        smoothBass = smoothBass + (bands.bass - smoothBass) * attack;
-        smoothMid = smoothMid * 0.78 + bands.mid * 0.22;
-        smoothTreble = smoothTreble * 0.74 + bands.treble * 0.26;
-      } else {
-        // Expressive procedural ambient fallback (YouTube IFrame does not expose audio frequencies)
-        const t = now / 1000;
-        const activity = playing ? 0.55 : 0.18;
-        const swell =
-          (Math.sin(t * 1.12) + 1) * 0.26 +
-          (Math.sin(t * 0.48 + 1.3) + 1) * 0.22;
-        const ripple =
-          (Math.sin(t * 1.65 + 0.7) + 1) * 0.22 +
-          (Math.cos(t * 0.85 + 2.1) + 1) * 0.18;
-        const shimmer = (Math.sin(t * 2.7) + 1) * 0.22 + 0.1;
+        // Real Web Audio AnalyserNode frequency & transient attack/release response
+        const bassRate = bands.bass > smoothBass ? 0.42 : 0.14;
+        const midRate = bands.mid > smoothMid ? 0.34 : 0.15;
+        const trebRate = bands.treble > smoothTreble ? 0.38 : 0.18;
+        const rmsRate = bands.overall > smoothOverall ? 0.28 : 0.12;
+        const transRate = bands.transient > smoothTransient ? 0.65 : 0.18;
 
-        smoothBass = smoothBass * 0.92 + activity * swell * 0.08;
-        smoothMid = smoothMid * 0.92 + activity * ripple * 0.08;
-        smoothTreble = smoothTreble * 0.92 + activity * shimmer * 0.08;
+        smoothBass += (bands.bass - smoothBass) * bassRate;
+        smoothMid += (bands.mid - smoothMid) * midRate;
+        smoothTreble += (bands.treble - smoothTreble) * trebRate;
+        smoothOverall += (bands.overall - smoothOverall) * rmsRate;
+        smoothTransient += (bands.transient - smoothTransient) * transRate;
+
+        for (let i = 0; i < smoothSpec.length; i++) {
+          const target = bands.spectrum[i] ?? 0;
+          const r = target > smoothSpec[i] ? 0.46 : 0.18;
+          smoothSpec[i] += (target - smoothSpec[i]) * r;
+        }
+      } else {
+        // Expressive ambient fallback for YouTube playback (no audio spectrum access)
+        // Calms down cleanly when paused and resumes expressive motion when playing.
+        const t = now / 1000;
+        const playFactor = playing ? 1 : 0.14;
+        const swell =
+          ((Math.sin(t * 1.15) + 1) * 0.25 +
+            (Math.sin(t * 0.52 + 1.3) + 1) * 0.2) *
+          playFactor;
+        const ripple =
+          ((Math.sin(t * 1.7 + 0.7) + 1) * 0.2 +
+            (Math.cos(t * 0.88 + 2.1) + 1) * 0.16) *
+          playFactor;
+        const shimmer = ((Math.sin(t * 2.6) + 1) * 0.18 + 0.06) * playFactor;
+
+        smoothBass += (swell - smoothBass) * 0.08;
+        smoothMid += (ripple - smoothMid) * 0.08;
+        smoothTreble += (shimmer - smoothTreble) * 0.09;
+        smoothOverall += ((playing ? 0.42 : 0.12) - smoothOverall) * 0.06;
+        smoothTransient *= 0.85;
+        for (let i = 0; i < smoothSpec.length; i++) smoothSpec[i] *= 0.88;
       }
 
       if (!reducedMotion) {
-        phase1 += dt * (0.85 + smoothMid * 1.4);
-        phase2 += dt * (1.28 + smoothMid * 1.9);
-        phase3 += dt * (1.95 + smoothTreble * 2.5);
+        const speedMult = bands.live
+          ? 0.9 + smoothMid * 1.35 + smoothTransient * 0.8
+          : playing
+            ? 0.85 + smoothMid * 1.1
+            : 0.25;
+        phase1 += dt * speedMult;
+        phase2 += dt * speedMult * 1.48;
+        phase3 += dt * speedMult * 2.15;
       }
 
       ctx.clearRect(0, 0, width, height);
@@ -277,11 +356,27 @@ export function AudioReactiveBorder() {
       const accentRgb = readCssRgbVar('--vybe-accent', '245, 182, 110');
       const glowRgb = readCssRgbVar('--vybe-glow', '224, 142, 66');
 
-      // Constrained fine edge range: max ~14px inward peak so video remains completely unobstructed
+      const ampScaleFactor = masterInt * aScale;
       const baseMargin = 2.0;
-      const ampBass = (3.5 + smoothBass * 7.5) * int;
-      const ampMid = (2.0 + smoothMid * 4.5) * int;
-      const ampTreble = (0.8 + smoothTreble * 2.4) * int;
+
+      // Quiet sections stay calm (~2.5-4px); drops/bass + transients expand inward smoothly
+      const ampBass =
+        (bands.live
+          ? 1.4 + smoothBass * 8.4 + smoothTransient * 4.2
+          : 1.5 + smoothBass * 6.5) * ampScaleFactor;
+      const ampMid =
+        (bands.live ? 0.8 + smoothMid * 4.2 : 1.0 + smoothMid * 3.8) *
+        ampScaleFactor;
+      const ampTreble =
+        (bands.live ? 0.4 + smoothTreble * 2.5 : 0.5 + smoothTreble * 2.0) *
+        ampScaleFactor;
+      const ampSpectrum = (bands.live ? 4.8 : 0) * ampScaleFactor;
+
+      const loudnessAlpha = 0.26 + smoothOverall * 0.42 + smoothTransient * 0.26;
+      const glowRadiusPrimary =
+        (5 + smoothOverall * 11 + smoothTransient * 9) * masterInt * gScale;
+      const glowRadiusSecondary =
+        (3 + smoothMid * 7 + smoothTransient * 5) * masterInt * gScale;
 
       ctx.save();
       ctx.globalCompositeOperation = 'screen';
@@ -294,7 +389,7 @@ export function AudioReactiveBorder() {
       ];
 
       for (const edge of edges) {
-        // Primary crisp luminous line with subtle inner halo
+        // Primary crisp thin neon filament
         drawThinNeonEdge(
           edge.side,
           edge.seed,
@@ -302,28 +397,32 @@ export function AudioReactiveBorder() {
           ampBass,
           ampMid,
           ampTreble,
+          ampSpectrum,
+          bands.live,
           primaryRgb,
           glowRgb,
-          (0.42 + smoothBass * 0.34) * int,
-          1.4,
-          12 * int + 4,
-          (0.11 + smoothBass * 0.09) * int,
+          Math.min(0.95, loudnessAlpha * masterInt),
+          1.35,
+          glowRadiusPrimary,
+          Math.min(0.22, (0.04 + smoothOverall * 0.1 + smoothTransient * 0.08) * masterInt * gScale),
           0
         );
 
-        // Secondary delicate harmonic filament
+        // Secondary delicate harmonic neon filament
         drawThinNeonEdge(
           edge.side,
           edge.seed + 1.15,
-          baseMargin + 1.0,
-          ampBass * 0.68,
-          ampMid * 1.15,
-          ampTreble * 1.25,
+          baseMargin + 0.9,
+          ampBass * 0.62,
+          ampMid * 1.18,
+          ampTreble * 1.32,
+          ampSpectrum * 0.72,
+          bands.live,
           accentRgb,
           accentRgb,
-          (0.28 + smoothMid * 0.28) * int,
-          0.95,
-          7 * int + 2,
+          Math.min(0.85, (0.2 + smoothMid * 0.36 + smoothTransient * 0.22) * masterInt),
+          0.9,
+          glowRadiusSecondary,
           0,
           1.65
         );
@@ -347,11 +446,26 @@ export function AudioReactiveBorder() {
   }
 
   return (
-    <canvas
-      ref={canvasRef}
-      data-audio-analysis={diagnosticMode}
-      className="fixed inset-0 z-10 w-full h-full pointer-events-none select-none"
-      aria-hidden="true"
-    />
+    <>
+      <canvas
+        ref={canvasRef}
+        data-audio-analysis={diagnosticMode}
+        className="fixed inset-0 z-10 w-full h-full pointer-events-none select-none"
+        aria-hidden="true"
+      />
+      {settings.showAudioDiagnostic && !isUiHidden && (
+        <div
+          aria-live="polite"
+          className="fixed top-[62px] left-5 z-30 pointer-events-none select-none px-2.5 py-1 rounded-lg bg-black/55 backdrop-blur-md border border-white/10 text-[10px] font-mono-tabular tracking-wider text-zinc-200 flex items-center gap-1.5"
+        >
+          <span
+            className={`w-1.5 h-1.5 rounded-full ${
+              isRealAnalysisActive ? 'bg-emerald-400' : 'bg-amber-300/80'
+            }`}
+          />
+          <span>{diagnosticMode}</span>
+        </div>
+      )}
+    </>
   );
 }

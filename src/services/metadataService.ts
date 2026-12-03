@@ -223,3 +223,41 @@ export async function fetchArtistProfile(
   artistProfileCache.set(key, profile);
   return profile;
 }
+
+export interface MusicEntityArtistHit {
+  id: string;
+  name: string;
+  disambiguation: string;
+  genres: string[];
+}
+
+const entitySearchCache = new Map<
+  string,
+  { artists: MusicEntityArtistHit[]; releases: MusicBrainzReleaseGroup[] }
+>();
+
+export async function searchMusicEntities(
+  query: string,
+  signal?: AbortSignal
+): Promise<{
+  artists: MusicEntityArtistHit[];
+  releases: MusicBrainzReleaseGroup[];
+}> {
+  const key = query.trim().toLowerCase();
+  if (!key) return { artists: [], releases: [] };
+  const hit = entitySearchCache.get(key);
+  if (hit) return hit;
+
+  const res = await fetch(`/api/music/entities?q=${encodeURIComponent(query)}`, {
+    signal,
+  });
+  if (!res.ok) {
+    return { artists: [], releases: [] };
+  }
+  const data = (await res.json()) as {
+    artists: MusicEntityArtistHit[];
+    releases: MusicBrainzReleaseGroup[];
+  };
+  entitySearchCache.set(key, data);
+  return data;
+}

@@ -3,7 +3,6 @@ import {
   ExternalLink,
   Film,
   Loader2,
-  Maximize,
   Maximize2,
   Minimize2,
   RefreshCw,
@@ -104,7 +103,6 @@ export function FullscreenVideoStage() {
   const pollTimerRef = useRef<number | null>(null);
 
   const [expandedDock, setExpandedDock] = useState(false);
-  const [fullscreenNote, setFullscreenNote] = useState<string | null>(null);
   const [findingAlternative, setFindingAlternative] = useState(false);
   const [alternativeNote, setAlternativeNote] = useState<string | null>(null);
   const failedIdsRef = useRef<Set<string>>(new Set());
@@ -143,12 +141,24 @@ export function FullscreenVideoStage() {
 
   useEffect(() => {
     setAlternativeNote(null);
-    setFullscreenNote(null);
   }, [activeVideoId]);
 
   // Single persistent official YouTube IFrame Player instance (never recreated on mode switches)
   useEffect(() => {
-    if (!isYouTubeTrack || !activeVideoId) return;
+    if (!isYouTubeTrack || !activeVideoId) {
+      stopPolling();
+      registerYouTubeBridge(null);
+      if (playerRef.current) {
+        try {
+          playerRef.current.destroy();
+        } catch {
+          // Ignore
+        }
+        playerRef.current = null;
+      }
+      loadedVideoIdRef.current = null;
+      return;
+    }
 
     let cancelled = false;
 
@@ -260,40 +270,16 @@ export function FullscreenVideoStage() {
   }
 
   const isHome = activeView === 'home';
-  const isVideoNormalStage =
-    isHome &&
-    settings.backgroundMode === 'video' &&
-    settings.visualMode === 'normal';
+  const isVideoBgMode = isHome && settings.backgroundMode === 'video';
+  const isVideoNormal = isVideoBgMode && settings.visualMode === 'normal';
   const isVideoCanvasLyrics =
-    isHome &&
-    settings.backgroundMode === 'video' &&
-    settings.visualMode === 'canvas-lyrics';
-  const isLargeStage = isVideoNormalStage || isVideoCanvasLyrics;
+    isVideoBgMode && settings.visualMode === 'canvas-lyrics';
+  const isVideoLyricsOnly =
+    isVideoBgMode && settings.visualMode === 'lyrics-only';
 
   const watchOnYouTubeUrl = `https://www.youtube.com/watch?v=${encodeURIComponent(
     activeVideoId
   )}`;
-
-  const handleToggleFullscreen = async () => {
-    const target = stageWrapperRef.current;
-    if (!target) return;
-    setFullscreenNote(null);
-    try {
-      if (document.fullscreenElement) {
-        await document.exitFullscreen();
-      } else if (target.requestFullscreen) {
-        await target.requestFullscreen();
-      } else {
-        setFullscreenNote(
-          'Use the YouTube player fullscreen button inside the player.'
-        );
-      }
-    } catch {
-      setFullscreenNote(
-        'Use the YouTube player fullscreen button inside the player.'
-      );
-    }
-  };
 
   const handleTryAlternative = async () => {
     if (findingAlternative) return;
@@ -329,117 +315,96 @@ export function FullscreenVideoStage() {
     }
   };
 
-  // Position & sizing calculation (100% unobstructed 16:9 official player)
-  let wrapperPositionClass = '';
-  let viewportAreaClass = '';
+  // Layout geometry:
+  // - In Video Background mode on Home, the floating corner dock is completely removed and this single
+  //   official YT.Player occupies the unobstructed cinema background region (no overlapping HUD/ads/controls,
+  //   no frame cropping, no card header).
+  // - In Ambient Canvas mode or subviews (Search/Settings/Library), it compacts smoothly to the compliant dock.
+  let wrapperLayoutClass = '';
 
-  if (isVideoNormalStage) {
-    // Dominant large 16:9 stage occupying central viewport area above PlaybackBar & below TopBar
-    if (isQueueOpen && !isUiHidden) {
-      wrapperPositionClass =
-        'top-[66px] left-1/2 -translate-x-1/2 lg:left-[calc(50%+144px)] w-[min(92vw,1220px)] lg:w-[min(calc(100vw-21rem),calc((100vh-190px)*1.7778))] z-[25]';
+  if (isVideoNormal) {
+    if (isUiHidden) {
+      // Fullscreen cinema background inside the thin neon perimeter
+      wrapperLayoutClass = 'top-3 bottom-3 left-3 right-3 z-[2]';
+    } else if (isQueueOpen) {
+      // Reserve left rail for Queue (w-64 on lg, w-72 on xl), top for TopBar, bottom for PlaybackBar
+      wrapperLayoutClass =
+        'top-[58px] bottom-[108px] left-3 right-3 lg:left-[284px] xl:left-[316px] z-[2]';
     } else {
-      wrapperPositionClass =
-        'top-[62px] left-1/2 -translate-x-1/2 w-[min(94vw,calc((100vh-166px)*1.7778))] z-[25]';
+      wrapperLayoutClass = 'top-[58px] bottom-[108px] left-3 right-3 z-[2]';
     }
-    viewportAreaClass = 'aspect-video w-full';
   } else if (isVideoCanvasLyrics) {
-    // Side-by-side compliant Video + Synchronized Lyrics stage (lyrics never cover the YouTube player)
-    if (isQueueOpen && !isUiHidden) {
-      wrapperPositionClass =
-        'top-[74px] left-1/2 -translate-x-1/2 lg:translate-x-0 lg:left-[300px] w-[min(90vw,560px)] lg:w-[min(37vw,640px)] z-[25]';
+    // Dominant cinema video background on left/main canvas; unobstructed customizable lyrics on right
+    if (isUiHidden) {
+      wrapperLayoutClass =
+        'top-3 bottom-[44%] lg:bottom-3 left-3 right-3 lg:right-[41%] z-[2]';
+    } else if (isQueueOpen) {
+      wrapperLayoutClass =
+        'top-[58px] bottom-[44%] lg:bottom-[108px] left-3 right-3 lg:left-[284px] xl:left-[316px] lg:right-[39%] z-[2]';
     } else {
-      wrapperPositionClass =
-        'top-[74px] left-1/2 -translate-x-1/2 lg:translate-x-0 lg:left-8 w-[min(90vw,640px)] lg:w-[min(50vw,820px)] z-[25]';
+      wrapperLayoutClass =
+        'top-[58px] bottom-[44%] lg:bottom-[108px] left-3 right-3 lg:right-[40%] z-[2]';
     }
-    viewportAreaClass = 'aspect-video w-full';
+  } else if (isVideoLyricsOnly) {
+    // Preserves Lyrics Only split (left 5/12 media zone / right 7/12 scrolling lyrics) with zero overlap
+    if (isUiHidden) {
+      wrapperLayoutClass =
+        'top-6 bottom-[54%] lg:bottom-24 left-6 right-6 lg:right-[59%] z-[2]';
+    } else {
+      wrapperLayoutClass =
+        'top-[66px] bottom-[56%] lg:bottom-[192px] left-5 right-5 lg:left-10 lg:right-[59%] z-[2]';
+    }
   } else {
-    // Visualizer mode, Lyrics Only mode, or subviews: visible compliant bottom-right dock (>= 256x200)
-    wrapperPositionClass = `right-4 sm:right-6 bottom-28 z-40 opacity-95 hover:opacity-100 ${
-      expandedDock ? 'w-[380px] sm:w-[440px]' : 'w-[256px]'
+    // Ambient Canvas mode or non-home subviews: compliant compact bottom-right YouTube dock (>= 256x200)
+    wrapperLayoutClass = `right-4 sm:right-6 bottom-28 z-40 rounded-xl ring-1 ring-white/15 bg-black/90 shadow-2xl opacity-95 hover:opacity-100 ${
+      expandedDock
+        ? 'w-[380px] sm:w-[440px] h-[284px]'
+        : 'w-[256px] h-[234px]'
     }`;
-    viewportAreaClass = expandedDock ? 'h-[248px]' : 'h-[200px]';
   }
 
   return (
     <div
       ref={stageWrapperRef}
-      className={`fixed transition-all duration-500 ease-out rounded-xl overflow-hidden bg-black/90 ring-1 ring-white/15 shadow-2xl ${wrapperPositionClass}`}
-      style={{
-        boxShadow: isLargeStage
-          ? '0 30px 90px -16px rgba(0, 0, 0, 0.9), 0 0 65px -18px rgba(var(--vybe-glow), 0.35)'
-          : '0 18px 46px -10px rgba(0, 0, 0, 0.85)',
-      }}
-      aria-label="Official YouTube Video Stage"
+      data-video-surface={isVideoBgMode ? 'background' : 'dock'}
+      className={`fixed transition-opacity duration-300 ease-out overflow-hidden bg-black flex flex-col ${wrapperLayoutClass}`}
+      aria-label={
+        isVideoBgMode
+          ? 'Official YouTube Video Background'
+          : 'Official YouTube Player Dock'
+      }
     >
-      {/* Top chrome sits strictly ABOVE the iframe so zero controls overlap video/ads/branding */}
-      <div
-        className={`px-3 py-1.5 flex items-center justify-between gap-2 bg-zinc-950/90 border-b border-white/10 transition-opacity duration-300 ${
-          isLargeStage && isUiHidden ? 'opacity-65 hover:opacity-100' : 'opacity-100'
-        }`}
-      >
-        <div className="min-w-0 flex items-center gap-2">
-          <span className="text-[11px] font-medium text-zinc-100 truncate">
-            {isLargeStage ? 'Video Stage · ' : 'YouTube · '}
-            {currentTrack.title}
-          </span>
-          {currentTrack.originalChannel && (
-            <span className="hidden sm:inline text-[11px] text-zinc-400 truncate">
-              · {currentTrack.originalChannel}
+      {/* Compact chrome strictly shown only in Ambient Canvas dock mode */}
+      {!isVideoBgMode && (
+        <div className="px-3 py-1.5 flex items-center justify-between gap-2 bg-zinc-950/95 border-b border-white/10 shrink-0">
+          <div className="min-w-0 flex items-center gap-1.5">
+            <span className="text-[11px] font-medium text-zinc-100 truncate">
+              YouTube · {currentTrack.title}
             </span>
-          )}
-        </div>
+          </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() =>
-              setBackgroundMode(
-                settings.backgroundMode === 'video' ? 'visualizer' : 'video'
-              )
-            }
-            title={
-              settings.backgroundMode === 'video'
-                ? 'Switch to Immersive Visualizer'
-                : 'Switch to Video Stage'
-            }
-            className="flex items-center gap-1 px-2 py-1 rounded-md text-[11px] font-medium text-zinc-200 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
-          >
-            {settings.backgroundMode === 'video' ? (
-              <>
-                <Sparkles className="w-3 h-3" />
-                <span>Visualizer</span>
-              </>
-            ) : (
-              <>
-                <Film className="w-3 h-3" />
-                <span>Video Stage</span>
-              </>
-            )}
-          </button>
-
-          <a
-            href={watchOnYouTubeUrl}
-            target="_blank"
-            rel="noopener noreferrer"
-            title="Watch official video on YouTube"
-            aria-label="Watch on YouTube"
-            className="p-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
-          >
-            <ExternalLink className="w-3.5 h-3.5" />
-          </a>
-
-          {isLargeStage ? (
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={handleToggleFullscreen}
-              title="Fullscreen Video Stage"
-              aria-label="Fullscreen official YouTube player"
+              onClick={() => setBackgroundMode('video')}
+              title="Switch to Video Background"
+              className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[11px] font-medium text-zinc-200 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
+            >
+              <Film className="w-3 h-3" />
+              <span>Video Bg</span>
+            </button>
+
+            <a
+              href={watchOnYouTubeUrl}
+              target="_blank"
+              rel="noopener noreferrer"
+              title="Watch official video on YouTube"
+              aria-label="Watch on YouTube"
               className="p-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
             >
-              <Maximize className="w-3.5 h-3.5" />
-            </button>
-          ) : (
+              <ExternalLink className="w-3.5 h-3.5" />
+            </a>
+
             <button
               type="button"
               onClick={() => setExpandedDock((v) => !v)}
@@ -454,18 +419,12 @@ export function FullscreenVideoStage() {
                 <Maximize2 className="w-3.5 h-3.5" />
               )}
             </button>
-          )}
-        </div>
-      </div>
-
-      {fullscreenNote && (
-        <div className="px-3 py-1 bg-zinc-950 text-[11px] text-zinc-300 border-b border-white/10">
-          {fullscreenNote}
+          </div>
         </div>
       )}
 
       {/* Unfiltered, uncropped, unobstructed official YouTube IFrame container */}
-      <div className={`relative bg-black ${viewportAreaClass}`}>
+      <div className="relative flex-1 w-full h-full bg-black">
         <div ref={containerRef} className="w-full h-full" />
 
         {playbackError && (
@@ -511,6 +470,17 @@ export function FullscreenVideoStage() {
                 <SkipForward className="w-3.5 h-3.5" />
                 <span>Next Track</span>
               </button>
+
+              {isVideoBgMode && (
+                <button
+                  type="button"
+                  onClick={() => setBackgroundMode('visualizer')}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 text-zinc-200 transition-colors"
+                >
+                  <Sparkles className="w-3.5 h-3.5" />
+                  <span>Ambient Canvas</span>
+                </button>
+              )}
             </div>
           </div>
         )}

@@ -4,8 +4,8 @@ const blobUrlCache = new Map<string, string>();
 
 /**
  * Generates a real stereo 16-bit PCM WAV Blob URL in memory for a demonstration track.
- * Produces warm polyphonic ambient chords, soft bass pulse, and subtle melodic chimes
- * so HTML5 <audio> playback, seeking, volume, and duration operate on genuine audio data.
+ * Features quiet ambient passages, dynamic harmonic swells, punchy kick/bass drops,
+ * and crisp percussive transients so Web Audio AnalyserNode frequency analysis reacts naturally.
  */
 export function getOrCreateDemoAudioUrl(
   trackId: string,
@@ -47,28 +47,47 @@ export function getOrCreateDemoAudioUrl(
 
   const beatDuration = 60 / Math.max(48, synth.tempoBpm);
   const chordDuration = beatDuration * 4;
-  const progression = synth.progression.length > 0 ? synth.progression : [[0, 4, 7, 11]];
+  const progression =
+    synth.progression.length > 0 ? synth.progression : [[0, 4, 7, 11]];
   const twoPi = Math.PI * 2;
 
   const semitoneToHz = (root: number, semi: number) =>
     root * Math.pow(2, semi / 12);
 
   let writeOffset = 44;
+  let noiseState = 1337;
+  const nextNoise = () => {
+    noiseState = (Math.imul(noiseState, 1664525) + 1013904223) >>> 0;
+    return (noiseState / 0xffffffff) * 2 - 1;
+  };
 
   for (let i = 0; i < totalSamples; i++) {
     const t = i / sampleRate;
 
-    // Master fade-in & fade-out envelope (2s in, 2.5s out)
-    const fadeIn = Math.min(1, t / 2.0);
+    // Master fade-in & fade-out envelope (1.6s in, 2.5s out)
+    const fadeIn = Math.min(1, t / 1.6);
     const fadeOut = Math.min(1, Math.max(0, (durationSeconds - t) / 2.5));
     const masterEnv = fadeIn * fadeOut;
 
+    // Musical arrangement arc: quiet intro (0-6s) -> build (6-12s) -> energetic drop -> breakdown -> final drop
+    const barIndex = Math.floor(t / chordDuration);
+    const cycleBar = barIndex % 8;
+    const isIntro = t < 5.5;
+    const isBreakdown = !isIntro && cycleBar >= 4 && cycleBar < 6;
+    const sectionEnergy = isIntro
+      ? 0.24
+      : isBreakdown
+        ? 0.34
+        : cycleBar >= 6
+          ? 0.96
+          : 0.78;
+
     // Determine active chord
-    const chordIdx = Math.floor(t / chordDuration) % progression.length;
+    const chordIdx = barIndex % progression.length;
     const chordTime = t % chordDuration;
     const chordEnv =
-      Math.min(1, chordTime / 0.65) *
-      Math.min(1, (chordDuration - chordTime) / 0.45 + 0.35);
+      Math.min(1, chordTime / 0.45) *
+      Math.min(1, (chordDuration - chordTime) / 0.35 + 0.38);
     const activeChord = progression[chordIdx];
 
     // Warm pad voices with gentle stereo detune
@@ -82,40 +101,72 @@ export function getOrCreateDemoAudioUrl(
 
       const fundamentalL = Math.sin(twoPi * freq * detuneL * t);
       const fundamentalR = Math.sin(twoPi * freq * detuneR * t);
-      const harmonicL = Math.sin(twoPi * freq * 2 * detuneL * t) * 0.22 * synth.warmth;
-      const harmonicR = Math.sin(twoPi * freq * 2 * detuneR * t) * 0.22 * synth.warmth;
+      const harmonicL =
+        Math.sin(twoPi * freq * 2 * detuneL * t) * 0.22 * synth.warmth;
+      const harmonicR =
+        Math.sin(twoPi * freq * 2 * detuneR * t) * 0.22 * synth.warmth;
 
       leftPad += (fundamentalL + harmonicL) / activeChord.length;
       rightPad += (fundamentalR + harmonicR) / activeChord.length;
     }
 
-    // Soft sub-bass root pulse on every beat
-    const bassFreq = semitoneToHz(synth.rootHz, activeChord[0] - 12);
-    const beatPos = (t % beatDuration) / beatDuration;
-    const pulseEnv = Math.exp(-beatPos * 2.4) * 0.55 + 0.25;
-    const bass = Math.sin(twoPi * bassFreq * t) * 0.34 * pulseEnv;
+    // Punchy low-end kick + sub-bass pulse during active/drop sections
+    const beatTime = t % beatDuration;
+    const beatIndex = Math.floor(t / beatDuration);
+    const kickActive = !isIntro && !isBreakdown;
+    const kickPitch = 46 + 96 * Math.exp(-beatTime * 28);
+    const kickEnv = kickActive ? Math.exp(-beatTime * 11.5) : 0;
+    const kick = Math.sin(twoPi * kickPitch * beatTime) * 0.56 * kickEnv;
 
-    // Gentle arpeggiated bell overtone
+    const bassFreq = semitoneToHz(synth.rootHz, activeChord[0] - 12);
+    const bassBeatEnv =
+      Math.exp(-(beatTime / beatDuration) * 2.2) * (0.28 + sectionEnergy * 0.62);
+    const subBass =
+      Math.sin(twoPi * bassFreq * t) *
+      (0.16 + sectionEnergy * 0.28) *
+      bassBeatEnv;
+
+    // Crisp offbeat hi-hat / transient tick for treble & transient detection
     const eighthDur = beatDuration / 2;
     const noteIndex = Math.floor(t / eighthDur) % activeChord.length;
     const noteTime = t % eighthDur;
-    const noteEnv = Math.exp(-noteTime * 5.2) * Math.min(1, noteTime / 0.015);
+    const isOffbeat = Math.floor(t / eighthDur) % 2 === 1;
+    const hatEnv =
+      !isIntro && (isOffbeat || !isBreakdown)
+        ? Math.exp(-noteTime * (isOffbeat ? 48 : 72)) *
+          (isBreakdown ? 0.06 : 0.16)
+        : 0;
+    const hat = nextNoise() * hatEnv;
+
+    // Snare/clap transient on beats 2 & 4 during drops
+    const isBackbeat = beatIndex % 2 === 1;
+    const snareEnv =
+      kickActive && isBackbeat ? Math.exp(-beatTime * 22) * 0.22 : 0;
+    const snare =
+      (nextNoise() * 0.7 + Math.sin(twoPi * 210 * beatTime) * 0.3) * snareEnv;
+
+    // Melodic arpeggiated bell overtone
+    const noteEnv = Math.exp(-noteTime * 5.8) * Math.min(1, noteTime / 0.012);
     const bellFreq = semitoneToHz(synth.rootHz * 2, activeChord[noteIndex]);
     const bell =
       (Math.sin(twoPi * bellFreq * t) +
-        0.3 * Math.sin(twoPi * bellFreq * 3 * t)) *
-      0.16 *
+        0.32 * Math.sin(twoPi * bellFreq * 3 * t)) *
+      (0.11 + sectionEnergy * 0.1) *
       noteEnv;
 
     const pan = Math.sin(t * 0.35) * 0.28;
-    const sampleL =
-      (leftPad * 0.42 * chordEnv + bass + bell * (0.5 - pan)) * masterEnv;
-    const sampleR =
-      (rightPad * 0.42 * chordEnv + bass + bell * (0.5 + pan)) * masterEnv;
+    const padMix = (0.22 + sectionEnergy * 0.24) * chordEnv;
 
-    // Soft tanh-like limiter to guarantee zero digital clipping
-    const clampedL = Math.max(-0.92, Math.min(0.92, sampleL));
-    const clampedR = Math.max(-0.92, Math.min(0.92, sampleR));
+    const sampleL =
+      (leftPad * padMix + kick + subBass + snare + hat + bell * (0.5 - pan)) *
+      masterEnv;
+    const sampleR =
+      (rightPad * padMix + kick + subBass + snare + hat + bell * (0.5 + pan)) *
+      masterEnv;
+
+    // Soft limiter to prevent digital clipping
+    const clampedL = Math.max(-0.94, Math.min(0.94, sampleL));
+    const clampedR = Math.max(-0.94, Math.min(0.94, sampleR));
 
     view.setInt16(writeOffset, Math.round(clampedL * 32767), true);
     view.setInt16(writeOffset + 2, Math.round(clampedR * 32767), true);
