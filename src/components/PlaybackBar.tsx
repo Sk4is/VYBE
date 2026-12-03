@@ -36,6 +36,7 @@ export function PlaybackProgressBar({
 
   return (
     <div
+      data-testid="playback-progress-bar"
       className={
         embedded
           ? 'w-full h-full flex items-center gap-3 px-3 rounded-full'
@@ -138,16 +139,20 @@ export function PlaybackControlsCapsule({
     }
   };
 
+  const hasVideoTrack =
+    currentTrack.sourceType === 'youtube' || Boolean(currentTrack.videoUrl);
+
   return (
     <div
+      data-testid="playback-controls-capsule"
       className={
         embedded
-          ? 'w-full h-full vybe-glass-curved-bar rounded-full px-4 py-1.5 flex items-center justify-between gap-2.5 md:gap-4 overflow-hidden'
-          : 'w-full max-w-[972px] vybe-glass-curved-bar rounded-full px-4 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 md:gap-4'
+          ? 'w-full h-full vybe-glass-curved-bar rounded-full px-4 py-1.5 flex flex-nowrap items-center justify-between gap-2 md:gap-3.5 overflow-hidden'
+          : 'w-full max-w-[972px] h-[54px] vybe-glass-curved-bar rounded-full px-4 py-1.5 flex flex-nowrap items-center justify-between gap-2 md:gap-3.5 overflow-hidden'
       }
     >
       {/* Left: Artwork, Track Info & Favorite */}
-      <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[235px]">
+      <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[225px]">
         <button
           type="button"
           onClick={openAlbumOrDetails}
@@ -264,8 +269,8 @@ export function PlaybackControlsCapsule({
         </button>
       </div>
 
-      {/* Right: Mode Selector, Lyrics, Queue, Volume */}
-      <div className="flex items-center gap-2 shrink-0">
+      {/* Right: Mode Selector, Lyrics, Video Bg, Queue, Volume */}
+      <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
         <div
           role="group"
           aria-label="Visual mode selector"
@@ -309,37 +314,43 @@ export function PlaybackControlsCapsule({
           <Mic2 className="w-3.5 h-3.5" />
         </button>
 
-        {currentTrack.sourceType === 'youtube' && (
-          <button
-            type="button"
-            onClick={() =>
-              setBackgroundMode(
-                settings.backgroundMode === 'video' ? 'visualizer' : 'video'
-              )
-            }
-            aria-label={
-              settings.backgroundMode === 'video'
+        <button
+          type="button"
+          disabled={!hasVideoTrack}
+          onClick={() => {
+            if (!hasVideoTrack) return;
+            setBackgroundMode(
+              settings.backgroundMode === 'video' ? 'visualizer' : 'video'
+            );
+          }}
+          aria-label={
+            !hasVideoTrack
+              ? 'Video background unavailable for audio-only track'
+              : settings.backgroundMode === 'video'
                 ? 'Switch to Ambient Canvas'
                 : 'Switch to Video Background'
-            }
-            title={
-              settings.backgroundMode === 'video'
+          }
+          title={
+            !hasVideoTrack
+              ? 'Ambient Canvas active (select a YouTube or local video track for Video Background)'
+              : settings.backgroundMode === 'video'
                 ? 'Switch to Ambient Canvas'
                 : 'Switch to Video Background'
-            }
-            className={`p-1.5 rounded-full transition-colors shrink-0 ${
-              settings.backgroundMode === 'video'
+          }
+          className={`p-1.5 rounded-full transition-colors shrink-0 ${
+            !hasVideoTrack
+              ? 'opacity-30 cursor-not-allowed text-zinc-400'
+              : settings.backgroundMode === 'video'
                 ? 'bg-white/20 text-white'
                 : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-            }`}
-          >
-            {settings.backgroundMode === 'video' ? (
-              <Sparkles className="w-3.5 h-3.5" />
-            ) : (
-              <Film className="w-3.5 h-3.5" />
-            )}
-          </button>
-        )}
+          }`}
+        >
+          {settings.backgroundMode === 'video' && hasVideoTrack ? (
+            <Sparkles className="w-3.5 h-3.5" />
+          ) : (
+            <Film className="w-3.5 h-3.5" />
+          )}
+        </button>
 
         <button
           type="button"

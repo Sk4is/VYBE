@@ -41,7 +41,7 @@ export function SettingsView() {
     youtubeConfigured,
     currentTrack,
     isPlaying,
-    playLocalAudioFile,
+    playLocalMediaFile,
   } = useVybe();
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
@@ -52,7 +52,7 @@ export function SettingsView() {
     {
       id: 'normal',
       title: 'Normal Player',
-      desc: 'Main stage with album carousel (Ambient Canvas) or full-stage music video (Video Background).',
+      desc: 'Main stage with album carousel (Ambient Canvas), fullscreen local video, or official YouTube stage.',
     },
     {
       id: 'canvas-lyrics',
@@ -74,12 +74,12 @@ export function SettingsView() {
     {
       id: 'visualizer',
       title: 'Ambient Canvas (Default)',
-      desc: 'Fluid animated WebGL gradients, song-dependent color palettes, 3D album carousel, and compact YouTube dock.',
+      desc: 'Fluid animated WebGL gradients driven by true song colors, 3D album carousel, and compact YouTube dock.',
     },
     {
       id: 'video',
-      title: 'Video Background',
-      desc: 'Uses the playing YouTube music video as the main background stage and removes the bottom-right floating dock.',
+      title: 'Video Background / Stage',
+      desc: 'Edge-to-edge fullscreen <video> background behind all UI for local HTML5 video files, or a compliant unobstructed YouTube stage.',
     },
   ];
 
@@ -94,6 +94,11 @@ export function SettingsView() {
       desc: 'Bold rounded typography, soft extrusion, layered shadows, and 3D depth tilt.',
     },
     {
+      id: 'curved-carousel',
+      title: 'Curved 3D Carousel',
+      desc: '5–7 lines arcing smoothly along a vertical cylindrical drum with radial tilt and depth blur.',
+    },
+    {
       id: 'smooth-flow',
       title: 'Smooth Flow',
       desc: 'Softer typography, subtle blur on inactive lines, and calm vertical glide.',
@@ -106,7 +111,7 @@ export function SettingsView() {
     {
       id: 'floating-depth',
       title: 'Floating Depth',
-      desc: 'Deeper 3D Z-axis perspective with gentle spatial rotation across lines.',
+      desc: 'Orbital lateral drift and deeper Z-axis spatial rotation across phrases.',
     },
     {
       id: 'minimal',
@@ -375,7 +380,7 @@ export function SettingsView() {
             })}
           </div>
           <p className="text-[11px] text-zinc-400 leading-relaxed">
-            YouTube IFrame compliance: Video Background keeps the official player uncropped and unobstructed without covering its native controls, branding, or ads. Controls and lyrics occupy reserved non-overlapping zones, and local demo tracks automatically keep Ambient Canvas active.
+            Video playback architecture: Authorized local HTML5 videos (.mp4, .webm, .mov) render edge-to-edge fullscreen behind Clock, Lyrics, Queue &amp; Web Audio reactive borders. Official YouTube IFrame playback remains uncropped and unobstructed in compliance with YouTube Terms without covering native controls, branding, or ads.
           </p>
         </section>
 
@@ -390,7 +395,7 @@ export function SettingsView() {
             </span>
           </div>
 
-          <div className="grid grid-cols-1 sm:grid-cols-3 lg:grid-cols-5 gap-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
             {lyricStyles.map((preset) => {
               const active = settings.lyricsStyle === preset.id;
               return (
@@ -432,11 +437,15 @@ export function SettingsView() {
                 filter:
                   settings.lyricsStyle === 'smooth-flow'
                     ? 'blur(0.9px)'
-                    : undefined,
+                    : settings.lyricsStyle === 'curved-carousel'
+                      ? 'blur(0.45px)'
+                      : undefined,
                 transform:
-                  settings.lyricsStyle === 'floating-depth'
-                    ? 'perspective(500px) rotateX(12deg) scale(0.9)'
-                    : undefined,
+                  settings.lyricsStyle === 'curved-carousel'
+                    ? 'perspective(520px) rotateX(20deg) scale(0.88)'
+                    : settings.lyricsStyle === 'floating-depth'
+                      ? 'perspective(500px) rotateX(12deg) translateX(-10px) scale(0.88)'
+                      : undefined,
               }}
             >
               Drifting slowly through the quiet city glow
@@ -473,11 +482,15 @@ export function SettingsView() {
                 filter:
                   settings.lyricsStyle === 'smooth-flow'
                     ? 'blur(0.9px)'
-                    : undefined,
+                    : settings.lyricsStyle === 'curved-carousel'
+                      ? 'blur(0.45px)'
+                      : undefined,
                 transform:
-                  settings.lyricsStyle === 'floating-depth'
-                    ? 'perspective(500px) rotateX(-12deg) scale(0.9)'
-                    : undefined,
+                  settings.lyricsStyle === 'curved-carousel'
+                    ? 'perspective(520px) rotateX(-20deg) scale(0.88)'
+                    : settings.lyricsStyle === 'floating-depth'
+                      ? 'perspective(500px) rotateX(-12deg) translateX(10px) scale(0.88)'
+                      : undefined,
               }}
             >
               Waiting for the next chord to arrive
@@ -817,8 +830,8 @@ export function SettingsView() {
                   </div>
                   <input
                     type="range"
-                    min={44}
-                    max={168}
+                    min={36}
+                    max={180}
                     value={activeClockConfig.fontSizePx}
                     onChange={(e) =>
                       updateClockConfig({ fontSizePx: Number(e.target.value) })
@@ -1175,7 +1188,7 @@ export function SettingsView() {
                     ? 'YouTube IFrame does not expose audio spectrum data; edge borders use honest ambient motion synced only to play/pause state.'
                     : isRealAnalysis
                       ? 'Web Audio AnalyserNode active — driving bass displacement, mid/treble ripples, RMS glow, and transient pulses.'
-                      : 'Uses Web Audio AnalyserNode for authorized demo & local audio playback; calm ambient fallback when paused.'}
+                      : 'Uses Web Audio AnalyserNode for authorized demo, local audio & HTML5 video playback; calm ambient fallback when paused.'}
                 </p>
               </div>
               <button
@@ -1460,12 +1473,12 @@ export function SettingsView() {
               <input
                 ref={fileInputRef}
                 type="file"
-                accept="audio/*"
+                accept="audio/*,video/*"
                 className="hidden"
                 onChange={(e) => {
                   const file = e.target.files?.[0];
                   if (file) {
-                    playLocalAudioFile(file);
+                    playLocalMediaFile(file);
                   }
                   e.target.value = '';
                 }}
@@ -1476,7 +1489,7 @@ export function SettingsView() {
                 className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 transition-colors"
               >
                 <Upload className="w-3.5 h-3.5" />
-                <span>Play Local Audio File</span>
+                <span>Load Local Audio / Video</span>
               </button>
             </div>
           </div>

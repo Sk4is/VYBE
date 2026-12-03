@@ -21,6 +21,7 @@ interface YTPlayerInstance {
   setVolume: (vol: number) => void;
   mute: () => void;
   unMute: () => void;
+  isMuted?: () => boolean;
   getCurrentTime: () => number;
   getDuration: () => number;
   getPlayerState: () => number;
@@ -114,6 +115,15 @@ export function FullscreenVideoStage() {
   const syncRef = useRef(syncYouTubePlaybackState);
   syncRef.current = syncYouTubePlaybackState;
 
+  const registerBridgeRef = useRef(registerYouTubeBridge);
+  registerBridgeRef.current = registerYouTubeBridge;
+
+  const volumeRef = useRef(settings.volume);
+  volumeRef.current = settings.volume;
+
+  const isMutedRef = useRef(isMuted);
+  isMutedRef.current = isMuted;
+
   const stopPolling = () => {
     if (pollTimerRef.current !== null) {
       window.clearInterval(pollTimerRef.current);
@@ -192,16 +202,56 @@ export function FullscreenVideoStage() {
         events: {
           onReady: (e) => {
             if (cancelled) return;
-            e.target.setVolume(Math.round(settings.volume * 100));
-            if (isMuted) e.target.mute();
-            registerYouTubeBridge({
-              play: () => e.target.playVideo(),
-              pause: () => e.target.pauseVideo(),
-              seekTo: (sec) => e.target.seekTo(sec, true),
-              setVolume: (v) => e.target.setVolume(v),
-              setMuted: (m) => (m ? e.target.mute() : e.target.unMute()),
+            try {
+              e.target.setVolume(Math.round(volumeRef.current * 100));
+              if (isMutedRef.current) {
+                e.target.mute();
+              } else {
+                e.target.unMute();
+              }
+            } catch {
+              // Ignore initial player volume sync errors
+            }
+            registerBridgeRef.current({
+              play: () => {
+                try {
+                  e.target.playVideo();
+                } catch {}
+              },
+              pause: () => {
+                try {
+                  e.target.pauseVideo();
+                } catch {}
+              },
+              seekTo: (sec) => {
+                try {
+                  e.target.seekTo(sec, true);
+                } catch {}
+              },
+              setVolume: (v) => {
+                try {
+                  if (typeof e.target.setVolume === 'function') {
+                    e.target.setVolume(Math.max(0, Math.min(100, Math.round(v))));
+                  }
+                } catch {}
+              },
+              setMuted: (m) => {
+                try {
+                  const currentlyMuted =
+                    typeof e.target.isMuted === 'function'
+                      ? e.target.isMuted()
+                      : null;
+                  if (m) {
+                    if (currentlyMuted !== true) e.target.mute();
+                  } else if (currentlyMuted !== false) {
+                    e.target.unMute();
+                  }
+                } catch {}
+              },
             });
-            e.target.playVideo();
+            try {
+              e.target.playVideo();
+            } catch {}
           },
           onStateChange: (e) => {
             const state = e.data;
@@ -253,7 +303,7 @@ export function FullscreenVideoStage() {
   useEffect(() => {
     return () => {
       stopPolling();
-      registerYouTubeBridge(null);
+      registerBridgeRef.current(null);
       if (playerRef.current) {
         try {
           playerRef.current.destroy();
@@ -263,7 +313,7 @@ export function FullscreenVideoStage() {
         playerRef.current = null;
       }
     };
-  }, [registerYouTubeBridge]);
+  }, []);
 
   if (!isYouTubeTrack) {
     return null;
@@ -485,6 +535,54 @@ export function FullscreenVideoStage() {
           </div>
         )}
       </div>
+    </div>
+  );
+}
+
+/**
+ * Fullscreen edge-to-edge HTML5 <video> background renderer strictly for
+ * authorized local/HTML5 video files (never YouTube IFrame).
+ * Remains persistently mounted so audio & Web Audio AnalyserNode continue smoothly
+ * when toggling between Ambient Canvas and Fullscreen Video Background.
+ */
+export function AuthorizedHtml5VideoBackground() {
+  const { currentTrack, settings, registerLocalVideoElement, activeView } =
+    useVybe();
+  const videoRef = useRef<HTMLVideoElement | null>(null);
+
+  useEffect(() => {
+    registerLocalVideoElement(videoRef.current);
+    return () => registerLocalVideoElement(null);
+  }, [registerLocalVideoElement]);
+
+  const hasAuthorizedVideo = Boolean(currentTrack.videoUrl);
+  const showFullscreenVideoBg =
+    hasAuthorizedVideo &&
+    activeView === 'home' &&
+    settings.backgroundMode === 'video';
+
+  return (
+    <div
+      data-authorized-video-bg={showFullscreenVideoBg ? 'active' : 'hidden'}
+      className={`fixed inset-0 z-[1] pointer-events-none select-none overflow-hidden transition-opacity duration-500 ${
+        showFullscreenVideoBg ? 'opacity-100' : 'opacity-0'
+      }`}
+      aria-hidden={!showFullscreenVideoBg}
+    >
+      <video
+        ref={videoRef}
+        playsInline
+        preload="auto"
+        className="w-full h-full object-cover"
+      />
+      {/* Subtle cinematic vignette so floating lyrics, clock & glass HUD remain crisp */}
+      <div
+        className="absolute inset-0"
+        style={{
+          background:
+            'radial-gradient(circle at 50% 48%, rgba(4,6,10,0.22) 0%, rgba(4,6,10,0.52) 100%)',
+        }}
+      />
     </div>
   );
 }

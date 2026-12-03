@@ -18,13 +18,13 @@ import { MusicSourceSelector } from './components/MusicSourceSelector';
 import { NowPlayingCard } from './components/NowPlayingCard';
 import { OrbitPlayer } from './components/OrbitPlayer';
 import {
-  PlaybackBar,
   PlaybackControlsCapsule,
   PlaybackProgressBar,
 } from './components/PlaybackBar';
 import { QueuePanel } from './components/QueuePanel';
 import { TopBar } from './components/TopBar';
 import { VisualModesStage } from './components/VisualModesStage';
+import { AuthorizedHtml5VideoBackground } from './components/FullscreenVideoStage';
 import { YouTubePlayerController } from './components/YouTubePlayerController';
 import { AlbumDetailsView } from './components/views/AlbumDetailsView';
 import { ArtistProfileView } from './components/views/ArtistProfileView';
@@ -44,7 +44,9 @@ function ModularHomeStage() {
   const presetMeta =
     LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset) ??
     LAYOUT_PRESETS[0];
-  const modules = presetMeta.modules;
+  const stageModules = presetMeta.modules.filter(
+    (m) => m !== 'progress' && m !== 'controls'
+  );
 
   const fadeClass = `transition-opacity duration-500 ease-out ${
     isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
@@ -160,46 +162,26 @@ function ModularHomeStage() {
             </div>
           </DraggablePanel>
         );
-      case 'progress':
-        return (
-          <DraggablePanel key="progress" moduleId="progress" zIndex={30}>
-            <div className={`w-full h-full ${fadeClass}`}>
-              <PlaybackProgressBar embedded />
-            </div>
-          </DraggablePanel>
-        );
-      case 'controls':
-        return (
-          <DraggablePanel key="controls" moduleId="controls" zIndex={30}>
-            <div className={`w-full h-full ${fadeClass}`}>
-              <PlaybackControlsCapsule embedded />
-            </div>
-          </DraggablePanel>
-        );
       default:
         return null;
     }
   };
 
-  return (
-    <LayoutEditorStage activeModules={modules}>
-      {settings.reducedMotion ? (
-        <>{modules.map((mod) => renderModule(mod))}</>
-      ) : (
-        <AnimatePresence mode="wait">
-          <motion.div
-            key={settings.layoutPreset}
-            initial={{ opacity: 0, scale: 0.99 }}
-            animate={{ opacity: 1, scale: 1 }}
-            exit={{ opacity: 0, scale: 0.99 }}
-            transition={{ duration: 0.25, ease: 'easeOut' }}
-            className="w-full h-full pointer-events-none"
-          >
-            {modules.map((mod) => renderModule(mod))}
-          </motion.div>
-        </AnimatePresence>
-      )}
-    </LayoutEditorStage>
+  return settings.reducedMotion ? (
+    <>{stageModules.map((mod) => renderModule(mod))}</>
+  ) : (
+    <AnimatePresence mode="wait">
+      <motion.div
+        key={settings.layoutPreset}
+        initial={{ opacity: 0, scale: 0.99 }}
+        animate={{ opacity: 1, scale: 1 }}
+        exit={{ opacity: 0, scale: 0.99 }}
+        transition={{ duration: 0.25, ease: 'easeOut' }}
+        className="w-full h-full pointer-events-none"
+      >
+        {stageModules.map((mod) => renderModule(mod))}
+      </motion.div>
+    </AnimatePresence>
   );
 }
 
@@ -216,16 +198,20 @@ function VybeShell() {
     togglePlay,
   } = useVybe();
 
+  const presetMeta =
+    LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset) ??
+    LAYOUT_PRESETS[0];
+
   const isNormalMode = settings.visualMode === 'normal';
   const isHomeNormal = isNormalMode && activeView === 'home';
   const isCanvasLyrics = settings.visualMode === 'canvas-lyrics';
-  const isVideoBg =
-    isHomeNormal &&
-    settings.backgroundMode === 'video' &&
-    currentTrack.sourceType === 'youtube' &&
-    Boolean(currentTrack.youtubeVideoId);
+  const hasYouTubeVideo =
+    currentTrack.sourceType === 'youtube' && Boolean(currentTrack.youtubeVideoId);
 
-  const isModularHome = isHomeNormal && !isVideoBg;
+  const isYouTubeVideoBgNormal =
+    isHomeNormal && settings.backgroundMode === 'video' && hasYouTubeVideo;
+
+  const isModularHome = isHomeNormal && !isYouTubeVideoBgNormal;
 
   // Exit layout edit mode if navigating away from modular home stage
   useEffect(() => {
@@ -301,7 +287,7 @@ function VybeShell() {
         return <SettingsView />;
       case 'home':
       default:
-        if (isVideoBg) {
+        if (isYouTubeVideoBgNormal) {
           return null;
         }
         return <ModularHomeStage />;
@@ -314,8 +300,19 @@ function VybeShell() {
   const isVideoInteractiveStage =
     activeView === 'home' &&
     settings.backgroundMode === 'video' &&
-    currentTrack.sourceType === 'youtube' &&
-    Boolean(currentTrack.youtubeVideoId);
+    hasYouTubeVideo;
+
+  const stageTransitionKey = !isNormalMode
+    ? `mode-${settings.visualMode}`
+    : activeView === 'home'
+      ? isYouTubeVideoBgNormal
+        ? 'home-yt-video'
+        : 'home-modular'
+      : `view-${activeView}`;
+
+  const playbackFadeClass = `transition-opacity duration-500 ease-out ${
+    isUiHidden ? '!opacity-0 !pointer-events-none' : 'opacity-100'
+  }`;
 
   return (
     <div
@@ -326,60 +323,99 @@ function VybeShell() {
       {/* Fullscreen Immersive WebGL Music Visualizer Canvas (z-0, yields to Video Background when active) */}
       <ImmersiveMusicCanvas />
 
+      {/* Fullscreen Authorized HTML5 Video Background (z-[1], edge-to-edge behind HUD when playing authorized HTML5 video files) */}
+      <AuthorizedHtml5VideoBackground />
+
       {/* Organic Audio-Reactive Screen Perimeter Waves (z-10, always visible) */}
       <AudioReactiveBorder />
 
-      {/* Center Stage Layer (fixed inset-0 z-20) */}
-      <main
-        className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out ${
-          isVideoInteractiveStage || isModularHome ? 'pointer-events-none' : ''
-        } ${
-          !isHomeNormal && isNormalMode && isUiHidden
-            ? 'opacity-0 pointer-events-none'
-            : isVideoInteractiveStage || isModularHome
-              ? 'opacity-100'
-              : 'opacity-100 pointer-events-auto'
-        }`}
-      >
-        {renderMainStage()}
-      </main>
+      <LayoutEditorStage activeModules={presetMeta.modules}>
+        {/* Center Stage Layer (fixed inset-0 z-20) — smoothly crossfades without unmounting background, video, or playback bar */}
+        <main
+          className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out ${
+            isVideoInteractiveStage || isModularHome ? 'pointer-events-none' : ''
+          } ${
+            !isHomeNormal && isNormalMode && isUiHidden
+              ? 'opacity-0 pointer-events-none'
+              : isVideoInteractiveStage || isModularHome
+                ? 'opacity-100'
+                : 'opacity-100 pointer-events-auto'
+          }`}
+        >
+          {settings.reducedMotion ? (
+            <div
+              className={`w-full h-full flex items-center justify-center ${
+                isVideoInteractiveStage || isModularHome
+                  ? 'pointer-events-none'
+                  : 'pointer-events-auto'
+              }`}
+            >
+              {renderMainStage()}
+            </div>
+          ) : (
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={stageTransitionKey}
+                initial={{ opacity: 0, scale: 0.99, y: 6 }}
+                animate={{ opacity: 1, scale: 1, y: 0 }}
+                exit={{ opacity: 0, scale: 0.992, y: -5 }}
+                transition={{ duration: 0.42, ease: [0.22, 1, 0.36, 1] }}
+                className={`w-full h-full flex items-center justify-center ${
+                  isVideoInteractiveStage || isModularHome
+                    ? 'pointer-events-none'
+                    : 'pointer-events-auto'
+                }`}
+              >
+                {renderMainStage()}
+              </motion.div>
+            </AnimatePresence>
+          )}
+        </main>
 
-      {/* Top Navigation Bar (fixed top-0 z-30, fades smoothly on Auto-Hide) */}
-      <div
-        className={`fixed top-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
-          isUiHidden
-            ? 'opacity-0 pointer-events-none'
-            : 'opacity-100 pointer-events-auto'
-        }`}
-      >
-        <TopBar />
-      </div>
-
-      {/* Left Floating Queue Overlay (for Video Background & Canvas+Lyrics when not modular home) */}
-      {showOuterQueueLayer && (
+        {/* Top Navigation Bar (fixed top-0 z-30, fades smoothly on Auto-Hide) */}
         <div
-          className={`transition-opacity duration-500 ease-out ${
+          className={`fixed top-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
             isUiHidden
               ? 'opacity-0 pointer-events-none'
               : 'opacity-100 pointer-events-auto'
           }`}
         >
-          <QueuePanel />
+          <TopBar />
         </div>
-      )}
 
-      {/* Floating Bottom Playback Capsule (shown on subviews, lyrics modes & Video Background; modular presets render draggable progress & controls directly) */}
-      {!isModularHome && (
-        <div
-          className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
-            isUiHidden
-              ? 'opacity-0 pointer-events-none'
-              : 'opacity-100 pointer-events-auto'
-          }`}
+        {/* Left Floating Queue Overlay (for Video Stage & Canvas+Lyrics when not modular home) */}
+        {showOuterQueueLayer && (
+          <div
+            className={`transition-opacity duration-500 ease-out ${
+              isUiHidden
+                ? 'opacity-0 pointer-events-none'
+                : 'opacity-100 pointer-events-auto'
+            }`}
+          >
+            <QueuePanel />
+          </div>
+        )}
+
+        {/* Single Persistent Bottom Playback Bar (never remounts across Normal, Canvas+Lyrics, Lyrics Only, or Subviews) */}
+        <DraggablePanel
+          moduleId="progress"
+          zIndex={30}
+          className={playbackFadeClass}
         >
-          <PlaybackBar />
-        </div>
-      )}
+          <div className="w-full h-full">
+            <PlaybackProgressBar embedded />
+          </div>
+        </DraggablePanel>
+        <DraggablePanel
+          moduleId="controls"
+          zIndex={30}
+          className={playbackFadeClass}
+        >
+          <div className="w-full h-full">
+            <PlaybackControlsCapsule embedded />
+          </div>
+        </DraggablePanel>
+      </LayoutEditorStage>
 
       {/* Compliant Official YouTube IFrame Player (persistent & visible when YouTube track is active) */}
       <YouTubePlayerController />

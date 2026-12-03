@@ -28,6 +28,8 @@ export function DraggablePanel({
     setSelectedLayoutModule,
     getModuleGeometry,
     updateModuleGeometry,
+    activeClockConfig,
+    updateClockConfig,
   } = useVybe();
 
   const editorCtx = useLayoutEditorContext();
@@ -127,6 +129,7 @@ export function DraggablePanel({
     const origY = geom.yPct;
     const origW = wPct;
     const origH = hPct;
+    const origClockFontPx = activeClockConfig.fontSizePx;
 
     const handleMove = (ev: PointerEvent) => {
       const dxPct = ((ev.clientX - startX) / vw) * 100;
@@ -175,6 +178,16 @@ export function DraggablePanel({
         wPct: nextW,
         hPct: nextH,
       });
+
+      if (moduleId === 'clock') {
+        const scaleFactor = Math.sqrt((nextW / origW) * (nextH / origH));
+        if (Math.abs(scaleFactor - 1) > 0.005) {
+          const nextFontPx = Math.round(
+            Math.max(36, Math.min(180, origClockFontPx * scaleFactor))
+          );
+          updateClockConfig({ fontSizePx: nextFontPx });
+        }
+      }
     };
 
     const handleUp = () => {

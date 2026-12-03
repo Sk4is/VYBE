@@ -12,6 +12,8 @@ export function VisualModesStage() {
     settings.backgroundMode === 'video' &&
     currentTrack.sourceType === 'youtube' &&
     Boolean(currentTrack.youtubeVideoId);
+  const isHtml5VideoActive =
+    settings.backgroundMode === 'video' && Boolean(currentTrack.videoUrl);
 
   const featuredLine =
     currentTrack.featuredArtists && currentTrack.featuredArtists.length > 0
@@ -21,7 +23,7 @@ export function VisualModesStage() {
   // MODE 2 — CANVAS + LYRICS
   if (settings.visualMode === 'canvas-lyrics') {
     if (isYouTubeVideoActive) {
-      // Video Background occupies the dominant left/center viewport at z-[2];
+      // YouTube Video Stage occupies the dominant left/center viewport at z-[2];
       // customizable synchronized lyrics sit cleanly in the unobstructed right stage.
       return (
         <div className="w-full h-full pointer-events-none flex flex-col justify-end lg:flex-row lg:items-center lg:justify-end pt-14 pb-28 px-4 sm:px-6">
@@ -46,13 +48,13 @@ export function VisualModesStage() {
   }
 
   // MODE 3 — LYRICS ONLY (Preserved: left media/artwork + right scrolling lyrics)
-  if (isYouTubeVideoActive) {
-    // In Video Background mode, FullscreenVideoStage occupies the left media zone cleanly (no duplicate corner dock).
+  if (isYouTubeVideoActive || isHtml5VideoActive) {
+    // In Video Background mode, fullscreen HTML5 <video> fills the background or YouTube occupies the left zone cleanly.
     return (
       <div className="w-full h-full pointer-events-none max-w-7xl mx-auto px-5 sm:px-10 pt-14 pb-28 grid grid-cols-1 lg:grid-cols-12 gap-6 lg:gap-10 items-end lg:items-center">
         <div className="lg:col-span-5 flex flex-col items-center justify-end h-full pb-2 pointer-events-none">
           {!isUiHidden && (
-            <div className="pointer-events-auto mt-auto text-center max-w-xs">
+            <div className="pointer-events-auto mt-auto text-center max-w-xs vybe-glass-subtle rounded-2xl px-4 py-2.5">
               <h2 className="font-display text-base sm:text-lg font-semibold text-white tracking-tight truncate">
                 {currentTrack.title}
               </h2>

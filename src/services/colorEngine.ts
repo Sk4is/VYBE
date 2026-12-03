@@ -81,20 +81,18 @@ function colorDistance(a: RGBTuple, b: RGBTuple): number {
 function harmonizePaletteFromColors(
   rawPrimary: RGBTuple,
   rawSecondary: RGBTuple | null,
-  rawThird: RGBTuple | null,
-  seedHint = ''
+  rawThird: RGBTuple | null
 ): ThemePalette {
   const [ph, ps, pl] = rgbToHsl(rawPrimary[0], rawPrimary[1], rawPrimary[2]);
 
-  // If artwork primary is near-grayscale, nudge subtly with a deterministic warm/cool hue so tracks never look identical slate
-  let seedHueOffset = 0;
-  for (let i = 0; i < seedHint.length; i++) {
-    seedHueOffset = (seedHueOffset * 31 + seedHint.charCodeAt(i)) % 360;
-  }
-  const effectiveHue = ps < 0.12 ? (seedHueOffset / 360) : ph;
-  const primarySat = ps < 0.12 ? 0.36 : Math.max(0.48, Math.min(0.92, ps * 1.15));
-  const primaryLum = Math.max(0.42, Math.min(0.64, pl));
-  const primary = hslToRgb(effectiveHue, primarySat, primaryLum);
+  // Preserve the genuine artwork color temperature rather than inventing unrelated rainbow hues.
+  // For genuinely neutral/monochrome covers (e.g. black/white/silver/charcoal), keep low saturation & subtle warm/cool tone.
+  const isNeutral = ps < 0.08;
+  const primarySat = isNeutral
+    ? Math.max(0.06, Math.min(0.18, ps * 1.4 + 0.06))
+    : Math.max(0.32, Math.min(0.92, ps * 1.12));
+  const primaryLum = Math.max(0.36, Math.min(0.64, pl));
+  const primary = hslToRgb(ph, primarySat, primaryLum);
 
   let secondary: RGBTuple;
   if (rawSecondary) {
@@ -103,35 +101,44 @@ function harmonizePaletteFromColors(
       rawSecondary[1],
       rawSecondary[2]
     );
+    const secIsNeutral = ss < 0.08;
     secondary = hslToRgb(
-      ss < 0.1 ? (effectiveHue + 0.38) % 1 : sh,
-      Math.max(0.42, Math.min(0.84, ss * 1.12)),
-      Math.max(0.2, Math.min(0.36, sl * 0.72))
+      secIsNeutral ? ph : sh,
+      secIsNeutral
+        ? Math.max(0.08, primarySat * 0.85)
+        : Math.max(0.28, Math.min(0.84, ss * 1.08)),
+      Math.max(0.18, Math.min(0.38, sl * 0.78))
     );
   } else {
     secondary = hslToRgb(
-      (effectiveHue + 0.36) % 1,
-      Math.max(0.45, primarySat * 0.85),
+      (ph + (isNeutral ? 0 : 0.06)) % 1,
+      Math.max(0.1, primarySat * 0.8),
       0.24
     );
   }
 
-  let accentSourceHue = (effectiveHue + 0.08) % 1;
-  let accentSat = Math.min(0.96, primarySat + 0.14);
+  let accentSourceHue = ph;
+  let accentSat = isNeutral ? 0.16 : Math.min(0.95, primarySat + 0.12);
+  let accentLum = isNeutral ? 0.78 : Math.max(0.62, Math.min(0.76, pl + 0.18));
   if (rawThird) {
-    const [th, ts] = rgbToHsl(rawThird[0], rawThird[1], rawThird[2]);
-    if (ts >= 0.18) {
+    const [th, ts, tl] = rgbToHsl(rawThird[0], rawThird[1], rawThird[2]);
+    if (ts >= 0.16) {
       accentSourceHue = th;
-      accentSat = Math.max(0.62, Math.min(0.96, ts * 1.18));
+      accentSat = Math.max(0.42, Math.min(0.95, ts * 1.12));
+      accentLum = Math.max(0.62, Math.min(0.78, tl + 0.14));
     }
   }
-  const accent = hslToRgb(accentSourceHue, accentSat, 0.7);
-  const glow = hslToRgb(effectiveHue, Math.min(0.96, primarySat + 0.12), 0.56);
+  const accent = hslToRgb(accentSourceHue, accentSat, accentLum);
+  const glow = hslToRgb(
+    ph,
+    isNeutral ? 0.14 : Math.min(0.94, primarySat + 0.08),
+    Math.max(0.46, Math.min(0.62, primaryLum + 0.05))
+  );
 
   const [secH, secS] = rgbToHsl(secondary[0], secondary[1], secondary[2]);
   const deep = hslToRgb(
     secH,
-    Math.max(0.42, Math.min(0.75, secS)),
+    isNeutral ? 0.12 : Math.max(0.28, Math.min(0.72, secS)),
     0.09
   );
 
@@ -225,22 +232,14 @@ function resolveCanvasReadableUrl(artworkUrl: string): string {
   return artworkUrl;
 }
 
-/**
- * Extracts a vivid, coherent 5-color palette from official album artwork
- * (or the YouTube thumbnail fallback) via the allowlisted server thumbnail proxy.
- * Never touches cross-origin YouTube video frames.
- */
-export async function extractPaletteFromArtwork(
-  artworkUrl: string,
-  fallback: ThemePalette
-): Promise<ThemePalette> {
+async function extractSingleArtworkPalette(
+  artworkUrl: string
+): Promise<ThemePalette | null> {
   const cached = paletteCache.get(artworkUrl);
-  if (cached) {
-    return cached;
-  }
+  if (cached) return cached;
 
   if (typeof document === 'undefined' || !artworkUrl) {
-    return fallback;
+    return null;
   }
 
   try {
@@ -249,19 +248,42 @@ export async function extractPaletteFromArtwork(
     const readableUrl = resolveCanvasReadableUrl(artworkUrl);
 
     await new Promise<void>((resolve, reject) => {
-      img.onload = () => resolve();
-      img.onerror = () => reject(new Error('Image failed to load'));
+      const timeout = window.setTimeout(
+        () => reject(new Error('Image load timeout')),
+        7500
+      );
+      img.onload = () => {
+        window.clearTimeout(timeout);
+        resolve();
+      };
+      img.onerror = () => {
+        window.clearTimeout(timeout);
+        reject(new Error('Image failed to load'));
+      };
       img.src = readableUrl;
     });
+
+    const natW = img.naturalWidth || img.width;
+    const natH = img.naturalHeight || img.height;
+    if (natW <= 0 || natH <= 0) return null;
+
+    // Crop top/bottom 13% letterbox strips on 4:3 YouTube hqdefault thumbnails
+    const isYtLetterbox =
+      artworkUrl.includes('ytimg.com') &&
+      Math.abs(natW / natH - 4 / 3) < 0.08;
+    const sx = isYtLetterbox ? Math.round(natW * 0.06) : 0;
+    const sy = isYtLetterbox ? Math.round(natH * 0.14) : 0;
+    const sw = isYtLetterbox ? Math.round(natW * 0.88) : natW;
+    const sh = isYtLetterbox ? Math.round(natH * 0.72) : natH;
 
     const size = 64;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
-    if (!ctx) return fallback;
+    if (!ctx) return null;
 
-    ctx.drawImage(img, 0, 0, size, size);
+    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
     const { data } = ctx.getImageData(0, 0, size, size);
 
     interface Bucket {
@@ -273,6 +295,7 @@ export async function extractPaletteFromArtwork(
     }
 
     const buckets = new Map<string, Bucket>();
+    let fallbackBuckets = new Map<string, Bucket>();
 
     for (let i = 0; i < data.length; i += 4) {
       const r = data[i];
@@ -282,17 +305,29 @@ export async function extractPaletteFromArtwork(
       if (a < 128) continue;
 
       const [, sat, lum] = rgbToHsl(r, g, b);
-      if (lum < 0.05 || lum > 0.94) continue;
-
-      const qr = Math.round(r / 20) * 20;
-      const qg = Math.round(g / 20) * 20;
-      const qb = Math.round(b / 20) * 20;
+      const qr = Math.round(r / 18) * 18;
+      const qg = Math.round(g / 18) * 18;
+      const qb = Math.round(b / 18) * 18;
       const key = `${qr},${qg},${qb}`;
 
-      // Strongly prioritize genuinely chromatic colors over grays/slates
-      const chromaWeight = Math.pow(sat, 1.35) * 4.5 + (sat > 0.2 ? 0.8 : 0.05);
-      const lumWeight = 1 - Math.abs(lum - 0.48) * 1.15;
-      const vibrancyScore = chromaWeight * Math.max(0.25, lumWeight) * 10;
+      const existingFb = fallbackBuckets.get(key);
+      if (existingFb) {
+        existingFb.r += r;
+        existingFb.g += g;
+        existingFb.b += b;
+        existingFb.count += 1;
+        existingFb.score += 1;
+      } else {
+        fallbackBuckets.set(key, { r, g, b, count: 1, score: 1 });
+      }
+
+      if (lum < 0.04 || lum > 0.95) continue;
+
+      // Balance genuine area dominance (base 1.0) with chromatic richness so both
+      // vibrant album accents and broad moody washes remain faithful to the artwork
+      const chromaBoost = Math.pow(sat, 1.25) * 3.2 + (sat > 0.16 ? 0.9 : 0.28);
+      const lumWeight = 1 - Math.abs(lum - 0.46) * 0.85;
+      const pixelScore = chromaBoost * Math.max(0.32, lumWeight);
 
       const existing = buckets.get(key);
       if (existing) {
@@ -300,18 +335,16 @@ export async function extractPaletteFromArtwork(
         existing.g += g;
         existing.b += b;
         existing.count += 1;
-        existing.score += vibrancyScore;
+        existing.score += pixelScore;
       } else {
-        buckets.set(key, { r, g, b, count: 1, score: vibrancyScore });
+        buckets.set(key, { r, g, b, count: 1, score: pixelScore });
       }
     }
 
-    if (buckets.size === 0) {
-      paletteCache.set(artworkUrl, fallback);
-      return fallback;
-    }
+    const activeBuckets = buckets.size > 0 ? buckets : fallbackBuckets;
+    if (activeBuckets.size === 0) return null;
 
-    const ranked = Array.from(buckets.values())
+    const ranked = Array.from(activeBuckets.values())
       .map((b) => {
         const rgb: RGBTuple = [
           Math.round(b.r / b.count),
@@ -327,30 +360,54 @@ export async function extractPaletteFromArtwork(
     const secondaryEntry =
       ranked.find(
         (c) =>
-          colorDistance(c.rgb, primaryEntry.rgb) > 48 &&
-          (hueDistance(c.h, primaryEntry.h) > 0.08 || c.s > 0.25)
+          colorDistance(c.rgb, primaryEntry.rgb) > 42 &&
+          (hueDistance(c.h, primaryEntry.h) > 0.07 || c.s > 0.22)
       ) ?? null;
 
     const thirdEntry =
       ranked.find(
         (c) =>
-          colorDistance(c.rgb, primaryEntry.rgb) > 42 &&
-          (!secondaryEntry || colorDistance(c.rgb, secondaryEntry.rgb) > 42)
+          colorDistance(c.rgb, primaryEntry.rgb) > 36 &&
+          (!secondaryEntry || colorDistance(c.rgb, secondaryEntry.rgb) > 36)
       ) ?? null;
 
     const extracted = harmonizePaletteFromColors(
       primaryEntry.rgb,
       secondaryEntry?.rgb ?? null,
-      thirdEntry?.rgb ?? null,
-      artworkUrl
+      thirdEntry?.rgb ?? null
     );
 
     paletteCache.set(artworkUrl, extracted);
     return extracted;
   } catch {
-    paletteCache.set(artworkUrl, fallback);
-    return fallback;
+    // Never poison paletteCache with a fallback on transient load/CORS error
+    return null;
   }
+}
+
+/**
+ * Extracts a vivid, coherent 5-color palette from official album artwork
+ * (or ordered fallback candidates like YouTube thumbnail) via the allowlisted server thumbnail proxy.
+ * Never touches cross-origin YouTube video frames.
+ */
+export async function extractPaletteFromArtwork(
+  artworkSources: string | string[],
+  fallback: ThemePalette
+): Promise<ThemePalette> {
+  const candidates = Array.from(
+    new Set(
+      (Array.isArray(artworkSources) ? artworkSources : [artworkSources])
+        .map((s) => (s || '').trim())
+        .filter(Boolean)
+    )
+  );
+
+  for (const url of candidates) {
+    const palette = await extractSingleArtworkPalette(url);
+    if (palette) return palette;
+  }
+
+  return fallback;
 }
 
 export function lerpRgb(a: RGBTuple, b: RGBTuple, t: number): RGBTuple {

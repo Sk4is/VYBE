@@ -722,9 +722,12 @@ export function LyricsEngine({
   // STAGE LYRICS (Canvas + Lyrics mode): Measured Dynamic Non-Overlapping Layout
   // ===========================================================================
   if (variant === 'dimensional-3d') {
-    const visibleOffsets = [-2, -1, 0, 1, 2];
+    const isCurvedCarousel = lyricStyle === 'curved-carousel';
+    const visibleOffsets = isCurvedCarousel
+      ? [-3, -2, -1, 0, 1, 2, 3]
+      : [-2, -1, 0, 1, 2];
 
-    // Style-specific visual parameters
+    // Style-specific visual parameters — 6 unmistakably distinct spatial styles
     const getStyleMetrics = (offset: number) => {
       const absOff = Math.abs(offset);
       const isCenter = offset === 0 && activeIndex >= 0;
@@ -740,6 +743,7 @@ export function LyricsEngine({
           rotateX: 0,
           rotateY: 0,
           rotateZ: 0,
+          translateX: 0,
           translateZ: 0,
           blurPx: 0,
         };
@@ -747,67 +751,109 @@ export function LyricsEngine({
 
       if (lyricStyle === 'smooth-flow') {
         return {
-          scale: isCenter ? 1.03 : absOff === 1 ? 0.86 : 0.72,
+          scale: isCenter ? 1.03 : absOff === 1 ? 0.87 : 0.74,
           opacity: isCenter
             ? 1
             : absOff === 1
-              ? Math.min(0.8, inactiveBaseOpacity * 1.05)
+              ? Math.min(0.82, inactiveBaseOpacity * 1.1)
               : inactiveBaseOpacity * 0.45,
           rotateX: 0,
           rotateY: 0,
           rotateZ: 0,
+          translateX: 0,
           translateZ: 0,
-          blurPx: isCenter ? 0 : absOff === 1 ? 1.1 : 2.3,
+          blurPx: isCenter ? 0 : absOff === 1 ? 1.2 : 2.5,
         };
       }
 
       if (lyricStyle === 'karaoke-glow') {
         return {
-          scale: isCenter ? 1.04 : absOff === 1 ? 0.82 : 0.66,
+          scale: isCenter ? 1.06 : absOff === 1 ? 0.82 : 0.66,
           opacity: isCenter
             ? 1
             : absOff === 1
-              ? inactiveBaseOpacity * 0.95
-              : inactiveBaseOpacity * 0.4,
+              ? inactiveBaseOpacity * 0.96
+              : inactiveBaseOpacity * 0.42,
           rotateX: isCenter ? 0 : offset * -8,
           rotateY: 0,
           rotateZ: 0,
-          translateZ: isCenter ? 35 : absOff === 1 ? -35 : -90,
-          blurPx: isCenter ? 0 : absOff === 1 ? 0.4 : 1.2,
+          translateX: 0,
+          translateZ: isCenter ? 46 : absOff === 1 ? -38 : -96,
+          blurPx: isCenter ? 0 : absOff === 1 ? 0.35 : 1.1,
+        };
+      }
+
+      if (lyricStyle === 'curved-carousel') {
+        const radius = compactStage ? 195 : 240;
+        const thetaDeg = offset * (compactStage ? 19 : 20);
+        const thetaRad = (thetaDeg * Math.PI) / 180;
+        const zDrum = Math.round(radius * (Math.cos(thetaRad) - 1) + 84);
+        return {
+          scale: isCenter
+            ? 1.02
+            : absOff === 1
+              ? 0.84
+              : absOff === 2
+                ? 0.68
+                : 0.54,
+          opacity: isCenter
+            ? 1
+            : absOff === 1
+              ? Math.min(0.85, inactiveBaseOpacity * 1.15)
+              : absOff === 2
+                ? inactiveBaseOpacity * 0.62
+                : inactiveBaseOpacity * 0.3,
+          rotateX: isCenter ? 0 : -thetaDeg,
+          rotateY: 0,
+          rotateZ: 0,
+          translateX: 0,
+          translateZ: zDrum,
+          blurPx: isCenter ? 0 : absOff === 1 ? 0.45 : absOff === 2 ? 1.25 : 2.3,
         };
       }
 
       if (lyricStyle === 'floating-depth') {
         return {
-          scale: isCenter ? 1 : absOff === 1 ? 0.76 : 0.56,
+          scale: isCenter ? 1.02 : absOff === 1 ? 0.77 : 0.56,
           opacity: isCenter
             ? 1
             : absOff === 1
               ? inactiveBaseOpacity
               : inactiveBaseOpacity * 0.44,
-          rotateX: isCenter ? 0 : offset * (absOff === 1 ? -18 : -30),
-          rotateY: isCenter ? 0 : offset * 4.5,
-          rotateZ: isCenter ? 0 : offset * -0.9,
-          translateZ: isCenter ? 105 : absOff === 1 ? -105 : -245,
-          blurPx: isCenter ? 0 : absOff === 1 ? 0.9 : 2.2,
+          rotateX: isCenter ? 0 : offset * (absOff === 1 ? -16 : -26),
+          rotateY: isCenter ? 0 : offset * 6.5,
+          rotateZ: isCenter ? 0 : offset * -1.6,
+          translateX: isCenter
+            ? 0
+            : Math.round(Math.sin(offset * 1.15) * (compactStage ? 16 : 34)),
+          translateZ: isCenter ? 100 : absOff === 1 ? -95 : -220,
+          blurPx: isCenter ? 0 : absOff === 1 ? 0.85 : 2.2,
         };
       }
 
       // Default: 'cinematic-3d'
       return {
-        scale: isCenter ? 1 : absOff === 1 ? 0.76 : 0.56,
+        scale: isCenter ? 1.02 : absOff === 1 ? 0.77 : 0.57,
         opacity: isCenter
           ? 1
           : absOff === 1
             ? inactiveBaseOpacity
             : inactiveBaseOpacity * 0.4,
-        rotateX: isCenter ? 0 : offset * (absOff === 1 ? -19 : -32),
+        rotateX: isCenter ? 0 : offset * (absOff === 1 ? -19 : -30),
         rotateY: isCenter ? 0 : offset * 2.2,
         rotateZ: 0,
-        translateZ: isCenter ? 72 : absOff === 1 ? -68 : -175,
-        blurPx: isCenter ? 0 : absOff === 1 ? 0.7 : 1.8,
+        translateX: 0,
+        translateZ: isCenter ? 80 : absOff === 1 ? -64 : -165,
+        blurPx: isCenter ? 0 : absOff === 1 ? 0.65 : 1.75,
       };
     };
+
+    const STAGE_PERSPECTIVE = 1180;
+    const isStagePerspective =
+      lyricStyle === 'cinematic-3d' ||
+      lyricStyle === 'curved-carousel' ||
+      lyricStyle === 'floating-depth' ||
+      lyricStyle === 'karaoke-glow';
 
     // Fallback estimated height before ResizeObserver fires on first paint
     const estimateHeight = (text: string, isCenter: boolean) => {
@@ -817,43 +863,83 @@ export function LyricsEngine({
       return wrappedLines * linePx + 14;
     };
 
-    const getVisualHeight = (offset: number) => {
+    // Projected on-screen visual height accounting for scale, perspective foreshortening, and 3D rotation envelope
+    const getScreenHeight = (offset: number) => {
       const idx = baseAnchor + offset;
       if (idx < 0 || idx >= lines.length) return 0;
       const rawH =
         measuredHeights[idx] || estimateHeight(lines[idx].text, offset === 0);
-      const { scale } = getStyleMetrics(offset);
-      return rawH * scale;
+      const metrics = getStyleMetrics(offset);
+      const persp = isStagePerspective
+        ? STAGE_PERSPECTIVE / (STAGE_PERSPECTIVE - metrics.translateZ)
+        : 1;
+      const rotYRad = Math.abs((metrics.rotateY * Math.PI) / 180);
+      const rotZRad = Math.abs((metrics.rotateZ * Math.PI) / 180);
+      const tiltEnvelope =
+        isStagePerspective
+          ? Math.sin(rotYRad) * (compactStage ? 180 : 280) +
+            Math.sin(rotZRad) * (compactStage ? 120 : 190)
+          : 0;
+      return (rawH * metrics.scale + tiltEnvelope) * persp;
     };
 
-    // Dynamic vertical offsets computed from actual measured line heights so lines NEVER overlap
+    // Dynamic cumulative screen-space vertical offsets computed from projected heights so lines NEVER overlap
     const gapPrimary = Math.round(
-      (compactStage ? 18 : 26) * Math.max(0.9, fontSizeMult)
+      (isCurvedCarousel ? (compactStage ? 12 : 16) : compactStage ? 18 : 24) *
+        Math.max(0.9, fontSizeMult)
     );
-    const gapOuter = Math.round(gapPrimary * 0.85);
+    const gapOuter = Math.round(
+      gapPrimary * (isCurvedCarousel ? 0.72 : 0.85)
+    );
 
-    const h0 = getVisualHeight(0);
-    const hPos1 = getVisualHeight(1);
-    const hPos2 = getVisualHeight(2);
-    const hNeg1 = getVisualHeight(-1);
-    const hNeg2 = getVisualHeight(-2);
+    const screenH0 = getScreenHeight(0);
+    const screenYPositions: Record<number, number> = { 0: 0 };
+    const cssYPositions: Record<number, number> = { 0: 0 };
+    let posCursor = screenH0 / 2;
+    let negCursor = screenH0 / 2;
+    const maxOffset = isCurvedCarousel ? 3 : 2;
 
-    const yPositions: Record<number, number> = {
-      0: 0,
-      1: h0 / 2 + gapPrimary + hPos1 / 2,
-      2: h0 / 2 + gapPrimary + hPos1 + gapOuter + hPos2 / 2,
-      [-1]: -(h0 / 2 + gapPrimary + hNeg1 / 2),
-      [-2]: -(h0 / 2 + gapPrimary + hNeg1 + gapOuter + hNeg2 / 2),
-    };
+    for (let step = 1; step <= maxOffset; step++) {
+      const g = step === 1 ? gapPrimary : gapOuter;
+      const shDown = getScreenHeight(step);
+      const shUp = getScreenHeight(-step);
+      const minDownY = posCursor + g + shDown / 2;
+      const minUpY = negCursor + g + shUp / 2;
+
+      if (isCurvedCarousel) {
+        const arcR = compactStage ? 185 : 225;
+        const arcDeg = step * (compactStage ? 19 : 20);
+        const arcY = arcR * Math.sin((arcDeg * Math.PI) / 180);
+        screenYPositions[step] = Math.max(minDownY, arcY);
+        screenYPositions[-step] = -Math.max(minUpY, arcY);
+      } else {
+        screenYPositions[step] = minDownY;
+        screenYPositions[-step] = -minUpY;
+      }
+
+      const mDown = getStyleMetrics(step);
+      const mUp = getStyleMetrics(-step);
+      cssYPositions[step] = isStagePerspective
+        ? screenYPositions[step] *
+          ((STAGE_PERSPECTIVE - mDown.translateZ) / STAGE_PERSPECTIVE)
+        : screenYPositions[step];
+      cssYPositions[-step] = isStagePerspective
+        ? screenYPositions[-step] *
+          ((STAGE_PERSPECTIVE - mUp.translateZ) / STAGE_PERSPECTIVE)
+        : screenYPositions[-step];
+
+      posCursor = screenYPositions[step] + shDown / 2;
+      negCursor = Math.abs(screenYPositions[-step]) + shUp / 2;
+    }
 
     // Responsive typography adaptation for very long phrases (wraps cleanly, never clips)
     const getFontPx = (text: string) => {
       const len = text.length;
-      const baseDesktop = compactStage ? 33 : 48;
+      const baseDesktop = compactStage ? 33 : 46;
       const lengthFactor =
         len > 105 ? 0.62 : len > 74 ? 0.74 : len > 48 ? 0.86 : 1;
       const px = Math.round(baseDesktop * fontSizeMult * lengthFactor);
-      return Math.max(20, Math.min(62, px));
+      return Math.max(20, Math.min(60, px));
     };
 
     // Smooth continuous transition config (no abrupt snap, fast controlled crossfade on distant seek)
@@ -865,7 +951,7 @@ export function LyricsEngine({
         return { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const };
       }
       if (settings.lyricsAnimationIntensity === 'low') {
-        return { duration: 0.44, ease: [0.25, 0.9, 0.35, 1] as const };
+        return { duration: 0.46, ease: [0.25, 0.9, 0.35, 1] as const };
       }
       if (settings.lyricsAnimationIntensity === 'high') {
         return {
@@ -880,12 +966,7 @@ export function LyricsEngine({
     };
 
     const transitionConfig = getTransition();
-    const maxSafeHalfSpan = Math.max(120, stageHeight * 0.48);
-
-    const isStagePerspective =
-      lyricStyle === 'cinematic-3d' ||
-      lyricStyle === 'floating-depth' ||
-      lyricStyle === 'karaoke-glow';
+    const maxSafeHalfSpan = Math.max(140, stageHeight * 0.5);
 
     return (
       <div
@@ -893,7 +974,7 @@ export function LyricsEngine({
         data-lyrics-style={lyricStyle}
         className="relative w-full h-full flex items-center justify-center px-4 sm:px-8 select-none overflow-hidden"
         style={{
-          perspective: isStagePerspective ? '1180px' : undefined,
+          perspective: isStagePerspective ? `${STAGE_PERSPECTIVE}px` : undefined,
         }}
       >
         {/* Adjustable Contrast Backdrop Scrim */}
@@ -922,20 +1003,21 @@ export function LyricsEngine({
               const isCenter = offset === 0 && activeIndex >= 0;
               const absOff = Math.abs(offset);
               const metrics = getStyleMetrics(offset);
-              const targetY = yPositions[offset];
-              const lineHalfH = getVisualHeight(offset) / 2;
+              const targetY = cssYPositions[offset];
+              const screenY = screenYPositions[offset];
+              const lineHalfH = getScreenHeight(offset) / 2;
 
-              // Only hide extreme outer lines (-2 / +2) if container is too short to fit without clipping
+              // Only hide extreme outer lines (+/-2, +/-3) if container is too short to fit without clipping
               if (
-                absOff === 2 &&
-                Math.abs(targetY) + lineHalfH > maxSafeHalfSpan
+                absOff >= 2 &&
+                Math.abs(screenY) + lineHalfH > maxSafeHalfSpan
               ) {
                 return null;
               }
 
               const fontPx = getFontPx(line.text);
               const edgeFadeMult =
-                absOff === 1 && Math.abs(targetY) + lineHalfH > maxSafeHalfSpan
+                absOff === 1 && Math.abs(screenY) + lineHalfH > maxSafeHalfSpan
                   ? 0.72
                   : 1;
 
@@ -948,10 +1030,13 @@ export function LyricsEngine({
                   return '0 6px 24px rgba(0, 0, 0, 0.45), 0 0 28px rgba(var(--vybe-glow), 0.32)';
                 }
                 if (lyricStyle === 'karaoke-glow') {
-                  return '0 0 22px rgba(var(--vybe-accent), 0.85), 0 0 48px rgba(var(--vybe-glow), 0.75), 0 8px 24px rgba(0,0,0,0.6)';
+                  return '0 0 22px rgba(var(--vybe-accent), 0.88), 0 0 52px rgba(var(--vybe-glow), 0.8), 0 8px 24px rgba(0,0,0,0.6)';
+                }
+                if (lyricStyle === 'curved-carousel') {
+                  return '0 4px 22px rgba(0, 0, 0, 0.58), 0 0 42px rgba(var(--vybe-glow), 0.58)';
                 }
                 if (lyricStyle === 'floating-depth') {
-                  return '0 10px 32px rgba(0, 0, 0, 0.68), 0 0 38px rgba(var(--vybe-glow), 0.55)';
+                  return '0 10px 34px rgba(0, 0, 0, 0.68), 0 0 42px rgba(var(--vybe-glow), 0.58)';
                 }
                 // cinematic-3d default
                 return '0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)';
@@ -962,15 +1047,15 @@ export function LyricsEngine({
                   key={`${currentTrack.id}-${lineIndex}`}
                   ref={bindMeasuredLineRef(lineIndex)}
                   type="button"
+                  data-lyric-offset={offset}
                   onClick={() => seek(Math.max(0, line.time + lyricsOffset))}
                   initial={
                     settings.reducedMotion
                       ? false
                       : {
                           opacity: 0,
-                          y:
-                            targetY +
-                            (offset >= 0 ? 52 : -52),
+                          x: metrics.translateX,
+                          y: targetY + (offset >= 0 ? 52 : -52),
                           z: metrics.translateZ - 40,
                           rotateX: metrics.rotateX,
                           scale: metrics.scale * 0.9,
@@ -978,6 +1063,7 @@ export function LyricsEngine({
                   }
                   animate={{
                     opacity: metrics.opacity * edgeFadeMult,
+                    x: metrics.translateX,
                     y: targetY,
                     z: metrics.translateZ,
                     rotateX: metrics.rotateX,
@@ -990,6 +1076,7 @@ export function LyricsEngine({
                       ? { opacity: 0 }
                       : {
                           opacity: 0,
+                          x: metrics.translateX,
                           y: targetY + (offset <= 0 ? -58 : 58),
                           z: metrics.translateZ - 50,
                           scale: metrics.scale * 0.86,
@@ -1004,7 +1091,7 @@ export function LyricsEngine({
                       metrics.blurPx > 0
                         ? `blur(${metrics.blurPx}px)`
                         : undefined,
-                    zIndex: 30 - absOff * 10,
+                    zIndex: 40 - absOff * 10,
                   }}
                   className="absolute inset-x-0 mx-auto w-full max-w-3xl px-3 sm:px-6 text-center cursor-pointer focus-visible:outline-none"
                 >

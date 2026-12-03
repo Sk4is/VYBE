@@ -15,7 +15,7 @@ export function MusicSourceSelector() {
     settings,
     updateSettings,
     youtubeConfigured,
-    playLocalAudioFile,
+    playLocalMediaFile,
     localAudioTracks,
     playTrack,
     currentTrack,
@@ -42,18 +42,18 @@ export function MusicSourceSelector() {
         <input
           ref={fileInputRef}
           type="file"
-          accept="audio/*"
+          accept="audio/*,video/*"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
-            if (file) playLocalAudioFile(file);
+            if (file) playLocalMediaFile(file);
             e.target.value = '';
           }}
         />
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          title="Load local audio file"
+          title="Load local audio or video file"
           className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 transition-colors shrink-0"
         >
           <Upload className="w-3 h-3" />

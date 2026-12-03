@@ -1,5 +1,5 @@
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { ClockFontStyle } from '../types/music';
 
@@ -29,6 +29,11 @@ function getClockFontClass(style: ClockFontStyle): string {
 export function LargeClock({ embedded = false, compact = false }: LargeClockProps) {
   const { activeClockConfig, activePalette, settings } = useVybe();
   const [now, setNow] = useState<Date>(() => new Date());
+  const containerRef = useRef<HTMLDivElement | null>(null);
+  const [containerSize, setContainerSize] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
 
   const cfg = activeClockConfig;
 
@@ -39,6 +44,21 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
     const id = window.setInterval(() => setNow(new Date()), intervalMs);
     return () => window.clearInterval(id);
   }, [cfg.visible, cfg.showSeconds]);
+
+  useEffect(() => {
+    const el = containerRef.current;
+    if (!embedded || !el || typeof ResizeObserver === 'undefined') return;
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        setContainerSize({ width: rect.width, height: rect.height });
+      }
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [embedded, cfg.visible]);
 
   if (!cfg.visible) {
     return null;
@@ -104,11 +124,35 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
     }
   }
 
-  const effectivePx = compact
-    ? Math.min(cfg.fontSizePx, 72)
-    : cfg.fontSizePx;
+  let effectivePx = compact ? Math.min(cfg.fontSizePx, 72) : cfg.fontSizePx;
 
-  const fontSizeCss = `clamp(38px, ${(effectivePx * 0.068).toFixed(2)}vw, ${effectivePx}px)`;
+  if (embedded && containerSize) {
+    const availW = Math.max(100, containerSize.width - (cfg.glassPanel ? 52 : 24));
+    const availH = Math.max(
+      48,
+      containerSize.height - (cfg.showDate ? cfg.dateSize + 18 : 12)
+    );
+    const charEm = cfg.showSeconds ? 4.9 : 3.2;
+    const letterEmExtra =
+      Math.max(0, cfg.letterSpacingEm) * (cfg.showSeconds ? 7 : 4);
+    const maxPxByW =
+      availW / ((charEm + letterEmExtra) * Math.max(0.75, cfg.scaleX));
+    const maxPxByH =
+      availH /
+      (Math.max(0.84, cfg.lineHeight) *
+        Math.max(0.75, cfg.scaleY) *
+        (cfg.reflectionIntensity > 0 ? 1.24 : 1.0));
+    const safeContainerPx = Math.max(
+      26,
+      Math.min(196, Math.floor(Math.min(maxPxByW, maxPxByH)))
+    );
+    effectivePx = Math.max(26, Math.min(effectivePx, safeContainerPx));
+  }
+
+  const fontSizeCss =
+    embedded && containerSize
+      ? `${effectivePx}px`
+      : `clamp(38px, ${(effectivePx * 0.068).toFixed(2)}vw, ${effectivePx}px)`;
 
   const glassAlpha = cfg.glassPanel
     ? Math.max(0.03, ((100 - cfg.glassTransparency) / 100) * 0.24)
@@ -157,9 +201,10 @@ export function LargeClock({ embedded = false, compact = false }: LargeClockProp
 
   return (
     <div
+      ref={containerRef}
       data-testid="vybe-clock"
       className={`select-none flex flex-col items-center justify-center text-center transition-all duration-500 ${
-        embedded ? 'w-full h-full px-3 py-2' : 'pointer-events-none'
+        embedded ? 'w-full h-full px-3 py-2 overflow-hidden' : 'pointer-events-none'
       }`}
       style={{ opacity: opacityValue }}
       aria-label={`Current time ${timeString}`}

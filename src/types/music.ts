@@ -36,6 +36,7 @@ export interface ThemePalette {
 
 export type LyricStylePreset =
   | 'cinematic-3d'
+  | 'curved-carousel'
   | 'smooth-flow'
   | 'karaoke-glow'
   | 'floating-depth'
@@ -211,6 +212,8 @@ export interface Track {
   lyrics: LyricLine[] | null;
   synth?: SynthProfile;
   audioUrl?: string;
+  videoUrl?: string;
+  mediaKind?: 'audio' | 'video';
 }
 
 export interface Album {

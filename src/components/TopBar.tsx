@@ -18,17 +18,19 @@ export function TopBar() {
     hideControlsManually,
   } = useVybe();
 
-  const isVideoBgNormal =
+  const isYouTubeVideoBgNormal =
     activeView === 'home' &&
     settings.visualMode === 'normal' &&
     settings.backgroundMode === 'video' &&
     currentTrack.sourceType === 'youtube' &&
     Boolean(currentTrack.youtubeVideoId);
 
+  const isVideoBgNormal = isYouTubeVideoBgNormal;
+
   const canEditHomeLayout =
     activeView === 'home' &&
     settings.visualMode === 'normal' &&
-    !isVideoBgNormal;
+    !isYouTubeVideoBgNormal;
 
   const [now, setNow] = useState<Date>(() => new Date());
 

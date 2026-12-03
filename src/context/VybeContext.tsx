@@ -175,6 +175,7 @@ function readNormalizedSettings(): VybeSettings {
 
     const validLyricsStyle =
       parsed.lyricsStyle === 'cinematic-3d' ||
+      parsed.lyricsStyle === 'curved-carousel' ||
       parsed.lyricsStyle === 'smooth-flow' ||
       parsed.lyricsStyle === 'karaoke-glow' ||
       parsed.lyricsStyle === 'floating-depth' ||
@@ -388,10 +389,12 @@ interface VybeContextValue {
     override: TrackMetadataOverride
   ) => void;
 
-  // Real Web Audio Analyser reader & authorized local audio loader
+  // Real Web Audio Analyser reader & authorized local audio/video loader
   readAudioBands: () => AudioBandLevels;
   audioAnalyserAvailable: boolean;
   playLocalAudioFile: (file: File) => void;
+  playLocalMediaFile: (file: File) => void;
+  registerLocalVideoElement: (el: HTMLVideoElement | null) => void;
 
   // Carousel selection
   carouselIndex: number;
@@ -603,11 +606,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
   const currentPaletteRef = useRef<ThemePalette>(DEMO_ALBUMS[0].fallbackPalette);
   const paletteAnimRef = useRef<number | null>(null);
+  const paletteRequestIdRef = useRef<number>(0);
 
-  // Persistent Audio + Web Audio AnalyserNode refs (for accessible demo & local audio)
+  // Persistent Audio + Optional Authorized Video + Web Audio AnalyserNode refs
   const audioRef = useRef<HTMLAudioElement | null>(null);
+  const localVideoElRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
+  const connectedVideoAnalyserRef = useRef<AnalyserNode | null>(null);
+  const connectedVideoElWeakRef = useRef<HTMLVideoElement | null>(null);
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const timeBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const audioTrackerRef = useRef({
@@ -625,8 +632,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const loadedDemoTrackIdRef = useRef<string | null>(null);
   const shouldAutoPlayDemoRef = useRef<boolean>(false);
 
-  // YouTube Player Bridge ref
+  // YouTube Player Bridge ref + volume/mute refs so registerYouTubeBridge never changes identity
   const ytBridgeRef = useRef<YouTubePlayerBridge | null>(null);
+  const volumeRef = useRef<number>(settings.volume);
+  const isMutedRef = useRef<boolean>(isMuted);
+  volumeRef.current = settings.volume;
+  isMutedRef.current = isMuted;
 
   const demoTracks = useMemo(() => localDemoProvider.getTracks(), []);
   const albums = useMemo(() => localDemoProvider.getAlbums(), []);
@@ -1040,74 +1051,80 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     ];
   }, [currentTrack, albums, artistReleases]);
 
-  // Smooth ~2200ms palette transition when active artwork/song changes
+  // Smooth ~2200ms palette transition derived from the active song's resolved artwork
   useEffect(() => {
     let cancelled = false;
-    const artworkSource =
-      currentTrack.officialArtwork ||
-      currentTrack.artwork ||
-      currentAlbum?.artwork ||
-      currentTrack.youtubeArtwork ||
-      '';
+    const requestId = ++paletteRequestIdRef.current;
+
+    const artworkCandidates = [
+      currentTrack.officialArtwork || '',
+      currentTrack.artwork || '',
+      currentAlbum?.artwork || '',
+      currentTrack.youtubeArtwork || '',
+    ].filter(Boolean);
+
     const fallback =
       currentAlbum?.fallbackPalette ??
       buildDeterministicFallbackPalette(
         `${currentTrack.id}:${currentTrack.title}:${currentTrack.artistName}`
       );
 
-    extractPaletteFromArtwork(artworkSource, fallback).then((targetPalette) => {
-      if (cancelled) return;
-      setActivePalette(targetPalette);
+    extractPaletteFromArtwork(artworkCandidates, fallback).then(
+      (targetPalette) => {
+        if (cancelled || paletteRequestIdRef.current !== requestId) return;
+        setActivePalette(targetPalette);
 
-      if (paletteAnimRef.current !== null) {
-        cancelAnimationFrame(paletteAnimRef.current);
-        paletteAnimRef.current = null;
-      }
-
-      const startPalette = currentPaletteRef.current;
-      const startDeep: RGBTuple = startPalette.deep ?? [16, 20, 28];
-      const targetDeep: RGBTuple = targetPalette.deep ?? [16, 20, 28];
-
-      if (settings.reducedMotion) {
-        currentPaletteRef.current = targetPalette;
-        applyPaletteToCssVars(targetPalette);
-        return;
-      }
-
-      const durationMs = 2200;
-      const startTime = performance.now();
-
-      const step = (now: number) => {
-        const rawT = Math.min(1, (now - startTime) / durationMs);
-        const t =
-          rawT < 0.5
-            ? 4 * rawT * rawT * rawT
-            : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-
-        const interpolated: ThemePalette = {
-          primary: lerpRgb(startPalette.primary, targetPalette.primary, t),
-          secondary: lerpRgb(
-            startPalette.secondary,
-            targetPalette.secondary,
-            t
-          ),
-          accent: lerpRgb(startPalette.accent, targetPalette.accent, t),
-          glow: lerpRgb(startPalette.glow, targetPalette.glow, t),
-          deep: lerpRgb(startDeep, targetDeep, t),
-        };
-
-        currentPaletteRef.current = interpolated;
-        applyPaletteToCssVars(interpolated);
-
-        if (rawT < 1) {
-          paletteAnimRef.current = requestAnimationFrame(step);
-        } else {
+        if (paletteAnimRef.current !== null) {
+          cancelAnimationFrame(paletteAnimRef.current);
           paletteAnimRef.current = null;
         }
-      };
 
-      paletteAnimRef.current = requestAnimationFrame(step);
-    });
+        const startPalette = currentPaletteRef.current;
+        const startDeep: RGBTuple = startPalette.deep ?? [16, 20, 28];
+        const targetDeep: RGBTuple = targetPalette.deep ?? [16, 20, 28];
+
+        if (settings.reducedMotion) {
+          currentPaletteRef.current = targetPalette;
+          applyPaletteToCssVars(targetPalette);
+          return;
+        }
+
+        const durationMs = 2000;
+        const startTime = performance.now();
+
+        const step = (now: number) => {
+          if (cancelled || paletteRequestIdRef.current !== requestId) return;
+          const rawT = Math.min(1, (now - startTime) / durationMs);
+          const t =
+            rawT < 0.5
+              ? 4 * rawT * rawT * rawT
+              : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+
+          const interpolated: ThemePalette = {
+            primary: lerpRgb(startPalette.primary, targetPalette.primary, t),
+            secondary: lerpRgb(
+              startPalette.secondary,
+              targetPalette.secondary,
+              t
+            ),
+            accent: lerpRgb(startPalette.accent, targetPalette.accent, t),
+            glow: lerpRgb(startPalette.glow, targetPalette.glow, t),
+            deep: lerpRgb(startDeep, targetDeep, t),
+          };
+
+          currentPaletteRef.current = interpolated;
+          applyPaletteToCssVars(interpolated);
+
+          if (rawT < 1) {
+            paletteAnimRef.current = requestAnimationFrame(step);
+          } else {
+            paletteAnimRef.current = null;
+          }
+        };
+
+        paletteAnimRef.current = requestAnimationFrame(step);
+      }
+    );
 
     return () => {
       cancelled = true;
@@ -1119,7 +1136,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [
     currentTrack.id,
     currentTrack.title,
+    currentTrack.artistName,
     currentTrack.artwork,
+    currentTrack.officialArtwork,
+    currentTrack.youtubeArtwork,
     currentAlbum,
     settings.reducedMotion,
   ]);
@@ -1231,15 +1251,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const ensureAudioAnalyser = useCallback(() => {
+    const isLocalVideo = Boolean(currentTrack.videoUrl);
     const audio = audioRef.current;
-    if (!audio) return;
-
-    if (audioCtxRef.current) {
-      if (audioCtxRef.current.state === 'suspended') {
-        audioCtxRef.current.resume().catch(() => {});
-      }
-      return;
-    }
+    const videoEl = localVideoElRef.current;
+    if (!audio && !videoEl) return;
 
     try {
       const AudioCtx =
@@ -1248,30 +1263,80 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           .webkitAudioContext;
       if (!AudioCtx) return;
 
-      const ctx = new AudioCtx();
-      const source = ctx.createMediaElementSource(audio);
-      const analyser = ctx.createAnalyser();
-      analyser.fftSize = 1024;
-      analyser.smoothingTimeConstant = 0.62;
+      if (!audioCtxRef.current) {
+        audioCtxRef.current = new AudioCtx();
+      }
+      const ctx = audioCtxRef.current;
+      if (ctx.state === 'suspended') {
+        ctx.resume().catch(() => {});
+      }
 
-      source.connect(analyser);
-      analyser.connect(ctx.destination);
+      if (audio && !analyserRef.current) {
+        const source = ctx.createMediaElementSource(audio);
+        const analyser = ctx.createAnalyser();
+        analyser.fftSize = 1024;
+        analyser.smoothingTimeConstant = 0.62;
+        source.connect(analyser);
+        analyser.connect(ctx.destination);
+        analyserRef.current = analyser;
+      }
 
-      audioCtxRef.current = ctx;
-      analyserRef.current = analyser;
-      freqBufferRef.current = new Uint8Array(
-        new ArrayBuffer(analyser.frequencyBinCount)
-      );
-      timeBufferRef.current = new Uint8Array(
-        new ArrayBuffer(analyser.fftSize)
-      );
-      setAudioAnalyserAvailable(true);
+      if (
+        isLocalVideo &&
+        videoEl &&
+        connectedVideoElWeakRef.current !== videoEl
+      ) {
+        const vSource = ctx.createMediaElementSource(videoEl);
+        const vAnalyser = ctx.createAnalyser();
+        vAnalyser.fftSize = 1024;
+        vAnalyser.smoothingTimeConstant = 0.62;
+        vSource.connect(vAnalyser);
+        vAnalyser.connect(ctx.destination);
+        connectedVideoElWeakRef.current = videoEl;
+        connectedVideoAnalyserRef.current = vAnalyser;
+      }
+
+      const activeAnalyser = isLocalVideo
+        ? connectedVideoAnalyserRef.current || analyserRef.current
+        : analyserRef.current;
+      if (activeAnalyser) {
+        if (
+          !freqBufferRef.current ||
+          freqBufferRef.current.length !== activeAnalyser.frequencyBinCount
+        ) {
+          freqBufferRef.current = new Uint8Array(
+            new ArrayBuffer(activeAnalyser.frequencyBinCount)
+          );
+        }
+        if (
+          !timeBufferRef.current ||
+          timeBufferRef.current.length !== activeAnalyser.fftSize
+        ) {
+          timeBufferRef.current = new Uint8Array(
+            new ArrayBuffer(activeAnalyser.fftSize)
+          );
+        }
+        setAudioAnalyserAvailable(true);
+      }
     } catch {
       setAudioAnalyserAvailable(false);
     }
-  }, []);
+  }, [currentTrack.videoUrl]);
 
-  // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from accessible audio
+  const registerLocalVideoElement = useCallback(
+    (el: HTMLVideoElement | null) => {
+      localVideoElRef.current = el;
+      if (el) {
+        el.volume = isMutedRef.current
+          ? 0
+          : Math.max(0, Math.min(1, volumeRef.current));
+        el.muted = isMutedRef.current;
+      }
+    },
+    []
+  );
+
+  // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from accessible audio/video
   const readAudioBands = useCallback((): AudioBandLevels => {
     const emptyBands: AudioBandLevels = {
       bass: 0,
@@ -1287,18 +1352,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return emptyBands;
     }
 
-    const analyser = analyserRef.current;
+    const isLocalVideo = Boolean(currentTrack.videoUrl);
+    const analyser = isLocalVideo
+      ? connectedVideoAnalyserRef.current
+      : analyserRef.current;
     const freqBuffer = freqBufferRef.current;
     const timeBuffer = timeBufferRef.current;
-    const audio = audioRef.current;
+    const mediaEl: HTMLMediaElement | null = isLocalVideo
+      ? localVideoElRef.current
+      : audioRef.current;
     const ctx = audioCtxRef.current;
 
     if (
       !analyser ||
       !freqBuffer ||
       !timeBuffer ||
-      !audio ||
-      audio.paused ||
+      !mediaEl ||
+      mediaEl.paused ||
       !settings.borderAudioReactive ||
       ctx?.state !== 'running'
     ) {
@@ -1409,14 +1479,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [
     currentTrack.sourceType,
+    currentTrack.videoUrl,
     settings.borderAudioReactive,
     settings.borderSensitivity,
   ]);
 
-  // Switch between Demo Audio and YouTube IFrame cleanly (only react on track id / source change)
+  // Switch between Demo Audio, Authorized Local Video, and YouTube IFrame cleanly
   const prevSourceSwitchIdRef = useRef<string | null>(null);
   useEffect(() => {
     const audio = audioRef.current;
+    const videoEl = localVideoElRef.current;
     if (!audio) return;
 
     const isSameTrack = prevSourceSwitchIdRef.current === currentTrack.id;
@@ -1424,6 +1496,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     if (currentTrack.sourceType === 'youtube') {
       if (!audio.paused) audio.pause();
+      if (videoEl && !videoEl.paused) videoEl.pause();
       if (!isSameTrack) {
         setCurrentTime(0);
         setDuration(currentTrack.duration || 180);
@@ -1432,6 +1505,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
 
     ytBridgeRef.current?.pause();
+
+    if (currentTrack.videoUrl) {
+      if (!audio.paused) audio.pause();
+      if (loadedDemoTrackIdRef.current !== currentTrack.id) {
+        loadedDemoTrackIdRef.current = currentTrack.id;
+        setCurrentTime(0);
+        setDuration(currentTrack.duration);
+        if (videoEl) {
+          videoEl.src = currentTrack.videoUrl;
+          videoEl.load();
+          if (shouldAutoPlayDemoRef.current) {
+            ensureAudioAnalyser();
+            videoEl
+              .play()
+              .then(() => setIsPlaying(true))
+              .catch(() => setIsPlaying(false));
+          }
+        }
+      }
+      return;
+    }
+
+    if (videoEl && !videoEl.paused) {
+      videoEl.pause();
+    }
 
     if (loadedDemoTrackIdRef.current !== currentTrack.id) {
       loadedDemoTrackIdRef.current = currentTrack.id;
@@ -1453,15 +1551,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentTrack, ensureAudioAnalyser]);
 
-  // Sync volume & mute to both players
+  // Sync volume & mute to audio, authorized HTML5 video, and persistent YouTube IFrame (without remounting)
   useEffect(() => {
+    const safeVol = Math.max(0, Math.min(1, settings.volume));
     const audio = audioRef.current;
     if (audio) {
-      audio.volume = isMuted ? 0 : Math.max(0, Math.min(1, settings.volume));
+      audio.volume = isMuted ? 0 : safeVol;
+    }
+    const videoEl = localVideoElRef.current;
+    if (videoEl) {
+      videoEl.volume = isMuted ? 0 : safeVol;
+      videoEl.muted = isMuted;
     }
     if (ytBridgeRef.current) {
-      ytBridgeRef.current.setVolume(Math.round(settings.volume * 100));
-      ytBridgeRef.current.setMuted(isMuted);
+      try {
+        ytBridgeRef.current.setVolume(Math.round(safeVol * 100));
+        ytBridgeRef.current.setMuted(isMuted);
+      } catch {
+        // Ignore transient YouTube bridge state during initial buffering
+      }
     }
   }, [settings.volume, isMuted]);
 
@@ -1476,9 +1584,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     } else if (currentIdx === -1 || currentIdx === queue.length - 1) {
       if (repeat === 'off' && currentIdx === queue.length - 1) {
         setIsPlaying(false);
-        if (currentTrack.sourceType === 'demo' && audioRef.current) {
-          audioRef.current.pause();
-          audioRef.current.currentTime = 0;
+        if (currentTrack.sourceType === 'demo') {
+          const mediaEl = currentTrack.videoUrl
+            ? localVideoElRef.current
+            : audioRef.current;
+          if (mediaEl) {
+            mediaEl.pause();
+            mediaEl.currentTime = 0;
+          }
         } else {
           ytBridgeRef.current?.pause();
         }
@@ -1494,32 +1607,42 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
     setCurrentTrackId(nextId);
-  }, [queue, currentTrack.id, currentTrack.sourceType, shuffle, repeat]);
+  }, [
+    queue,
+    currentTrack.id,
+    currentTrack.sourceType,
+    currentTrack.videoUrl,
+    shuffle,
+    repeat,
+  ]);
 
-  // Bind HTML5 audio events
+  // Bind HTML5 audio & authorized HTML5 video events
   useEffect(() => {
-    const audio = audioRef.current;
-    if (!audio) return;
+    const isLocalVideo = Boolean(currentTrack.videoUrl);
+    const mediaEl: HTMLMediaElement | null = isLocalVideo
+      ? localVideoElRef.current
+      : audioRef.current;
+    if (!mediaEl) return;
 
     const handleTimeUpdate = () => {
       if (currentTrack.sourceType === 'demo') {
-        setCurrentTime(audio.currentTime);
+        setCurrentTime(mediaEl.currentTime);
       }
     };
     const handleLoadedMetadata = () => {
       if (
         currentTrack.sourceType === 'demo' &&
-        Number.isFinite(audio.duration) &&
-        audio.duration > 0
+        Number.isFinite(mediaEl.duration) &&
+        mediaEl.duration > 0
       ) {
-        setDuration(audio.duration);
+        setDuration(mediaEl.duration);
       }
     };
     const handleEnded = () => {
       if (currentTrack.sourceType !== 'demo') return;
       if (repeat === 'one') {
-        audio.currentTime = 0;
-        audio
+        mediaEl.currentTime = 0;
+        mediaEl
           .play()
           .then(() => setIsPlaying(true))
           .catch(() => setIsPlaying(false));
@@ -1534,31 +1657,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (currentTrack.sourceType === 'demo') setIsPlaying(false);
     };
 
-    audio.addEventListener('timeupdate', handleTimeUpdate);
-    audio.addEventListener('loadedmetadata', handleLoadedMetadata);
-    audio.addEventListener('ended', handleEnded);
-    audio.addEventListener('play', handlePlay);
-    audio.addEventListener('pause', handlePause);
+    mediaEl.addEventListener('timeupdate', handleTimeUpdate);
+    mediaEl.addEventListener('loadedmetadata', handleLoadedMetadata);
+    mediaEl.addEventListener('ended', handleEnded);
+    mediaEl.addEventListener('play', handlePlay);
+    mediaEl.addEventListener('pause', handlePause);
 
     return () => {
-      audio.removeEventListener('timeupdate', handleTimeUpdate);
-      audio.removeEventListener('loadedmetadata', handleLoadedMetadata);
-      audio.removeEventListener('ended', handleEnded);
-      audio.removeEventListener('play', handlePlay);
-      audio.removeEventListener('pause', handlePause);
+      mediaEl.removeEventListener('timeupdate', handleTimeUpdate);
+      mediaEl.removeEventListener('loadedmetadata', handleLoadedMetadata);
+      mediaEl.removeEventListener('ended', handleEnded);
+      mediaEl.removeEventListener('play', handlePlay);
+      mediaEl.removeEventListener('pause', handlePause);
     };
-  }, [currentTrack.sourceType, repeat, nextTrack]);
+  }, [currentTrack.sourceType, currentTrack.videoUrl, repeat, nextTrack]);
 
-  // YouTube bridge registration & state sync
+  // Stable YouTube bridge registration (never recreated on volume/mute changes)
   const registerYouTubeBridge = useCallback(
     (bridge: YouTubePlayerBridge | null) => {
       ytBridgeRef.current = bridge;
       if (bridge) {
-        bridge.setVolume(Math.round(settings.volume * 100));
-        bridge.setMuted(isMuted);
+        try {
+          bridge.setVolume(Math.round(volumeRef.current * 100));
+          bridge.setMuted(isMutedRef.current);
+        } catch {
+          // Ignore transient initial setup errors
+        }
       }
     },
-    [settings.volume, isMuted]
+    []
   );
 
   const syncYouTubePlaybackState = useCallback(
@@ -1599,21 +1726,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const audio = audioRef.current;
-    if (!audio) return;
-    if (audio.paused) {
+    const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
+      ? localVideoElRef.current
+      : audioRef.current;
+    if (!mediaEl) return;
+    if (mediaEl.paused) {
       ensureAudioAnalyser();
       shouldAutoPlayDemoRef.current = true;
-      audio
+      mediaEl
         .play()
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
     } else {
       shouldAutoPlayDemoRef.current = false;
-      audio.pause();
+      mediaEl.pause();
       setIsPlaying(false);
     }
-  }, [currentTrack.sourceType, isPlaying, ensureAudioAnalyser]);
+  }, [
+    currentTrack.sourceType,
+    currentTrack.videoUrl,
+    isPlaying,
+    ensureAudioAnalyser,
+  ]);
 
   const playTrack = useCallback(
     (trackId: string, newQueue?: string[], trackObj?: Track) => {
@@ -1636,10 +1770,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       if (target.sourceType === 'demo') {
         ensureAudioAnalyser();
-        if (trackId === currentTrack.id && audioRef.current) {
-          audioRef.current.currentTime = 0;
+        const mediaEl: HTMLMediaElement | null = target.videoUrl
+          ? localVideoElRef.current
+          : audioRef.current;
+        if (trackId === currentTrack.id && mediaEl) {
+          mediaEl.currentTime = 0;
           shouldAutoPlayDemoRef.current = true;
-          audioRef.current
+          mediaEl
             .play()
             .then(() => setIsPlaying(true))
             .catch(() => setIsPlaying(false));
@@ -1687,8 +1824,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (currentTime > 3) {
       if (currentTrack.sourceType === 'youtube') {
         ytBridgeRef.current?.seekTo(0);
-      } else if (audioRef.current) {
-        audioRef.current.currentTime = 0;
+      } else {
+        const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
+          ? localVideoElRef.current
+          : audioRef.current;
+        if (mediaEl) mediaEl.currentTime = 0;
       }
       setCurrentTime(0);
       return;
@@ -1701,7 +1841,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
     setCurrentTrackId(queue[prevIdx]);
-  }, [currentTime, currentTrack.sourceType, currentTrack.id, queue]);
+  }, [
+    currentTime,
+    currentTrack.sourceType,
+    currentTrack.videoUrl,
+    currentTrack.id,
+    queue,
+  ]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -1709,11 +1855,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setCurrentTime(clamped);
       if (currentTrack.sourceType === 'youtube') {
         ytBridgeRef.current?.seekTo(clamped);
-      } else if (audioRef.current) {
-        audioRef.current.currentTime = clamped;
+      } else {
+        const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
+          ? localVideoElRef.current
+          : audioRef.current;
+        if (mediaEl) mediaEl.currentTime = clamped;
       }
     },
-    [currentTrack.sourceType, duration]
+    [currentTrack.sourceType, currentTrack.videoUrl, duration]
   );
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
@@ -2482,37 +2631,99 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     updateTrackMetadataOverride,
     readAudioBands,
     audioAnalyserAvailable,
-    playLocalAudioFile: (file: File) => {
+    playLocalMediaFile: (file: File) => {
       const url = URL.createObjectURL(file);
+      const isVideoFile =
+        file.type.startsWith('video/') ||
+        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(file.name);
       const cleanName = file.name.replace(/\.[^.]+$/, '');
       const parts = cleanName.split(/\s+[-–—]\s+/);
-      const artistName = parts.length >= 2 ? parts[0].trim() : 'Local Audio';
+      const artistName =
+        parts.length >= 2
+          ? parts[0].trim()
+          : isVideoFile
+            ? 'Local Video'
+            : 'Local Audio';
       const title =
         parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
       const trackId = `local-${Date.now()}`;
       const localTrack: Track = {
         id: trackId,
         sourceType: 'demo',
-        audioUrl: url,
-        title: title || 'Local Audio Track',
+        mediaKind: isVideoFile ? 'video' : 'audio',
+        audioUrl: isVideoFile ? undefined : url,
+        videoUrl: isVideoFile ? url : undefined,
+        title: title || (isVideoFile ? 'Local Video' : 'Local Audio Track'),
         artistId: 'art-local',
         artistName: artistName || 'Local File',
         albumId: DEMO_ALBUMS[0].id,
-        albumTitle: 'Local Audio Session',
+        albumTitle: isVideoFile ? 'Authorized HTML5 Video' : 'Local Audio Session',
         trackNumber: 1,
         duration: 180,
         artwork: DEMO_ALBUMS[0].artwork,
-        genre: 'Local File',
-        sourceLabel: 'Authorized Local File (Web Audio Analyser)',
+        genre: isVideoFile ? 'HTML5 Video' : 'Local File',
+        sourceLabel: isVideoFile
+          ? 'Authorized HTML5 Video (Fullscreen + Web Audio Analyser)'
+          : 'Authorized Local File (Web Audio Analyser)',
         lyrics: null,
       };
       setLocalAudioTracks((prev) => [localTrack, ...prev]);
       ensureAudioAnalyser();
       shouldAutoPlayDemoRef.current = true;
       setPlaybackError(null);
+      if (isVideoFile) {
+        setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
+      }
       setQueue((prev) => [trackId, ...prev]);
       setCurrentTrackId(trackId);
     },
+    playLocalAudioFile: (file: File) => {
+      const url = URL.createObjectURL(file);
+      const isVideoFile =
+        file.type.startsWith('video/') ||
+        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(file.name);
+      const cleanName = file.name.replace(/\.[^.]+$/, '');
+      const parts = cleanName.split(/\s+[-–—]\s+/);
+      const artistName =
+        parts.length >= 2
+          ? parts[0].trim()
+          : isVideoFile
+            ? 'Local Video'
+            : 'Local Audio';
+      const title =
+        parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
+      const trackId = `local-${Date.now()}`;
+      const localTrack: Track = {
+        id: trackId,
+        sourceType: 'demo',
+        mediaKind: isVideoFile ? 'video' : 'audio',
+        audioUrl: isVideoFile ? undefined : url,
+        videoUrl: isVideoFile ? url : undefined,
+        title: title || (isVideoFile ? 'Local Video' : 'Local Audio Track'),
+        artistId: 'art-local',
+        artistName: artistName || 'Local File',
+        albumId: DEMO_ALBUMS[0].id,
+        albumTitle: isVideoFile ? 'Authorized HTML5 Video' : 'Local Audio Session',
+        trackNumber: 1,
+        duration: 180,
+        artwork: DEMO_ALBUMS[0].artwork,
+        genre: isVideoFile ? 'HTML5 Video' : 'Local File',
+        sourceLabel: isVideoFile
+          ? 'Authorized HTML5 Video (Fullscreen + Web Audio Analyser)'
+          : 'Authorized Local File (Web Audio Analyser)',
+        lyrics: null,
+      };
+      setLocalAudioTracks((prev) => [localTrack, ...prev]);
+      ensureAudioAnalyser();
+      shouldAutoPlayDemoRef.current = true;
+      setPlaybackError(null);
+      if (isVideoFile) {
+        setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
+      }
+      setQueue((prev) => [trackId, ...prev]);
+      setCurrentTrackId(trackId);
+    },
+    registerLocalVideoElement,
     carouselIndex,
     setCarouselIndex,
     favorites,

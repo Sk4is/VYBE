@@ -163,17 +163,25 @@ const EXACT_ALLOWED_THUMB_HOSTS = new Set([
   'i2.ytimg.com',
   'i3.ytimg.com',
   'i4.ytimg.com',
+  'i9.ytimg.com',
   'yt3.ggpht.com',
   'lh3.googleusercontent.com',
   'coverartarchive.org',
   'archive.org',
   'upload.wikimedia.org',
+  'commons.wikimedia.org',
 ]);
 
 function isAllowedImageHost(hostname: string): boolean {
   const host = hostname.toLowerCase();
   if (EXACT_ALLOWED_THUMB_HOSTS.has(host)) return true;
-  if (host.endsWith('.archive.org') || host.endsWith('.coverartarchive.org')) {
+  if (
+    host.endsWith('.archive.org') ||
+    host.endsWith('.coverartarchive.org') ||
+    host.endsWith('.ytimg.com') ||
+    host.endsWith('.googleusercontent.com') ||
+    host.endsWith('.mzstatic.com')
+  ) {
     return true;
   }
   return false;
