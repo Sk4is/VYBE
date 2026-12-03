@@ -72,16 +72,16 @@ export function VisualModesStage() {
           </h2>
           <button
             type="button"
-            onClick={() => {
-              if (currentTrack.sourceType === 'demo') {
-                navigateTo('artist', { artistId: currentTrack.artistId });
-              } else if (currentTrack.channelId) {
-                navigateTo('yt-channel', {
-                  youtubeChannelId: currentTrack.channelId,
-                });
-              }
-            }}
-            className="text-xs sm:text-sm text-zinc-300/75 hover:text-white transition-colors mt-0.5 truncate max-w-full block mx-auto"
+            onClick={() =>
+              navigateTo('artist', {
+                artistId:
+                  currentTrack.sourceType === 'demo'
+                    ? currentTrack.artistId
+                    : currentTrack.musicBrainz?.artistId,
+                artistName: currentTrack.artistName,
+              })
+            }
+            className="text-xs sm:text-sm text-zinc-300/75 hover:text-white hover:underline underline-offset-2 transition-colors mt-0.5 truncate max-w-full block mx-auto"
           >
             {featuredLine}
           </button>

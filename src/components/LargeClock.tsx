@@ -44,10 +44,10 @@ export function LargeClock() {
       <time
         className="font-clock font-extralight text-[64px] sm:text-[84px] xl:text-[104px] leading-[0.86] tracking-[0.02em] mt-0.5"
         style={{
-          color: 'rgba(var(--vybe-accent), 0.78)',
-          WebkitTextStroke: '1px rgba(255, 255, 255, 0.22)',
+          color: 'rgba(var(--vybe-accent), 0.84)',
+          WebkitTextStroke: '1px rgba(255, 255, 255, 0.24)',
           textShadow:
-            '0 8px 36px rgba(0, 0, 0, 0.45), 0 0 40px rgba(var(--vybe-glow), 0.28)',
+            '0 8px 36px rgba(0, 0, 0, 0.45), 0 0 34px rgba(var(--vybe-glow), 0.42), 0 0 72px rgba(var(--vybe-primary), 0.26)',
         }}
       >
         {timeString}

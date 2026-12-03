@@ -24,6 +24,7 @@ export function QueuePanel() {
     albums,
     isQueueOpen,
     setIsQueueOpen,
+    navigateTo,
   } = useVybe();
 
   if (!isQueueOpen) {
@@ -31,15 +32,11 @@ export function QueuePanel() {
   }
 
   const fallbackAlbumId = currentAlbum?.id ?? albums[0].id;
-  const subtitleLabel =
-    currentTrack.sourceType === 'youtube'
-      ? `${currentTrack.artistName} · ${queue.length} queued`
-      : `${currentAlbum?.title ?? 'Queue'} · ${queue.length} tracks`;
 
   return (
     <aside
       aria-label="Playback queue"
-      className="fixed left-4 sm:left-5 top-1/2 -translate-y-1/2 z-30 flex flex-col w-64 xl:w-72 max-h-[54vh] rounded-2xl overflow-hidden bg-black/20 lg:bg-black/12 backdrop-blur-xl lg:backdrop-blur-md transition-all"
+      className="fixed left-4 sm:left-5 top-1/2 -translate-y-1/2 z-30 flex flex-col w-64 xl:w-72 max-h-[54vh] rounded-3xl overflow-hidden vybe-glass-curved-panel"
     >
       <div className="px-3.5 py-2.5 flex items-center justify-between gap-2">
         <div className="min-w-0">
@@ -47,7 +44,25 @@ export function QueuePanel() {
             Continue Playing
           </h2>
           <p className="text-[11px] text-zinc-300/80 truncate">
-            {subtitleLabel}
+            {currentTrack.sourceType === 'youtube' ? (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateTo('artist', {
+                      artistId: currentTrack.musicBrainz?.artistId,
+                      artistName: currentTrack.artistName,
+                    })
+                  }
+                  className="hover:text-white hover:underline underline-offset-2 text-left"
+                >
+                  {currentTrack.artistName}
+                </button>
+                {` · ${queue.length} queued`}
+              </>
+            ) : (
+              `${currentAlbum?.title ?? 'Queue'} · ${queue.length} tracks`
+            )}
           </p>
         </div>
 

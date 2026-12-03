@@ -19,6 +19,7 @@ export function YouTubeChannelView() {
     addToQueue,
     isFavoriteTrack,
     toggleFavoriteTrack,
+    navigateTo,
     settings,
   } = useVybe();
 
@@ -103,21 +104,32 @@ export function YouTubeChannelView() {
                   </p>
                 )}
                 {channelData.tracks.length > 0 && (
-                  <button
-                    type="button"
-                    onClick={() =>
-                      playTrack(
-                        channelData.tracks[0].id,
-                        channelData.tracks.map((t) => t.id),
-                        channelData.tracks[0]
-                      )
-                    }
-                    className="mt-4 flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white"
-                    style={{ backgroundColor: 'rgb(var(--vybe-primary))' }}
-                  >
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>Play Top Uploads</span>
-                  </button>
+                  <div className="mt-4 flex flex-wrap items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={() =>
+                        playTrack(
+                          channelData.tracks[0].id,
+                          channelData.tracks.map((t) => t.id),
+                          channelData.tracks[0]
+                        )
+                      }
+                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white"
+                      style={{ backgroundColor: 'rgb(var(--vybe-primary))' }}
+                    >
+                      <Play className="w-4 h-4 fill-white" />
+                      <span>Play Top Uploads</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigateTo('artist', { artistName: channelData.name })
+                      }
+                      className="px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15 transition-colors"
+                    >
+                      Artist Profile &amp; Discography
+                    </button>
+                  </div>
                 )}
               </div>
             </div>

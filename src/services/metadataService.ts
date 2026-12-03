@@ -1,4 +1,5 @@
 import {
+  ArtistProfileData,
   MusicBrainzInfo,
   MusicBrainzReleaseGroup,
   MusicBrainzReleaseTrack,
@@ -33,6 +34,7 @@ const releaseTracksCache = new Map<
     tracks: MusicBrainzReleaseTrack[];
   }
 >();
+const artistProfileCache = new Map<string, ArtistProfileData>();
 
 export async function resolveTrackMetadata(
   track: Track,
@@ -126,4 +128,83 @@ export async function fetchReleaseTracks(
   };
   releaseTracksCache.set(releaseGroupId, data);
   return data;
+}
+
+export async function fetchArtistProfile(
+  artistName: string,
+  artistId?: string | null,
+  signal?: AbortSignal
+): Promise<ArtistProfileData> {
+  const key = `${artistId || ''}:${artistName.trim().toLowerCase()}`;
+  const hit = artistProfileCache.get(key);
+  if (hit) return hit;
+
+  const params = new URLSearchParams();
+  if (artistId) params.set('artistId', artistId);
+  if (artistName) params.set('artistName', artistName);
+
+  const res = await fetch(`/api/artist/profile?${params.toString()}`, {
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error('Failed to load artist profile');
+  }
+  const raw = (await res.json()) as Omit<ArtistProfileData, 'popularTracks'> & {
+    popularTracks: Array<{
+      id: string;
+      youtubeVideoId: string;
+      title: string;
+      originalTitle?: string;
+      originalChannel?: string;
+      featuredArtists?: string[];
+      artistId: string;
+      artistName: string;
+      channelTitle: string;
+      duration: number;
+      artwork: string;
+      youtubeArtwork?: string;
+      publishedAt: string;
+      embeddable: boolean;
+      isOfficialHint: boolean;
+      youtubeViewCount?: number | null;
+    }>;
+  };
+
+  const mappedTracks: Track[] = (raw.popularTracks || []).map((dto) => ({
+    id: dto.id,
+    sourceType: 'youtube',
+    youtubeVideoId: dto.youtubeVideoId,
+    embeddable: dto.embeddable,
+    isOfficialHint: dto.isOfficialHint,
+    title: dto.title,
+    originalTitle: dto.originalTitle || dto.title,
+    originalChannel: dto.originalChannel || dto.channelTitle,
+    featuredArtists: dto.featuredArtists || [],
+    artistId: raw.artistId || dto.artistId,
+    channelId: dto.artistId,
+    artistName: dto.artistName || raw.name,
+    albumId: dto.id,
+    albumTitle: dto.isOfficialHint
+      ? `${dto.artistName || raw.name} · Single`
+      : dto.channelTitle,
+    trackNumber: 1,
+    duration: dto.duration || 180,
+    artwork: dto.artwork,
+    youtubeArtwork: dto.youtubeArtwork || dto.artwork,
+    officialArtwork: null,
+    metadataStatus: 'pending',
+    genre: dto.publishedAt?.slice(0, 4)
+      ? `YouTube · ${dto.publishedAt.slice(0, 4)}`
+      : 'YouTube Music',
+    sourceLabel: 'YouTube',
+    youtubeViewCount: dto.youtubeViewCount ?? null,
+    lyrics: null,
+  }));
+
+  const profile: ArtistProfileData = {
+    ...raw,
+    popularTracks: mappedTracks,
+  };
+  artistProfileCache.set(key, profile);
+  return profile;
 }

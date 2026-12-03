@@ -167,6 +167,7 @@ const EXACT_ALLOWED_THUMB_HOSTS = new Set([
   'lh3.googleusercontent.com',
   'coverartarchive.org',
   'archive.org',
+  'upload.wikimedia.org',
 ]);
 
 function isAllowedImageHost(hostname: string): boolean {
@@ -855,6 +856,9 @@ interface YouTubeVideoApiItem {
   status?: {
     embeddable?: boolean;
   };
+  statistics?: {
+    viewCount?: string;
+  };
 }
 
 function mapVideoItem(item: YouTubeVideoApiItem) {
@@ -867,6 +871,9 @@ function mapVideoItem(item: YouTubeVideoApiItem) {
     /-\s*Topic$/i.test(rawChannel) ||
     /VEVO$/i.test(rawChannel) ||
     /official/i.test(rawTitle);
+  const viewCountRaw = Number(item.statistics?.viewCount);
+  const youtubeViewCount =
+    Number.isFinite(viewCountRaw) && viewCountRaw > 0 ? viewCountRaw : null;
 
   return {
     id: `yt-${item.id}`,
@@ -884,6 +891,7 @@ function mapVideoItem(item: YouTubeVideoApiItem) {
     publishedAt: item.snippet?.publishedAt || '',
     embeddable: item.status?.embeddable !== false,
     isOfficialHint: isOfficial,
+    youtubeViewCount,
   };
 }
 
@@ -896,7 +904,7 @@ async function hydrateVideosByIds(
   if (unique.length === 0) return result;
 
   const url = new URL('https://www.googleapis.com/youtube/v3/videos');
-  url.searchParams.set('part', 'snippet,contentDetails,status');
+  url.searchParams.set('part', 'snippet,contentDetails,status,statistics');
   url.searchParams.set('id', unique.join(','));
   url.searchParams.set('key', apiKey);
 
@@ -1720,6 +1728,454 @@ async function createServer() {
       }
     }
   );
+
+  // 8b. Verified Artist Profile (MusicBrainz + optional Wikipedia bio + Cover Art + YouTube Popular Tracks)
+  app.get('/api/artist/profile', async (req: Request, res: Response) => {
+    const rawArtistId = String(req.query.artistId || '').trim();
+    const rawArtistName = String(req.query.artistName || '').trim();
+    const mbUuidRegex =
+      /^[0-9a-f]{8}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{4}-[0-9a-f]{12}$/i;
+    const validMbId = mbUuidRegex.test(rawArtistId) ? rawArtistId : '';
+
+    if (!validMbId && !rawArtistName) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'artistId or artistName is required.',
+      });
+      return;
+    }
+
+    const cacheKey = `artist:profile:v1:${validMbId || normalizeCompare(rawArtistName)}`;
+
+    try {
+      const payload = await cachedFetch(cacheKey, 60 * 60 * 1000, async () => {
+        let mbArtistId = validMbId;
+        let artistName = rawArtistName;
+
+        if (!mbArtistId && artistName) {
+          const searchUrl = new URL('https://musicbrainz.org/ws/2/artist');
+          searchUrl.searchParams.set(
+            'query',
+            `artist:"${escapeMbTerm(artistName)}"`
+          );
+          searchUrl.searchParams.set('limit', '5');
+          searchUrl.searchParams.set('fmt', 'json');
+
+          try {
+            const aData = await mbFetchJson<{
+              artists?: Array<{ id: string; name: string }>;
+            }>(searchUrl);
+            const candidates = aData.artists || [];
+            const best =
+              candidates.find(
+                (a) => tokenSimilarity(artistName, a.name) >= 0.72
+              ) || candidates[0];
+            if (best && tokenSimilarity(artistName, best.name) >= 0.62) {
+              mbArtistId = best.id;
+              artistName = best.name;
+            }
+          } catch {
+            // Continue gracefully with YouTube-only discovery if MB lookup fails
+          }
+        }
+
+        interface MbArtistDetails {
+          id: string;
+          name?: string;
+          country?: string;
+          disambiguation?: string;
+          area?: { name?: string };
+          'life-span'?: { begin?: string; end?: string; ended?: boolean };
+          tags?: Array<{ name: string; count?: number }>;
+          genres?: Array<{ name: string; count?: number }>;
+          relations?: Array<{
+            type?: string;
+            url?: { resource?: string };
+          }>;
+        }
+
+        let origin = '';
+        let activeYears = '';
+        let disambiguation = '';
+        let genres: string[] = [];
+        let bio: string | null = null;
+        let bioSource: string | null = null;
+        let artistImage: string | null = null;
+        let imageSource: string | null = null;
+
+        let albums: Array<{
+          id: string;
+          title: string;
+          artistId: string;
+          artistName: string;
+          primaryType: string;
+          releaseDate: string;
+          artwork: string | null;
+        }> = [];
+        let singlesAndEps: typeof albums = [];
+        let collaborations: Array<{
+          id: string;
+          recordingId: string;
+          title: string;
+          artistCredit: string;
+          partnerArtists: string[];
+          duration: number;
+          releaseDate: string;
+        }> = [];
+
+        if (mbArtistId) {
+          try {
+            const detailUrl = new URL(
+              `https://musicbrainz.org/ws/2/artist/${encodeURIComponent(mbArtistId)}`
+            );
+            detailUrl.searchParams.set('inc', 'url-rels+tags+genres');
+            detailUrl.searchParams.set('fmt', 'json');
+
+            const detail = await mbFetchJson<MbArtistDetails>(detailUrl);
+            if (detail.name) artistName = detail.name;
+            origin = detail.area?.name || detail.country || '';
+            disambiguation = detail.disambiguation || '';
+
+            const begin = detail['life-span']?.begin?.slice(0, 4) || '';
+            const end = detail['life-span']?.end?.slice(0, 4) || '';
+            if (begin) {
+              activeYears = end
+                ? `${begin}–${end}`
+                : detail['life-span']?.ended
+                  ? begin
+                  : `${begin}–Present`;
+            }
+
+            const combinedTags = [
+              ...(detail.genres || []),
+              ...(detail.tags || []),
+            ]
+              .sort((a, b) => (b.count || 0) - (a.count || 0))
+              .map((t) => t.name.trim())
+              .filter(Boolean);
+            genres = Array.from(new Set(combinedTags)).slice(0, 5);
+
+            // Resolve verified English Wikipedia summary/portrait via direct MB relation or Wikidata sitelink
+            let wikiTitleSlug: string | null = null;
+            const wikiRel = (detail.relations || []).find(
+              (r) =>
+                r.url?.resource &&
+                /en\.wikipedia\.org\/wiki\//i.test(r.url.resource)
+            );
+            if (wikiRel?.url?.resource) {
+              wikiTitleSlug = wikiRel.url.resource.split('/wiki/')[1] || null;
+            } else {
+              const wikidataRel = (detail.relations || []).find(
+                (r) =>
+                  r.url?.resource &&
+                  /wikidata\.org\/wiki\/(Q\d+)/i.test(r.url.resource)
+              );
+              const qMatch = wikidataRel?.url?.resource?.match(/(Q\d+)/i);
+              if (qMatch?.[1]) {
+                try {
+                  const wdUrl = new URL('https://www.wikidata.org/w/api.php');
+                  wdUrl.searchParams.set('action', 'wbgetentities');
+                  wdUrl.searchParams.set('ids', qMatch[1]);
+                  wdUrl.searchParams.set('props', 'sitelinks');
+                  wdUrl.searchParams.set('sitefilter', 'enwiki');
+                  wdUrl.searchParams.set('format', 'json');
+                  const wdRes = await fetch(wdUrl.toString(), {
+                    headers: {
+                      'User-Agent': MB_USER_AGENT,
+                      Accept: 'application/json',
+                    },
+                    signal: AbortSignal.timeout(4000),
+                  });
+                  if (wdRes.ok) {
+                    const wdData = (await wdRes.json()) as {
+                      entities?: Record<
+                        string,
+                        { sitelinks?: { enwiki?: { title?: string } } }
+                      >;
+                    };
+                    const title =
+                      wdData.entities?.[qMatch[1]]?.sitelinks?.enwiki?.title;
+                    if (title) {
+                      wikiTitleSlug = encodeURIComponent(
+                        title.replace(/\s+/g, '_')
+                      );
+                    }
+                  }
+                } catch {
+                  // Optional Wikidata lookup
+                }
+              }
+            }
+
+            if (wikiTitleSlug) {
+              try {
+                const wikiRes = await fetch(
+                  `https://en.wikipedia.org/api/rest_v1/page/summary/${wikiTitleSlug}`,
+                  {
+                    headers: {
+                      'User-Agent': MB_USER_AGENT,
+                      Accept: 'application/json',
+                    },
+                    signal: AbortSignal.timeout(4000),
+                  }
+                );
+                if (wikiRes.ok) {
+                  const wiki = (await wikiRes.json()) as {
+                    extract?: string;
+                    thumbnail?: { source?: string };
+                  };
+                  if (wiki.extract && wiki.extract.trim().length > 20) {
+                    const cleanExtract = wiki.extract.trim();
+                    bio =
+                      cleanExtract.length > 420
+                        ? `${cleanExtract.slice(0, 417).trimEnd()}...`
+                        : cleanExtract;
+                    bioSource = 'Wikipedia';
+                  }
+                  if (
+                    wiki.thumbnail?.source &&
+                    wiki.thumbnail.source.startsWith('https://upload.wikimedia.org/')
+                  ) {
+                    artistImage = wiki.thumbnail.source;
+                    imageSource = 'Wikimedia';
+                  }
+                }
+              } catch {
+                // Wikipedia summary optional; never invent biography
+              }
+            }
+          } catch {
+            // Continue gracefully
+          }
+
+          // Fetch MusicBrainz release groups (Albums, EPs, Singles)
+          try {
+            const rgUrl = new URL('https://musicbrainz.org/ws/2/release-group');
+            rgUrl.searchParams.set('artist', mbArtistId);
+            rgUrl.searchParams.set('type', 'album|ep|single');
+            rgUrl.searchParams.set('limit', '45');
+            rgUrl.searchParams.set('fmt', 'json');
+
+            const rgData = await mbFetchJson<{
+              'release-groups'?: Array<{
+                id: string;
+                title: string;
+                'primary-type'?: string;
+                'secondary-types'?: string[];
+                'first-release-date'?: string;
+              }>;
+            }>(rgUrl);
+
+            const seenTitles = new Set<string>();
+            const cleanGroups = (rgData['release-groups'] || []).filter((rg) => {
+              const sec = rg['secondary-types'] || [];
+              if (
+                sec.includes('Interview') ||
+                sec.includes('Spokenword') ||
+                sec.includes('Audiobook') ||
+                sec.includes('Bootleg')
+              ) {
+                return false;
+              }
+              const norm = normalizeCompare(rg.title);
+              if (!norm || seenTitles.has(norm)) return false;
+              seenTitles.add(norm);
+              return true;
+            });
+
+            const rawAlbums = cleanGroups
+              .filter(
+                (rg) =>
+                  rg['primary-type'] === 'Album' &&
+                  !(rg['secondary-types'] || []).includes('Compilation')
+              )
+              .sort((a, b) =>
+                (b['first-release-date'] || '').localeCompare(
+                  a['first-release-date'] || ''
+                )
+              )
+              .slice(0, 8);
+
+            const rawSingles = cleanGroups
+              .filter(
+                (rg) =>
+                  rg['primary-type'] === 'Single' ||
+                  rg['primary-type'] === 'EP'
+              )
+              .sort((a, b) =>
+                (b['first-release-date'] || '').localeCompare(
+                  a['first-release-date'] || ''
+                )
+              )
+              .slice(0, 8);
+
+            const verifyRgList = async (list: typeof rawAlbums) =>
+              Promise.all(
+                list.map(async (rg) => ({
+                  id: rg.id,
+                  title: rg.title,
+                  artistId: mbArtistId,
+                  artistName,
+                  primaryType: rg['primary-type'] || 'Release',
+                  releaseDate: rg['first-release-date'] || '',
+                  artwork: await resolveCoverArtForRelease(rg.id),
+                }))
+              );
+
+            [albums, singlesAndEps] = await Promise.all([
+              verifyRgList(rawAlbums),
+              verifyRgList(rawSingles),
+            ]);
+          } catch {
+            albums = [];
+            singlesAndEps = [];
+          }
+
+          // Fetch verified Collaborations (recordings with multiple credited artists)
+          try {
+            const recUrl = new URL('https://musicbrainz.org/ws/2/recording');
+            recUrl.searchParams.set('query', `arid:${mbArtistId}`);
+            recUrl.searchParams.set('limit', '30');
+            recUrl.searchParams.set('fmt', 'json');
+            const recData = await mbFetchJson<{ recordings?: MbRecordingItem[] }>(
+              recUrl
+            );
+            const seenCollab = new Set<string>();
+            for (const rec of recData.recordings || []) {
+              const credits = rec['artist-credit'] || [];
+              if (credits.length <= 1) continue;
+              const recTitle = (rec.title || '').trim();
+              const norm = normalizeCompare(recTitle);
+              if (!norm || seenCollab.has(norm)) continue;
+              seenCollab.add(norm);
+
+              const partnerArtists = credits
+                .map((c) => (c.artist?.name || c.name || '').trim())
+                .filter(
+                  (n) =>
+                    n &&
+                    normalizeCompare(n) !== normalizeCompare(artistName)
+                );
+              if (partnerArtists.length === 0) continue;
+
+              const artistCredit = credits
+                .map(
+                  (c) =>
+                    `${c.artist?.name || c.name || ''}${c.joinphrase || ''}`
+                )
+                .join('')
+                .trim();
+
+              collaborations.push({
+                id: rec.id,
+                recordingId: rec.id,
+                title: recTitle,
+                artistCredit,
+                partnerArtists: Array.from(new Set(partnerArtists)),
+                duration: rec.length ? Math.round(rec.length / 1000) : 0,
+                releaseDate: rec.releases?.[0]?.date || '',
+              });
+              if (collaborations.length >= 8) break;
+            }
+          } catch {
+            collaborations = [];
+          }
+        }
+
+        // Fetch playable YouTube tracks + real view counts if YOUTUBE_API_KEY is available
+        let popularTracks: Array<ReturnType<typeof mapVideoItem>> = [];
+        let popularityBasis: 'youtube-views' | 'discovery-order' =
+          'discovery-order';
+        const apiKey = getYouTubeKey();
+
+        if (apiKey && artistName) {
+          try {
+            const sUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+            sUrl.searchParams.set('part', 'snippet');
+            sUrl.searchParams.set('q', `${artistName}`);
+            sUrl.searchParams.set('type', 'video');
+            sUrl.searchParams.set('videoCategoryId', '10');
+            sUrl.searchParams.set('videoEmbeddable', 'true');
+            sUrl.searchParams.set('maxResults', '12');
+            sUrl.searchParams.set('key', apiKey);
+
+            const sData = await fetchYouTubeJson<{
+              items?: Array<{ id?: { videoId?: string } }>;
+            }>(sUrl);
+            const ids = (sData.items || [])
+              .map((i) => i.id?.videoId)
+              .filter((id): id is string => Boolean(id));
+
+            const hydrated = await hydrateVideosByIds(ids, apiKey);
+            const allVids = ids
+              .map((id) => hydrated.get(id))
+              .filter((v): v is NonNullable<typeof v> => Boolean(v && v.embeddable && v.duration > 35));
+
+            const filteredVids = allVids.filter((v) => {
+              const normArtist = normalizeCompare(artistName);
+              const artistSim = tokenSimilarity(v.artistName, artistName);
+              const chanSim = tokenSimilarity(
+                cleanChannelAsArtist(v.originalChannel),
+                artistName
+              );
+              const titleHas = normalizeCompare(v.originalTitle).includes(normArtist);
+              return artistSim >= 0.65 || chanSim >= 0.65 || titleHas;
+            });
+
+            const chosen = filteredVids.length > 0 ? filteredVids : allVids;
+            const hasViews = chosen.some(
+              (v) => typeof v.youtubeViewCount === 'number' && v.youtubeViewCount > 0
+            );
+            if (hasViews) {
+              popularityBasis = 'youtube-views';
+              chosen.sort(
+                (a, b) => (b.youtubeViewCount || 0) - (a.youtubeViewCount || 0)
+              );
+            }
+            popularTracks = chosen.slice(0, 8);
+          } catch {
+            popularTracks = [];
+          }
+        }
+
+        if (!artistImage) {
+          const fallbackArt =
+            albums.find((a) => a.artwork)?.artwork ||
+            singlesAndEps.find((s) => s.artwork)?.artwork ||
+            popularTracks[0]?.artwork ||
+            null;
+          if (fallbackArt) {
+            artistImage = fallbackArt;
+            imageSource = fallbackArt.includes('coverartarchive.org')
+              ? 'Cover Art Archive'
+              : 'YouTube';
+          }
+        }
+
+        return {
+          artistId: mbArtistId || null,
+          name: artistName,
+          origin,
+          activeYears,
+          disambiguation,
+          genres,
+          bio,
+          bioSource,
+          image: artistImage,
+          imageSource,
+          popularityBasis,
+          popularTracks,
+          albums,
+          singlesAndEps,
+          collaborations,
+        };
+      });
+
+      res.json(payload);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
 
   // 9. Multi-Stage LRCLIB Synchronized Lyrics Lookup & Ranking
   app.get('/api/lyrics', async (req: Request, res: Response) => {

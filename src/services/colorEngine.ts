@@ -2,6 +2,10 @@ import { RGBTuple, ThemePalette } from '../types/music';
 
 const paletteCache = new Map<string, ThemePalette>();
 
+function clampByte(n: number): number {
+  return Math.max(0, Math.min(255, Math.round(n)));
+}
+
 function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   const rn = r / 255;
   const gn = g / 255;
@@ -32,20 +36,38 @@ function rgbToHsl(r: number, g: number, b: number): [number, number, number] {
   return [h, s, l];
 }
 
-function boostLuminance(rgb: RGBTuple, factor: number): RGBTuple {
+function hslToRgb(h: number, s: number, l: number): RGBTuple {
+  const hue = ((h % 1) + 1) % 1;
+  const sat = Math.max(0, Math.min(1, s));
+  const lum = Math.max(0, Math.min(1, l));
+
+  if (sat === 0) {
+    const v = clampByte(lum * 255);
+    return [v, v, v];
+  }
+
+  const q = lum < 0.5 ? lum * (1 + sat) : lum + sat - lum * sat;
+  const p = 2 * lum - q;
+  const hue2rgb = (t: number) => {
+    let tt = t;
+    if (tt < 0) tt += 1;
+    if (tt > 1) tt -= 1;
+    if (tt < 1 / 6) return p + (q - p) * 6 * tt;
+    if (tt < 1 / 2) return q;
+    if (tt < 2 / 3) return p + (q - p) * (2 / 3 - tt) * 6;
+    return p;
+  };
+
   return [
-    Math.min(255, Math.round(rgb[0] * factor + (factor > 1 ? 16 : 0))),
-    Math.min(255, Math.round(rgb[1] * factor + (factor > 1 ? 16 : 0))),
-    Math.min(255, Math.round(rgb[2] * factor + (factor > 1 ? 16 : 0))),
+    clampByte(hue2rgb(hue + 1 / 3) * 255),
+    clampByte(hue2rgb(hue) * 255),
+    clampByte(hue2rgb(hue - 1 / 3) * 255),
   ];
 }
 
-function darkenColor(rgb: RGBTuple, factor: number): RGBTuple {
-  return [
-    Math.max(8, Math.round(rgb[0] * factor)),
-    Math.max(8, Math.round(rgb[1] * factor)),
-    Math.max(12, Math.round(rgb[2] * factor)),
-  ];
+function hueDistance(h1: number, h2: number): number {
+  const d = Math.abs(h1 - h2);
+  return Math.min(d, 1 - d);
 }
 
 function colorDistance(a: RGBTuple, b: RGBTuple): number {
@@ -56,46 +78,141 @@ function colorDistance(a: RGBTuple, b: RGBTuple): number {
   );
 }
 
+function harmonizePaletteFromColors(
+  rawPrimary: RGBTuple,
+  rawSecondary: RGBTuple | null,
+  rawThird: RGBTuple | null,
+  seedHint = ''
+): ThemePalette {
+  const [ph, ps, pl] = rgbToHsl(rawPrimary[0], rawPrimary[1], rawPrimary[2]);
+
+  // If artwork primary is near-grayscale, nudge subtly with a deterministic warm/cool hue so tracks never look identical slate
+  let seedHueOffset = 0;
+  for (let i = 0; i < seedHint.length; i++) {
+    seedHueOffset = (seedHueOffset * 31 + seedHint.charCodeAt(i)) % 360;
+  }
+  const effectiveHue = ps < 0.12 ? (seedHueOffset / 360) : ph;
+  const primarySat = ps < 0.12 ? 0.36 : Math.max(0.48, Math.min(0.92, ps * 1.15));
+  const primaryLum = Math.max(0.42, Math.min(0.64, pl));
+  const primary = hslToRgb(effectiveHue, primarySat, primaryLum);
+
+  let secondary: RGBTuple;
+  if (rawSecondary) {
+    const [sh, ss, sl] = rgbToHsl(
+      rawSecondary[0],
+      rawSecondary[1],
+      rawSecondary[2]
+    );
+    secondary = hslToRgb(
+      ss < 0.1 ? (effectiveHue + 0.38) % 1 : sh,
+      Math.max(0.42, Math.min(0.84, ss * 1.12)),
+      Math.max(0.2, Math.min(0.36, sl * 0.72))
+    );
+  } else {
+    secondary = hslToRgb(
+      (effectiveHue + 0.36) % 1,
+      Math.max(0.45, primarySat * 0.85),
+      0.24
+    );
+  }
+
+  let accentSourceHue = (effectiveHue + 0.08) % 1;
+  let accentSat = Math.min(0.96, primarySat + 0.14);
+  if (rawThird) {
+    const [th, ts] = rgbToHsl(rawThird[0], rawThird[1], rawThird[2]);
+    if (ts >= 0.18) {
+      accentSourceHue = th;
+      accentSat = Math.max(0.62, Math.min(0.96, ts * 1.18));
+    }
+  }
+  const accent = hslToRgb(accentSourceHue, accentSat, 0.7);
+  const glow = hslToRgb(effectiveHue, Math.min(0.96, primarySat + 0.12), 0.56);
+
+  const [secH, secS] = rgbToHsl(secondary[0], secondary[1], secondary[2]);
+  const deep = hslToRgb(
+    secH,
+    Math.max(0.42, Math.min(0.75, secS)),
+    0.09
+  );
+
+  return {
+    primary,
+    secondary,
+    accent,
+    glow,
+    deep,
+  };
+}
+
 export function buildDeterministicFallbackPalette(seed: string): ThemePalette {
   let hash = 0;
   for (let i = 0; i < seed.length; i++) {
     hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
   }
   const palettes: ThemePalette[] = [
+    // Burnt Amber & Obsidian
     {
-      primary: [212, 134, 58],
-      secondary: [36, 48, 66],
-      accent: [245, 182, 110],
-      glow: [224, 142, 66],
-      deep: [18, 22, 32],
+      primary: [222, 134, 48],
+      secondary: [76, 34, 22],
+      accent: [252, 194, 108],
+      glow: [238, 146, 54],
+      deep: [26, 12, 10],
     },
+    // Crimson Rose & Plum
     {
-      primary: [58, 128, 186],
-      secondary: [22, 38, 62],
-      accent: [124, 192, 238],
-      glow: [78, 152, 212],
-      deep: [12, 20, 34],
+      primary: [216, 56, 78],
+      secondary: [68, 22, 46],
+      accent: [250, 122, 142],
+      glow: [232, 68, 92],
+      deep: [24, 10, 18],
     },
+    // Emerald Jade & Deep Forest
     {
-      primary: [204, 68, 56],
-      secondary: [32, 22, 28],
-      accent: [242, 118, 92],
-      glow: [222, 78, 62],
-      deep: [18, 12, 16],
+      primary: [46, 182, 136],
+      secondary: [18, 62, 54],
+      accent: [122, 238, 196],
+      glow: [58, 202, 154],
+      deep: [8, 24, 22],
     },
+    // Electric Violet & Orchid
     {
-      primary: [76, 156, 134],
-      secondary: [24, 46, 52],
-      accent: [134, 212, 186],
-      glow: [88, 174, 148],
-      deep: [12, 24, 28],
+      primary: [168, 92, 236],
+      secondary: [54, 24, 88],
+      accent: [216, 162, 255],
+      glow: [182, 108, 246],
+      deep: [18, 10, 32],
     },
+    // Sunset Coral & Terracotta
     {
-      primary: [162, 118, 198],
-      secondary: [32, 24, 46],
-      accent: [210, 174, 236],
-      glow: [178, 134, 212],
-      deep: [16, 14, 24],
+      primary: [236, 98, 64],
+      secondary: [82, 28, 36],
+      accent: [255, 164, 124],
+      glow: [246, 114, 78],
+      deep: [28, 11, 14],
+    },
+    // Cyan Lagoon & Petrol
+    {
+      primary: [44, 186, 212],
+      secondary: [18, 56, 76],
+      accent: [126, 232, 248],
+      glow: [58, 202, 228],
+      deep: [8, 22, 30],
+    },
+    // Magenta Neon & Indigo
+    {
+      primary: [224, 68, 166],
+      secondary: [64, 20, 72],
+      accent: [252, 138, 212],
+      glow: [236, 84, 180],
+      deep: [24, 9, 28],
+    },
+    // Solar Gold & Bronze
+    {
+      primary: [226, 178, 48],
+      secondary: [72, 52, 18],
+      accent: [252, 222, 112],
+      glow: [238, 190, 58],
+      deep: [24, 18, 8],
     },
   ];
   return palettes[hash % palettes.length];
@@ -109,9 +226,9 @@ function resolveCanvasReadableUrl(artworkUrl: string): string {
 }
 
 /**
- * Extracts 4-5 harmonized dominant colors from an artwork URL using an offscreen canvas.
- * Routes external YouTube thumbnails through the strict allowlisted proxy to prevent CORS issues,
- * and falls back gracefully if extraction fails.
+ * Extracts a vivid, coherent 5-color palette from official album artwork
+ * (or the YouTube thumbnail fallback) via the allowlisted server thumbnail proxy.
+ * Never touches cross-origin YouTube video frames.
  */
 export async function extractPaletteFromArtwork(
   artworkUrl: string,
@@ -137,7 +254,7 @@ export async function extractPaletteFromArtwork(
       img.src = readableUrl;
     });
 
-    const size = 48;
+    const size = 64;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -165,14 +282,18 @@ export async function extractPaletteFromArtwork(
       if (a < 128) continue;
 
       const [, sat, lum] = rgbToHsl(r, g, b);
-      if (lum < 0.06 || lum > 0.92) continue;
+      if (lum < 0.05 || lum > 0.94) continue;
 
-      const qr = Math.round(r / 24) * 24;
-      const qg = Math.round(g / 24) * 24;
-      const qb = Math.round(b / 24) * 24;
+      const qr = Math.round(r / 20) * 20;
+      const qg = Math.round(g / 20) * 20;
+      const qb = Math.round(b / 20) * 20;
       const key = `${qr},${qg},${qb}`;
 
-      const vibrancyScore = (sat * 2.4 + (1 - Math.abs(lum - 0.5) * 1.3)) * 10;
+      // Strongly prioritize genuinely chromatic colors over grays/slates
+      const chromaWeight = Math.pow(sat, 1.35) * 4.5 + (sat > 0.2 ? 0.8 : 0.05);
+      const lumWeight = 1 - Math.abs(lum - 0.48) * 1.15;
+      const vibrancyScore = chromaWeight * Math.max(0.25, lumWeight) * 10;
+
       const existing = buckets.get(key);
       if (existing) {
         existing.r += r;
@@ -191,38 +312,38 @@ export async function extractPaletteFromArtwork(
     }
 
     const ranked = Array.from(buckets.values())
-      .map((b) => ({
-        rgb: [
+      .map((b) => {
+        const rgb: RGBTuple = [
           Math.round(b.r / b.count),
           Math.round(b.g / b.count),
           Math.round(b.b / b.count),
-        ] as RGBTuple,
-        score: b.score,
-      }))
+        ];
+        const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+        return { rgb, h, s, score: b.score };
+      })
       .sort((a, b) => b.score - a.score);
 
-    const primary = ranked[0].rgb;
-    const secondary =
-      ranked.find((c) => colorDistance(c.rgb, primary) > 52)?.rgb ??
-      fallback.secondary;
-    const thirdCandidate =
+    const primaryEntry = ranked[0];
+    const secondaryEntry =
       ranked.find(
         (c) =>
-          colorDistance(c.rgb, primary) > 40 &&
-          colorDistance(c.rgb, secondary) > 40
-      )?.rgb ?? boostLuminance(primary, 1.25);
+          colorDistance(c.rgb, primaryEntry.rgb) > 48 &&
+          (hueDistance(c.h, primaryEntry.h) > 0.08 || c.s > 0.25)
+      ) ?? null;
 
-    const accent = boostLuminance(thirdCandidate, 1.15);
-    const glow = boostLuminance(primary, 1.12);
-    const deep = darkenColor(secondary, 0.45);
+    const thirdEntry =
+      ranked.find(
+        (c) =>
+          colorDistance(c.rgb, primaryEntry.rgb) > 42 &&
+          (!secondaryEntry || colorDistance(c.rgb, secondaryEntry.rgb) > 42)
+      ) ?? null;
 
-    const extracted: ThemePalette = {
-      primary,
-      secondary,
-      accent,
-      glow,
-      deep,
-    };
+    const extracted = harmonizePaletteFromColors(
+      primaryEntry.rgb,
+      secondaryEntry?.rgb ?? null,
+      thirdEntry?.rgb ?? null,
+      artworkUrl
+    );
 
     paletteCache.set(artworkUrl, extracted);
     return extracted;
@@ -249,6 +370,6 @@ export function applyPaletteToCssVars(palette: ThemePalette): void {
   root.style.setProperty('--vybe-glow', palette.glow.join(', '));
   root.style.setProperty(
     '--vybe-deep',
-    (palette.deep ?? darkenColor(palette.secondary, 0.45)).join(', ')
+    (palette.deep ?? [12, 14, 20]).join(', ')
   );
 }

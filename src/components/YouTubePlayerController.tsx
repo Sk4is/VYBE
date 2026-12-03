@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Film,
+  Maximize,
   Maximize2,
   Minimize2,
   SkipForward,
@@ -91,11 +92,13 @@ export function YouTubePlayerController() {
     isQueueOpen,
   } = useVybe();
 
+  const stageWrapperRef = useRef<HTMLDivElement | null>(null);
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const loadedVideoIdRef = useRef<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
   const [expandedDock, setExpandedDock] = useState(false);
+  const [fullscreenNote, setFullscreenNote] = useState<string | null>(null);
 
   const isYouTubeTrack =
     currentTrack.sourceType === 'youtube' && Boolean(currentTrack.youtubeVideoId);
@@ -245,15 +248,33 @@ export function YouTubePlayerController() {
 
   const videoStageTopClass = settings.showClock ? 'top-[21vh]' : 'top-[12vh]';
   const videoStageWidthClass = isQueueOpen
-    ? 'w-[min(56vw,840px)] max-w-[calc(100vw-42rem)] min-w-[290px]'
-    : 'w-[min(76vw,900px)]';
+    ? 'w-[min(58vw,880px)] max-w-[calc(100vw-42rem)] min-w-[290px]'
+    : 'w-[min(80vw,980px)]';
+
+  const handleToggleFullscreen = async () => {
+    const target = stageWrapperRef.current;
+    if (!target) return;
+    setFullscreenNote(null);
+    try {
+      if (document.fullscreenElement) {
+        await document.exitFullscreen();
+      } else if (target.requestFullscreen) {
+        await target.requestFullscreen();
+      } else {
+        setFullscreenNote('Use the YouTube player fullscreen icon if blocked by browser frame.');
+      }
+    } catch {
+      setFullscreenNote('Use the YouTube player fullscreen control directly.');
+    }
+  };
 
   return (
     <div
+      ref={stageWrapperRef}
       className={`fixed transition-all duration-500 ease-out vybe-glass rounded-2xl overflow-hidden shadow-2xl ${
         isVideoStage
           ? `left-1/2 -translate-x-1/2 ${videoStageTopClass} ${videoStageWidthClass} z-[25]`
-          : `right-4 sm:right-6 bottom-28 z-40 ${
+          : `right-4 sm:right-6 bottom-28 z-40 opacity-90 hover:opacity-100 ${
               expandedDock ? 'w-[380px] sm:w-[440px]' : 'w-[256px]'
             }`
       }`}
@@ -267,7 +288,8 @@ export function YouTubePlayerController() {
       >
         <div className="min-w-0 flex items-center gap-2">
           <span className="text-[11px] font-medium text-zinc-200 truncate">
-            YouTube · {currentTrack.title}
+            {isVideoStage ? 'Video Stage · ' : 'YouTube · '}
+            {currentTrack.title}
           </span>
           {currentTrack.originalChannel && (
             <span className="hidden sm:inline text-[10px] text-zinc-400 truncate">
@@ -286,8 +308,8 @@ export function YouTubePlayerController() {
             }
             title={
               settings.backgroundMode === 'video'
-                ? 'Switch background to Visualizer'
-                : 'Make official YouTube Video main stage'
+                ? 'Switch to Mode A: Immersive Visualizer'
+                : 'Switch to Mode B: Video Stage'
             }
             className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-zinc-200 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
           >
@@ -304,7 +326,17 @@ export function YouTubePlayerController() {
             )}
           </button>
 
-          {!isVideoStage && (
+          {isVideoStage ? (
+            <button
+              type="button"
+              onClick={handleToggleFullscreen}
+              title="Fullscreen official player"
+              aria-label="Fullscreen official YouTube player"
+              className="p-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+            >
+              <Maximize className="w-3.5 h-3.5" />
+            </button>
+          ) : (
             <button
               type="button"
               onClick={() => setExpandedDock((v) => !v)}
@@ -322,6 +354,12 @@ export function YouTubePlayerController() {
           )}
         </div>
       </div>
+
+      {fullscreenNote && (
+        <div className="px-3 py-1 bg-black/75 text-[10px] text-zinc-300 border-b border-white/10">
+          {fullscreenNote}
+        </div>
+      )}
 
       {/* Compliant Visible Unobstructed Player Viewport (>= 256x200 in dock, 16:9 unobstructed stage in Video mode) */}
       <div

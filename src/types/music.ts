@@ -121,6 +121,34 @@ export interface MusicBrainzReleaseTrack {
   duration: number;
 }
 
+export interface ArtistCollaboration {
+  id: string;
+  recordingId: string;
+  title: string;
+  artistCredit: string;
+  partnerArtists: string[];
+  duration: number;
+  releaseDate: string;
+}
+
+export interface ArtistProfileData {
+  artistId: string | null;
+  name: string;
+  origin: string;
+  activeYears: string;
+  disambiguation: string;
+  genres: string[];
+  bio: string | null;
+  bioSource: string | null;
+  image: string | null;
+  imageSource: string | null;
+  popularityBasis: 'youtube-views' | 'discovery-order';
+  popularTracks: Track[];
+  albums: MusicBrainzReleaseGroup[];
+  singlesAndEps: MusicBrainzReleaseGroup[];
+  collaborations: ArtistCollaboration[];
+}
+
 export interface SynthProfile {
   rootHz: number;
   progression: number[][];
@@ -156,6 +184,7 @@ export interface Track {
   metadataStatus?: 'pending' | 'verified' | 'unmatched' | 'manual';
   genre: string;
   sourceLabel: string;
+  youtubeViewCount?: number | null;
   lyrics: LyricLine[] | null;
   synth?: SynthProfile;
 }

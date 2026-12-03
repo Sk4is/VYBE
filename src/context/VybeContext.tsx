@@ -146,6 +146,7 @@ interface HistoryEntry {
   view: AppView;
   albumId: string | null;
   artistId: string | null;
+  artistName: string | null;
   playlistId: string | null;
   youtubePlaylistId: string | null;
   youtubeChannelId: string | null;
@@ -264,6 +265,7 @@ interface VybeContextValue {
   activeView: AppView;
   selectedAlbumId: string | null;
   selectedArtistId: string | null;
+  selectedArtistName: string | null;
   selectedPlaylistId: string | null;
   selectedYouTubePlaylistId: string | null;
   selectedYouTubeChannelId: string | null;
@@ -277,6 +279,7 @@ interface VybeContextValue {
     params?: {
       albumId?: string;
       artistId?: string;
+      artistName?: string;
       playlistId?: string;
       youtubePlaylistId?: string;
       youtubeChannelId?: string;
@@ -380,6 +383,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [activeView, setActiveView] = useState<AppView>('home');
   const [selectedAlbumId, setSelectedAlbumId] = useState<string | null>(null);
   const [selectedArtistId, setSelectedArtistId] = useState<string | null>(null);
+  const [selectedArtistName, setSelectedArtistName] = useState<string | null>(
+    null
+  );
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
     null
   );
@@ -799,13 +805,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     ];
   }, [currentTrack, albums, artistReleases]);
 
-  // Smooth ~2000ms palette transition when active artwork/song changes
+  // Smooth ~2200ms palette transition when active artwork/song changes
   useEffect(() => {
     let cancelled = false;
-    const artworkSource = currentTrack.artwork || currentAlbum?.artwork || '';
+    const artworkSource =
+      currentTrack.officialArtwork ||
+      currentTrack.artwork ||
+      currentAlbum?.artwork ||
+      currentTrack.youtubeArtwork ||
+      '';
     const fallback =
       currentAlbum?.fallbackPalette ??
-      buildDeterministicFallbackPalette(currentTrack.id + currentTrack.title);
+      buildDeterministicFallbackPalette(
+        `${currentTrack.id}:${currentTrack.title}:${currentTrack.artistName}`
+      );
 
     extractPaletteFromArtwork(artworkSource, fallback).then((targetPalette) => {
       if (cancelled) return;
@@ -826,7 +839,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      const durationMs = 2000;
+      const durationMs = 2200;
       const startTime = performance.now();
 
       const step = (now: number) => {
@@ -1658,6 +1671,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       params?: {
         albumId?: string;
         artistId?: string;
+        artistName?: string;
         playlistId?: string;
         youtubePlaylistId?: string;
         youtubeChannelId?: string;
@@ -1670,6 +1684,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           view: activeView,
           albumId: selectedAlbumId,
           artistId: selectedArtistId,
+          artistName: selectedArtistName,
           playlistId: selectedPlaylistId,
           youtubePlaylistId: selectedYouTubePlaylistId,
           youtubeChannelId: selectedYouTubeChannelId,
@@ -1679,6 +1694,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setActiveView(view);
       setSelectedAlbumId(params?.albumId ?? null);
       setSelectedArtistId(params?.artistId ?? null);
+      setSelectedArtistName(params?.artistName ?? null);
       setSelectedPlaylistId(params?.playlistId ?? null);
       setSelectedYouTubePlaylistId(params?.youtubePlaylistId ?? null);
       setSelectedYouTubeChannelId(params?.youtubeChannelId ?? null);
@@ -1692,6 +1708,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       activeView,
       selectedAlbumId,
       selectedArtistId,
+      selectedArtistName,
       selectedPlaylistId,
       selectedYouTubePlaylistId,
       selectedYouTubeChannelId,
@@ -1706,6 +1723,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setActiveView('home');
         setSelectedAlbumId(null);
         setSelectedArtistId(null);
+        setSelectedArtistName(null);
         setSelectedPlaylistId(null);
         setSelectedYouTubePlaylistId(null);
         setSelectedYouTubeChannelId(null);
@@ -1716,6 +1734,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setActiveView(last.view);
       setSelectedAlbumId(last.albumId);
       setSelectedArtistId(last.artistId);
+      setSelectedArtistName(last.artistName);
       setSelectedPlaylistId(last.playlistId);
       setSelectedYouTubePlaylistId(last.youtubePlaylistId);
       setSelectedYouTubeChannelId(last.youtubeChannelId);
@@ -1896,6 +1915,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     activeView,
     selectedAlbumId,
     selectedArtistId,
+    selectedArtistName,
     selectedPlaylistId,
     selectedYouTubePlaylistId,
     selectedYouTubeChannelId,

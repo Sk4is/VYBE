@@ -161,9 +161,15 @@ export function MusicBrainzAlbumView() {
                   {releaseData.title}
                 </h1>
                 <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-300">
-                  <span className="font-semibold text-white">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateTo('artist', { artistName: releaseData.artistName })
+                    }
+                    className="font-semibold text-white hover:underline underline-offset-4 text-left"
+                  >
                     {releaseData.artistName}
-                  </span>
+                  </button>
                   {releaseData.releaseDate && (
                     <>
                       <span aria-hidden="true" className="text-zinc-500">

@@ -2,7 +2,7 @@ import { Eye } from 'lucide-react';
 import { useEffect } from 'react';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
 import { AudioReactiveBorder } from './components/AudioReactiveBorder';
-import { FullscreenCanvas } from './components/FullscreenCanvas';
+import { ImmersiveMusicCanvas } from './components/ImmersiveMusicCanvas';
 import { LargeClock } from './components/LargeClock';
 import { PlaybackBar } from './components/PlaybackBar';
 import { QueuePanel } from './components/QueuePanel';
@@ -139,8 +139,8 @@ function VybeShell() {
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
     >
-      {/* Fullscreen Animated Canvas / Gradient Engine (z-0) */}
-      <FullscreenCanvas />
+      {/* Fullscreen Immersive WebGL Music Visualizer Canvas (z-0) */}
+      <ImmersiveMusicCanvas />
 
       {/* Organic Audio-Reactive Screen Perimeter Waves (z-10, always visible) */}
       <AudioReactiveBorder />

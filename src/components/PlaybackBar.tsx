@@ -66,11 +66,13 @@ export function PlaybackBar() {
       : currentTrack.artistName;
 
   const openArtistOrChannel = () => {
-    if (currentTrack.sourceType === 'youtube' && currentTrack.channelId) {
-      navigateTo('yt-channel', { youtubeChannelId: currentTrack.channelId });
-    } else if (currentTrack.sourceType === 'demo') {
-      navigateTo('artist', { artistId: currentTrack.artistId });
-    }
+    navigateTo('artist', {
+      artistId:
+        currentTrack.sourceType === 'demo'
+          ? currentTrack.artistId
+          : currentTrack.musicBrainz?.artistId,
+      artistName: currentTrack.artistName,
+    });
   };
 
   const openAlbumOrDetails = () => {
@@ -122,14 +124,14 @@ export function PlaybackBar() {
         </span>
       </div>
 
-      {/* Compact Rounded Floating Glass Capsule centered globally */}
-      <div className="w-full max-w-[960px] vybe-glass rounded-full px-3.5 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 md:gap-4">
+      {/* Sculpted Curved Convex 3D Floating Glass Capsule centered globally */}
+      <div className="w-full max-w-[972px] vybe-glass-curved-bar rounded-full px-4 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 md:gap-4">
         {/* Left: Artwork, Track Info & Favorite */}
         <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[248px]">
           <button
             type="button"
             onClick={openAlbumOrDetails}
-            className="w-9 h-9 rounded-full overflow-hidden shrink-0 ring-1 ring-white/20 hover:scale-105 transition-transform"
+            className="w-9 h-9 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 hover:scale-105 transition-transform shadow-md"
             aria-label={`Open ${currentTrack.title}`}
           >
             <ArtworkImage
@@ -162,7 +164,7 @@ export function PlaybackBar() {
               toggleFavoriteTrack(currentTrack.id, currentTrack)
             }
             aria-label={liked ? 'Remove from favorites' : 'Add to favorites'}
-            className={`p-1.5 rounded-full transition-colors shrink-0 ${
+            className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
               liked
                 ? 'text-rose-400 hover:bg-white/10'
                 : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
@@ -172,15 +174,15 @@ export function PlaybackBar() {
           </button>
         </div>
 
-        {/* Center: Transport Controls */}
-        <div className="flex items-center gap-2 sm:gap-3">
+        {/* Center: Sculpted Transport Well with Depth Separation */}
+        <div className="vybe-transport-well rounded-full px-2.5 py-1 flex items-center gap-1.5 sm:gap-2.5">
           <button
             type="button"
             onClick={toggleShuffle}
             aria-label="Toggle shuffle"
             aria-pressed={shuffle}
-            className={`p-1.5 rounded-full transition-colors ${
-              shuffle ? 'bg-white/12' : 'text-zinc-300/75 hover:text-white'
+            className={`p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
+              shuffle ? 'bg-white/14' : 'text-zinc-300/75 hover:text-white'
             }`}
             style={
               shuffle ? { color: 'rgb(var(--vybe-accent))' } : undefined
@@ -193,7 +195,7 @@ export function PlaybackBar() {
             type="button"
             onClick={prevTrack}
             aria-label="Previous track"
-            className="p-1.5 rounded-full text-zinc-100 hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5"
           >
             <SkipBack className="w-4 h-4 fill-current" />
           </button>
@@ -202,10 +204,11 @@ export function PlaybackBar() {
             type="button"
             onClick={togglePlay}
             aria-label={isPlaying ? 'Pause' : 'Play'}
-            className="w-9 h-9 rounded-full flex items-center justify-center text-white shadow-md transition-transform active:scale-95 hover:scale-105"
+            className="w-9 h-9 rounded-full flex items-center justify-center text-white vybe-btn-depth active:scale-95 hover:scale-105"
             style={{
               backgroundColor: 'rgb(var(--vybe-primary))',
-              boxShadow: '0 4px 18px rgba(var(--vybe-glow), 0.5)',
+              boxShadow:
+                'inset 0 1px 0 rgba(255,255,255,0.45), 0 6px 20px rgba(var(--vybe-glow), 0.55)',
             }}
           >
             {isPlaying ? (
@@ -219,7 +222,7 @@ export function PlaybackBar() {
             type="button"
             onClick={nextTrack}
             aria-label="Next track"
-            className="p-1.5 rounded-full text-zinc-100 hover:bg-white/10 transition-colors"
+            className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5"
           >
             <SkipForward className="w-4 h-4 fill-current" />
           </button>
@@ -228,9 +231,9 @@ export function PlaybackBar() {
             type="button"
             onClick={cycleRepeat}
             aria-label={`Repeat mode: ${repeat}`}
-            className={`p-1.5 rounded-full transition-colors ${
+            className={`p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
               repeat !== 'off'
-                ? 'bg-white/12'
+                ? 'bg-white/14'
                 : 'text-zinc-300/75 hover:text-white'
             }`}
             style={

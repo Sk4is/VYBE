@@ -100,18 +100,18 @@ export function AlbumCarousel3D() {
     >
       {/* Compact Curved CoverFlow 3D Perspective Stage */}
       <div
-        className="relative w-full max-w-4xl h-[228px] sm:h-[244px] xl:h-[258px] flex items-center justify-center"
+        className="relative w-full max-w-4xl h-[232px] sm:h-[248px] xl:h-[264px] flex items-center justify-center"
         style={{
-          perspective: '1150px',
+          perspective: '1320px',
           transformStyle: 'preserve-3d',
         }}
       >
         {/* Ambient spotlight behind centered cover */}
         <div
-          className="absolute w-[220px] h-[220px] rounded-full pointer-events-none blur-2xl"
+          className="absolute w-[240px] h-[240px] rounded-full pointer-events-none blur-3xl"
           style={{
             background:
-              'radial-gradient(circle, rgba(var(--vybe-glow), 0.34) 0%, transparent 72%)',
+              'radial-gradient(circle, rgba(var(--vybe-glow), 0.42) 0%, rgba(var(--vybe-primary), 0.16) 45%, transparent 74%)',
           }}
           aria-hidden="true"
         />
@@ -128,33 +128,34 @@ export function AlbumCarousel3D() {
           const translateX =
             offset === 0
               ? 0
-              : sign * (absOffset === 1 ? 156 : absOffset === 2 ? 274 : 368);
-          const translateY = absOffset * absOffset * 3.5;
+              : sign * (absOffset === 1 ? 162 : absOffset === 2 ? 286 : 382);
+          const translateY = absOffset * absOffset * 3.8;
           const translateZ = isCenter
-            ? 24
+            ? 34
             : absOffset === 1
-              ? -95
+              ? -98
               : absOffset === 2
-                ? -210
-                : -310;
+                ? -220
+                : -330;
           const rotateY =
             offset === 0
               ? 0
-              : sign * (absOffset === 1 ? -34 : absOffset === 2 ? -44 : -50);
+              : sign * (absOffset === 1 ? -36 : absOffset === 2 ? -46 : -52);
+          const rotateX = isCenter ? 0 : absOffset * 2.2;
           const scale = isCenter
-            ? 1
+            ? 1.02
             : absOffset === 1
               ? 0.84
               : absOffset === 2
                 ? 0.68
-                : 0.54;
+                : 0.53;
           const opacity = isCenter
             ? 1
             : absOffset === 1
-              ? 0.86
+              ? 0.88
               : absOffset === 2
-                ? 0.62
-                : 0.28;
+                ? 0.64
+                : 0.3;
           const zIndex = 40 - absOffset * 10;
 
           return (
@@ -166,6 +167,7 @@ export function AlbumCarousel3D() {
                 y: translateY,
                 z: translateZ,
                 rotateY,
+                rotateX,
                 scale,
                 opacity,
               }}
@@ -181,9 +183,9 @@ export function AlbumCarousel3D() {
               }
               whileHover={
                 isCenter
-                  ? { scale: 1.03, y: -3 }
+                  ? { scale: 1.05, y: -4 }
                   : {
-                      scale: scale * 1.05,
+                      scale: scale * 1.06,
                       opacity: Math.min(1, opacity + 0.14),
                     }
               }
@@ -217,19 +219,19 @@ export function AlbumCarousel3D() {
                 }
               }}
             >
-              {/* Compact 176-206px Square Cover */}
+              {/* Compact 176-206px Square Cover with Top-Edge Specular Glaze */}
               <div
-                className={`relative w-[176px] h-[176px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-xl overflow-hidden transition-shadow duration-500 ${
+                className={`relative w-[176px] h-[176px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl overflow-hidden transition-shadow duration-500 ${
                   entry.isCurrentRelease
-                    ? 'ring-2 ring-white/55'
+                    ? 'ring-2 ring-white/60'
                     : isCenter
-                      ? 'ring-1 ring-white/30'
-                      : 'ring-1 ring-white/12'
+                      ? 'ring-1 ring-white/35'
+                      : 'ring-1 ring-white/15'
                 }`}
                 style={{
                   boxShadow: isCenter
-                    ? '0 22px 52px -10px rgba(0, 0, 0, 0.8), 0 0 42px -8px rgba(var(--vybe-glow), 0.36)'
-                    : '0 16px 36px -10px rgba(0, 0, 0, 0.72)',
+                    ? '0 26px 58px -12px rgba(0, 0, 0, 0.85), 0 0 46px -8px rgba(var(--vybe-glow), 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35)'
+                    : '0 18px 38px -10px rgba(0, 0, 0, 0.76)',
                 }}
               >
                 <ArtworkImage
@@ -239,11 +241,20 @@ export function AlbumCarousel3D() {
                   className="w-full h-full object-cover"
                 />
 
+                {/* Soft top-glass edge sheen */}
+                <div
+                  className="absolute inset-0 pointer-events-none"
+                  style={{
+                    background:
+                      'linear-gradient(155deg, rgba(255,255,255,0.18) 0%, transparent 32%, rgba(0,0,0,0.22) 100%)',
+                  }}
+                />
+
                 {entry.isCurrentRelease && (
                   <div
-                    className="absolute bottom-2 right-2 w-2.5 h-2.5 rounded-full bg-white shadow"
+                    className="absolute bottom-2.5 right-2.5 w-2.5 h-2.5 rounded-full bg-white shadow"
                     style={{
-                      boxShadow: '0 0 10px rgb(var(--vybe-accent))',
+                      boxShadow: '0 0 12px rgb(var(--vybe-accent))',
                     }}
                     title="Currently playing release"
                   />
@@ -259,16 +270,16 @@ export function AlbumCarousel3D() {
                 </div>
               </div>
 
-              {/* Subtle Mirror Reflection */}
+              {/* Sculpted Mirror Reflection */}
               {absOffset <= 2 && entry.artwork && (
                 <div
-                  className="hidden sm:block w-full h-9 mt-1.5 rounded-xl overflow-hidden pointer-events-none opacity-25"
+                  className="hidden sm:block w-full h-11 mt-1.5 rounded-2xl overflow-hidden pointer-events-none opacity-30"
                   style={{
                     transform: 'scaleY(-1)',
                     maskImage:
-                      'linear-gradient(to bottom, rgba(0,0,0,0.6) 0%, transparent 90%)',
+                      'linear-gradient(to bottom, rgba(0,0,0,0.68) 0%, transparent 92%)',
                     WebkitMaskImage:
-                      'linear-gradient(to bottom, rgba(0,0,0,0.6) 0%, transparent 90%)',
+                      'linear-gradient(to bottom, rgba(0,0,0,0.68) 0%, transparent 92%)',
                   }}
                   aria-hidden="true"
                 >

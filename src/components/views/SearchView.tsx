@@ -316,12 +316,27 @@ export function SearchView() {
                               {track.title}
                             </p>
                             <p className="text-xs text-zinc-400 truncate">
-                              {track.featuredArtists &&
-                              track.featuredArtists.length > 0 &&
-                              !track.artistName.toLowerCase().includes('ft.') &&
-                              !track.artistName.toLowerCase().includes('feat.')
-                                ? `${track.artistName} ft. ${track.featuredArtists.join(', ')}`
-                                : track.artistName}
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigateTo('artist', {
+                                    artistId:
+                                      track.sourceType === 'demo'
+                                        ? track.artistId
+                                        : track.musicBrainz?.artistId,
+                                    artistName: track.artistName,
+                                  });
+                                }}
+                                className="hover:text-white hover:underline underline-offset-2 text-left"
+                              >
+                                {track.featuredArtists &&
+                                track.featuredArtists.length > 0 &&
+                                !track.artistName.toLowerCase().includes('ft.') &&
+                                !track.artistName.toLowerCase().includes('feat.')
+                                  ? `${track.artistName} ft. ${track.featuredArtists.join(', ')}`
+                                  : track.artistName}
+                              </button>
                               {track.isOfficialHint ? ' · Official' : ''}
                               {' · '}
                               {track.sourceLabel}
