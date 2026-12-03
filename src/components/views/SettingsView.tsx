@@ -1,6 +1,6 @@
 import { motion } from 'motion/react';
 import { useVybe } from '../../context/VybeContext';
-import { REGISTERED_PROVIDERS } from '../../services/musicProvider';
+import { getRegisteredProviders } from '../../services/musicProvider';
 import { ClockFormat, VisibilityMode, VisualMode } from '../../types/music';
 
 export function SettingsView() {
@@ -11,8 +11,12 @@ export function SettingsView() {
     setVisibilityMode,
     setVolume,
     audioAnalyserAvailable,
+    youtubeConfigured,
+    currentTrack,
     isPlaying,
   } = useVybe();
+
+  const providers = getRegisteredProviders(youtubeConfigured);
 
   const visualModes: { id: VisualMode; title: string; desc: string }[] = [
     {
@@ -64,7 +68,7 @@ export function SettingsView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="flex-1 w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 py-4"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
     >
       <div className="max-w-4xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-8">
         <div className="border-b border-white/10 pb-5">
@@ -256,9 +260,11 @@ export function SettingsView() {
                   Audio frequency reactivity
                 </p>
                 <p className="text-xs text-zinc-400">
-                  {audioAnalyserAvailable && isPlaying
-                    ? 'Web Audio AnalyserNode active — reacting to bass, midrange, and treble.'
-                    : 'Uses Web Audio AnalyserNode when live audio is playing; gently falls back to ambient drift otherwise.'}
+                  {currentTrack.sourceType === 'youtube'
+                    ? 'YouTube IFrame playback uses the smooth ambient wave fallback (cross-origin frames do not expose frequency data to Web Audio).'
+                    : audioAnalyserAvailable && isPlaying
+                      ? 'Web Audio AnalyserNode active — reacting to bass, midrange, and treble.'
+                      : 'Uses Web Audio AnalyserNode when accessible local demo audio plays; falls back to ambient waves otherwise.'}
                 </p>
               </div>
               <button
@@ -399,7 +405,7 @@ export function SettingsView() {
             Audio Sources
           </h2>
           <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-            {REGISTERED_PROVIDERS.map((provider) => (
+            {providers.map((provider) => (
               <div
                 key={provider.id}
                 className="vybe-glass-subtle rounded-2xl p-4 space-y-1.5"
@@ -408,8 +414,16 @@ export function SettingsView() {
                   <p className="text-sm font-medium text-white">
                     {provider.name}
                   </p>
-                  <span className="text-[11px] font-medium text-zinc-300">
-                    {provider.status === 'connected' ? 'Active' : 'Ready'}
+                  <span
+                    className={`text-[11px] font-medium ${
+                      provider.status === 'connected'
+                        ? 'text-emerald-300'
+                        : 'text-zinc-400'
+                    }`}
+                  >
+                    {provider.status === 'connected'
+                      ? 'Active'
+                      : 'Not Configured'}
                   </span>
                 </div>
                 <p className="text-xs text-zinc-400 leading-relaxed">

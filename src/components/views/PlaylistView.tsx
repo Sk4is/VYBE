@@ -85,7 +85,7 @@ export function PlaylistView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="flex-1 w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 py-4"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-16 pb-28"
     >
       <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-6">
         {/* Header */}

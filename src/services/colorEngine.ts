@@ -56,8 +56,62 @@ function colorDistance(a: RGBTuple, b: RGBTuple): number {
   );
 }
 
+export function buildDeterministicFallbackPalette(seed: string): ThemePalette {
+  let hash = 0;
+  for (let i = 0; i < seed.length; i++) {
+    hash = (hash * 31 + seed.charCodeAt(i)) >>> 0;
+  }
+  const palettes: ThemePalette[] = [
+    {
+      primary: [212, 134, 58],
+      secondary: [36, 48, 66],
+      accent: [245, 182, 110],
+      glow: [224, 142, 66],
+      deep: [18, 22, 32],
+    },
+    {
+      primary: [58, 128, 186],
+      secondary: [22, 38, 62],
+      accent: [124, 192, 238],
+      glow: [78, 152, 212],
+      deep: [12, 20, 34],
+    },
+    {
+      primary: [204, 68, 56],
+      secondary: [32, 22, 28],
+      accent: [242, 118, 92],
+      glow: [222, 78, 62],
+      deep: [18, 12, 16],
+    },
+    {
+      primary: [76, 156, 134],
+      secondary: [24, 46, 52],
+      accent: [134, 212, 186],
+      glow: [88, 174, 148],
+      deep: [12, 24, 28],
+    },
+    {
+      primary: [162, 118, 198],
+      secondary: [32, 24, 46],
+      accent: [210, 174, 236],
+      glow: [178, 134, 212],
+      deep: [16, 14, 24],
+    },
+  ];
+  return palettes[hash % palettes.length];
+}
+
+function resolveCanvasReadableUrl(artworkUrl: string): string {
+  if (artworkUrl.startsWith('https://')) {
+    return `/api/thumbnail?url=${encodeURIComponent(artworkUrl)}`;
+  }
+  return artworkUrl;
+}
+
 /**
  * Extracts 4-5 harmonized dominant colors from an artwork URL using an offscreen canvas.
+ * Routes external YouTube thumbnails through the strict allowlisted proxy to prevent CORS issues,
+ * and falls back gracefully if extraction fails.
  */
 export async function extractPaletteFromArtwork(
   artworkUrl: string,
@@ -68,17 +122,19 @@ export async function extractPaletteFromArtwork(
     return cached;
   }
 
-  if (typeof document === 'undefined') {
+  if (typeof document === 'undefined' || !artworkUrl) {
     return fallback;
   }
 
   try {
     const img = new Image();
     img.crossOrigin = 'anonymous';
+    const readableUrl = resolveCanvasReadableUrl(artworkUrl);
+
     await new Promise<void>((resolve, reject) => {
       img.onload = () => resolve();
       img.onerror = () => reject(new Error('Image failed to load'));
-      img.src = artworkUrl;
+      img.src = readableUrl;
     });
 
     const size = 48;

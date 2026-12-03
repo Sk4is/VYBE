@@ -54,11 +54,27 @@ export function PlaybackBar() {
     duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
   const activeVol = isMuted ? 0 : settings.volume;
 
+  const openArtistOrChannel = () => {
+    if (currentTrack.sourceType === 'youtube' && currentTrack.channelId) {
+      navigateTo('yt-channel', { youtubeChannelId: currentTrack.channelId });
+    } else if (currentTrack.sourceType === 'demo') {
+      navigateTo('artist', { artistId: currentTrack.artistId });
+    }
+  };
+
+  const openAlbumOrDetails = () => {
+    if (currentTrack.sourceType === 'demo') {
+      navigateTo('album', { albumId: currentTrack.albumId });
+    } else if (currentTrack.channelId) {
+      navigateTo('yt-channel', { youtubeChannelId: currentTrack.channelId });
+    }
+  };
+
   return (
     <footer className="w-full px-4 sm:px-6 pb-4 pt-1 flex flex-col items-center gap-2 z-30">
-      {/* Slim Floating Scrubber Bar integrated softly above the compact capsule */}
+      {/* Slim Floating Scrubber Bar centered globally */}
       <div className="w-full max-w-[780px] flex items-center gap-3 px-2">
-        <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-9 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+        <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
           {formatTime(currentTime)}
         </span>
 
@@ -86,22 +102,20 @@ export function PlaybackBar() {
           />
         </div>
 
-        <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-9 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+        <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
           {formatTime(duration)}
         </span>
       </div>
 
-      {/* Compact Rounded Floating Glass Capsule */}
+      {/* Compact Rounded Floating Glass Capsule centered globally */}
       <div className="w-full max-w-[960px] vybe-glass rounded-full px-3.5 py-2 flex flex-wrap md:flex-nowrap items-center justify-between gap-2.5 md:gap-4">
         {/* Left: Artwork, Track Info & Favorite */}
-        <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[240px]">
+        <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[248px]">
           <button
             type="button"
-            onClick={() =>
-              navigateTo('album', { albumId: currentTrack.albumId })
-            }
+            onClick={openAlbumOrDetails}
             className="w-9 h-9 rounded-full overflow-hidden shrink-0 ring-1 ring-white/20 hover:scale-105 transition-transform"
-            aria-label={`Open ${currentTrack.albumTitle}`}
+            aria-label={`Open ${currentTrack.title}`}
           >
             <ArtworkImage
               src={currentTrack.artwork}
@@ -113,18 +127,14 @@ export function PlaybackBar() {
           <div className="min-w-0 flex-1">
             <button
               type="button"
-              onClick={() =>
-                navigateTo('album', { albumId: currentTrack.albumId })
-              }
+              onClick={openAlbumOrDetails}
               className="block text-xs sm:text-sm font-medium text-white truncate hover:underline underline-offset-2 text-left max-w-full"
             >
               {currentTrack.title}
             </button>
             <button
               type="button"
-              onClick={() =>
-                navigateTo('artist', { artistId: currentTrack.artistId })
-              }
+              onClick={openArtistOrChannel}
               className="block text-[11px] text-zinc-300/80 truncate hover:text-white transition-colors text-left max-w-full"
             >
               {currentTrack.artistName}
@@ -133,7 +143,9 @@ export function PlaybackBar() {
 
           <button
             type="button"
-            onClick={() => toggleFavoriteTrack(currentTrack.id)}
+            onClick={() =>
+              toggleFavoriteTrack(currentTrack.id, currentTrack)
+            }
             aria-label={liked ? 'Remove from favorites' : 'Add to favorites'}
             className={`p-1.5 rounded-full transition-colors shrink-0 ${
               liked
@@ -271,7 +283,7 @@ export function PlaybackBar() {
             aria-label="Toggle playback queue"
             aria-pressed={isQueueOpen}
             title="Toggle Queue Panel"
-            className={`hidden lg:flex p-1.5 rounded-full transition-colors shrink-0 ${
+            className={`flex p-1.5 rounded-full transition-colors shrink-0 ${
               isQueueOpen && settings.visualMode !== 'lyrics-only'
                 ? 'bg-white/20 text-white'
                 : 'text-zinc-300/80 hover:text-white hover:bg-white/10'

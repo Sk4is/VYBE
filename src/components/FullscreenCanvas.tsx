@@ -1,7 +1,7 @@
 import { useEffect, useRef } from 'react';
 import { useVybe } from '../context/VybeContext';
 
-export function AmbientBackground() {
+export function FullscreenCanvas() {
   const { currentTrack, currentAlbum, settings, isPlaying } = useVybe();
   const parallaxRef = useRef<HTMLDivElement | null>(null);
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
@@ -9,16 +9,16 @@ export function AmbientBackground() {
   const isLyricsOnly = settings.visualMode === 'lyrics-only';
   const intensity = Math.max(0, Math.min(1, settings.backgroundIntensity / 100));
   const motionEnabled = !settings.reducedMotion && intensity > 0.05;
-  const activeArtwork = currentTrack.artwork || currentAlbum.artwork;
+  const activeArtwork = currentTrack.artwork || currentAlbum?.artwork || '';
 
-  // Gentle GPU pointer parallax
+  // Gentle GPU pointer parallax for artwork backdrop
   useEffect(() => {
     if (!motionEnabled || isLyricsOnly) return;
 
     const handleMove = (e: PointerEvent) => {
       if (!parallaxRef.current) return;
-      const nx = (e.clientX / window.innerWidth - 0.5) * -22 * intensity;
-      const ny = (e.clientY / window.innerHeight - 0.5) * -16 * intensity;
+      const nx = (e.clientX / window.innerWidth - 0.5) * -24 * intensity;
+      const ny = (e.clientY / window.innerHeight - 0.5) * -18 * intensity;
       parallaxRef.current.style.transform = `translate3d(${nx.toFixed(1)}px, ${ny.toFixed(1)}px, 0) scale(1.06)`;
     };
 
@@ -26,7 +26,7 @@ export function AmbientBackground() {
     return () => window.removeEventListener('pointermove', handleMove);
   }, [motionEnabled, isLyricsOnly, intensity]);
 
-  // Lightweight ambient atmospheric particles for Normal & Canvas + Lyrics modes
+  // Ambient floating particles in Normal & Canvas + Lyrics modes
   useEffect(() => {
     const canvas = canvasRef.current;
     if (!canvas || isLyricsOnly || !motionEnabled) return;
@@ -45,19 +45,19 @@ export function AmbientBackground() {
     };
     window.addEventListener('resize', handleResize);
 
-    const count = Math.round(32 * intensity) + 10;
+    const count = Math.round(30 * intensity) + 10;
     const particles = Array.from({ length: count }, () => ({
       x: Math.random() * width,
       y: Math.random() * height,
-      r: Math.random() * 1.8 + 0.5,
+      r: Math.random() * 1.7 + 0.5,
       vx: (Math.random() - 0.5) * 0.24,
-      vy: (Math.random() - 0.5) * 0.2 - 0.08,
-      alpha: Math.random() * 0.36 + 0.08,
+      vy: (Math.random() - 0.5) * 0.2 - 0.07,
+      alpha: Math.random() * 0.34 + 0.08,
     }));
 
     const render = () => {
       ctx.clearRect(0, 0, width, height);
-      const speedMult = isPlaying ? 1.2 : 0.55;
+      const speedMult = isPlaying ? 1.25 : 0.55;
 
       for (const p of particles) {
         p.x += p.vx * speedMult;
@@ -90,11 +90,11 @@ export function AmbientBackground() {
       className="fixed inset-0 z-0 overflow-hidden bg-[#05060a] pointer-events-none select-none"
       aria-hidden="true"
     >
-      {/* MODE 1 & MODE 2: Dominant Fullscreen Animated Song Artwork Canvas */}
-      {!isLyricsOnly && (
+      {/* MODE 1 & MODE 2: Fullscreen Song-Specific Animated Artwork Canvas */}
+      {!isLyricsOnly && activeArtwork && (
         <div
           ref={parallaxRef}
-          className="absolute inset-[-6%] transition-transform duration-700 ease-out"
+          className="absolute inset-[-7%] transition-transform duration-700 ease-out"
           style={{ willChange: 'transform' }}
         >
           <img
@@ -102,30 +102,30 @@ export function AmbientBackground() {
             src={activeArtwork}
             alt=""
             referrerPolicy="no-referrer"
-            className={`w-full h-full object-cover transition-all duration-1000 ${
+            className={`w-full h-full object-cover transition-opacity duration-1000 ${
               motionEnabled ? 'animate-vybe-ken-burns' : ''
             }`}
             style={{
-              opacity: 0.62 + intensity * 0.24,
-              filter: `blur(${Math.round(8 + (1 - intensity) * 14)}px) saturate(1.18) brightness(0.84)`,
+              opacity: 0.6 + intensity * 0.26,
+              filter: `blur(${Math.round(10 + (1 - intensity) * 14)}px) saturate(1.22) brightness(0.82)`,
             }}
           />
         </div>
       )}
 
-      {/* Organic Song-Palette Radial Gradient Blobs (3-5 extracted tones drifting slowly) */}
+      {/* Organic Moving Color Gradient Blobs derived from song palette */}
       <div
         className={`absolute inset-[-25%] ${
           motionEnabled ? 'animate-vybe-drift-a' : ''
         }`}
         style={{
-          opacity: isLyricsOnly ? 0.96 : 0.34 + intensity * 0.22,
+          opacity: isLyricsOnly ? 0.96 : 0.36 + intensity * 0.24,
           background: `
             radial-gradient(circle at 74% 26%, rgba(var(--vybe-primary), ${
-              isLyricsOnly ? '0.68' : '0.38'
+              isLyricsOnly ? '0.72' : '0.42'
             }) 0%, transparent 52%),
             radial-gradient(circle at 22% 72%, rgba(var(--vybe-accent), ${
-              isLyricsOnly ? '0.42' : '0.26'
+              isLyricsOnly ? '0.45' : '0.28'
             }) 0%, transparent 54%)
           `,
         }}
@@ -136,13 +136,13 @@ export function AmbientBackground() {
           motionEnabled ? 'animate-vybe-drift-b' : ''
         }`}
         style={{
-          opacity: isLyricsOnly ? 0.92 : 0.3 + intensity * 0.2,
+          opacity: isLyricsOnly ? 0.92 : 0.32 + intensity * 0.2,
           background: `
             radial-gradient(circle at 24% 22%, rgba(var(--vybe-secondary), ${
-              isLyricsOnly ? '0.78' : '0.44'
+              isLyricsOnly ? '0.78' : '0.46'
             }) 0%, transparent 56%),
             radial-gradient(circle at 80% 78%, rgba(var(--vybe-glow), ${
-              isLyricsOnly ? '0.50' : '0.28'
+              isLyricsOnly ? '0.52' : '0.30'
             }) 0%, transparent 54%)
           `,
         }}
@@ -163,7 +163,7 @@ export function AmbientBackground() {
         />
       )}
 
-      {/* Subtle Ambient Particles in Canvas Modes */}
+      {/* Ambient Atmospheric Particles */}
       {!isLyricsOnly && motionEnabled && (
         <canvas
           ref={canvasRef}
@@ -171,13 +171,13 @@ export function AmbientBackground() {
         />
       )}
 
-      {/* Balanced Contrast Scrim (bright vivid center, darker edges for floating HUD legibility) */}
+      {/* Balanced Readability Scrim */}
       <div
         className="absolute inset-0"
         style={{
           background: isLyricsOnly
             ? 'radial-gradient(circle at 72% 45%, rgba(8,6,8,0.16) 0%, rgba(5,5,7,0.72) 100%)'
-            : 'radial-gradient(circle at 54% 46%, rgba(6,7,11,0.14) 0%, rgba(6,7,11,0.46) 62%, rgba(4,5,8,0.74) 100%)',
+            : 'radial-gradient(circle at 50% 45%, rgba(6,7,11,0.14) 0%, rgba(6,7,11,0.44) 62%, rgba(4,5,8,0.74) 100%)',
         }}
       />
     </div>

@@ -202,6 +202,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 38,
     artwork: ARTWORKS.solstice,
     genre: 'Analog Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 146.83, // D3
@@ -235,6 +236,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.solstice,
     genre: 'Analog Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 130.81, // C3
@@ -267,6 +269,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 34,
     artwork: ARTWORKS.solstice,
     genre: 'Analog Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 164.81, // E3
@@ -292,6 +295,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.solstice,
     genre: 'Analog Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 174.61, // F3
@@ -326,6 +330,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 40,
     artwork: ARTWORKS.tidal,
     genre: 'Oceanic Downtempo',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 110.0, // A2
@@ -358,6 +363,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.tidal,
     genre: 'Oceanic Downtempo',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 123.47, // B2
@@ -389,6 +395,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 35,
     artwork: ARTWORKS.tidal,
     genre: 'Oceanic Downtempo',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 138.59, // C#3
@@ -414,6 +421,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 38,
     artwork: ARTWORKS.tidal,
     genre: 'Oceanic Downtempo',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 146.83, // D3
@@ -447,6 +455,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 38,
     artwork: ARTWORKS.vermilion,
     genre: 'Chiaroscuro Electronic',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 116.54, // Bb2
@@ -479,6 +488,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.vermilion,
     genre: 'Chiaroscuro Electronic',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 130.81, // C3
@@ -510,6 +520,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 34,
     artwork: ARTWORKS.vermilion,
     genre: 'Chiaroscuro Electronic',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 146.83,
@@ -541,6 +552,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.vermilion,
     genre: 'Chiaroscuro Electronic',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 110.0,
@@ -568,6 +580,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 38,
     artwork: ARTWORKS.moss,
     genre: 'Nordic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 155.56, // Eb3
@@ -600,6 +613,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.moss,
     genre: 'Nordic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 138.59,
@@ -631,6 +645,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 35,
     artwork: ARTWORKS.moss,
     genre: 'Nordic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 164.81,
@@ -661,6 +676,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.moss,
     genre: 'Nordic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 146.83,
@@ -688,6 +704,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 38,
     artwork: ARTWORKS.chrome,
     genre: 'Melodic Electronica',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 174.61, // F3
@@ -720,6 +737,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.chrome,
     genre: 'Melodic Electronica',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 196.0, // G3
@@ -751,6 +769,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 34,
     artwork: ARTWORKS.chrome,
     genre: 'Melodic Electronica',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 164.81,
@@ -781,6 +800,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.chrome,
     genre: 'Melodic Electronica',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 146.83,
@@ -813,6 +833,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 40,
     artwork: ARTWORKS.eclipse,
     genre: 'Cinematic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 123.47, // B2
@@ -845,6 +866,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 36,
     artwork: ARTWORKS.eclipse,
     genre: 'Cinematic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 110.0,
@@ -876,6 +898,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 35,
     artwork: ARTWORKS.eclipse,
     genre: 'Cinematic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 138.59,
@@ -906,6 +929,7 @@ export const DEMO_TRACKS: Track[] = [
     duration: 38,
     artwork: ARTWORKS.eclipse,
     genre: 'Cinematic Ambient',
+    sourceType: 'demo',
     sourceLabel: 'Demo Audio',
     synth: {
       rootHz: 146.83,

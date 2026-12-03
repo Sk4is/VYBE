@@ -15,15 +15,22 @@ import {
 } from '../data/catalog';
 import {
   applyPaletteToCssVars,
+  buildDeterministicFallbackPalette,
   extractPaletteFromArtwork,
   lerpRgb,
 } from '../services/colorEngine';
+import { fetchLyricsForTrack } from '../services/lyricsService';
 import { localDemoProvider } from '../services/musicProvider';
+import {
+  discoverYouTubeMusic,
+  getYouTubeStatus,
+} from '../services/youtubeService';
 import {
   Album,
   AppView,
   Artist,
   AudioBandLevels,
+  LyricsState,
   Playlist,
   RepeatMode,
   RGBTuple,
@@ -39,6 +46,7 @@ const STORAGE_KEYS = {
   favorites: 'vybe_favorites_v1',
   savedAlbums: 'vybe_saved_albums_v1',
   playlists: 'vybe_playlists_v1',
+  trackCache: 'vybe_saved_tracks_v1',
 } as const;
 
 const prefersReducedMotionOS = () =>
@@ -52,7 +60,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   clockFormat: '12h',
   clockOpacity: 78,
   borderEnabled: true,
-  borderIntensity: 75,
+  borderIntensity: 78,
   borderAudioReactive: true,
   backgroundIntensity: 85,
   reducedMotion: prefersReducedMotionOS(),
@@ -98,25 +106,50 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
+export interface YouTubePlayerBridge {
+  play: () => void;
+  pause: () => void;
+  seekTo: (seconds: number) => void;
+  setVolume: (vol0to100: number) => void;
+  setMuted: (muted: boolean) => void;
+}
+
+export interface CarouselEntry {
+  id: string;
+  title: string;
+  subtitle: string;
+  artwork: string;
+  kind: 'album' | 'youtube-track';
+  albumId?: string;
+  track?: Track;
+}
+
 interface HistoryEntry {
   view: AppView;
   albumId: string | null;
   artistId: string | null;
   playlistId: string | null;
+  youtubePlaylistId: string | null;
+  youtubeChannelId: string | null;
 }
 
 interface VybeContextValue {
-  // Catalog
+  // Catalog & Discovery
   tracks: Track[];
   albums: Album[];
   artists: Artist[];
+  carouselEntries: CarouselEntry[];
+  youtubeConfigured: boolean;
+  youtubeNotice: string | null;
+  discoveredYouTubeTracks: Track[];
+  registerTracks: (newTracks: Track[]) => void;
   getTrackById: (id: string) => Track | undefined;
   getAlbumById: (id: string) => Album | undefined;
   getArtistById: (id: string) => Artist | undefined;
 
   // Playback state
   currentTrack: Track;
-  currentAlbum: Album;
+  currentAlbum: Album | null;
   queue: string[];
   isPlaying: boolean;
   currentTime: number;
@@ -126,10 +159,22 @@ interface VybeContextValue {
   isMuted: boolean;
   isQueueOpen: boolean;
   setIsQueueOpen: (open: boolean) => void;
+  playbackError: string | null;
+  clearPlaybackError: () => void;
+
+  // YouTube bridge hooks (used strictly by single YouTubePlayerController)
+  registerYouTubeBridge: (bridge: YouTubePlayerBridge | null) => void;
+  syncYouTubePlaybackState: (patch: {
+    isPlaying?: boolean;
+    currentTime?: number;
+    duration?: number;
+    ended?: boolean;
+    error?: string | null;
+  }) => void;
 
   // Playback actions
   togglePlay: () => void;
-  playTrack: (trackId: string, newQueue?: string[]) => void;
+  playTrack: (trackId: string, newQueue?: string[], trackObj?: Track) => void;
   playAlbum: (albumId: string, startIndex?: number) => void;
   playPlaylist: (playlistId: string, startIndex?: number) => void;
   nextTrack: () => void;
@@ -139,10 +184,13 @@ interface VybeContextValue {
   cycleRepeat: () => void;
   setVolume: (vol: number) => void;
   toggleMute: () => void;
-  addToQueue: (trackId: string) => void;
+  addToQueue: (trackId: string, trackObj?: Track) => void;
   removeFromQueue: (index: number) => void;
   moveQueueItem: (fromIndex: number, toIndex: number) => void;
   resetQueueToAlbum: (albumId: string) => void;
+
+  // Lyrics (LRCLIB + Demo)
+  lyricsState: LyricsState;
 
   // Real Web Audio Analyser reader (returns live: false when unavailable)
   readAudioBands: () => AudioBandLevels;
@@ -157,13 +205,13 @@ interface VybeContextValue {
   savedAlbums: string[];
   playlists: Playlist[];
   isFavoriteTrack: (trackId: string) => boolean;
-  toggleFavoriteTrack: (trackId: string) => void;
+  toggleFavoriteTrack: (trackId: string, trackObj?: Track) => void;
   isAlbumSaved: (albumId: string) => boolean;
   toggleSaveAlbum: (albumId: string) => void;
   createPlaylist: (
     name: string,
     description?: string,
-    initialTrackId?: string
+    initialTrack?: Track | string
   ) => Playlist;
   renamePlaylist: (
     playlistId: string,
@@ -171,7 +219,11 @@ interface VybeContextValue {
     description?: string
   ) => void;
   deletePlaylist: (playlistId: string) => void;
-  addTrackToPlaylist: (playlistId: string, trackId: string) => void;
+  addTrackToPlaylist: (
+    playlistId: string,
+    trackId: string,
+    trackObj?: Track
+  ) => void;
   removeTrackFromPlaylist: (playlistId: string, index: number) => void;
   movePlaylistTrack: (
     playlistId: string,
@@ -184,13 +236,21 @@ interface VybeContextValue {
   selectedAlbumId: string | null;
   selectedArtistId: string | null;
   selectedPlaylistId: string | null;
+  selectedYouTubePlaylistId: string | null;
+  selectedYouTubeChannelId: string | null;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   canGoBack: boolean;
   goBack: () => void;
   navigateTo: (
     view: AppView,
-    params?: { albumId?: string; artistId?: string; playlistId?: string }
+    params?: {
+      albumId?: string;
+      artistId?: string;
+      playlistId?: string;
+      youtubePlaylistId?: string;
+      youtubeChannelId?: string;
+    }
   ) => void;
 
   // Settings & Theme
@@ -225,6 +285,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [playlists, setPlaylists] = useState<Playlist[]>(() =>
     readStorage<Playlist[]>(STORAGE_KEYS.playlists, DEFAULT_PLAYLISTS)
   );
+  const [savedTrackMap, setSavedTrackMap] = useState<Record<string, Track>>(
+    () => readStorage<Record<string, Track>>(STORAGE_KEYS.trackCache, {})
+  );
+
+  // YouTube Discovery state
+  const [youtubeConfigured, setYoutubeConfigured] = useState<boolean>(false);
+  const [youtubeNotice, setYoutubeNotice] = useState<string | null>(null);
+  const [discoveredYouTubeTracks, setDiscoveredYouTubeTracks] = useState<
+    Track[]
+  >([]);
 
   // Playback state
   const [queue, setQueue] = useState<string[]>(() => [
@@ -242,6 +312,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const [isQueueOpen, setIsQueueOpen] = useState<boolean>(true);
   const [carouselIndex, setCarouselIndex] = useState<number>(0);
+  const [playbackError, setPlaybackError] = useState<string | null>(null);
+
+  // Lyrics state (LRCLIB + Demo)
+  const [lyricsState, setLyricsState] = useState<LyricsState>({
+    status: 'idle',
+    synced: false,
+    instrumental: false,
+    lines: DEMO_TRACKS[0].lyrics,
+    plainLyrics: null,
+  });
 
   // Navigation state
   const [activeView, setActiveView] = useState<AppView>('home');
@@ -250,6 +330,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
     null
   );
+  const [selectedYouTubePlaylistId, setSelectedYouTubePlaylistId] = useState<
+    string | null
+  >(null);
+  const [selectedYouTubeChannelId, setSelectedYouTubeChannelId] = useState<
+    string | null
+  >(null);
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
 
@@ -265,23 +351,55 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const currentPaletteRef = useRef<ThemePalette>(DEMO_ALBUMS[0].fallbackPalette);
   const paletteAnimRef = useRef<number | null>(null);
 
-  // Persistent Audio + Web Audio AnalyserNode refs
+  // Persistent Audio + Web Audio AnalyserNode refs (for accessible demo audio)
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
   const analyserRef = useRef<AnalyserNode | null>(null);
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const [audioAnalyserAvailable, setAudioAnalyserAvailable] =
     useState<boolean>(false);
-  const loadedTrackIdRef = useRef<string | null>(null);
-  const shouldAutoPlayOnLoadRef = useRef<boolean>(false);
+  const loadedDemoTrackIdRef = useRef<string | null>(null);
+  const shouldAutoPlayDemoRef = useRef<boolean>(false);
 
-  const tracks = useMemo(() => localDemoProvider.getTracks(), []);
+  // YouTube Player Bridge ref
+  const ytBridgeRef = useRef<YouTubePlayerBridge | null>(null);
+
+  const demoTracks = useMemo(() => localDemoProvider.getTracks(), []);
   const albums = useMemo(() => localDemoProvider.getAlbums(), []);
   const artists = useMemo(() => localDemoProvider.getArtists(), []);
 
+  // Combined track lookup (Demo + cached/discovered YouTube tracks)
+  const allTracksMap = useMemo(() => {
+    const map = new Map<string, Track>();
+    for (const t of demoTracks) map.set(t.id, t);
+    for (const t of Object.values(savedTrackMap)) map.set(t.id, t);
+    for (const t of discoveredYouTubeTracks) map.set(t.id, t);
+    return map;
+  }, [demoTracks, savedTrackMap, discoveredYouTubeTracks]);
+
+  const tracks = useMemo(
+    () => Array.from(allTracksMap.values()),
+    [allTracksMap]
+  );
+
+  const registerTracks = useCallback((newTracks: Track[]) => {
+    if (!newTracks || newTracks.length === 0) return;
+    setSavedTrackMap((prev) => {
+      const next = { ...prev };
+      let changed = false;
+      for (const t of newTracks) {
+        if (!next[t.id] && t.sourceType === 'youtube') {
+          next[t.id] = t;
+          changed = true;
+        }
+      }
+      return changed ? next : prev;
+    });
+  }, []);
+
   const getTrackById = useCallback(
-    (id: string) => tracks.find((t) => t.id === id),
-    [tracks]
+    (id: string) => allTracksMap.get(id),
+    [allTracksMap]
   );
   const getAlbumById = useCallback(
     (id: string) => albums.find((a) => a.id === id),
@@ -293,21 +411,80 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const currentTrack = useMemo(
-    () => getTrackById(currentTrackId) ?? tracks[0],
-    [currentTrackId, getTrackById, tracks]
+    () => getTrackById(currentTrackId) ?? demoTracks[0],
+    [currentTrackId, getTrackById, demoTracks]
   );
 
   const currentAlbum = useMemo(
-    () => getAlbumById(currentTrack.albumId) ?? albums[0],
-    [currentTrack.albumId, getAlbumById, albums]
+    () =>
+      currentTrack.sourceType === 'demo'
+        ? getAlbumById(currentTrack.albumId) ?? albums[0]
+        : null,
+    [currentTrack, getAlbumById, albums]
   );
 
-  // Persist localStorage
+  // Build carousel entries: prefer live YouTube music discovery when configured, plus demo albums
+  const carouselEntries: CarouselEntry[] = useMemo(() => {
+    if (discoveredYouTubeTracks.length >= 5) {
+      return discoveredYouTubeTracks.slice(0, 7).map((t) => ({
+        id: t.id,
+        title: t.title,
+        subtitle: t.artistName,
+        artwork: t.artwork,
+        kind: 'youtube-track',
+        track: t,
+      }));
+    }
+    return albums.map((a) => ({
+      id: a.id,
+      title: a.title,
+      subtitle: a.artistName,
+      artwork: a.artwork,
+      kind: 'album',
+      albumId: a.id,
+    }));
+  }, [discoveredYouTubeTracks, albums]);
+
+  // Check YouTube server status & load music discovery once
+  useEffect(() => {
+    const controller = new AbortController();
+    getYouTubeStatus(controller.signal).then(async ({ configured }) => {
+      if (controller.signal.aborted) return;
+      setYoutubeConfigured(configured);
+      if (!configured) {
+        setYoutubeNotice(
+          'YouTube API key not detected on server. Local demo playback is active; configure YOUTUBE_API_KEY in AI Studio Secrets for YouTube search & playback.'
+        );
+        return;
+      }
+
+      try {
+        const ytTracks = await discoverYouTubeMusic(controller.signal);
+        if (controller.signal.aborted) return;
+        if (ytTracks.length > 0) {
+          setDiscoveredYouTubeTracks(ytTracks);
+          registerTracks(ytTracks);
+          setYoutubeNotice(null);
+        }
+      } catch (err) {
+        if (controller.signal.aborted) return;
+        const msg =
+          err instanceof Error
+            ? err.message
+            : 'Unable to load YouTube music discovery.';
+        setYoutubeNotice(msg);
+      }
+    });
+
+    return () => controller.abort();
+  }, [registerTracks]);
+
+  // Persist localStorage (only persist track cache up to 120 tracks so storage stays lean)
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
     } catch {
-      // Ignore storage quota errors
+      // Ignore
     }
   }, [settings]);
 
@@ -338,67 +515,86 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [playlists]);
 
-  // Smooth ~2000ms palette transition when active song / album artwork changes
+  useEffect(() => {
+    try {
+      const keepIds = new Set<string>([
+        ...favorites,
+        ...queue,
+        currentTrackId,
+        ...playlists.flatMap((p) => p.trackIds),
+      ]);
+      const pruned: Record<string, Track> = {};
+      for (const id of keepIds) {
+        const tr = savedTrackMap[id];
+        if (tr) pruned[id] = tr;
+      }
+      localStorage.setItem(STORAGE_KEYS.trackCache, JSON.stringify(pruned));
+    } catch {
+      // Ignore
+    }
+  }, [savedTrackMap, favorites, queue, currentTrackId, playlists]);
+
+  // Smooth ~2000ms palette transition when active song changes
   useEffect(() => {
     let cancelled = false;
-    const targetAlbum = currentAlbum;
-    const artworkSource = currentTrack.artwork || targetAlbum.artwork;
+    const artworkSource = currentTrack.artwork || currentAlbum?.artwork || '';
+    const fallback =
+      currentAlbum?.fallbackPalette ??
+      buildDeterministicFallbackPalette(currentTrack.id + currentTrack.title);
 
-    extractPaletteFromArtwork(artworkSource, targetAlbum.fallbackPalette).then(
-      (targetPalette) => {
-        if (cancelled) return;
-        setActivePalette(targetPalette);
+    extractPaletteFromArtwork(artworkSource, fallback).then((targetPalette) => {
+      if (cancelled) return;
+      setActivePalette(targetPalette);
 
-        if (paletteAnimRef.current !== null) {
-          cancelAnimationFrame(paletteAnimRef.current);
-          paletteAnimRef.current = null;
-        }
+      if (paletteAnimRef.current !== null) {
+        cancelAnimationFrame(paletteAnimRef.current);
+        paletteAnimRef.current = null;
+      }
 
-        const startPalette = currentPaletteRef.current;
-        const startDeep: RGBTuple = startPalette.deep ?? [16, 20, 28];
-        const targetDeep: RGBTuple = targetPalette.deep ?? [16, 20, 28];
+      const startPalette = currentPaletteRef.current;
+      const startDeep: RGBTuple = startPalette.deep ?? [16, 20, 28];
+      const targetDeep: RGBTuple = targetPalette.deep ?? [16, 20, 28];
 
-        if (settings.reducedMotion) {
-          currentPaletteRef.current = targetPalette;
-          applyPaletteToCssVars(targetPalette);
-          return;
-        }
+      if (settings.reducedMotion) {
+        currentPaletteRef.current = targetPalette;
+        applyPaletteToCssVars(targetPalette);
+        return;
+      }
 
-        const durationMs = 2000;
-        const startTime = performance.now();
+      const durationMs = 2000;
+      const startTime = performance.now();
 
-        const step = (now: number) => {
-          const rawT = Math.min(1, (now - startTime) / durationMs);
-          const t =
-            rawT < 0.5
-              ? 4 * rawT * rawT * rawT
-              : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
+      const step = (now: number) => {
+        const rawT = Math.min(1, (now - startTime) / durationMs);
+        const t =
+          rawT < 0.5
+            ? 4 * rawT * rawT * rawT
+            : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
-          const interpolated: ThemePalette = {
-            primary: lerpRgb(startPalette.primary, targetPalette.primary, t),
-            secondary: lerpRgb(
-              startPalette.secondary,
-              targetPalette.secondary,
-              t
-            ),
-            accent: lerpRgb(startPalette.accent, targetPalette.accent, t),
-            glow: lerpRgb(startPalette.glow, targetPalette.glow, t),
-            deep: lerpRgb(startDeep, targetDeep, t),
-          };
-
-          currentPaletteRef.current = interpolated;
-          applyPaletteToCssVars(interpolated);
-
-          if (rawT < 1) {
-            paletteAnimRef.current = requestAnimationFrame(step);
-          } else {
-            paletteAnimRef.current = null;
-          }
+        const interpolated: ThemePalette = {
+          primary: lerpRgb(startPalette.primary, targetPalette.primary, t),
+          secondary: lerpRgb(
+            startPalette.secondary,
+            targetPalette.secondary,
+            t
+          ),
+          accent: lerpRgb(startPalette.accent, targetPalette.accent, t),
+          glow: lerpRgb(startPalette.glow, targetPalette.glow, t),
+          deep: lerpRgb(startDeep, targetDeep, t),
         };
 
-        paletteAnimRef.current = requestAnimationFrame(step);
-      }
-    );
+        currentPaletteRef.current = interpolated;
+        applyPaletteToCssVars(interpolated);
+
+        if (rawT < 1) {
+          paletteAnimRef.current = requestAnimationFrame(step);
+        } else {
+          paletteAnimRef.current = null;
+        }
+      };
+
+      paletteAnimRef.current = requestAnimationFrame(step);
+    });
 
     return () => {
       cancelled = true;
@@ -407,13 +603,51 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         paletteAnimRef.current = null;
       }
     };
-  }, [currentTrack.artwork, currentAlbum, settings.reducedMotion]);
+  }, [
+    currentTrack.id,
+    currentTrack.title,
+    currentTrack.artwork,
+    currentAlbum,
+    settings.reducedMotion,
+  ]);
 
   useEffect(() => {
     applyPaletteToCssVars(currentPaletteRef.current);
   }, []);
 
-  // Create persistent audio element once
+  // Automatically retrieve lyrics via LRCLIB (or demo catalog) whenever currentTrack changes
+  useEffect(() => {
+    const controller = new AbortController();
+    setLyricsState({
+      status: 'loading',
+      synced: false,
+      instrumental: false,
+      lines: null,
+      plainLyrics: null,
+    });
+
+    fetchLyricsForTrack(currentTrack, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        setLyricsState(res);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setLyricsState({
+          status: 'error',
+          synced: false,
+          instrumental: false,
+          lines: null,
+          plainLyrics: null,
+          errorMessage:
+            err instanceof Error ? err.message : 'Unable to retrieve lyrics.',
+        });
+      });
+
+    return () => controller.abort();
+  }, [currentTrack]);
+
+  // Create persistent HTML5 audio element for local demo audio
   useEffect(() => {
     const audio = new Audio();
     audio.preload = 'auto';
@@ -431,7 +665,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
-  // Lazily attach Web Audio AnalyserNode on first user playback gesture
   const ensureAudioAnalyser = useCallback(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -470,8 +703,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
-  // Read live Bass, Midrange, Treble bands from Web Audio AnalyserNode
+  // Read live Bass, Midrange, Treble bands strictly when accessible local audio is playing
   const readAudioBands = useCallback((): AudioBandLevels => {
+    if (currentTrack.sourceType !== 'demo') {
+      // YouTube cross-origin audio cannot be analyzed; return live: false for ambient fallback
+      return { bass: 0, mid: 0, treble: 0, overall: 0, live: false };
+    }
+
     const analyser = analyserRef.current;
     const buffer = freqBufferRef.current;
     const audio = audioRef.current;
@@ -488,12 +726,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
 
     analyser.getByteFrequencyData(buffer);
-    const len = buffer.length; // 128 bins at 22050/44100Hz
+    const len = buffer.length;
     if (len === 0) {
       return { bass: 0, mid: 0, treble: 0, overall: 0, live: false };
     }
 
-    // Bass: low bins (0..5), Midrange: (6..28), Treble: (29..72)
     let bassSum = 0;
     const bassEnd = Math.min(len, 6);
     for (let i = 0; i < bassEnd; i++) bassSum += buffer[i];
@@ -513,15 +750,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const overall = bass * 0.5 + mid * 0.32 + treble * 0.18;
 
     return { bass, mid, treble, overall, live: true };
-  }, [settings.borderAudioReactive]);
+  }, [currentTrack.sourceType, settings.borderAudioReactive]);
 
-  // Load new track audio source only when currentTrack.id changes
+  // Switch between Demo Audio and YouTube IFrame cleanly
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    if (loadedTrackIdRef.current !== currentTrack.id) {
-      loadedTrackIdRef.current = currentTrack.id;
+    if (currentTrack.sourceType === 'youtube') {
+      // Pause local demo audio when playing YouTube
+      if (!audio.paused) {
+        audio.pause();
+      }
+      setCurrentTime(0);
+      setDuration(currentTrack.duration || 180);
+      return;
+    }
+
+    // Pause YouTube player when switching back to Demo Audio
+    ytBridgeRef.current?.pause();
+
+    if (loadedDemoTrackIdRef.current !== currentTrack.id) {
+      loadedDemoTrackIdRef.current = currentTrack.id;
       const url = localDemoProvider.resolveAudioUrl(currentTrack);
       setCurrentTime(0);
       setDuration(currentTrack.duration);
@@ -529,7 +779,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (url) {
         audio.src = url;
         audio.load();
-        if (shouldAutoPlayOnLoadRef.current) {
+        if (shouldAutoPlayDemoRef.current) {
           ensureAudioAnalyser();
           audio
             .play()
@@ -540,11 +790,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentTrack, ensureAudioAnalyser]);
 
-  // Sync volume & mute to audio element
+  // Sync volume & mute to both players
   useEffect(() => {
     const audio = audioRef.current;
-    if (!audio) return;
-    audio.volume = isMuted ? 0 : Math.max(0, Math.min(1, settings.volume));
+    if (audio) {
+      audio.volume = isMuted ? 0 : Math.max(0, Math.min(1, settings.volume));
+    }
+    if (ytBridgeRef.current) {
+      ytBridgeRef.current.setVolume(Math.round(settings.volume * 100));
+      ytBridgeRef.current.setMuted(isMuted);
+    }
   }, [settings.volume, isMuted]);
 
   const nextTrack = useCallback(() => {
@@ -558,9 +813,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     } else if (currentIdx === -1 || currentIdx === queue.length - 1) {
       if (repeat === 'off' && currentIdx === queue.length - 1) {
         setIsPlaying(false);
-        if (audioRef.current) {
+        if (currentTrack.sourceType === 'demo' && audioRef.current) {
           audioRef.current.pause();
           audioRef.current.currentTime = 0;
+        } else {
+          ytBridgeRef.current?.pause();
         }
         setCurrentTime(0);
         return;
@@ -570,27 +827,50 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       nextId = queue[currentIdx + 1];
     }
 
-    shouldAutoPlayOnLoadRef.current = true;
+    setPlaybackError(null);
+    shouldAutoPlayDemoRef.current = true;
     setCurrentTrackId(nextId);
-    const nextTrackObj = getTrackById(nextId);
-    if (nextTrackObj) {
-      const albumIdx = albums.findIndex((a) => a.id === nextTrackObj.albumId);
-      if (albumIdx !== -1) setCarouselIndex(albumIdx);
-    }
-  }, [queue, currentTrack.id, shuffle, repeat, getTrackById, albums]);
 
-  // Bind audio timeupdate & ended events
+    const nextObj = getTrackById(nextId);
+    if (nextObj) {
+      const cIdx = carouselEntries.findIndex(
+        (c) =>
+          (c.kind === 'youtube-track' && c.id === nextObj.id) ||
+          (c.kind === 'album' && c.albumId === nextObj.albumId)
+      );
+      if (cIdx !== -1) setCarouselIndex(cIdx);
+    }
+  }, [
+    queue,
+    currentTrack.id,
+    currentTrack.sourceType,
+    shuffle,
+    repeat,
+    getTrackById,
+    carouselEntries,
+  ]);
+
+  // Bind HTML5 audio events (active only when currentTrack.sourceType === 'demo')
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
-    const handleTimeUpdate = () => setCurrentTime(audio.currentTime);
+    const handleTimeUpdate = () => {
+      if (currentTrack.sourceType === 'demo') {
+        setCurrentTime(audio.currentTime);
+      }
+    };
     const handleLoadedMetadata = () => {
-      if (Number.isFinite(audio.duration) && audio.duration > 0) {
+      if (
+        currentTrack.sourceType === 'demo' &&
+        Number.isFinite(audio.duration) &&
+        audio.duration > 0
+      ) {
         setDuration(audio.duration);
       }
     };
     const handleEnded = () => {
+      if (currentTrack.sourceType !== 'demo') return;
       if (repeat === 'one') {
         audio.currentTime = 0;
         audio
@@ -601,8 +881,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         nextTrack();
       }
     };
-    const handlePlay = () => setIsPlaying(true);
-    const handlePause = () => setIsPlaying(false);
+    const handlePlay = () => {
+      if (currentTrack.sourceType === 'demo') setIsPlaying(true);
+    };
+    const handlePause = () => {
+      if (currentTrack.sourceType === 'demo') setIsPlaying(false);
+    };
 
     audio.addEventListener('timeupdate', handleTimeUpdate);
     audio.addEventListener('loadedmetadata', handleLoadedMetadata);
@@ -617,31 +901,83 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       audio.removeEventListener('play', handlePlay);
       audio.removeEventListener('pause', handlePause);
     };
-  }, [repeat, nextTrack]);
+  }, [currentTrack.sourceType, repeat, nextTrack]);
+
+  // YouTube bridge registration & state sync
+  const registerYouTubeBridge = useCallback(
+    (bridge: YouTubePlayerBridge | null) => {
+      ytBridgeRef.current = bridge;
+      if (bridge) {
+        bridge.setVolume(Math.round(settings.volume * 100));
+        bridge.setMuted(isMuted);
+      }
+    },
+    [settings.volume, isMuted]
+  );
+
+  const syncYouTubePlaybackState = useCallback(
+    (patch: {
+      isPlaying?: boolean;
+      currentTime?: number;
+      duration?: number;
+      ended?: boolean;
+      error?: string | null;
+    }) => {
+      if (currentTrack.sourceType !== 'youtube') return;
+      if (patch.isPlaying !== undefined) setIsPlaying(patch.isPlaying);
+      if (patch.currentTime !== undefined) setCurrentTime(patch.currentTime);
+      if (patch.duration !== undefined && patch.duration > 0) {
+        setDuration(patch.duration);
+      }
+      if (patch.error !== undefined) setPlaybackError(patch.error);
+      if (patch.ended) {
+        if (repeat === 'one') {
+          ytBridgeRef.current?.seekTo(0);
+          ytBridgeRef.current?.play();
+        } else {
+          nextTrack();
+        }
+      }
+    },
+    [currentTrack.sourceType, repeat, nextTrack]
+  );
 
   const togglePlay = useCallback(() => {
+    setPlaybackError(null);
+    if (currentTrack.sourceType === 'youtube') {
+      if (isPlaying) {
+        ytBridgeRef.current?.pause();
+      } else {
+        ytBridgeRef.current?.play();
+      }
+      return;
+    }
+
     const audio = audioRef.current;
     if (!audio) return;
     if (audio.paused) {
       ensureAudioAnalyser();
-      shouldAutoPlayOnLoadRef.current = true;
+      shouldAutoPlayDemoRef.current = true;
       audio
         .play()
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
     } else {
-      shouldAutoPlayOnLoadRef.current = false;
+      shouldAutoPlayDemoRef.current = false;
       audio.pause();
       setIsPlaying(false);
     }
-  }, [ensureAudioAnalyser]);
+  }, [currentTrack.sourceType, isPlaying, ensureAudioAnalyser]);
 
   const playTrack = useCallback(
-    (trackId: string, newQueue?: string[]) => {
-      const target = getTrackById(trackId);
+    (trackId: string, newQueue?: string[], trackObj?: Track) => {
+      if (trackObj) {
+        registerTracks([trackObj]);
+      }
+      const target = trackObj ?? getTrackById(trackId);
       if (!target) return;
 
-      ensureAudioAnalyser();
+      setPlaybackError(null);
 
       if (newQueue && newQueue.length > 0) {
         setQueue(newQueue);
@@ -649,23 +985,41 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setQueue((prev) => [trackId, ...prev]);
       }
 
-      const albumIdx = albums.findIndex((a) => a.id === target.albumId);
-      if (albumIdx !== -1) setCarouselIndex(albumIdx);
+      const cIdx = carouselEntries.findIndex(
+        (c) =>
+          (c.kind === 'youtube-track' && c.id === target.id) ||
+          (c.kind === 'album' && c.albumId === target.albumId)
+      );
+      if (cIdx !== -1) setCarouselIndex(cIdx);
 
-      if (trackId === currentTrack.id && audioRef.current) {
-        audioRef.current.currentTime = 0;
-        shouldAutoPlayOnLoadRef.current = true;
-        audioRef.current
-          .play()
-          .then(() => setIsPlaying(true))
-          .catch(() => setIsPlaying(false));
+      if (target.sourceType === 'demo') {
+        ensureAudioAnalyser();
+        if (trackId === currentTrack.id && audioRef.current) {
+          audioRef.current.currentTime = 0;
+          shouldAutoPlayDemoRef.current = true;
+          audioRef.current
+            .play()
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+          return;
+        }
+        shouldAutoPlayDemoRef.current = true;
+      } else if (trackId === currentTrack.id) {
+        ytBridgeRef.current?.seekTo(0);
+        ytBridgeRef.current?.play();
         return;
       }
 
-      shouldAutoPlayOnLoadRef.current = true;
       setCurrentTrackId(trackId);
     },
-    [albums, currentTrack.id, ensureAudioAnalyser, getTrackById, queue]
+    [
+      registerTracks,
+      getTrackById,
+      queue,
+      carouselEntries,
+      ensureAudioAnalyser,
+      currentTrack.id,
+    ]
   );
 
   const playAlbum = useCallback(
@@ -695,28 +1049,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const prevTrack = useCallback(() => {
-    const audio = audioRef.current;
-    if (audio && audio.currentTime > 3) {
-      audio.currentTime = 0;
+    if (currentTime > 3) {
+      if (currentTrack.sourceType === 'youtube') {
+        ytBridgeRef.current?.seekTo(0);
+      } else if (audioRef.current) {
+        audioRef.current.currentTime = 0;
+      }
       setCurrentTime(0);
       return;
     }
+
     if (queue.length === 0) return;
     const currentIdx = queue.indexOf(currentTrack.id);
     const prevIdx = currentIdx <= 0 ? queue.length - 1 : currentIdx - 1;
-    shouldAutoPlayOnLoadRef.current = true;
+    setPlaybackError(null);
+    shouldAutoPlayDemoRef.current = true;
     setCurrentTrackId(queue[prevIdx]);
-  }, [queue, currentTrack.id]);
+  }, [currentTime, currentTrack.sourceType, currentTrack.id, queue]);
 
   const seek = useCallback(
     (seconds: number) => {
-      const audio = audioRef.current;
-      if (!audio) return;
-      const clamped = Math.max(0, Math.min(seconds, audio.duration || duration));
-      audio.currentTime = clamped;
+      const clamped = Math.max(0, Math.min(seconds, duration || 1));
       setCurrentTime(clamped);
+      if (currentTrack.sourceType === 'youtube') {
+        ytBridgeRef.current?.seekTo(clamped);
+      } else if (audioRef.current) {
+        audioRef.current.currentTime = clamped;
+      }
     },
-    [duration]
+    [currentTrack.sourceType, duration]
   );
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
@@ -734,9 +1095,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const toggleMute = useCallback(() => setIsMuted((m) => !m), []);
 
-  const addToQueue = useCallback((trackId: string) => {
-    setQueue((prev) => [...prev, trackId]);
-  }, []);
+  const addToQueue = useCallback(
+    (trackId: string, trackObj?: Track) => {
+      if (trackObj) registerTracks([trackObj]);
+      setQueue((prev) => [...prev, trackId]);
+    },
+    [registerTracks]
+  );
 
   const removeFromQueue = useCallback((index: number) => {
     setQueue((prev) => prev.filter((_, idx) => idx !== index));
@@ -775,13 +1140,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [favorites]
   );
 
-  const toggleFavoriteTrack = useCallback((trackId: string) => {
-    setFavorites((prev) =>
-      prev.includes(trackId)
-        ? prev.filter((id) => id !== trackId)
-        : [trackId, ...prev]
-    );
-  }, []);
+  const toggleFavoriteTrack = useCallback(
+    (trackId: string, trackObj?: Track) => {
+      if (trackObj) registerTracks([trackObj]);
+      setFavorites((prev) =>
+        prev.includes(trackId)
+          ? prev.filter((id) => id !== trackId)
+          : [trackId, ...prev]
+      );
+    },
+    [registerTracks]
+  );
 
   const isAlbumSaved = useCallback(
     (albumId: string) => savedAlbums.includes(albumId),
@@ -798,7 +1167,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   // Playlists CRUD
   const createPlaylist = useCallback(
-    (name: string, description = '', initialTrackId?: string): Playlist => {
+    (
+      name: string,
+      description = '',
+      initialTrack?: Track | string
+    ): Playlist => {
+      let initialTrackId: string | undefined;
+      if (typeof initialTrack === 'string') {
+        initialTrackId = initialTrack;
+      } else if (initialTrack) {
+        registerTracks([initialTrack]);
+        initialTrackId = initialTrack.id;
+      }
+
       const trimmed = name.trim() || 'Untitled Playlist';
       const created: Playlist = {
         id: `pl-${Date.now()}`,
@@ -810,7 +1191,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setPlaylists((prev) => [created, ...prev]);
       return created;
     },
-    []
+    [registerTracks]
   );
 
   const renamePlaylist = useCallback(
@@ -844,15 +1225,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [selectedPlaylistId]
   );
 
-  const addTrackToPlaylist = useCallback((playlistId: string, trackId: string) => {
-    setPlaylists((prev) =>
-      prev.map((pl) =>
-        pl.id === playlistId
-          ? { ...pl, trackIds: [...pl.trackIds, trackId] }
-          : pl
-      )
-    );
-  }, []);
+  const addTrackToPlaylist = useCallback(
+    (playlistId: string, trackId: string, trackObj?: Track) => {
+      if (trackObj) registerTracks([trackObj]);
+      setPlaylists((prev) =>
+        prev.map((pl) =>
+          pl.id === playlistId
+            ? { ...pl, trackIds: [...pl.trackIds, trackId] }
+            : pl
+        )
+      );
+    },
+    [registerTracks]
+  );
 
   const removeTrackFromPlaylist = useCallback(
     (playlistId: string, index: number) => {
@@ -897,7 +1282,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const navigateTo = useCallback(
     (
       view: AppView,
-      params?: { albumId?: string; artistId?: string; playlistId?: string }
+      params?: {
+        albumId?: string;
+        artistId?: string;
+        playlistId?: string;
+        youtubePlaylistId?: string;
+        youtubeChannelId?: string;
+      }
     ) => {
       setHistory((prev) => [
         ...prev.slice(-15),
@@ -906,12 +1297,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           albumId: selectedAlbumId,
           artistId: selectedArtistId,
           playlistId: selectedPlaylistId,
+          youtubePlaylistId: selectedYouTubePlaylistId,
+          youtubeChannelId: selectedYouTubeChannelId,
         },
       ]);
       setActiveView(view);
       setSelectedAlbumId(params?.albumId ?? null);
       setSelectedArtistId(params?.artistId ?? null);
       setSelectedPlaylistId(params?.playlistId ?? null);
+      setSelectedYouTubePlaylistId(params?.youtubePlaylistId ?? null);
+      setSelectedYouTubeChannelId(params?.youtubeChannelId ?? null);
 
       if (view !== 'home' && settings.visualMode !== 'normal') {
         setSettings((prev) => ({ ...prev, visualMode: 'normal' }));
@@ -922,6 +1317,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       selectedAlbumId,
       selectedArtistId,
       selectedPlaylistId,
+      selectedYouTubePlaylistId,
+      selectedYouTubeChannelId,
       settings.visualMode,
     ]
   );
@@ -933,6 +1330,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setSelectedAlbumId(null);
         setSelectedArtistId(null);
         setSelectedPlaylistId(null);
+        setSelectedYouTubePlaylistId(null);
+        setSelectedYouTubeChannelId(null);
         return prev;
       }
       const last = prev[prev.length - 1];
@@ -940,6 +1339,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedAlbumId(last.albumId);
       setSelectedArtistId(last.artistId);
       setSelectedPlaylistId(last.playlistId);
+      setSelectedYouTubePlaylistId(last.youtubePlaylistId);
+      setSelectedYouTubeChannelId(last.youtubeChannelId);
       return prev.slice(0, -1);
     });
   }, []);
@@ -959,7 +1360,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setManualHidden(visibilityMode === 'manual-immersive');
   }, []);
 
-  // Configurable 3s / 5s Auto-hide timer & activity listeners
+  // Configurable 3s / 5s Auto-hide timer
   const autoHideDelayMs =
     settings.visibilityMode === 'auto-3s'
       ? 3000
@@ -1040,10 +1441,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         ? manualHidden
         : false;
 
+  const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
+
   const value: VybeContextValue = {
     tracks,
     albums,
     artists,
+    carouselEntries,
+    youtubeConfigured,
+    youtubeNotice,
+    discoveredYouTubeTracks,
+    registerTracks,
     getTrackById,
     getAlbumById,
     getArtistById,
@@ -1058,6 +1466,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     isMuted,
     isQueueOpen,
     setIsQueueOpen,
+    playbackError,
+    clearPlaybackError,
+    registerYouTubeBridge,
+    syncYouTubePlaybackState,
     togglePlay,
     playTrack,
     playAlbum,
@@ -1073,6 +1485,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     removeFromQueue,
     moveQueueItem,
     resetQueueToAlbum,
+    lyricsState,
     readAudioBands,
     audioAnalyserAvailable,
     carouselIndex,
@@ -1094,6 +1507,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     selectedAlbumId,
     selectedArtistId,
     selectedPlaylistId,
+    selectedYouTubePlaylistId,
+    selectedYouTubeChannelId,
     searchQuery,
     setSearchQuery,
     canGoBack: history.length > 0 || activeView !== 'home',

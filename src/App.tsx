@@ -1,19 +1,22 @@
 import { Eye } from 'lucide-react';
 import { useEffect } from 'react';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
-import { AmbientBackground } from './components/AmbientBackground';
+import { AudioReactiveBorder } from './components/AudioReactiveBorder';
+import { FullscreenCanvas } from './components/FullscreenCanvas';
 import { LargeClock } from './components/LargeClock';
 import { PlaybackBar } from './components/PlaybackBar';
 import { QueuePanel } from './components/QueuePanel';
-import { ReactiveBorders } from './components/ReactiveBorders';
 import { TopBar } from './components/TopBar';
 import { VisualModesStage } from './components/VisualModesStage';
+import { YouTubePlayerController } from './components/YouTubePlayerController';
 import { AlbumDetailsView } from './components/views/AlbumDetailsView';
 import { ArtistProfileView } from './components/views/ArtistProfileView';
 import { LibraryView } from './components/views/LibraryView';
 import { PlaylistView } from './components/views/PlaylistView';
 import { SearchView } from './components/views/SearchView';
 import { SettingsView } from './components/views/SettingsView';
+import { YouTubeChannelView } from './components/views/YouTubeChannelView';
+import { YouTubePlaylistView } from './components/views/YouTubePlaylistView';
 import { VybeProvider, useVybe } from './context/VybeContext';
 
 function VybeShell() {
@@ -80,18 +83,22 @@ function VybeShell() {
         return <LibraryView />;
       case 'playlist':
         return <PlaylistView />;
+      case 'yt-playlist':
+        return <YouTubePlaylistView />;
+      case 'yt-channel':
+        return <YouTubeChannelView />;
       case 'settings':
         return <SettingsView />;
       case 'home':
       default:
         return (
-          <div className="flex-1 flex flex-col items-center justify-center min-h-0 w-full gap-2">
+          <div className="w-full h-full flex flex-col items-center justify-center px-4 pt-12 pb-24 pointer-events-none">
             {/* Large Top-Center Clock remains visible even when Normal HUD auto-hides */}
-            <div className="shrink-0">
+            <div className="shrink-0 mb-2">
               <LargeClock />
             </div>
 
-            {/* Curved 3D Album Carousel fades out when Auto-Hide activates */}
+            {/* Curved 3D Album Carousel centered horizontally relative to full viewport */}
             <div
               className={`w-full transition-opacity duration-500 ease-out ${
                 isUiHidden
@@ -106,21 +113,35 @@ function VybeShell() {
     }
   };
 
+  const showQueueLayer =
+    (isNormalMode || isCanvasLyrics) && activeView === 'home';
+
   return (
     <div
-      className={`relative w-screen h-screen overflow-hidden flex flex-col justify-between ${
+      className={`relative w-screen h-screen overflow-hidden ${
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
     >
-      {/* Fullscreen Animated Canvas / Gradient Engine */}
-      <AmbientBackground />
+      {/* Fullscreen Animated Canvas / Gradient Engine (z-0) */}
+      <FullscreenCanvas />
 
-      {/* Music-Reactive Screen Perimeter Lighting (always visible) */}
-      <ReactiveBorders />
+      {/* Organic Audio-Reactive Screen Perimeter Waves (z-10, always visible) */}
+      <AudioReactiveBorder />
 
-      {/* Top Navigation Bar (fades out over 500ms on Auto-Hide / Manual Immersive) */}
+      {/* Center Stage Layer (fixed inset-0 z-20): always centered relative to full viewport width */}
+      <main
+        className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out ${
+          !isHomeNormal && isNormalMode && isUiHidden
+            ? 'opacity-0 pointer-events-none'
+            : 'opacity-100 pointer-events-auto'
+        }`}
+      >
+        {renderMainStage()}
+      </main>
+
+      {/* Top Navigation Bar (fixed top-0 z-30, fades smoothly on Auto-Hide) */}
       <div
-        className={`relative z-30 transition-opacity duration-500 ease-out ${
+        className={`fixed top-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
           isUiHidden
             ? 'opacity-0 pointer-events-none'
             : 'opacity-100 pointer-events-auto'
@@ -129,39 +150,22 @@ function VybeShell() {
         <TopBar />
       </div>
 
-      {/* Main Content Stage */}
-      <main className="relative z-20 flex-1 min-h-0 w-full flex items-stretch gap-5 px-4 sm:px-6 py-1 overflow-hidden">
-        {/* Left Floating Queue: visible in Normal Mode & optionally Canvas+Lyrics when UI is visible */}
-        {(isNormalMode || isCanvasLyrics) && (
-          <div
-            className={`flex transition-opacity duration-500 ease-out ${
-              isUiHidden
-                ? 'opacity-0 pointer-events-none'
-                : 'opacity-100 pointer-events-auto'
-            }`}
-          >
-            <QueuePanel />
-          </div>
-        )}
-
-        {/* Center Stage:
-            - In Home Normal mode, LargeClock stays visible while Carousel inside fades on isUiHidden.
-            - In Canvas+Lyrics mode, LargeClock & Centered 3D Lyrics stay visible even when UI hides.
-            - In subviews (Search/Album/Artist/Library/Playlist), fades cleanly on isUiHidden. */}
+      {/* Left Floating Queue Overlay (independent fixed layer; never shifts center stage) */}
+      {showQueueLayer && (
         <div
-          className={`flex-1 min-w-0 min-h-0 flex transition-opacity duration-500 ease-out ${
-            !isHomeNormal && isNormalMode && isUiHidden
+          className={`transition-opacity duration-500 ease-out ${
+            isUiHidden
               ? 'opacity-0 pointer-events-none'
               : 'opacity-100 pointer-events-auto'
           }`}
         >
-          {renderMainStage()}
+          <QueuePanel />
         </div>
-      </main>
+      )}
 
-      {/* Floating Bottom Playback Capsule */}
+      {/* Floating Bottom Playback Capsule (fixed bottom-0 z-30, centered relative to full viewport) */}
       <div
-        className={`relative z-30 transition-opacity duration-500 ease-out ${
+        className={`fixed bottom-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
           isUiHidden
             ? 'opacity-0 pointer-events-none'
             : 'opacity-100 pointer-events-auto'
@@ -170,13 +174,16 @@ function VybeShell() {
         <PlaybackBar />
       </div>
 
+      {/* Compliant Official YouTube IFrame Player (persistent & visible when YouTube track is active) */}
+      <YouTubePlayerController />
+
       {/* Accessible Exit from Manual Immersive Mode */}
       {isUiHidden && settings.visibilityMode === 'manual-immersive' && (
         <button
           type="button"
           onClick={revealControls}
           aria-label="Show player controls"
-          className="fixed bottom-6 right-6 z-40 flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium text-zinc-200 vybe-glass-subtle opacity-60 hover:opacity-100 hover:bg-white/15 transition-all"
+          className="fixed bottom-6 left-6 z-40 flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium text-zinc-200 vybe-glass-subtle opacity-70 hover:opacity-100 hover:bg-white/15 transition-all"
         >
           <Eye className="w-3.5 h-3.5" />
           <span>Show Controls</span>

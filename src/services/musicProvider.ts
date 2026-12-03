@@ -18,7 +18,7 @@ class LocalDemoProvider implements MusicProviderAdapter {
     name: 'VYBE Demo Audio Engine',
     status: 'connected',
     description:
-      'Local synthesized demonstration audio with real playback, seeking, and synchronized lyric timing.',
+      'Accessible synthesized demonstration audio supporting real Web Audio AnalyserNode waveform borders.',
   };
 
   getTracks(): Track[] {
@@ -34,56 +34,33 @@ class LocalDemoProvider implements MusicProviderAdapter {
   }
 
   resolveAudioUrl(track: Track): string | null {
+    if (!track.synth) return null;
     return getOrCreateDemoAudioUrl(track.id, track.duration, track.synth);
-  }
-}
-
-class UnconfiguredExternalProvider implements MusicProviderAdapter {
-  readonly id: ProviderId;
-  readonly info: MusicProviderInfo;
-
-  constructor(id: ProviderId, name: string, description: string) {
-    this.id = id;
-    this.info = {
-      id,
-      name,
-      status: 'not-configured',
-      description,
-    };
-  }
-
-  getTracks(): Track[] {
-    return [];
-  }
-
-  getAlbums(): Album[] {
-    return [];
-  }
-
-  getArtists(): Artist[] {
-    return [];
-  }
-
-  resolveAudioUrl(): string | null {
-    return null;
   }
 }
 
 export const localDemoProvider = new LocalDemoProvider();
 
-export const REGISTERED_PROVIDERS: MusicProviderInfo[] = [
-  localDemoProvider.info,
-  new UnconfiguredExternalProvider(
-    'spotify',
-    'Spotify Web Playback',
-    'Modular adapter slot ready for future OAuth + Web Playback SDK integration.'
-  ).info,
-  new UnconfiguredExternalProvider(
-    'youtube',
-    'YouTube Music Audio',
-    'Modular adapter slot ready for future media API integration.'
-  ).info,
-];
+export function getRegisteredProviders(youtubeConfigured: boolean): MusicProviderInfo[] {
+  return [
+    {
+      id: 'youtube',
+      name: 'YouTube Data API v3 + IFrame Player',
+      status: youtubeConfigured ? 'connected' : 'not-configured',
+      description: youtubeConfigured
+        ? 'Active server-side discovery and official compliant YouTube IFrame playback.'
+        : 'Server YOUTUBE_API_KEY secret not detected; add it in AI Studio Secrets to enable YouTube search & playback.',
+    },
+    localDemoProvider.info,
+    {
+      id: 'spotify',
+      name: 'Spotify Web Playback',
+      status: 'not-configured',
+      description:
+        'Modular adapter slot ready for future OAuth + Web Playback SDK integration.',
+    },
+  ];
+}
 
 export function formatTime(seconds: number): string {
   if (!Number.isFinite(seconds) || seconds < 0) return '0:00';

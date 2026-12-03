@@ -1,14 +1,17 @@
 import { Check, ListPlus, Plus } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { Track } from '../types/music';
 
 interface AddToPlaylistButtonProps {
   trackId: string;
+  trackObj?: Track;
   compact?: boolean;
 }
 
 export function AddToPlaylistButton({
   trackId,
+  trackObj,
   compact = false,
 }: AddToPlaylistButtonProps) {
   const {
@@ -44,7 +47,7 @@ export function AddToPlaylistButton({
   }, [open]);
 
   const handleAdd = (playlistId: string) => {
-    addTrackToPlaylist(playlistId, trackId);
+    addTrackToPlaylist(playlistId, trackId, trackObj);
     setJustAddedId(playlistId);
     window.setTimeout(() => {
       setJustAddedId(null);
@@ -55,7 +58,7 @@ export function AddToPlaylistButton({
   const handleCreateAndAdd = (e: React.FormEvent) => {
     e.preventDefault();
     if (!newName.trim()) return;
-    const pl = createPlaylist(newName, '', trackId);
+    const pl = createPlaylist(newName, '', trackObj ?? trackId);
     setNewName('');
     setCreating(false);
     setJustAddedId(pl.id);

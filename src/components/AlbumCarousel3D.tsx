@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Play } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef } from 'react';
 import { useVybe } from '../context/VybeContext';
@@ -14,21 +14,25 @@ function getCircularOffset(index: number, active: number, total: number): number
 
 export function AlbumCarousel3D() {
   const {
-    albums,
+    carouselEntries,
     carouselIndex,
     setCarouselIndex,
     navigateTo,
+    playTrack,
+    discoveredYouTubeTracks,
     settings,
   } = useVybe();
 
-  const total = albums.length;
+  const total = carouselEntries.length;
+  const safeIndex = total > 0 ? carouselIndex % total : 0;
   const wheelLockRef = useRef<number>(0);
 
   const stepCarousel = useCallback(
     (delta: number) => {
-      setCarouselIndex((carouselIndex + delta + total) % total);
+      if (total === 0) return;
+      setCarouselIndex((safeIndex + delta + total) % total);
     },
-    [carouselIndex, setCarouselIndex, total]
+    [safeIndex, setCarouselIndex, total]
   );
 
   useEffect(() => {
@@ -57,7 +61,21 @@ export function AlbumCarousel3D() {
     stepCarousel(dominantDelta > 0 ? 1 : -1);
   };
 
-  const selectedAlbum = albums[carouselIndex] ?? albums[0];
+  if (total === 0) return null;
+
+  const selected = carouselEntries[safeIndex] ?? carouselEntries[0];
+
+  const handleActivateCenter = () => {
+    if (selected.kind === 'youtube-track' && selected.track) {
+      playTrack(
+        selected.track.id,
+        discoveredYouTubeTracks.map((t) => t.id),
+        selected.track
+      );
+    } else if (selected.albumId) {
+      navigateTo('album', { albumId: selected.albumId });
+    }
+  };
 
   return (
     <section
@@ -67,7 +85,7 @@ export function AlbumCarousel3D() {
     >
       {/* Compact Curved CoverFlow 3D Perspective Stage */}
       <div
-        className="relative w-full max-w-4xl h-[230px] sm:h-[246px] xl:h-[260px] flex items-center justify-center"
+        className="relative w-full max-w-4xl h-[228px] sm:h-[244px] xl:h-[258px] flex items-center justify-center"
         style={{
           perspective: '1150px',
           transformStyle: 'preserve-3d',
@@ -83,22 +101,20 @@ export function AlbumCarousel3D() {
           aria-hidden="true"
         />
 
-        {albums.map((album, idx) => {
-          const offset = getCircularOffset(idx, carouselIndex, total);
+        {carouselEntries.map((entry, idx) => {
+          const offset = getCircularOffset(idx, safeIndex, total);
           const absOffset = Math.abs(offset);
           const isCenter = offset === 0;
-          // Display 5-6 overlapping covers along a shallow curved arc
           const visible = absOffset <= 3;
 
           if (!visible) return null;
 
-          // Curved CoverFlow arc math: compact central cover (~204px) + receding angled neighbors
           const sign = offset === 0 ? 0 : offset > 0 ? 1 : -1;
           const translateX =
             offset === 0
               ? 0
-              : sign * (absOffset === 1 ? 158 : absOffset === 2 ? 278 : 374);
-          const translateY = absOffset * absOffset * 3.5; // shallow downward arc
+              : sign * (absOffset === 1 ? 156 : absOffset === 2 ? 274 : 368);
+          const translateY = absOffset * absOffset * 3.5;
           const translateZ = isCenter
             ? 24
             : absOffset === 1
@@ -128,7 +144,7 @@ export function AlbumCarousel3D() {
 
           return (
             <motion.div
-              key={album.id}
+              key={entry.id}
               initial={false}
               animate={{
                 x: translateX,
@@ -158,7 +174,7 @@ export function AlbumCarousel3D() {
               }
               onClick={() => {
                 if (isCenter) {
-                  navigateTo('album', { albumId: album.id });
+                  handleActivateCenter();
                 } else {
                   setCarouselIndex(idx);
                 }
@@ -172,23 +188,23 @@ export function AlbumCarousel3D() {
               tabIndex={isCenter ? 0 : -1}
               aria-label={
                 isCenter
-                  ? `Open ${album.title} by ${album.artistName}`
-                  : `Select ${album.title} by ${album.artistName}`
+                  ? `${entry.kind === 'youtube-track' ? 'Play' : 'Open'} ${entry.title} by ${entry.subtitle}`
+                  : `Select ${entry.title} by ${entry.subtitle}`
               }
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
                   if (isCenter) {
-                    navigateTo('album', { albumId: album.id });
+                    handleActivateCenter();
                   } else {
                     setCarouselIndex(idx);
                   }
                 }
               }}
             >
-              {/* Compact 195-210px Square Album Cover */}
+              {/* Compact 176-206px Square Cover */}
               <div
-                className={`relative w-[176px] h-[176px] sm:w-[196px] sm:h-[196px] xl:w-[208px] xl:h-[208px] rounded-xl overflow-hidden transition-shadow duration-500 ${
+                className={`relative w-[176px] h-[176px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-xl overflow-hidden transition-shadow duration-500 ${
                   isCenter
                     ? 'ring-1 ring-white/30'
                     : 'ring-1 ring-white/12'
@@ -200,13 +216,19 @@ export function AlbumCarousel3D() {
                 }}
               >
                 <ArtworkImage
-                  src={album.artwork}
-                  alt={`${album.title} album artwork`}
-                  fallbackLabel={album.title}
+                  src={entry.artwork}
+                  alt={`${entry.title} artwork`}
+                  fallbackLabel={entry.title}
                   className="w-full h-full object-cover"
                 />
 
-                <div className="absolute inset-0 bg-gradient-to-tr from-black/20 via-transparent to-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300" />
+                <div className="absolute inset-0 bg-gradient-to-tr from-black/25 via-transparent to-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+                  {isCenter && entry.kind === 'youtube-track' && (
+                    <div className="w-11 h-11 rounded-full bg-black/60 backdrop-blur-md flex items-center justify-center border border-white/25">
+                      <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                    </div>
+                  )}
+                </div>
               </div>
 
               {/* Subtle Mirror Reflection */}
@@ -223,10 +245,10 @@ export function AlbumCarousel3D() {
                   aria-hidden="true"
                 >
                   <img
-                    src={album.artwork}
+                    src={entry.artwork}
                     alt=""
                     referrerPolicy="no-referrer"
-                    className="w-full h-[196px] xl:h-[208px] object-cover blur-[1.5px]"
+                    className="w-full h-[194px] xl:h-[206px] object-cover blur-[1.5px]"
                   />
                 </div>
               )}
@@ -234,45 +256,49 @@ export function AlbumCarousel3D() {
           );
         })}
 
-        {/* Subtle Hover-Focused Side Arrows */}
+        {/* Prev / Next Arrows */}
         <button
           type="button"
           onClick={() => stepCarousel(-1)}
-          aria-label="Previous album in carousel"
-          className="absolute left-1 sm:left-4 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-70 hover:opacity-100"
+          aria-label="Previous cover in carousel"
+          className="absolute left-2 sm:left-6 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-70 hover:opacity-100"
         >
           <ChevronLeft className="w-4 h-4" />
         </button>
         <button
           type="button"
           onClick={() => stepCarousel(1)}
-          aria-label="Next album in carousel"
-          className="absolute right-1 sm:right-4 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-70 hover:opacity-100"
+          aria-label="Next cover in carousel"
+          className="absolute right-2 sm:right-6 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-70 hover:opacity-100"
         >
           <ChevronRight className="w-4 h-4" />
         </button>
       </div>
 
-      {/* Minimal Caption & Pagination Dots (no large card below carousel) */}
-      <div className="mt-1 flex flex-col items-center gap-2 z-20">
+      {/* Minimal Caption & Pagination Dots */}
+      <div className="mt-1 flex flex-col items-center gap-2 z-20 max-w-md px-4">
         <button
           type="button"
-          onClick={() => navigateTo('album', { albumId: selectedAlbum.id })}
-          className="text-[11px] font-medium tracking-wide text-zinc-200/85 hover:text-white transition-colors drop-shadow-[0_2px_6px_rgba(0,0,0,0.7)]"
+          onClick={handleActivateCenter}
+          className="text-[11px] font-medium tracking-wide text-zinc-200/90 hover:text-white transition-colors truncate max-w-xs drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
         >
-          {selectedAlbum.title}
+          {selected.title}
         </button>
 
-        <div className="flex items-center gap-1.5" role="tablist" aria-label="Album selector">
-          {albums.map((album, idx) => {
-            const active = idx === carouselIndex;
+        <div
+          className="flex items-center gap-1.5"
+          role="tablist"
+          aria-label="Carousel selection"
+        >
+          {carouselEntries.map((entry, idx) => {
+            const active = idx === safeIndex;
             return (
               <button
-                key={album.id}
+                key={entry.id}
                 type="button"
                 role="tab"
                 aria-selected={active}
-                aria-label={`Select ${album.title}`}
+                aria-label={`Select ${entry.title}`}
                 onClick={() => setCarouselIndex(idx)}
                 className={`rounded-full transition-all ${
                   active

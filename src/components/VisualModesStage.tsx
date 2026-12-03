@@ -7,11 +7,11 @@ import { LyricsEngine } from './LyricsEngine';
 export function VisualModesStage() {
   const { settings, currentTrack, currentAlbum, navigateTo } = useVybe();
 
-  // MODE 2 — CANVAS + LYRICS (Image 3: Top-center clock + centered dimensional 3D lyrics)
+  // MODE 2 — CANVAS + LYRICS (Centered LargeClock + Centered Cylindrical 3D Lyrics)
   if (settings.visualMode === 'canvas-lyrics') {
     return (
-      <div className="flex-1 w-full h-full min-h-0 flex flex-col items-center justify-between pt-2 pb-4 px-4">
-        <div className="shrink-0">
+      <div className="w-full h-full flex flex-col items-center justify-center pt-6 pb-24 px-4">
+        <div className="shrink-0 mb-2">
           <LargeClock />
         </div>
 
@@ -22,9 +22,9 @@ export function VisualModesStage() {
     );
   }
 
-  // MODE 3 — LYRICS ONLY (Image 2: Clean square artwork + title/artist on left, scrolling glow lyrics on right)
+  // MODE 3 — LYRICS ONLY (Left artwork + right synchronized scrolling lyrics)
   return (
-    <div className="flex-1 w-full h-full min-h-0 max-w-6xl mx-auto px-6 sm:px-12 py-4 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
+    <div className="w-full h-full max-w-6xl mx-auto px-6 sm:px-12 pt-14 pb-28 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
       {/* Left: Square Artwork + Minimal Centered Title & Artist */}
       <motion.div
         initial={settings.reducedMotion ? false : { opacity: 0, x: -14 }}
@@ -34,13 +34,21 @@ export function VisualModesStage() {
       >
         <button
           type="button"
-          onClick={() => navigateTo('album', { albumId: currentAlbum.id })}
+          onClick={() => {
+            if (currentTrack.sourceType === 'demo' && currentAlbum) {
+              navigateTo('album', { albumId: currentAlbum.id });
+            } else if (currentTrack.channelId) {
+              navigateTo('yt-channel', {
+                youtubeChannelId: currentTrack.channelId,
+              });
+            }
+          }}
           className="w-56 h-56 sm:w-68 sm:h-68 xl:w-[300px] xl:h-[300px] rounded-xl overflow-hidden ring-1 ring-white/15 hover:scale-[1.02] transition-transform"
           style={{
             boxShadow:
               '0 28px 65px -12px rgba(0,0,0,0.72), 0 0 55px -12px rgba(var(--vybe-glow), 0.28)',
           }}
-          aria-label={`Open ${currentAlbum.title}`}
+          aria-label={`Inspect ${currentTrack.title}`}
         >
           <ArtworkImage
             src={currentTrack.artwork}
@@ -55,9 +63,15 @@ export function VisualModesStage() {
           </h2>
           <button
             type="button"
-            onClick={() =>
-              navigateTo('artist', { artistId: currentTrack.artistId })
-            }
+            onClick={() => {
+              if (currentTrack.sourceType === 'demo') {
+                navigateTo('artist', { artistId: currentTrack.artistId });
+              } else if (currentTrack.channelId) {
+                navigateTo('yt-channel', {
+                  youtubeChannelId: currentTrack.channelId,
+                });
+              }
+            }}
             className="text-xs sm:text-sm text-zinc-300/75 hover:text-white transition-colors mt-0.5"
           >
             {currentTrack.artistName}
@@ -66,7 +80,7 @@ export function VisualModesStage() {
       </motion.div>
 
       {/* Right: Synchronized Scrolling Lyrics */}
-      <div className="lg:col-span-7 h-full min-h-[260px] max-h-[72vh]">
+      <div className="lg:col-span-7 h-full min-h-[260px] max-h-[68vh]">
         <LyricsEngine variant="scrolling" />
       </div>
     </div>
