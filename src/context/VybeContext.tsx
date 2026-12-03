@@ -20,6 +20,10 @@ import {
   lerpRgb,
 } from '../services/colorEngine';
 import { fetchLyricsForTrack } from '../services/lyricsService';
+import {
+  fetchArtistReleases,
+  resolveTrackMetadata,
+} from '../services/metadataService';
 import { localDemoProvider } from '../services/musicProvider';
 import {
   discoverYouTubeMusic,
@@ -30,12 +34,17 @@ import {
   AppView,
   Artist,
   AudioBandLevels,
+  BackgroundMode,
+  LyricsCandidate,
   LyricsState,
+  MusicBrainzReleaseGroup,
   Playlist,
   RepeatMode,
   RGBTuple,
   ThemePalette,
   Track,
+  TrackLyricsOverride,
+  TrackMetadataOverride,
   VisibilityMode,
   VisualMode,
   VybeSettings,
@@ -47,6 +56,8 @@ const STORAGE_KEYS = {
   savedAlbums: 'vybe_saved_albums_v1',
   playlists: 'vybe_playlists_v1',
   trackCache: 'vybe_saved_tracks_v1',
+  lyricsOverrides: 'vybe_lyrics_overrides_v1',
+  metadataOverrides: 'vybe_metadata_overrides_v1',
 } as const;
 
 const prefersReducedMotionOS = () =>
@@ -55,6 +66,7 @@ const prefersReducedMotionOS = () =>
 
 const DEFAULT_SETTINGS: VybeSettings = {
   visualMode: 'normal',
+  backgroundMode: 'visualizer',
   visibilityMode: 'always',
   showClock: true,
   clockFormat: '12h',
@@ -86,10 +98,14 @@ function readNormalizedSettings(): VybeSettings {
       visibilityMode = 'auto-3s';
     }
 
+    const backgroundMode: BackgroundMode =
+      parsed.backgroundMode === 'video' ? 'video' : 'visualizer';
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       visibilityMode,
+      backgroundMode,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -119,9 +135,11 @@ export interface CarouselEntry {
   title: string;
   subtitle: string;
   artwork: string;
-  kind: 'album' | 'youtube-track';
+  kind: 'album' | 'mb-release' | 'track-fallback';
   albumId?: string;
+  mbRelease?: MusicBrainzReleaseGroup;
   track?: Track;
+  isCurrentRelease?: boolean;
 }
 
 interface HistoryEntry {
@@ -131,6 +149,7 @@ interface HistoryEntry {
   playlistId: string | null;
   youtubePlaylistId: string | null;
   youtubeChannelId: string | null;
+  mbReleaseId: string | null;
 }
 
 interface VybeContextValue {
@@ -139,10 +158,11 @@ interface VybeContextValue {
   albums: Album[];
   artists: Artist[];
   carouselEntries: CarouselEntry[];
+  artistReleasesLoading: boolean;
   youtubeConfigured: boolean;
   youtubeNotice: string | null;
   discoveredYouTubeTracks: Track[];
-  registerTracks: (newTracks: Track[]) => void;
+  registerTracks: (newTracks: Track[], overwrite?: boolean) => void;
   getTrackById: (id: string) => Track | undefined;
   getAlbumById: (id: string) => Album | undefined;
   getArtistById: (id: string) => Artist | undefined;
@@ -162,7 +182,7 @@ interface VybeContextValue {
   playbackError: string | null;
   clearPlaybackError: () => void;
 
-  // YouTube bridge hooks (used strictly by single YouTubePlayerController)
+  // YouTube bridge hooks
   registerYouTubeBridge: (bridge: YouTubePlayerBridge | null) => void;
   syncYouTubePlaybackState: (patch: {
     isPlaying?: boolean;
@@ -189,10 +209,19 @@ interface VybeContextValue {
   moveQueueItem: (fromIndex: number, toIndex: number) => void;
   resetQueueToAlbum: (albumId: string) => void;
 
-  // Lyrics (LRCLIB + Demo)
+  // Lyrics, Manual Selection, Offset & Metadata Overrides
   lyricsState: LyricsState;
+  lyricsOffset: number;
+  setLyricsOffset: (offsetSec: number) => void;
+  adjustLyricsOffset: (deltaSec: number) => void;
+  selectManualLyricsCandidate: (candidate: LyricsCandidate) => void;
+  clearManualLyricsSelection: () => void;
+  updateTrackMetadataOverride: (
+    trackId: string,
+    override: TrackMetadataOverride
+  ) => void;
 
-  // Real Web Audio Analyser reader (returns live: false when unavailable)
+  // Real Web Audio Analyser reader
   readAudioBands: () => AudioBandLevels;
   audioAnalyserAvailable: boolean;
 
@@ -238,6 +267,7 @@ interface VybeContextValue {
   selectedPlaylistId: string | null;
   selectedYouTubePlaylistId: string | null;
   selectedYouTubeChannelId: string | null;
+  selectedMbReleaseId: string | null;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   canGoBack: boolean;
@@ -250,6 +280,7 @@ interface VybeContextValue {
       playlistId?: string;
       youtubePlaylistId?: string;
       youtubeChannelId?: string;
+      mbReleaseId?: string;
     }
   ) => void;
 
@@ -257,6 +288,7 @@ interface VybeContextValue {
   settings: VybeSettings;
   updateSettings: (patch: Partial<VybeSettings>) => void;
   setVisualMode: (mode: VisualMode) => void;
+  setBackgroundMode: (mode: BackgroundMode) => void;
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
 
@@ -288,13 +320,34 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [savedTrackMap, setSavedTrackMap] = useState<Record<string, Track>>(
     () => readStorage<Record<string, Track>>(STORAGE_KEYS.trackCache, {})
   );
+  const [lyricsOverrides, setLyricsOverrides] = useState<
+    Record<string, TrackLyricsOverride>
+  >(() =>
+    readStorage<Record<string, TrackLyricsOverride>>(
+      STORAGE_KEYS.lyricsOverrides,
+      {}
+    )
+  );
+  const [metadataOverrides, setMetadataOverrides] = useState<
+    Record<string, TrackMetadataOverride>
+  >(() =>
+    readStorage<Record<string, TrackMetadataOverride>>(
+      STORAGE_KEYS.metadataOverrides,
+      {}
+    )
+  );
 
-  // YouTube Discovery state
+  // YouTube Discovery & Artist Releases state
   const [youtubeConfigured, setYoutubeConfigured] = useState<boolean>(false);
   const [youtubeNotice, setYoutubeNotice] = useState<string | null>(null);
   const [discoveredYouTubeTracks, setDiscoveredYouTubeTracks] = useState<
     Track[]
   >([]);
+  const [artistReleases, setArtistReleases] = useState<
+    MusicBrainzReleaseGroup[]
+  >([]);
+  const [artistReleasesLoading, setArtistReleasesLoading] =
+    useState<boolean>(false);
 
   // Playback state
   const [queue, setQueue] = useState<string[]>(() => [
@@ -314,7 +367,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [carouselIndex, setCarouselIndex] = useState<number>(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
 
-  // Lyrics state (LRCLIB + Demo)
+  // Lyrics state
   const [lyricsState, setLyricsState] = useState<LyricsState>({
     status: 'idle',
     synced: false,
@@ -336,6 +389,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [selectedYouTubeChannelId, setSelectedYouTubeChannelId] = useState<
     string | null
   >(null);
+  const [selectedMbReleaseId, setSelectedMbReleaseId] = useState<string | null>(
+    null
+  );
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
 
@@ -368,34 +424,57 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const albums = useMemo(() => localDemoProvider.getAlbums(), []);
   const artists = useMemo(() => localDemoProvider.getArtists(), []);
 
-  // Combined track lookup (Demo + cached/discovered YouTube tracks)
+  // Combined normalized track lookup (Demo + discovered/cached YouTube + user overrides)
   const allTracksMap = useMemo(() => {
     const map = new Map<string, Track>();
     for (const t of demoTracks) map.set(t.id, t);
-    for (const t of Object.values(savedTrackMap)) map.set(t.id, t);
     for (const t of discoveredYouTubeTracks) map.set(t.id, t);
+    for (const t of Object.values(savedTrackMap)) {
+      map.set(t.id, t);
+    }
+
+    // Apply user metadata overrides consistently across Queue, PlaybackBar, Search & Lyrics
+    for (const [id, ov] of Object.entries(metadataOverrides)) {
+      const existing = map.get(id);
+      if (existing) {
+        map.set(id, {
+          ...existing,
+          title: ov.title || existing.title,
+          artistName: ov.artistName || existing.artistName,
+          featuredArtists: ov.featuredArtists ?? existing.featuredArtists,
+          albumTitle: ov.albumTitle || existing.albumTitle,
+          metadataStatus: 'manual',
+        });
+      }
+    }
+
     return map;
-  }, [demoTracks, savedTrackMap, discoveredYouTubeTracks]);
+  }, [demoTracks, savedTrackMap, discoveredYouTubeTracks, metadataOverrides]);
 
   const tracks = useMemo(
     () => Array.from(allTracksMap.values()),
     [allTracksMap]
   );
 
-  const registerTracks = useCallback((newTracks: Track[]) => {
-    if (!newTracks || newTracks.length === 0) return;
-    setSavedTrackMap((prev) => {
-      const next = { ...prev };
-      let changed = false;
-      for (const t of newTracks) {
-        if (!next[t.id] && t.sourceType === 'youtube') {
-          next[t.id] = t;
-          changed = true;
+  const registerTracks = useCallback(
+    (newTracks: Track[], overwrite = false) => {
+      if (!newTracks || newTracks.length === 0) return;
+      setSavedTrackMap((prev) => {
+        const next = { ...prev };
+        let changed = false;
+        for (const t of newTracks) {
+          if (t.sourceType !== 'youtube') continue;
+          const existing = next[t.id];
+          if (!existing || overwrite) {
+            next[t.id] = existing && !overwrite ? existing : t;
+            changed = true;
+          }
         }
-      }
-      return changed ? next : prev;
-    });
-  }, []);
+        return changed ? next : prev;
+      });
+    },
+    []
+  );
 
   const getTrackById = useCallback(
     (id: string) => allTracksMap.get(id),
@@ -423,29 +502,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [currentTrack, getAlbumById, albums]
   );
 
-  // Build carousel entries: prefer live YouTube music discovery when configured, plus demo albums
-  const carouselEntries: CarouselEntry[] = useMemo(() => {
-    if (discoveredYouTubeTracks.length >= 5) {
-      return discoveredYouTubeTracks.slice(0, 7).map((t) => ({
-        id: t.id,
-        title: t.title,
-        subtitle: t.artistName,
-        artwork: t.artwork,
-        kind: 'youtube-track',
-        track: t,
-      }));
-    }
-    return albums.map((a) => ({
-      id: a.id,
-      title: a.title,
-      subtitle: a.artistName,
-      artwork: a.artwork,
-      kind: 'album',
-      albumId: a.id,
-    }));
-  }, [discoveredYouTubeTracks, albums]);
+  const lyricsOffset = lyricsOverrides[currentTrack.id]?.offsetSec ?? 0;
 
-  // Check YouTube server status & load music discovery once
+  // Check YouTube server status & load initial music discovery once
   useEffect(() => {
     const controller = new AbortController();
     getYouTubeStatus(controller.signal).then(async ({ configured }) => {
@@ -479,7 +538,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     return () => controller.abort();
   }, [registerTracks]);
 
-  // Persist localStorage (only persist track cache up to 120 tracks so storage stays lean)
+  // Persist localStorage
   useEffect(() => {
     try {
       localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
@@ -517,6 +576,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     try {
+      localStorage.setItem(
+        STORAGE_KEYS.lyricsOverrides,
+        JSON.stringify(lyricsOverrides)
+      );
+    } catch {
+      // Ignore
+    }
+  }, [lyricsOverrides]);
+
+  useEffect(() => {
+    try {
+      localStorage.setItem(
+        STORAGE_KEYS.metadataOverrides,
+        JSON.stringify(metadataOverrides)
+      );
+    } catch {
+      // Ignore
+    }
+  }, [metadataOverrides]);
+
+  useEffect(() => {
+    try {
       const keepIds = new Set<string>([
         ...favorites,
         ...queue,
@@ -534,7 +615,191 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [savedTrackMap, favorites, queue, currentTrackId, playlists]);
 
-  // Smooth ~2000ms palette transition when active song changes
+  // Enrich YouTube track via MusicBrainz & Cover Art Archive on selection
+  useEffect(() => {
+    if (currentTrack.sourceType !== 'youtube') return;
+    if (
+      currentTrack.metadataStatus === 'verified' ||
+      currentTrack.metadataStatus === 'unmatched'
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    resolveTrackMetadata(currentTrack, controller.signal)
+      .then((resolved) => {
+        if (controller.signal.aborted) return;
+        const hasManualOverride = Boolean(metadataOverrides[currentTrack.id]);
+
+        const finalTitle = hasManualOverride
+          ? currentTrack.title
+          : resolved.normalizedTitle || currentTrack.title;
+        const finalArtist = hasManualOverride
+          ? currentTrack.artistName
+          : resolved.resolvedArtist || currentTrack.artistName;
+        const finalAlbum = hasManualOverride
+          ? currentTrack.albumTitle
+          : resolved.albumTitle || currentTrack.albumTitle;
+        const finalArtwork =
+          resolved.officialArtwork ||
+          currentTrack.youtubeArtwork ||
+          currentTrack.artwork;
+
+        const updated: Track = {
+          ...currentTrack,
+          title: finalTitle,
+          artistName: finalArtist,
+          featuredArtists:
+            resolved.featuredArtists.length > 0
+              ? resolved.featuredArtists
+              : currentTrack.featuredArtists,
+          albumTitle: finalAlbum,
+          releaseType: resolved.releaseType || currentTrack.releaseType,
+          releaseDate: resolved.releaseDate || currentTrack.releaseDate,
+          musicBrainz: resolved.musicBrainz,
+          officialArtwork: resolved.officialArtwork,
+          artwork: finalArtwork,
+          metadataStatus: hasManualOverride
+            ? 'manual'
+            : resolved.musicBrainz.confidence === 'low'
+              ? 'unmatched'
+              : 'verified',
+        };
+
+        registerTracks([updated], true);
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        registerTracks(
+          [{ ...currentTrack, metadataStatus: 'unmatched' }],
+          true
+        );
+      });
+
+    return () => controller.abort();
+  }, [currentTrack, metadataOverrides, registerTracks]);
+
+  // Artist-Based Discography Retrieval for the 3D Carousel
+  useEffect(() => {
+    if (currentTrack.sourceType === 'demo') {
+      setArtistReleases([]);
+      setArtistReleasesLoading(false);
+      const cIdx = albums.findIndex((a) => a.id === currentTrack.albumId);
+      if (cIdx !== -1) setCarouselIndex(cIdx);
+      return;
+    }
+
+    // Wait briefly until MusicBrainz metadata resolution finishes if pending
+    if (currentTrack.metadataStatus === 'pending') {
+      setArtistReleasesLoading(true);
+      return;
+    }
+
+    const artistName = currentTrack.artistName;
+    const mbArtistId = currentTrack.musicBrainz?.artistId;
+    if (!artistName) {
+      setArtistReleases([]);
+      setArtistReleasesLoading(false);
+      return;
+    }
+
+    const controller = new AbortController();
+    setArtistReleasesLoading(true);
+
+    fetchArtistReleases(artistName, mbArtistId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        const releases = res.releases || [];
+        setArtistReleases(releases);
+
+        if (releases.length > 0) {
+          const rgId = currentTrack.musicBrainz?.releaseGroupId;
+          const normAlbum = currentTrack.albumTitle.toLowerCase();
+          const matchIdx = releases.findIndex(
+            (r) =>
+              (rgId && r.id === rgId) ||
+              (normAlbum && r.title.toLowerCase() === normAlbum)
+          );
+          setCarouselIndex(matchIdx !== -1 ? matchIdx : 0);
+        } else {
+          setCarouselIndex(0);
+        }
+      })
+      .catch(() => {
+        if (controller.signal.aborted) return;
+        setArtistReleases([]);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setArtistReleasesLoading(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    currentTrack.id,
+    currentTrack.sourceType,
+    currentTrack.metadataStatus,
+    currentTrack.artistName,
+    currentTrack.musicBrainz?.artistId,
+    currentTrack.musicBrainz?.releaseGroupId,
+    currentTrack.albumTitle,
+    currentTrack.albumId,
+    albums,
+  ]);
+
+  // Build Carousel Entries: strictly artist releases for current track (no unrelated artists)
+  const carouselEntries: CarouselEntry[] = useMemo(() => {
+    if (currentTrack.sourceType === 'demo') {
+      return albums.map((a) => ({
+        id: a.id,
+        title: a.title,
+        subtitle: a.artistName,
+        artwork: a.artwork,
+        kind: 'album',
+        albumId: a.id,
+        isCurrentRelease: a.id === currentTrack.albumId,
+      }));
+    }
+
+    if (artistReleases.length > 0) {
+      const rgId = currentTrack.musicBrainz?.releaseGroupId;
+      const normAlbum = currentTrack.albumTitle.toLowerCase();
+
+      return artistReleases.map((rel) => {
+        const isCurrent = Boolean(
+          (rgId && rel.id === rgId) ||
+            (normAlbum && rel.title.toLowerCase() === normAlbum)
+        );
+        return {
+          id: rel.id,
+          title: rel.title,
+          subtitle: `${rel.artistName} · ${rel.primaryType}`,
+          artwork:
+            rel.artwork ||
+            (isCurrent
+              ? currentTrack.officialArtwork || currentTrack.artwork
+              : ''),
+          kind: 'mb-release',
+          mbRelease: rel,
+          isCurrentRelease: isCurrent,
+        };
+      });
+    }
+
+    // Verified fallback for current track only (never random unrelated artists)
+    return [
+      {
+        id: currentTrack.id,
+        title: currentTrack.albumTitle || currentTrack.title,
+        subtitle: currentTrack.artistName,
+        artwork: currentTrack.artwork,
+        kind: 'track-fallback',
+        track: currentTrack,
+        isCurrentRelease: true,
+      },
+    ];
+  }, [currentTrack, albums, artistReleases]);
+
+  // Smooth ~2000ms palette transition when active artwork/song changes
   useEffect(() => {
     let cancelled = false;
     const artworkSource = currentTrack.artwork || currentAlbum?.artwork || '';
@@ -615,20 +880,64 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     applyPaletteToCssVars(currentPaletteRef.current);
   }, []);
 
-  // Automatically retrieve lyrics via LRCLIB (or demo catalog) whenever currentTrack changes
-  useEffect(() => {
-    const controller = new AbortController();
-    setLyricsState({
-      status: 'loading',
-      synced: false,
-      instrumental: false,
-      lines: null,
-      plainLyrics: null,
-    });
+  // Track last verified lyrics match per track ID so enrichment NEVER downgrades working synced lyrics
+  const verifiedSyncedTrackRef = useRef<string | null>(null);
 
-    fetchLyricsForTrack(currentTrack, controller.signal)
+  useEffect(() => {
+    const manualOv = lyricsOverrides[currentTrack.id];
+    if (
+      manualOv &&
+      (manualOv.selectedCandidateId ||
+        manualOv.lines ||
+        manualOv.plainLyrics !== undefined)
+    ) {
+      setLyricsState({
+        status: 'loaded',
+        synced: Boolean(manualOv.synced && manualOv.lines?.length),
+        instrumental: false,
+        lines: manualOv.lines ?? null,
+        plainLyrics: manualOv.plainLyrics ?? null,
+        matchedTrack: manualOv.matchedTrack || currentTrack.title,
+        matchedArtist: manualOv.matchedArtist || currentTrack.artistName,
+        source: 'LRCLIB (Selected)',
+        isManualSelection: true,
+      });
+      return;
+    }
+
+    // Do NOT overwrite already-working synchronized lyrics when metadata finishes enriching
+    if (
+      verifiedSyncedTrackRef.current === currentTrack.id &&
+      lyricsState.status === 'loaded' &&
+      lyricsState.synced &&
+      !metadataOverrides[currentTrack.id]
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    setLyricsState((prev) =>
+      prev.status === 'loaded' && verifiedSyncedTrackRef.current === currentTrack.id
+        ? prev
+        : {
+            status: 'loading',
+            synced: false,
+            instrumental: false,
+            lines: null,
+            plainLyrics: null,
+          }
+    );
+
+    fetchLyricsForTrack(
+      currentTrack,
+      controller.signal,
+      Boolean(metadataOverrides[currentTrack.id])
+    )
       .then((res) => {
         if (controller.signal.aborted) return;
+        if (res.status === 'loaded' && res.synced) {
+          verifiedSyncedTrackRef.current = currentTrack.id;
+        }
         setLyricsState(res);
       })
       .catch((err) => {
@@ -645,7 +954,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       });
 
     return () => controller.abort();
-  }, [currentTrack]);
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    currentTrack.id,
+    currentTrack.title,
+    currentTrack.artistName,
+    currentTrack.albumTitle,
+    lyricsOverrides,
+    metadataOverrides,
+  ]);
 
   // Create persistent HTML5 audio element for local demo audio
   useEffect(() => {
@@ -706,7 +1023,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   // Read live Bass, Midrange, Treble bands strictly when accessible local audio is playing
   const readAudioBands = useCallback((): AudioBandLevels => {
     if (currentTrack.sourceType !== 'demo') {
-      // YouTube cross-origin audio cannot be analyzed; return live: false for ambient fallback
       return { bass: 0, mid: 0, treble: 0, overall: 0, live: false };
     }
 
@@ -752,22 +1068,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     return { bass, mid, treble, overall, live: true };
   }, [currentTrack.sourceType, settings.borderAudioReactive]);
 
-  // Switch between Demo Audio and YouTube IFrame cleanly
+  // Switch between Demo Audio and YouTube IFrame cleanly (only react on track id / source change)
+  const prevSourceSwitchIdRef = useRef<string | null>(null);
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
 
+    const isSameTrack = prevSourceSwitchIdRef.current === currentTrack.id;
+    prevSourceSwitchIdRef.current = currentTrack.id;
+
     if (currentTrack.sourceType === 'youtube') {
-      // Pause local demo audio when playing YouTube
-      if (!audio.paused) {
-        audio.pause();
+      if (!audio.paused) audio.pause();
+      if (!isSameTrack) {
+        setCurrentTime(0);
+        setDuration(currentTrack.duration || 180);
       }
-      setCurrentTime(0);
-      setDuration(currentTrack.duration || 180);
       return;
     }
 
-    // Pause YouTube player when switching back to Demo Audio
     ytBridgeRef.current?.pause();
 
     if (loadedDemoTrackIdRef.current !== currentTrack.id) {
@@ -827,30 +1145,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       nextId = queue[currentIdx + 1];
     }
 
+    verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
     setCurrentTrackId(nextId);
+  }, [queue, currentTrack.id, currentTrack.sourceType, shuffle, repeat]);
 
-    const nextObj = getTrackById(nextId);
-    if (nextObj) {
-      const cIdx = carouselEntries.findIndex(
-        (c) =>
-          (c.kind === 'youtube-track' && c.id === nextObj.id) ||
-          (c.kind === 'album' && c.albumId === nextObj.albumId)
-      );
-      if (cIdx !== -1) setCarouselIndex(cIdx);
-    }
-  }, [
-    queue,
-    currentTrack.id,
-    currentTrack.sourceType,
-    shuffle,
-    repeat,
-    getTrackById,
-    carouselEntries,
-  ]);
-
-  // Bind HTML5 audio events (active only when currentTrack.sourceType === 'demo')
+  // Bind HTML5 audio events
   useEffect(() => {
     const audio = audioRef.current;
     if (!audio) return;
@@ -978,19 +1279,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (!target) return;
 
       setPlaybackError(null);
+      if (trackId !== currentTrack.id) {
+        verifiedSyncedTrackRef.current = null;
+      }
 
       if (newQueue && newQueue.length > 0) {
         setQueue(newQueue);
       } else if (!queue.includes(trackId)) {
         setQueue((prev) => [trackId, ...prev]);
       }
-
-      const cIdx = carouselEntries.findIndex(
-        (c) =>
-          (c.kind === 'youtube-track' && c.id === target.id) ||
-          (c.kind === 'album' && c.albumId === target.albumId)
-      );
-      if (cIdx !== -1) setCarouselIndex(cIdx);
 
       if (target.sourceType === 'demo') {
         ensureAudioAnalyser();
@@ -1012,14 +1309,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       setCurrentTrackId(trackId);
     },
-    [
-      registerTracks,
-      getTrackById,
-      queue,
-      carouselEntries,
-      ensureAudioAnalyser,
-      currentTrack.id,
-    ]
+    [registerTracks, getTrackById, queue, ensureAudioAnalyser, currentTrack.id]
   );
 
   const playAlbum = useCallback(
@@ -1062,6 +1352,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (queue.length === 0) return;
     const currentIdx = queue.indexOf(currentTrack.id);
     const prevIdx = currentIdx <= 0 ? queue.length - 1 : currentIdx - 1;
+    verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
     shouldAutoPlayDemoRef.current = true;
     setCurrentTrackId(queue[prevIdx]);
@@ -1132,6 +1423,88 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setQueue([...album.trackIds]);
     },
     [getAlbumById]
+  );
+
+  // Lyrics Offset & Manual Overrides
+  const setLyricsOffset = useCallback(
+    (offsetSec: number) => {
+      const clamped = Math.max(-30, Math.min(30, Number(offsetSec.toFixed(2))));
+      setLyricsOverrides((prev) => ({
+        ...prev,
+        [currentTrack.id]: {
+          ...prev[currentTrack.id],
+          offsetSec: clamped,
+        },
+      }));
+    },
+    [currentTrack.id]
+  );
+
+  const adjustLyricsOffset = useCallback(
+    (deltaSec: number) => {
+      const cur = lyricsOverrides[currentTrack.id]?.offsetSec ?? 0;
+      const next = Math.max(-30, Math.min(30, Number((cur + deltaSec).toFixed(2))));
+      setLyricsOverrides((prev) => ({
+        ...prev,
+        [currentTrack.id]: {
+          ...prev[currentTrack.id],
+          offsetSec: next,
+        },
+      }));
+    },
+    [currentTrack.id, lyricsOverrides]
+  );
+
+  const selectManualLyricsCandidate = useCallback(
+    (candidate: LyricsCandidate) => {
+      setLyricsOverrides((prev) => ({
+        ...prev,
+        [currentTrack.id]: {
+          offsetSec: prev[currentTrack.id]?.offsetSec ?? 0,
+          selectedCandidateId: candidate.id,
+          synced: candidate.synced,
+          lines: candidate.lines,
+          plainLyrics: candidate.plainLyrics,
+          matchedTrack: candidate.trackName,
+          matchedArtist: candidate.artistName,
+        },
+      }));
+    },
+    [currentTrack.id]
+  );
+
+  const clearManualLyricsSelection = useCallback(() => {
+    verifiedSyncedTrackRef.current = null;
+    setLyricsOverrides((prev) => {
+      const existing = prev[currentTrack.id];
+      if (!existing) return prev;
+      return {
+        ...prev,
+        [currentTrack.id]: {
+          offsetSec: existing.offsetSec ?? 0,
+        },
+      };
+    });
+  }, [currentTrack.id]);
+
+  const updateTrackMetadataOverride = useCallback(
+    (trackId: string, override: TrackMetadataOverride) => {
+      verifiedSyncedTrackRef.current = null;
+      setMetadataOverrides((prev) => ({
+        ...prev,
+        [trackId]: override,
+      }));
+      // Reset manual lyrics selection so automatic lookup re-runs with corrected metadata
+      setLyricsOverrides((prev) => {
+        const existing = prev[trackId];
+        if (!existing) return prev;
+        return {
+          ...prev,
+          [trackId]: { offsetSec: existing.offsetSec ?? 0 },
+        };
+      });
+    },
+    []
   );
 
   // Favorites & Library
@@ -1288,6 +1661,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         playlistId?: string;
         youtubePlaylistId?: string;
         youtubeChannelId?: string;
+        mbReleaseId?: string;
       }
     ) => {
       setHistory((prev) => [
@@ -1299,6 +1673,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           playlistId: selectedPlaylistId,
           youtubePlaylistId: selectedYouTubePlaylistId,
           youtubeChannelId: selectedYouTubeChannelId,
+          mbReleaseId: selectedMbReleaseId,
         },
       ]);
       setActiveView(view);
@@ -1307,6 +1682,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedPlaylistId(params?.playlistId ?? null);
       setSelectedYouTubePlaylistId(params?.youtubePlaylistId ?? null);
       setSelectedYouTubeChannelId(params?.youtubeChannelId ?? null);
+      setSelectedMbReleaseId(params?.mbReleaseId ?? null);
 
       if (view !== 'home' && settings.visualMode !== 'normal') {
         setSettings((prev) => ({ ...prev, visualMode: 'normal' }));
@@ -1319,6 +1695,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       selectedPlaylistId,
       selectedYouTubePlaylistId,
       selectedYouTubeChannelId,
+      selectedMbReleaseId,
       settings.visualMode,
     ]
   );
@@ -1332,6 +1709,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setSelectedPlaylistId(null);
         setSelectedYouTubePlaylistId(null);
         setSelectedYouTubeChannelId(null);
+        setSelectedMbReleaseId(null);
         return prev;
       }
       const last = prev[prev.length - 1];
@@ -1341,6 +1719,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedPlaylistId(last.playlistId);
       setSelectedYouTubePlaylistId(last.youtubePlaylistId);
       setSelectedYouTubeChannelId(last.youtubeChannelId);
+      setSelectedMbReleaseId(last.mbReleaseId);
       return prev.slice(0, -1);
     });
   }, []);
@@ -1352,6 +1731,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const setVisualMode = useCallback((visualMode: VisualMode) => {
     setSettings((prev) => ({ ...prev, visualMode }));
+  }, []);
+
+  const setBackgroundMode = useCallback((backgroundMode: BackgroundMode) => {
+    setSettings((prev) => ({ ...prev, backgroundMode }));
   }, []);
 
   const setVisibilityMode = useCallback((visibilityMode: VisibilityMode) => {
@@ -1448,6 +1831,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     albums,
     artists,
     carouselEntries,
+    artistReleasesLoading,
     youtubeConfigured,
     youtubeNotice,
     discoveredYouTubeTracks,
@@ -1486,6 +1870,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     moveQueueItem,
     resetQueueToAlbum,
     lyricsState,
+    lyricsOffset,
+    setLyricsOffset,
+    adjustLyricsOffset,
+    selectManualLyricsCandidate,
+    clearManualLyricsSelection,
+    updateTrackMetadataOverride,
     readAudioBands,
     audioAnalyserAvailable,
     carouselIndex,
@@ -1509,6 +1899,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     selectedPlaylistId,
     selectedYouTubePlaylistId,
     selectedYouTubeChannelId,
+    selectedMbReleaseId,
     searchQuery,
     setSearchQuery,
     canGoBack: history.length > 0 || activeView !== 'home',
@@ -1517,6 +1908,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     settings,
     updateSettings,
     setVisualMode,
+    setBackgroundMode,
     setVisibilityMode,
     activePalette,
     isUiHidden,

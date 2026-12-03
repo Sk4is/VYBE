@@ -12,6 +12,7 @@ import { YouTubePlayerController } from './components/YouTubePlayerController';
 import { AlbumDetailsView } from './components/views/AlbumDetailsView';
 import { ArtistProfileView } from './components/views/ArtistProfileView';
 import { LibraryView } from './components/views/LibraryView';
+import { MusicBrainzAlbumView } from './components/views/MusicBrainzAlbumView';
 import { PlaylistView } from './components/views/PlaylistView';
 import { SearchView } from './components/views/SearchView';
 import { SettingsView } from './components/views/SettingsView';
@@ -22,6 +23,7 @@ import { VybeProvider, useVybe } from './context/VybeContext';
 function VybeShell() {
   const {
     activeView,
+    currentTrack,
     settings,
     isUiHidden,
     revealControls,
@@ -32,6 +34,11 @@ function VybeShell() {
   const isNormalMode = settings.visualMode === 'normal';
   const isHomeNormal = isNormalMode && activeView === 'home';
   const isCanvasLyrics = settings.visualMode === 'canvas-lyrics';
+  const isVideoBg =
+    isHomeNormal &&
+    settings.backgroundMode === 'video' &&
+    currentTrack.sourceType === 'youtube' &&
+    Boolean(currentTrack.youtubeVideoId);
 
   // Global keyboard shortcuts: Space (play/pause), Escape / 'i' (reveal/toggle immersive UI)
   useEffect(() => {
@@ -75,6 +82,8 @@ function VybeShell() {
     switch (activeView) {
       case 'album':
         return <AlbumDetailsView />;
+      case 'mb-album':
+        return <MusicBrainzAlbumView />;
       case 'artist':
         return <ArtistProfileView />;
       case 'search':
@@ -92,22 +101,30 @@ function VybeShell() {
       case 'home':
       default:
         return (
-          <div className="w-full h-full flex flex-col items-center justify-center px-4 pt-12 pb-24 pointer-events-none">
+          <div
+            className={`w-full h-full flex flex-col items-center px-4 pointer-events-none ${
+              isVideoBg
+                ? 'justify-start pt-14'
+                : 'justify-center pt-12 pb-24'
+            }`}
+          >
             {/* Large Top-Center Clock remains visible even when Normal HUD auto-hides */}
             <div className="shrink-0 mb-2">
               <LargeClock />
             </div>
 
             {/* Curved 3D Album Carousel centered horizontally relative to full viewport */}
-            <div
-              className={`w-full transition-opacity duration-500 ease-out ${
-                isUiHidden
-                  ? 'opacity-0 pointer-events-none'
-                  : 'opacity-100 pointer-events-auto'
-              }`}
-            >
-              <AlbumCarousel3D />
-            </div>
+            {!isVideoBg && (
+              <div
+                className={`w-full transition-opacity duration-500 ease-out ${
+                  isUiHidden
+                    ? 'opacity-0 pointer-events-none'
+                    : 'opacity-100 pointer-events-auto'
+                }`}
+              >
+                <AlbumCarousel3D />
+              </div>
+            )}
           </div>
         );
     }

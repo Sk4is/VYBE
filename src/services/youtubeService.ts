@@ -9,11 +9,15 @@ interface ApiVideoDto {
   id: string;
   youtubeVideoId: string;
   title: string;
+  originalTitle?: string;
+  originalChannel?: string;
+  featuredArtists?: string[];
   artistId: string;
   artistName: string;
   channelTitle: string;
   duration: number;
   artwork: string;
+  youtubeArtwork?: string;
   publishedAt: string;
   embeddable: boolean;
   isOfficialHint: boolean;
@@ -21,6 +25,7 @@ interface ApiVideoDto {
 
 function mapDtoToTrack(dto: ApiVideoDto): Track {
   const yearMatch = dto.publishedAt?.slice(0, 4);
+  const ytArt = dto.youtubeArtwork || dto.artwork;
   return {
     id: dto.id,
     sourceType: 'youtube',
@@ -28,16 +33,22 @@ function mapDtoToTrack(dto: ApiVideoDto): Track {
     embeddable: dto.embeddable,
     isOfficialHint: dto.isOfficialHint,
     title: dto.title,
+    originalTitle: dto.originalTitle || dto.title,
+    originalChannel: dto.originalChannel || dto.channelTitle,
+    featuredArtists: dto.featuredArtists || [],
     artistId: dto.artistId,
     channelId: dto.artistId,
     artistName: dto.artistName,
     albumId: dto.id,
     albumTitle: dto.isOfficialHint
-      ? `Official · ${dto.artistName}`
+      ? `${dto.artistName} · Single`
       : dto.channelTitle,
     trackNumber: 1,
     duration: dto.duration || 180,
     artwork: dto.artwork,
+    youtubeArtwork: ytArt,
+    officialArtwork: null,
+    metadataStatus: 'pending',
     genre: yearMatch ? `YouTube · ${yearMatch}` : 'YouTube Music',
     sourceLabel: 'YouTube',
     lyrics: null,
@@ -115,6 +126,24 @@ export async function searchYouTubeMusic(
     channels: data.channels || [],
     nextPageToken: data.nextPageToken || null,
   };
+}
+
+export async function matchYouTubeRecording(
+  title: string,
+  artist: string,
+  duration = 0,
+  signal?: AbortSignal
+): Promise<Track | null> {
+  const params = new URLSearchParams({
+    title,
+    artist,
+    duration: String(Math.round(duration || 0)),
+  });
+  const data = await fetchApiJson<{ track: ApiVideoDto | null }>(
+    `/api/youtube/match-track?${params.toString()}`,
+    signal
+  );
+  return data.track ? mapDtoToTrack(data.track) : null;
 }
 
 export async function fetchYouTubePlaylist(

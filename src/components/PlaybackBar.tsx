@@ -1,4 +1,5 @@
 import {
+  Film,
   Heart,
   ListMusic,
   Mic2,
@@ -9,6 +10,7 @@ import {
   Shuffle,
   SkipBack,
   SkipForward,
+  Sparkles,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -46,6 +48,7 @@ export function PlaybackBar() {
     isFavoriteTrack,
     toggleFavoriteTrack,
     setVisualMode,
+    setBackgroundMode,
     navigateTo,
   } = useVybe();
 
@@ -53,6 +56,14 @@ export function PlaybackBar() {
   const progressPct =
     duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
   const activeVol = isMuted ? 0 : settings.volume;
+
+  const artistDisplay =
+    currentTrack.featuredArtists &&
+    currentTrack.featuredArtists.length > 0 &&
+    !currentTrack.artistName.toLowerCase().includes('ft.') &&
+    !currentTrack.artistName.toLowerCase().includes('feat.')
+      ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
+      : currentTrack.artistName;
 
   const openArtistOrChannel = () => {
     if (currentTrack.sourceType === 'youtube' && currentTrack.channelId) {
@@ -63,7 +74,11 @@ export function PlaybackBar() {
   };
 
   const openAlbumOrDetails = () => {
-    if (currentTrack.sourceType === 'demo') {
+    if (currentTrack.musicBrainz?.releaseGroupId) {
+      navigateTo('mb-album', {
+        mbReleaseId: currentTrack.musicBrainz.releaseGroupId,
+      });
+    } else if (currentTrack.sourceType === 'demo') {
       navigateTo('album', { albumId: currentTrack.albumId });
     } else if (currentTrack.channelId) {
       navigateTo('yt-channel', { youtubeChannelId: currentTrack.channelId });
@@ -137,7 +152,7 @@ export function PlaybackBar() {
               onClick={openArtistOrChannel}
               className="block text-[11px] text-zinc-300/80 truncate hover:text-white transition-colors text-left max-w-full"
             >
-              {currentTrack.artistName}
+              {artistDisplay}
             </button>
           </div>
 
@@ -276,6 +291,38 @@ export function PlaybackBar() {
           >
             <Mic2 className="w-3.5 h-3.5" />
           </button>
+
+          {currentTrack.sourceType === 'youtube' && (
+            <button
+              type="button"
+              onClick={() =>
+                setBackgroundMode(
+                  settings.backgroundMode === 'video' ? 'visualizer' : 'video'
+                )
+              }
+              aria-label={
+                settings.backgroundMode === 'video'
+                  ? 'Switch to Visualizer stage'
+                  : 'Switch to Video stage'
+              }
+              title={
+                settings.backgroundMode === 'video'
+                  ? 'Switch to Visualizer & Carousel'
+                  : 'Center Official Video Stage'
+              }
+              className={`p-1.5 rounded-full transition-colors shrink-0 ${
+                settings.backgroundMode === 'video'
+                  ? 'bg-white/20 text-white'
+                  : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              {settings.backgroundMode === 'video' ? (
+                <Sparkles className="w-3.5 h-3.5" />
+              ) : (
+                <Film className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
 
           <button
             type="button"

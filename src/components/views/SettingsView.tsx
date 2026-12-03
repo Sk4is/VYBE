@@ -1,13 +1,19 @@
 import { motion } from 'motion/react';
 import { useVybe } from '../../context/VybeContext';
 import { getRegisteredProviders } from '../../services/musicProvider';
-import { ClockFormat, VisibilityMode, VisualMode } from '../../types/music';
+import {
+  BackgroundMode,
+  ClockFormat,
+  VisibilityMode,
+  VisualMode,
+} from '../../types/music';
 
 export function SettingsView() {
   const {
     settings,
     updateSettings,
     setVisualMode,
+    setBackgroundMode,
     setVisibilityMode,
     setVolume,
     audioAnalyserAvailable,
@@ -22,17 +28,34 @@ export function SettingsView() {
     {
       id: 'normal',
       title: 'Normal Player',
-      desc: 'Fullscreen canvas, compact curved 3D carousel, floating queue, and clock.',
+      desc: 'Fullscreen visualizer, artist album carousel, floating queue, and clock.',
     },
     {
       id: 'canvas-lyrics',
       title: 'Canvas + Lyrics',
-      desc: 'Fullscreen canvas paired with bold dimensional 3D centered lyrics.',
+      desc: 'Fullscreen visualizer paired with bold dimensional 3D centered lyrics.',
     },
     {
       id: 'lyrics-only',
       title: 'Lyrics Only',
       desc: 'Drifting multi-color palette gradient with artwork and scrolling lyrics.',
+    },
+  ];
+
+  const backgroundModes: {
+    id: BackgroundMode;
+    title: string;
+    desc: string;
+  }[] = [
+    {
+      id: 'visualizer',
+      title: 'Animated Visualizer',
+      desc: '60 FPS palette-reactive procedural scenes with album carousel centerpiece and compact YouTube dock.',
+    },
+    {
+      id: 'video',
+      title: 'Official Video Stage',
+      desc: 'Center the official YouTube video seamlessly inside VYBE Normal mode while preserving queue, clock, and edge glow.',
     },
   ];
 
@@ -76,7 +99,7 @@ export function SettingsView() {
             Preferences
           </h1>
           <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-            Customize visual modes, auto-hide timing, clock display, reactive edge lighting, and audio playback. Saved locally.
+            Customize visual modes, video stage preference, auto-hide timing, clock display, reactive edge lighting, and audio playback. Saved locally.
           </p>
         </div>
 
@@ -93,6 +116,35 @@ export function SettingsView() {
                   key={mode.id}
                   type="button"
                   onClick={() => setVisualMode(mode.id)}
+                  className={`p-4 rounded-2xl text-left transition-all border ${
+                    active
+                      ? 'bg-white/15 border-white/30'
+                      : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
+                  }`}
+                >
+                  <p className="text-sm font-semibold text-white">{mode.title}</p>
+                  <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                    {mode.desc}
+                  </p>
+                </button>
+              );
+            })}
+          </div>
+        </section>
+
+        {/* Background Experience */}
+        <section className="space-y-3">
+          <h2 className="font-display text-base font-semibold text-white">
+            Playback Stage Background
+          </h2>
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            {backgroundModes.map((mode) => {
+              const active = settings.backgroundMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setBackgroundMode(mode.id)}
                   className={`p-4 rounded-2xl text-left transition-all border ${
                     active
                       ? 'bg-white/15 border-white/30'

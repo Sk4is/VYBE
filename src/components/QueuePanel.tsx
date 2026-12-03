@@ -144,7 +144,12 @@ export function QueuePanel() {
                     {track.title}
                   </p>
                   <p className="text-[11px] text-zinc-300/75 truncate drop-shadow-[0_1px_2px_rgba(0,0,0,0.75)]">
-                    {track.artistName}
+                    {track.featuredArtists &&
+                    track.featuredArtists.length > 0 &&
+                    !track.artistName.toLowerCase().includes('ft.') &&
+                    !track.artistName.toLowerCase().includes('feat.')
+                      ? `${track.artistName} ft. ${track.featuredArtists.join(', ')}`
+                      : track.artistName}
                   </p>
                 </div>
 

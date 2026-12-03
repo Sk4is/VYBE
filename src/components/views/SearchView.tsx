@@ -316,7 +316,12 @@ export function SearchView() {
                               {track.title}
                             </p>
                             <p className="text-xs text-zinc-400 truncate">
-                              {track.artistName}
+                              {track.featuredArtists &&
+                              track.featuredArtists.length > 0 &&
+                              !track.artistName.toLowerCase().includes('ft.') &&
+                              !track.artistName.toLowerCase().includes('feat.')
+                                ? `${track.artistName} ft. ${track.featuredArtists.join(', ')}`
+                                : track.artistName}
                               {track.isOfficialHint ? ' · Official' : ''}
                               {' · '}
                               {track.sourceLabel}

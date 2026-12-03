@@ -1,39 +1,90 @@
-import { AlertCircle, Loader2, LocateFixed, MicOff } from 'lucide-react';
+import {
+  AlertCircle,
+  Check,
+  Clock,
+  Loader2,
+  LocateFixed,
+  MicOff,
+  RotateCcw,
+  Search,
+  SlidersHorizontal,
+  X,
+} from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { searchManualLyrics } from '../services/lyricsService';
+import { formatTime } from '../services/musicProvider';
+import { LyricsCandidate } from '../types/music';
 
 interface LyricsEngineProps {
   variant?: 'scrolling' | 'dimensional-3d';
 }
 
 export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
-  const { currentTrack, currentTime, seek, settings, lyricsState } = useVybe();
+  const {
+    currentTrack,
+    currentTime,
+    seek,
+    settings,
+    lyricsState,
+    lyricsOffset,
+    adjustLyricsOffset,
+    setLyricsOffset,
+    selectManualLyricsCandidate,
+    clearManualLyricsSelection,
+    updateTrackMetadataOverride,
+  } = useVybe();
+
   const containerRef = useRef<HTMLDivElement | null>(null);
   const lineRefs = useRef<(HTMLButtonElement | null)[]>([]);
   const [manualScrolling, setManualScrolling] = useState(false);
 
+  // Discreet manual lyrics picker & offset panel
+  const [pickerOpen, setPickerOpen] = useState(false);
+  const [offsetOpen, setOffsetOpen] = useState(false);
+  const [searchTitle, setSearchTitle] = useState('');
+  const [searchArtist, setSearchArtist] = useState('');
+  const [searchingManual, setSearchingManual] = useState(false);
+  const [manualResults, setManualResults] = useState<LyricsCandidate[]>([]);
+  const [manualSearchError, setManualSearchError] = useState<string | null>(
+    null
+  );
+  const [metadataSavedToast, setMetadataSavedToast] = useState(false);
+
   const lines = lyricsState.lines;
+  const effectiveTime = currentTime + lyricsOffset;
 
   const activeIndex = useMemo(() => {
     if (!lines || lines.length === 0) return -1;
     let idx = 0;
     for (let i = 0; i < lines.length; i++) {
-      if (lines[i].time <= currentTime + 0.15) {
+      if (lines[i].time <= effectiveTime + 0.15) {
         idx = i;
       } else {
         break;
       }
     }
     return idx;
-  }, [lines, currentTime]);
+  }, [lines, effectiveTime]);
 
   useEffect(() => {
     setManualScrolling(false);
+    setPickerOpen(false);
+    setOffsetOpen(false);
+    setSearchTitle(currentTrack.title);
+    setSearchArtist(currentTrack.artistName);
+    setManualResults(lyricsState.candidates || []);
+    setManualSearchError(null);
     if (containerRef.current) {
       containerRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [currentTrack.id]);
+  }, [
+    currentTrack.id,
+    currentTrack.title,
+    currentTrack.artistName,
+    lyricsState.candidates,
+  ]);
 
   useEffect(() => {
     if (variant !== 'scrolling' || manualScrolling || activeIndex < 0) return;
@@ -68,13 +119,245 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
     }
   };
 
+  const handleManualSearch = async (e: React.FormEvent) => {
+    e.preventDefault();
+    const t = searchTitle.trim();
+    const a = searchArtist.trim();
+    if (!t && !a) return;
+
+    setSearchingManual(true);
+    setManualSearchError(null);
+    try {
+      const list = await searchManualLyrics({
+        trackName: t,
+        artistName: a,
+        q: a && t ? `${a} ${t}` : t || a,
+      });
+      setManualResults(list);
+      if (list.length === 0) {
+        setManualSearchError('No matching lyrics found on LRCLIB for that query.');
+      }
+    } catch (err) {
+      setManualSearchError(
+        err instanceof Error ? err.message : 'Unable to search LRCLIB.'
+      );
+    } finally {
+      setSearchingManual(false);
+    }
+  };
+
+  const handleSaveMetadataAndRefresh = () => {
+    if (!searchTitle.trim() || !searchArtist.trim()) return;
+    updateTrackMetadataOverride(currentTrack.id, {
+      title: searchTitle.trim(),
+      artistName: searchArtist.trim(),
+      featuredArtists: currentTrack.featuredArtists,
+      albumTitle: currentTrack.albumTitle,
+    });
+    setMetadataSavedToast(true);
+    window.setTimeout(() => setMetadataSavedToast(false), 2200);
+    setPickerOpen(false);
+  };
+
+  const openPicker = () => {
+    setSearchTitle(currentTrack.title);
+    setSearchArtist(currentTrack.artistName);
+    setManualResults(lyricsState.candidates || []);
+    setManualSearchError(null);
+    setPickerOpen(true);
+  };
+
+  const renderUtilityControls = () => (
+    <div className="flex items-center gap-1.5 z-30">
+      {lyricsState.synced && (
+        <button
+          type="button"
+          onClick={() => setOffsetOpen((v) => !v)}
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-medium transition-colors ${
+            offsetOpen || lyricsOffset !== 0
+              ? 'bg-white/20 text-white'
+              : 'vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/15'
+          }`}
+          title="Adjust lyrics synchronization offset"
+        >
+          <Clock className="w-3 h-3" />
+          <span>
+            {lyricsOffset === 0
+              ? 'Sync'
+              : `${lyricsOffset > 0 ? '+' : ''}${lyricsOffset.toFixed(2)}s`}
+          </span>
+        </button>
+      )}
+
+      {currentTrack.sourceType === 'youtube' && (
+        <button
+          type="button"
+          onClick={openPicker}
+          className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-medium vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
+        >
+          <SlidersHorizontal className="w-3 h-3" />
+          <span>Find different lyrics</span>
+        </button>
+      )}
+    </div>
+  );
+
+  const renderOffsetPopover = () =>
+    offsetOpen && (
+      <div className="absolute bottom-14 right-4 z-40 vybe-glass rounded-2xl p-3 flex items-center gap-2 shadow-2xl">
+        <span className="text-[11px] text-zinc-300 mr-1">Offset:</span>
+        {[-0.5, -0.25, 0.25, 0.5].map((delta) => (
+          <button
+            key={delta}
+            type="button"
+            onClick={() => adjustLyricsOffset(delta)}
+            className="px-2 py-1 rounded-lg text-[11px] font-mono-tabular bg-white/10 hover:bg-white/20 text-white"
+          >
+            {delta > 0 ? `+${delta}s` : `${delta}s`}
+          </button>
+        ))}
+        <span className="text-xs font-mono-tabular text-white px-1.5">
+          {lyricsOffset > 0 ? `+${lyricsOffset.toFixed(2)}s` : `${lyricsOffset.toFixed(2)}s`}
+        </span>
+        <button
+          type="button"
+          onClick={() => setLyricsOffset(0)}
+          aria-label="Reset lyrics offset"
+          className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10"
+        >
+          <RotateCcw className="w-3 h-3" />
+        </button>
+      </div>
+    );
+
+  const renderPickerModal = () =>
+    pickerOpen && (
+      <div className="absolute inset-2 sm:inset-4 z-40 vybe-glass rounded-2xl p-4 sm:p-5 flex flex-col gap-3 shadow-2xl overflow-hidden">
+        <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
+          <div>
+            <h3 className="font-display text-sm font-semibold text-white">
+              Find Different Lyrics & Metadata
+            </h3>
+            <p className="text-[11px] text-zinc-400">
+              Search LRCLIB manually or correct song title & artist
+            </p>
+          </div>
+          <button
+            type="button"
+            onClick={() => setPickerOpen(false)}
+            aria-label="Close lyrics search"
+            className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10"
+          >
+            <X className="w-4 h-4" />
+          </button>
+        </div>
+
+        <form onSubmit={handleManualSearch} className="space-y-2.5">
+          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+            <input
+              type="text"
+              value={searchTitle}
+              onChange={(e) => setSearchTitle(e.target.value)}
+              placeholder="Song title"
+              aria-label="Song title"
+              className="px-3 py-1.5 rounded-xl bg-white/10 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/30"
+            />
+            <input
+              type="text"
+              value={searchArtist}
+              onChange={(e) => setSearchArtist(e.target.value)}
+              placeholder="Primary artist"
+              aria-label="Primary artist"
+              className="px-3 py-1.5 rounded-xl bg-white/10 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/30"
+            />
+          </div>
+
+          <div className="flex flex-wrap items-center gap-2">
+            <button
+              type="submit"
+              disabled={searchingManual}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium text-white transition-colors"
+              style={{ backgroundColor: 'rgb(var(--vybe-primary))' }}
+            >
+              <Search className="w-3.5 h-3.5" />
+              <span>{searchingManual ? 'Searching...' : 'Search LRCLIB'}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={handleSaveMetadataAndRefresh}
+              className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15"
+            >
+              <Check className="w-3.5 h-3.5" />
+              <span>Save Artist & Title</span>
+            </button>
+
+            {lyricsState.isManualSelection && (
+              <button
+                type="button"
+                onClick={() => {
+                  clearManualLyricsSelection();
+                  setPickerOpen(false);
+                }}
+                className="px-2.5 py-1.5 rounded-xl text-[11px] text-zinc-300 hover:text-white"
+              >
+                Use automatic match
+              </button>
+            )}
+          </div>
+        </form>
+
+        {manualSearchError && (
+          <p className="text-xs text-amber-300">{manualSearchError}</p>
+        )}
+
+        <div className="flex-1 min-h-0 overflow-y-auto vybe-scroll space-y-1.5 pr-1">
+          {manualResults.length === 0 && !searchingManual ? (
+            <p className="text-xs text-zinc-400 py-4 text-center">
+              Adjust the song title or artist above and click Search LRCLIB.
+            </p>
+          ) : (
+            manualResults.map((cand) => (
+              <button
+                key={cand.id}
+                type="button"
+                onClick={() => {
+                  selectManualLyricsCandidate(cand);
+                  setPickerOpen(false);
+                }}
+                className="w-full text-left p-2.5 rounded-xl vybe-glass-subtle hover:bg-white/15 transition-colors flex items-center justify-between gap-3"
+              >
+                <div className="min-w-0">
+                  <p className="text-xs font-semibold text-white truncate">
+                    {cand.trackName}
+                  </p>
+                  <p className="text-[11px] text-zinc-400 truncate">
+                    {cand.artistName}
+                    {cand.albumName ? ` · ${cand.albumName}` : ''}
+                  </p>
+                </div>
+                <div className="flex items-center gap-2 shrink-0 text-[11px] text-zinc-300">
+                  <span>{cand.synced ? 'Synced' : 'Plain'}</span>
+                  {cand.duration > 0 && (
+                    <span className="font-mono-tabular text-zinc-400">
+                      {formatTime(cand.duration)}
+                    </span>
+                  )}
+                </div>
+              </button>
+            ))
+          )}
+        </div>
+      </div>
+    );
+
   if (lyricsState.status === 'loading') {
     return (
-      <div className="flex flex-col items-center justify-center h-full px-6 text-center">
+      <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
         <div className="vybe-glass-subtle rounded-2xl px-7 py-6 flex flex-col items-center gap-3">
           <Loader2 className="w-6 h-6 text-zinc-200 animate-spin" />
           <p className="text-sm text-zinc-200 font-medium">
-            Retrieving synchronized lyrics...
+            Searching lyrics for {currentTrack.artistName} — {currentTrack.title}...
           </p>
         </div>
       </div>
@@ -83,8 +366,8 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
 
   if (lyricsState.status === 'error') {
     return (
-      <div className="flex flex-col items-center justify-center h-full px-6 text-center">
-        <div className="vybe-glass-subtle rounded-2xl px-8 py-6 max-w-md flex flex-col items-center gap-2.5">
+      <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
+        <div className="vybe-glass-subtle rounded-2xl px-8 py-6 max-w-md flex flex-col items-center gap-3">
           <AlertCircle className="w-6 h-6 text-amber-300" />
           <h3 className="font-display text-base font-semibold text-white">
             Lyrics Temporarily Unavailable
@@ -92,12 +375,14 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
           <p className="text-xs text-zinc-300 leading-relaxed">
             {lyricsState.errorMessage || 'Could not reach lyrics provider.'}
           </p>
+          {currentTrack.sourceType === 'youtube' && renderUtilityControls()}
         </div>
+        {renderPickerModal()}
       </div>
     );
   }
 
-  // Plain Lyrics Fallback when synchronized timestamps are absent
+  // Plain Lyrics Fallback (displayed cleanly without pretending to be synchronized)
   if (
     lyricsState.status === 'loaded' &&
     (!lines || lines.length === 0) &&
@@ -106,12 +391,13 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
     const plainLines = lyricsState.plainLyrics.split(/\r?\n/).filter(Boolean);
     return (
       <div className="relative w-full h-full flex flex-col min-h-0">
-        <div className="px-6 pt-2 pb-1 text-center lg:text-left">
+        <div className="px-6 pt-2 pb-1 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-zinc-400">
-            Plain lyrics · Timestamp synchronization unavailable ({lyricsState.source})
+            Plain lyrics · No timestamps on {lyricsState.source || 'LRCLIB'}
           </span>
+          {renderUtilityControls()}
         </div>
-        <div className="flex-1 overflow-y-auto vybe-scroll px-6 py-8 space-y-3">
+        <div className="flex-1 overflow-y-auto vybe-scroll px-6 py-6 space-y-3">
           {plainLines.map((row, idx) => (
             <p
               key={idx}
@@ -121,24 +407,29 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
             </p>
           ))}
         </div>
+        {renderPickerModal()}
       </div>
     );
   }
 
   if (!lines || lines.length === 0) {
     return (
-      <div className="flex flex-col items-center justify-center h-full px-6 text-center">
+      <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
         <div className="vybe-glass-subtle rounded-2xl px-8 py-7 max-w-md flex flex-col items-center gap-3">
           <MicOff className="w-6 h-6 text-zinc-400" />
           <h3 className="font-display text-lg font-medium text-white">
-            {lyricsState.instrumental ? 'Instrumental Track' : 'Lyrics Not Found'}
+            {lyricsState.instrumental ? 'Instrumental Track' : 'Lyrics Not Available'}
           </h3>
           <p className="text-sm text-zinc-400 leading-relaxed">
             {lyricsState.instrumental
               ? `${currentTrack.title} has no vocal lyrics.`
-              : `No matching synchronized lyrics found on LRCLIB for "${currentTrack.title}".`}
+              : `No reliable lyrics match found on LRCLIB for "${currentTrack.title}" by ${currentTrack.artistName}.`}
           </p>
+          {currentTrack.sourceType === 'youtube' && (
+            <div className="pt-1">{renderUtilityControls()}</div>
+          )}
         </div>
+        {renderPickerModal()}
       </div>
     );
   }
@@ -163,7 +454,6 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
             const isCenter = offset === 0;
             const absOff = Math.abs(offset);
 
-            // Cylindrical arc positioning: center line projects forward, neighbors curve back along cylinder
             const translateY =
               offset === 0 ? 0 : offset * (absOff === 1 ? 94 : 84);
             const translateZ =
@@ -179,7 +469,7 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
               <motion.button
                 key={`${currentTrack.id}-${lineIndex}`}
                 type="button"
-                onClick={() => seek(line.time)}
+                onClick={() => seek(Math.max(0, line.time - lyricsOffset))}
                 initial={
                   settings.reducedMotion
                     ? false
@@ -238,6 +528,14 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
             );
           })}
         </div>
+
+        {/* Discreet Utility Controls for Canvas+Lyrics */}
+        <div className="absolute bottom-3 left-1/2 -translate-x-1/2 opacity-65 hover:opacity-100 transition-opacity">
+          {renderUtilityControls()}
+        </div>
+
+        {renderOffsetPopover()}
+        {renderPickerModal()}
       </div>
     );
   }
@@ -269,7 +567,7 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
               }}
               type="button"
               onClick={() => {
-                seek(line.time);
+                seek(Math.max(0, line.time - lyricsOffset));
                 setManualScrolling(false);
               }}
               animate={{
@@ -301,18 +599,34 @@ export function LyricsEngine({ variant = 'scrolling' }: LyricsEngineProps) {
         })}
       </div>
 
-      {manualScrolling && (
-        <div className="absolute bottom-4 left-6 z-20">
-          <button
-            type="button"
-            onClick={handleReturnToCurrent}
-            className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium text-white vybe-glass hover:bg-white/15 transition-colors shadow-lg whitespace-nowrap"
-          >
-            <LocateFixed className="w-3.5 h-3.5" />
-            <span>Sync to current line</span>
-          </button>
+      {/* Bottom Controls Row: Sync Return + Offset + Find Different Lyrics */}
+      <div className="absolute bottom-3 left-4 right-4 flex items-center justify-between gap-3 pointer-events-none">
+        <div className="pointer-events-auto">
+          {manualScrolling && (
+            <button
+              type="button"
+              onClick={handleReturnToCurrent}
+              className="flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-medium text-white vybe-glass hover:bg-white/15 transition-colors shadow-lg whitespace-nowrap"
+            >
+              <LocateFixed className="w-3.5 h-3.5" />
+              <span>Sync to current line</span>
+            </button>
+          )}
+        </div>
+
+        <div className="pointer-events-auto opacity-75 hover:opacity-100 transition-opacity">
+          {renderUtilityControls()}
+        </div>
+      </div>
+
+      {metadataSavedToast && (
+        <div className="absolute top-3 right-4 z-40 px-3 py-1.5 rounded-xl vybe-glass text-xs text-white">
+          Song metadata updated
         </div>
       )}
+
+      {renderOffsetPopover()}
+      {renderPickerModal()}
     </div>
   );
 }

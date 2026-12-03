@@ -1,4 +1,11 @@
-import { Maximize2, Minimize2, SkipForward, AlertTriangle } from 'lucide-react';
+import {
+  AlertTriangle,
+  Film,
+  Maximize2,
+  Minimize2,
+  SkipForward,
+  Sparkles,
+} from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 
@@ -77,20 +84,23 @@ export function YouTubePlayerController() {
     playbackError,
     nextTrack,
     settings,
+    setBackgroundMode,
     isMuted,
+    activeView,
+    isUiHidden,
+    isQueueOpen,
   } = useVybe();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const playerRef = useRef<YTPlayerInstance | null>(null);
   const loadedVideoIdRef = useRef<string | null>(null);
   const pollTimerRef = useRef<number | null>(null);
-  const [expanded, setExpanded] = useState(false);
+  const [expandedDock, setExpandedDock] = useState(false);
 
   const isYouTubeTrack =
     currentTrack.sourceType === 'youtube' && Boolean(currentTrack.youtubeVideoId);
   const activeVideoId = currentTrack.youtubeVideoId || '';
 
-  // Sync latest callbacks in ref so YT events never read stale closures
   const syncRef = useRef(syncYouTubePlaybackState);
   syncRef.current = syncYouTubePlaybackState;
 
@@ -114,12 +124,12 @@ export function YouTubePlayerController() {
           duration: Number.isFinite(dur) && dur > 0 ? dur : undefined,
         });
       } catch {
-        // Ignore transient player reads
+        // Ignore transient reads
       }
     }, 200);
   };
 
-  // Mount / load single persistent YouTube IFrame Player
+  // Mount / reuse single persistent YouTube IFrame Player (never resets on background/visual mode switch)
   useEffect(() => {
     if (!isYouTubeTrack || !activeVideoId) return;
 
@@ -189,7 +199,7 @@ export function YouTubePlayerController() {
             const code = e.data;
             const message =
               code === 101 || code === 150
-                ? 'This YouTube video cannot be embedded by its uploader. Please choose another track.'
+                ? 'This YouTube video cannot be embedded by its uploader. Please select another recording.'
                 : code === 100
                   ? 'This YouTube video is unavailable or private.'
                   : 'YouTube playback encountered an error for this video.';
@@ -207,7 +217,6 @@ export function YouTubePlayerController() {
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [isYouTubeTrack, activeVideoId]);
 
-  // Cleanup player & polling on unmount
   useEffect(() => {
     return () => {
       stopPolling();
@@ -227,35 +236,101 @@ export function YouTubePlayerController() {
     return null;
   }
 
+  // Video Stage Mode activates cleanly on Home Normal view when backgroundMode === 'video';
+  // in subviews or Lyrics modes it smoothly docks cleanly to preserve reading legibility while staying visible & compliant.
+  const isVideoStage =
+    settings.backgroundMode === 'video' &&
+    settings.visualMode === 'normal' &&
+    activeView === 'home';
+
+  const videoStageTopClass = settings.showClock ? 'top-[21vh]' : 'top-[12vh]';
+  const videoStageWidthClass = isQueueOpen
+    ? 'w-[min(56vw,840px)] max-w-[calc(100vw-42rem)] min-w-[290px]'
+    : 'w-[min(76vw,900px)]';
+
   return (
     <div
-      className={`fixed right-4 sm:right-6 bottom-28 z-40 vybe-glass rounded-2xl overflow-hidden transition-all duration-300 shadow-2xl ${
-        expanded ? 'w-[380px] sm:w-[440px]' : 'w-[256px]'
+      className={`fixed transition-all duration-500 ease-out vybe-glass rounded-2xl overflow-hidden shadow-2xl ${
+        isVideoStage
+          ? `left-1/2 -translate-x-1/2 ${videoStageTopClass} ${videoStageWidthClass} z-[25]`
+          : `right-4 sm:right-6 bottom-28 z-40 ${
+              expandedDock ? 'w-[380px] sm:w-[440px]' : 'w-[256px]'
+            }`
       }`}
       aria-label="Official YouTube Player"
     >
-      <div className="px-3 py-1.5 flex items-center justify-between gap-2 bg-black/45 border-b border-white/10">
-        <span className="text-[11px] font-medium text-zinc-200 truncate">
-          YouTube Player · {currentTrack.title}
-        </span>
-        <button
-          type="button"
-          onClick={() => setExpanded((v) => !v)}
-          aria-label={expanded ? 'Compact video size' : 'Expand video size'}
-          className="p-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-        >
-          {expanded ? (
-            <Minimize2 className="w-3.5 h-3.5" />
-          ) : (
-            <Maximize2 className="w-3.5 h-3.5" />
+      {/* Header chrome (never covers the video surface) */}
+      <div
+        className={`px-3 py-1.5 flex items-center justify-between gap-2 bg-black/55 border-b border-white/10 transition-opacity duration-300 ${
+          isVideoStage && isUiHidden ? 'opacity-70 hover:opacity-100' : 'opacity-100'
+        }`}
+      >
+        <div className="min-w-0 flex items-center gap-2">
+          <span className="text-[11px] font-medium text-zinc-200 truncate">
+            YouTube · {currentTrack.title}
+          </span>
+          {currentTrack.originalChannel && (
+            <span className="hidden sm:inline text-[10px] text-zinc-400 truncate">
+              ({currentTrack.originalChannel})
+            </span>
           )}
-        </button>
+        </div>
+
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() =>
+              setBackgroundMode(
+                settings.backgroundMode === 'video' ? 'visualizer' : 'video'
+              )
+            }
+            title={
+              settings.backgroundMode === 'video'
+                ? 'Switch background to Visualizer'
+                : 'Make official YouTube Video main stage'
+            }
+            className="flex items-center gap-1 px-2 py-0.5 rounded-md text-[10px] font-medium text-zinc-200 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
+          >
+            {settings.backgroundMode === 'video' ? (
+              <>
+                <Sparkles className="w-3 h-3" />
+                <span>Visualizer</span>
+              </>
+            ) : (
+              <>
+                <Film className="w-3 h-3" />
+                <span>Video Stage</span>
+              </>
+            )}
+          </button>
+
+          {!isVideoStage && (
+            <button
+              type="button"
+              onClick={() => setExpandedDock((v) => !v)}
+              aria-label={
+                expandedDock ? 'Compact video size' : 'Expand video size'
+              }
+              className="p-1 rounded-md text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+            >
+              {expandedDock ? (
+                <Minimize2 className="w-3.5 h-3.5" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5" />
+              )}
+            </button>
+          )}
+        </div>
       </div>
 
-      {/* Compliant Visible Player Viewport (>= 256x200 meets YouTube minimum 200x200 requirement) */}
+      {/* Compliant Visible Unobstructed Player Viewport (>= 256x200 in dock, 16:9 unobstructed stage in Video mode) */}
       <div
         className={`relative w-full bg-black ${
-          expanded ? 'h-[248px]' : 'h-[200px]'
+          isVideoStage
+            ? 'aspect-video max-h-[54vh]'
+            : expandedDock
+              ? 'h-[248px]'
+              : 'h-[200px]'
         }`}
       >
         <div ref={containerRef} className="w-full h-full" />
@@ -263,7 +338,7 @@ export function YouTubePlayerController() {
         {playbackError && (
           <div className="absolute inset-0 bg-zinc-950/90 backdrop-blur-md p-4 flex flex-col items-center justify-center text-center gap-3 z-10">
             <AlertTriangle className="w-6 h-6 text-amber-400" />
-            <p className="text-xs text-zinc-200 leading-relaxed">
+            <p className="text-xs text-zinc-200 leading-relaxed max-w-sm">
               {playbackError}
             </p>
             <button

@@ -1,5 +1,7 @@
 export type VisualMode = 'normal' | 'canvas-lyrics' | 'lyrics-only';
 
+export type BackgroundMode = 'visualizer' | 'video';
+
 export type VisibilityMode =
   | 'always'
   | 'auto-3s'
@@ -19,6 +21,7 @@ export type AppView =
   | 'playlist'
   | 'yt-playlist'
   | 'yt-channel'
+  | 'mb-album'
   | 'settings';
 
 export type RGBTuple = [number, number, number];
@@ -44,6 +47,19 @@ export interface LyricLine {
   text: string;
 }
 
+export interface LyricsCandidate {
+  id: number;
+  trackName: string;
+  artistName: string;
+  albumName?: string;
+  duration: number;
+  synced: boolean;
+  instrumental: boolean;
+  lines: LyricLine[] | null;
+  plainLyrics: string | null;
+  score?: number;
+}
+
 export interface LyricsState {
   status: 'idle' | 'loading' | 'loaded' | 'missing' | 'error';
   synced: boolean;
@@ -51,7 +67,58 @@ export interface LyricsState {
   lines: LyricLine[] | null;
   plainLyrics: string | null;
   source?: string;
+  matchedTrack?: string;
+  matchedArtist?: string;
+  matchedAlbum?: string;
+  candidates?: LyricsCandidate[];
+  isManualSelection?: boolean;
   errorMessage?: string;
+}
+
+export interface TrackLyricsOverride {
+  selectedCandidateId?: number;
+  customTitle?: string;
+  customArtist?: string;
+  synced?: boolean;
+  lines?: LyricLine[] | null;
+  plainLyrics?: string | null;
+  matchedTrack?: string;
+  matchedArtist?: string;
+  offsetSec: number;
+}
+
+export interface TrackMetadataOverride {
+  title: string;
+  artistName: string;
+  featuredArtists?: string[];
+  albumTitle?: string;
+}
+
+export interface MusicBrainzInfo {
+  recordingId?: string;
+  artistId?: string;
+  releaseGroupId?: string;
+  releaseId?: string;
+  confidence: 'high' | 'medium' | 'low';
+}
+
+export interface MusicBrainzReleaseGroup {
+  id: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  primaryType: 'Album' | 'Single' | 'EP' | string;
+  releaseDate: string;
+  artwork: string | null;
+}
+
+export interface MusicBrainzReleaseTrack {
+  id: string;
+  recordingId: string;
+  trackNumber: number;
+  title: string;
+  artistName: string;
+  duration: number;
 }
 
 export interface SynthProfile {
@@ -70,14 +137,23 @@ export interface Track {
   embeddable?: boolean;
   isOfficialHint?: boolean;
   title: string;
+  originalTitle?: string;
+  originalChannel?: string;
+  featuredArtists?: string[];
   artistId: string;
   artistName: string;
   channelId?: string;
   albumId: string;
   albumTitle: string;
+  releaseType?: string;
+  releaseDate?: string;
   trackNumber: number;
   duration: number;
   artwork: string;
+  officialArtwork?: string | null;
+  youtubeArtwork?: string;
+  musicBrainz?: MusicBrainzInfo;
+  metadataStatus?: 'pending' | 'verified' | 'unmatched' | 'manual';
   genre: string;
   sourceLabel: string;
   lyrics: LyricLine[] | null;
@@ -141,6 +217,7 @@ export interface YouTubeSearchResponse {
 
 export interface VybeSettings {
   visualMode: VisualMode;
+  backgroundMode: BackgroundMode;
   visibilityMode: VisibilityMode;
   showClock: boolean;
   clockFormat: ClockFormat;

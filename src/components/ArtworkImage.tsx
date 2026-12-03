@@ -1,5 +1,5 @@
 import { Disc3 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useState } from 'react';
 
 interface ArtworkImageProps {
   src: string;
@@ -15,6 +15,10 @@ export function ArtworkImage({
   fallbackLabel,
 }: ArtworkImageProps) {
   const [failed, setFailed] = useState(false);
+
+  useEffect(() => {
+    setFailed(false);
+  }, [src]);
 
   if (failed || !src) {
     return (

@@ -1,10 +1,11 @@
-import { LyricsState, Track } from '../types/music';
+import { LyricsCandidate, LyricsState, Track } from '../types/music';
 
 const clientLyricsCache = new Map<string, LyricsState>();
 
 export async function fetchLyricsForTrack(
   track: Track,
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  forceRefresh = false
 ): Promise<LyricsState> {
   // Local demo tracks already carry curated demo synchronized lyrics (or null for instrumental)
   if (track.sourceType === 'demo') {
@@ -28,14 +29,19 @@ export async function fetchLyricsForTrack(
     };
   }
 
-  const cached = clientLyricsCache.get(track.id);
-  if (cached) {
-    return cached;
+  const cacheKey = `${track.id}:${track.title}:${track.artistName}:${track.albumTitle}`;
+  if (!forceRefresh) {
+    const cached = clientLyricsCache.get(cacheKey);
+    if (cached) {
+      return cached;
+    }
   }
 
   const params = new URLSearchParams({
     title: track.title,
     artist: track.artistName,
+    channel: track.originalChannel || '',
+    album: track.albumTitle || '',
     duration: String(Math.round(track.duration || 0)),
   });
 
@@ -50,6 +56,10 @@ export async function fetchLyricsForTrack(
     instrumental: boolean;
     lines: { time: number; text: string }[] | null;
     plainLyrics: string | null;
+    matchedTrack?: string;
+    matchedArtist?: string;
+    matchedAlbum?: string;
+    candidates?: LyricsCandidate[];
     source?: string;
   };
 
@@ -62,6 +72,7 @@ export async function fetchLyricsForTrack(
       lines: null,
       plainLyrics: null,
       source: data.source || 'LRCLIB',
+      candidates: data.candidates || [],
     };
   } else if (data.instrumental && !data.lines && !data.plainLyrics) {
     state = {
@@ -71,6 +82,7 @@ export async function fetchLyricsForTrack(
       lines: null,
       plainLyrics: null,
       source: data.source || 'LRCLIB',
+      candidates: data.candidates || [],
     };
   } else {
     state = {
@@ -79,10 +91,33 @@ export async function fetchLyricsForTrack(
       instrumental: Boolean(data.instrumental),
       lines: data.lines,
       plainLyrics: data.plainLyrics,
+      matchedTrack: data.matchedTrack,
+      matchedArtist: data.matchedArtist,
+      matchedAlbum: data.matchedAlbum,
+      candidates: data.candidates || [],
       source: data.source || 'LRCLIB',
     };
   }
 
-  clientLyricsCache.set(track.id, state);
+  clientLyricsCache.set(cacheKey, state);
   return state;
+}
+
+export async function searchManualLyrics(
+  query: { q?: string; trackName?: string; artistName?: string },
+  signal?: AbortSignal
+): Promise<LyricsCandidate[]> {
+  const params = new URLSearchParams();
+  if (query.q) params.set('q', query.q);
+  if (query.trackName) params.set('trackName', query.trackName);
+  if (query.artistName) params.set('artistName', query.artistName);
+
+  const res = await fetch(`/api/lyrics/search?${params.toString()}`, {
+    signal,
+  });
+  if (!res.ok) {
+    throw new Error('Failed to search LRCLIB');
+  }
+  const data = (await res.json()) as { candidates: LyricsCandidate[] };
+  return data.candidates || [];
 }

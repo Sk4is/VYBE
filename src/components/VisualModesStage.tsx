@@ -22,10 +22,15 @@ export function VisualModesStage() {
     );
   }
 
-  // MODE 3 — LYRICS ONLY (Left artwork + right synchronized scrolling lyrics)
+  // MODE 3 — LYRICS ONLY (Preserved: left official album artwork + right scrolling lyrics)
+  const featuredLine =
+    currentTrack.featuredArtists && currentTrack.featuredArtists.length > 0
+      ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
+      : currentTrack.artistName;
+
   return (
     <div className="w-full h-full max-w-6xl mx-auto px-6 sm:px-12 pt-14 pb-28 grid grid-cols-1 lg:grid-cols-12 gap-8 lg:gap-12 items-center">
-      {/* Left: Square Artwork + Minimal Centered Title & Artist */}
+      {/* Left: Square Official Artwork + Minimal Centered Title & Normalized Artist */}
       <motion.div
         initial={settings.reducedMotion ? false : { opacity: 0, x: -14 }}
         animate={{ opacity: 1, x: 0 }}
@@ -37,6 +42,10 @@ export function VisualModesStage() {
           onClick={() => {
             if (currentTrack.sourceType === 'demo' && currentAlbum) {
               navigateTo('album', { albumId: currentAlbum.id });
+            } else if (currentTrack.musicBrainz?.releaseGroupId) {
+              navigateTo('mb-album', {
+                mbReleaseId: currentTrack.musicBrainz.releaseGroupId,
+              });
             } else if (currentTrack.channelId) {
               navigateTo('yt-channel', {
                 youtubeChannelId: currentTrack.channelId,
@@ -72,10 +81,15 @@ export function VisualModesStage() {
                 });
               }
             }}
-            className="text-xs sm:text-sm text-zinc-300/75 hover:text-white transition-colors mt-0.5"
+            className="text-xs sm:text-sm text-zinc-300/75 hover:text-white transition-colors mt-0.5 truncate max-w-full block mx-auto"
           >
-            {currentTrack.artistName}
+            {featuredLine}
           </button>
+          {currentTrack.albumTitle && (
+            <p className="text-[11px] text-zinc-400/80 truncate mt-0.5">
+              {currentTrack.albumTitle}
+            </p>
+          )}
         </div>
       </motion.div>
 
