@@ -289,13 +289,20 @@ export function PlaybackControlsCapsule({
   const hasLocalVideo = Boolean(currentTrack?.videoUrl);
 
   // Derived visual metrics from PlaybackBarConfig
-  const surfaceAlpha = Math.max(
-    0.05,
-    Math.min(0.95, 1 - cfg.transparency / 100)
-  );
-  const blurPx = Math.round((cfg.glassIntensity / 100) * 32);
-  const sheenAlpha = Math.max(0.03, (cfg.glassIntensity / 100) * 0.24);
-  const shadowAlpha = Math.max(0, (cfg.shadowIntensity / 100) * 0.72);
+  const isTransparentFloat =
+    cfg.preset === 'transparent-float' || cfg.transparency >= 96;
+  const surfaceAlpha = isTransparentFloat
+    ? 0
+    : Math.max(0.03, Math.min(0.95, 1 - cfg.transparency / 100));
+  const blurPx = isTransparentFloat
+    ? 0
+    : Math.round((cfg.glassIntensity / 100) * 32);
+  const sheenAlpha = isTransparentFloat
+    ? 0
+    : Math.max(0.03, (cfg.glassIntensity / 100) * 0.24);
+  const shadowAlpha = isTransparentFloat
+    ? 0
+    : Math.max(0, (cfg.shadowIntensity / 100) * 0.72);
   const glowAlpha = Math.max(0, (cfg.glowIntensity / 100) * 0.48);
 
   const cornerRadiusCss =
@@ -346,30 +353,39 @@ export function PlaybackControlsCapsule({
     ...(embedded && !previewMode
       ? { width: '100%' }
       : { width: `${cfg.widthPct}%`, maxWidth: '100%' }),
-    background: isMinimalLine
-      ? `rgba(10, 12, 18, ${Math.min(0.68, surfaceAlpha * 0.72)})`
-      : isCinematicDock
-        ? `linear-gradient(180deg, rgba(255,255,255,${(sheenAlpha * 0.45).toFixed(3)}) 0%, rgba(12, 14, 20, ${surfaceAlpha.toFixed(3)}) 24%, rgba(6, 7, 12, ${Math.min(0.97, surfaceAlpha + 0.08).toFixed(3)}) 100%)`
-        : `linear-gradient(180deg, rgba(255,255,255,${(sheenAlpha * 0.6).toFixed(3)}) 0%, rgba(16, 18, 26, ${surfaceAlpha.toFixed(3)}) 32%, rgba(8, 10, 16, ${Math.min(0.96, surfaceAlpha + 0.08).toFixed(3)}) 100%)`,
+    background: isTransparentFloat
+      ? 'transparent'
+      : isMinimalLine
+        ? `rgba(10, 12, 18, ${Math.min(0.68, surfaceAlpha * 0.72)})`
+        : isCinematicDock
+          ? `linear-gradient(180deg, rgba(255,255,255,${(sheenAlpha * 0.45).toFixed(3)}) 0%, rgba(12, 14, 20, ${surfaceAlpha.toFixed(3)}) 24%, rgba(6, 7, 12, ${Math.min(0.97, surfaceAlpha + 0.08).toFixed(3)}) 100%)`
+          : `linear-gradient(180deg, rgba(255,255,255,${(sheenAlpha * 0.6).toFixed(3)}) 0%, rgba(16, 18, 26, ${surfaceAlpha.toFixed(3)}) 32%, rgba(8, 10, 16, ${Math.min(0.96, surfaceAlpha + 0.08).toFixed(3)}) 100%)`,
     backdropFilter: blurPx > 0 ? `blur(${blurPx}px) saturate(145%)` : undefined,
     WebkitBackdropFilter:
       blurPx > 0 ? `blur(${blurPx}px) saturate(145%)` : undefined,
-    border: isMinimalLine
-      ? '1px solid rgba(255, 255, 255, 0.14)'
-      : isCinematicDock
-        ? '1px solid rgba(255, 255, 255, 0.12)'
-        : '1px solid rgba(255, 255, 255, 0.15)',
-    boxShadow: [
-      `inset 0 1px 0 rgba(255, 255, 255, ${sheenAlpha.toFixed(3)})`,
-      shadowAlpha > 0.02
-        ? `0 ${Math.round(10 + shadowAlpha * 20)}px ${Math.round(24 + shadowAlpha * 34)}px -10px rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`
-        : '',
-      glowAlpha > 0.02
-        ? `0 0 ${Math.round(18 + glowAlpha * 28)}px -10px rgba(${rgb.glow}, ${glowAlpha.toFixed(3)})`
-        : '',
-    ]
-      .filter(Boolean)
-      .join(', '),
+    border: isTransparentFloat
+      ? '1px solid transparent'
+      : isMinimalLine
+        ? '1px solid rgba(255, 255, 255, 0.14)'
+        : isCinematicDock
+          ? '1px solid rgba(255, 255, 255, 0.12)'
+          : '1px solid rgba(255, 255, 255, 0.15)',
+    boxShadow: isTransparentFloat
+      ? 'none'
+      : [
+          `inset 0 1px 0 rgba(255, 255, 255, ${sheenAlpha.toFixed(3)})`,
+          shadowAlpha > 0.02
+            ? `0 ${Math.round(10 + shadowAlpha * 20)}px ${Math.round(24 + shadowAlpha * 34)}px -10px rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`
+            : '',
+          glowAlpha > 0.02
+            ? `0 0 ${Math.round(18 + glowAlpha * 28)}px -10px rgba(${rgb.glow}, ${glowAlpha.toFixed(3)})`
+            : '',
+        ]
+          .filter(Boolean)
+          .join(', '),
+    textShadow: isTransparentFloat
+      ? '0 2px 10px rgba(0, 0, 0, 0.88)'
+      : undefined,
   };
 
   const playBtnRadius =
@@ -379,8 +395,17 @@ export function PlaybackControlsCapsule({
         ? 'rounded-md'
         : 'rounded-xl';
 
-  const playButtonStyle: React.CSSProperties =
-    cfg.buttonStyle === 'outlined'
+  const playButtonStyle: React.CSSProperties = isTransparentFloat
+    ? {
+        backgroundColor: 'rgba(255, 255, 255, 0.14)',
+        border: '1px solid rgba(255, 255, 255, 0.28)',
+        color: '#ffffff',
+        boxShadow:
+          glowAlpha > 0.05
+            ? `0 0 18px rgba(${rgb.glow}, ${(glowAlpha * 0.65).toFixed(2)})`
+            : undefined,
+      }
+    : cfg.buttonStyle === 'outlined'
       ? {
           backgroundColor: 'transparent',
           border: `1.5px solid rgb(${rgb.accent})`,
@@ -402,8 +427,9 @@ export function PlaybackControlsCapsule({
             boxShadow: `inset 0 1px 0 rgba(255,255,255,0.4), 0 6px 20px rgba(${rgb.glow}, ${(0.25 + glowAlpha * 0.7).toFixed(2)})`,
           };
 
-  const transportWellClass =
-    cfg.buttonStyle === 'outlined'
+  const transportWellClass = isTransparentFloat
+    ? 'bg-transparent border border-transparent hover:bg-white/[0.04]'
+    : cfg.buttonStyle === 'outlined'
       ? 'border border-white/15 bg-black/15'
       : cfg.buttonStyle === 'solid'
         ? 'bg-white/[0.08] border border-white/12'
@@ -425,8 +451,8 @@ export function PlaybackControlsCapsule({
       data-bar-preset={cfg.preset}
       style={containerStyle}
       className={`relative flex flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
-        cfg.density === 'expanded' ? 'py-2' : 'py-1'
-      }`}
+        isTransparentFloat ? 'hover:bg-white/[0.03]' : ''
+      } ${cfg.density === 'expanded' ? 'py-2' : 'py-1'}`}
     >
       {/* Integrated hairline progress strip along top border when selected */}
       {cfg.progressStyle === 'integrated' && (
@@ -645,7 +671,11 @@ export function PlaybackControlsCapsule({
         <div
           role="group"
           aria-label="Visual mode selector"
-          className="hidden sm:flex items-center p-0.5 rounded-full bg-white/[0.07] border border-white/[0.08]"
+          className={`hidden sm:flex items-center p-0.5 rounded-full ${
+            isTransparentFloat
+              ? 'bg-transparent border border-transparent'
+              : 'bg-white/[0.07] border border-white/[0.08]'
+          }`}
         >
           {VISUAL_MODES.map((mode) => {
             const active = settings.visualMode === mode.id;
@@ -657,7 +687,9 @@ export function PlaybackControlsCapsule({
                 aria-pressed={active}
                 className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                   active
-                    ? 'bg-white/20 text-white shadow-sm'
+                    ? isTransparentFloat
+                      ? 'bg-white/15 text-white border border-white/20'
+                      : 'bg-white/20 text-white shadow-sm'
                     : 'text-zinc-300/75 hover:text-white'
                 }`}
               >

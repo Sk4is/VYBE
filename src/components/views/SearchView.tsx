@@ -15,7 +15,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { formatTime } from '../../services/musicProvider';
 import {
@@ -80,11 +80,75 @@ export function SearchView() {
     getRecentSearches()
   );
   const [retryCounter, setRetryCounter] = useState(0);
+  const [searchFocused, setSearchFocused] = useState(false);
+  const [highlightedSuggestionIdx, setHighlightedSuggestionIdx] = useState(-1);
   const latestSearchIdRef = useRef(0);
   const inputRef = useRef<HTMLInputElement | null>(null);
+  const searchBoxContainerRef = useRef<HTMLDivElement | null>(null);
 
   const q = searchQuery.trim();
   const spAuthenticated = Boolean(spotifyStatus?.authenticated);
+
+  const quickSuggestions = useMemo(() => {
+    const items: Array<{ label: string; kind: 'recent' | 'artist' | 'track' }> =
+      [];
+    const seen = new Set<string>();
+    const qLower = q.toLowerCase();
+
+    for (const term of recentSearches) {
+      const key = term.toLowerCase();
+      if (seen.has(key)) continue;
+      if (!qLower || (key.includes(qLower) && key !== qLower)) {
+        seen.add(key);
+        items.push({ label: term, kind: 'recent' });
+      }
+      if (items.length >= 5) break;
+    }
+
+    if (items.length < 6 && homeFeed?.topArtists?.length) {
+      for (const art of homeFeed.topArtists) {
+        const key = art.name.toLowerCase();
+        if (seen.has(key)) continue;
+        if (!qLower || (key.includes(qLower) && key !== qLower)) {
+          seen.add(key);
+          items.push({ label: art.name, kind: 'artist' });
+        }
+        if (items.length >= 6) break;
+      }
+    }
+
+    if (items.length < 6 && homeFeed?.recentlyPlayed?.length) {
+      for (const trk of homeFeed.recentlyPlayed) {
+        const key = trk.title.toLowerCase();
+        if (seen.has(key)) continue;
+        if (!qLower || (key.includes(qLower) && key !== qLower)) {
+          seen.add(key);
+          items.push({ label: trk.title, kind: 'track' });
+        }
+        if (items.length >= 6) break;
+      }
+    }
+
+    return items.slice(0, 6);
+  }, [q, recentSearches, homeFeed]);
+
+  useEffect(() => {
+    setHighlightedSuggestionIdx(-1);
+  }, [q, searchFocused]);
+
+  useEffect(() => {
+    if (!searchFocused) return;
+    const onOutsidePointer = (ev: MouseEvent) => {
+      if (
+        searchBoxContainerRef.current &&
+        !searchBoxContainerRef.current.contains(ev.target as Node)
+      ) {
+        setSearchFocused(false);
+      }
+    };
+    window.addEventListener('mousedown', onOutsidePointer);
+    return () => window.removeEventListener('mousedown', onOutsidePointer);
+  }, [searchFocused]);
 
   useEffect(() => {
     if (!spAuthenticated) {
@@ -469,17 +533,17 @@ export function SearchView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(172px,23vh,224px)]"
     >
       <div className="max-w-5xl mx-auto space-y-6">
-        {/* Glassmorphic Search Header & Input */}
-        <div className="vybe-glass-floating rounded-3xl p-5 sm:p-6 space-y-4">
+        {/* Atmospheric Search Header & Input */}
+        <div className="rounded-3xl bg-white/[0.04] backdrop-blur-2xl border border-white/[0.10] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)] p-5 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight">
-                {q ? `Search "${q}"` : 'Search Spotify'}
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
+                {q ? `Results for “${q}”` : 'Discover Music'}
               </h1>
-              <p className="text-xs text-zinc-400 mt-0.5">
+              <p className="text-xs text-zinc-300/80 mt-0.5">
                 Songs, artists, albums, EPs, singles, and Spotify playlists
               </p>
             </div>
@@ -488,7 +552,7 @@ export function SearchView() {
               <div
                 role="tablist"
                 aria-label="Search result filters"
-                className="flex items-center gap-1 p-1 rounded-2xl bg-white/[0.05] border border-white/10 self-start sm:self-auto"
+                className="flex items-center gap-1 p-1 rounded-full bg-white/[0.05] border border-white/10 self-start sm:self-auto"
               >
                 {FILTER_TABS.map((tab) => {
                   const active = filter === tab.id;
@@ -499,7 +563,7 @@ export function SearchView() {
                       role="tab"
                       aria-selected={active}
                       onClick={() => setFilter(tab.id)}
-                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-white text-zinc-950 shadow-sm'
                           : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -513,28 +577,58 @@ export function SearchView() {
             )}
           </div>
 
-          {/* Dedicated Minimal Glass Search Bar */}
-          <div className="relative">
-            <SearchIcon className="w-4 h-4 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+          {/* Sleek Translucent Pill Search Bar with Keyboard-Navigable Suggestions */}
+          <div ref={searchBoxContainerRef} className="relative z-30">
+            <SearchIcon className="w-4 h-4 text-zinc-300/80 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none z-10" />
             <input
               ref={inputRef}
               type="text"
               value={searchQuery}
-              onChange={(e) => setSearchQuery(e.target.value)}
+              onFocus={() => setSearchFocused(true)}
+              onChange={(e) => {
+                setSearchQuery(e.target.value);
+                setSearchFocused(true);
+              }}
               onKeyDown={(e) => {
-                if (e.key === 'Escape' && searchQuery) {
-                  setSearchQuery('');
+                if (e.key === 'ArrowDown' && quickSuggestions.length > 0) {
+                  e.preventDefault();
+                  setSearchFocused(true);
+                  setHighlightedSuggestionIdx((prev) =>
+                    prev < quickSuggestions.length - 1 ? prev + 1 : 0
+                  );
+                } else if (e.key === 'ArrowUp' && quickSuggestions.length > 0) {
+                  e.preventDefault();
+                  setHighlightedSuggestionIdx((prev) =>
+                    prev > 0 ? prev - 1 : quickSuggestions.length - 1
+                  );
+                } else if (
+                  e.key === 'Enter' &&
+                  searchFocused &&
+                  highlightedSuggestionIdx >= 0 &&
+                  quickSuggestions[highlightedSuggestionIdx]
+                ) {
+                  e.preventDefault();
+                  setSearchQuery(quickSuggestions[highlightedSuggestionIdx].label);
+                  setSearchFocused(false);
+                } else if (e.key === 'Escape') {
+                  if (searchFocused) {
+                    setSearchFocused(false);
+                  } else if (searchQuery) {
+                    setSearchQuery('');
+                  }
                 }
               }}
-              placeholder="What do you want to listen to?"
+              placeholder="Search songs, artists, albums, or playlists..."
               aria-label="Search Spotify songs, artists, albums, and playlists"
-              className="w-full pl-11 pr-20 py-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.09] focus:bg-white/[0.11] border border-white/15 focus:border-white/35 text-sm text-white placeholder:text-zinc-400 focus:outline-none transition-all backdrop-blur-xl"
+              aria-expanded={searchFocused && quickSuggestions.length > 0}
+              aria-autocomplete="list"
+              className="w-full pl-11 pr-20 py-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.11] border border-white/15 focus:border-white/35 text-sm text-white placeholder:text-zinc-400 focus:outline-none focus:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] transition-all backdrop-blur-xl"
             />
-            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+            <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 z-10">
               {loading && (
                 <Loader2
                   aria-label="Searching"
-                  className="w-4 h-4 text-zinc-300 animate-spin"
+                  className="w-4 h-4 text-zinc-200 animate-spin"
                 />
               )}
               {searchQuery && (
@@ -545,12 +639,58 @@ export function SearchView() {
                     inputRef.current?.focus();
                   }}
                   aria-label="Clear search query"
-                  className="p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/15 transition-colors"
+                  className="p-1.5 rounded-full text-zinc-300 hover:text-white hover:bg-white/15 transition-colors"
                 >
                   <X className="w-4 h-4" />
                 </button>
               )}
             </div>
+
+            {spAuthenticated && searchFocused && quickSuggestions.length > 0 && (
+              <div
+                role="listbox"
+                aria-label="Search suggestions"
+                className="absolute left-0 right-0 mt-2 rounded-2xl bg-[#0b0e17]/92 backdrop-blur-2xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.75)] overflow-hidden py-1.5"
+              >
+                <div className="px-3.5 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400">
+                  <span>{q ? 'Suggestions' : 'Recent & Quick Picks'}</span>
+                  <span className="text-zinc-500">↑↓ Enter</span>
+                </div>
+                {quickSuggestions.map((sug, idx) => {
+                  const isHighlighted = idx === highlightedSuggestionIdx;
+                  return (
+                    <button
+                      key={`${sug.kind}-${sug.label}`}
+                      type="button"
+                      role="option"
+                      aria-selected={isHighlighted}
+                      onMouseDown={(e) => {
+                        e.preventDefault();
+                        setSearchQuery(sug.label);
+                        setSearchFocused(false);
+                      }}
+                      className={`w-full px-3.5 py-2 flex items-center justify-between gap-3 text-left text-xs transition-colors ${
+                        isHighlighted
+                          ? 'bg-white/15 text-white'
+                          : 'text-zinc-200 hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <span className="flex items-center gap-2.5 min-w-0">
+                        {sug.kind === 'recent' ? (
+                          <Clock className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        ) : (
+                          <SearchIcon className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                        )}
+                        <span className="truncate">{sug.label}</span>
+                      </span>
+                      <span className="text-[10px] text-zinc-400 capitalize shrink-0">
+                        {sug.kind === 'recent' ? 'Recent' : sug.kind}
+                      </span>
+                    </button>
+                  );
+                })}
+              </div>
+            )}
           </div>
         </div>
 

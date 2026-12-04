@@ -52,9 +52,8 @@ export function LyricsEngine({
   >({});
   const observersRef = useRef<Map<number, ResizeObserver>>(new Map());
 
-  // Track previous anchor safely in effect to distinguish smooth step vs distant user seek
+  // Track previous anchor safely so distant seeks use a crisp crossfade on the same render frame
   const prevAnchorRef = useRef<number>(0);
-  const [isDistantSeek, setIsDistantSeek] = useState<boolean>(false);
 
   // Discreet manual lyrics picker & per-video offset sync panel
   const [pickerOpen, setPickerOpen] = useState(false);
@@ -92,10 +91,9 @@ export function LyricsEngine({
   }, [lines, effectiveTime]);
 
   const baseAnchor = activeIndex >= 0 ? activeIndex : 0;
+  const isDistantSeek = Math.abs(baseAnchor - prevAnchorRef.current) > 2;
 
   useEffect(() => {
-    const delta = Math.abs(baseAnchor - prevAnchorRef.current);
-    setIsDistantSeek(delta > 2);
     prevAnchorRef.current = baseAnchor;
   }, [baseAnchor]);
 
@@ -109,7 +107,6 @@ export function LyricsEngine({
     setManualSearchError(null);
     setMeasuredHeights({});
     prevAnchorRef.current = 0;
-    setIsDistantSeek(false);
     if (containerRef.current) {
       containerRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
@@ -159,7 +156,9 @@ export function LyricsEngine({
         const h = node.offsetHeight;
         if (h > 0) {
           setMeasuredHeights((prev) =>
-            prev[lineIndex] === h ? prev : { ...prev, [lineIndex]: h }
+            prev[lineIndex] !== undefined && Math.abs(prev[lineIndex] - h) <= 1
+              ? prev
+              : { ...prev, [lineIndex]: h }
           );
         }
       };
@@ -172,16 +171,64 @@ export function LyricsEngine({
     []
   );
 
+  // Silky rAF cubic-out scroll tween for Lyrics Only mode
+  const scrollAnimRef = useRef<number | null>(null);
+
+  const animateScrollTo = useCallback(
+    (container: HTMLDivElement, rawTargetTop: number, durationMs: number) => {
+      if (scrollAnimRef.current !== null) {
+        cancelAnimationFrame(scrollAnimRef.current);
+        scrollAnimRef.current = null;
+      }
+      const maxTop = Math.max(0, container.scrollHeight - container.clientHeight);
+      const targetTop = Math.max(0, Math.min(maxTop, rawTargetTop));
+      const startTop = container.scrollTop;
+      const diff = targetTop - startTop;
+      if (durationMs <= 0 || Math.abs(diff) < 1.5) {
+        container.scrollTop = targetTop;
+        return;
+      }
+      const startPerf = performance.now();
+      const step = (now: number) => {
+        const elapsed = now - startPerf;
+        const t = Math.min(1, elapsed / durationMs);
+        // Smooth quintic ease-out
+        const eased = 1 - Math.pow(1 - t, 3.6);
+        container.scrollTop = startTop + diff * eased;
+        if (t < 1) {
+          scrollAnimRef.current = requestAnimationFrame(step);
+        } else {
+          scrollAnimRef.current = null;
+        }
+      };
+      scrollAnimRef.current = requestAnimationFrame(step);
+    },
+    []
+  );
+
+  useEffect(() => {
+    return () => {
+      if (scrollAnimRef.current !== null) {
+        cancelAnimationFrame(scrollAnimRef.current);
+      }
+    };
+  }, []);
+
   // Smooth scrolling for Lyrics Only mode (re-centers on seek, offset, mode, or style switches)
   useEffect(() => {
     if (variant !== 'scrolling' || manualScrolling || syncPickMode) return;
     const container = containerRef.current;
     if (!container) return;
+    const tweenMs = settings.reducedMotion
+      ? 0
+      : settings.lyricsAnimationIntensity === 'low'
+        ? 340
+        : settings.lyricsAnimationIntensity === 'high'
+          ? 560
+          : 460;
+
     if (activeIndex < 0) {
-      container.scrollTo({
-        top: 0,
-        behavior: settings.reducedMotion ? 'auto' : 'smooth',
-      });
+      animateScrollTo(container, 0, tweenMs);
       return;
     }
     const activeEl = lineRefs.current[activeIndex];
@@ -192,10 +239,7 @@ export function LyricsEngine({
       container.clientHeight * 0.4 +
       activeEl.clientHeight / 2;
 
-    container.scrollTo({
-      top: Math.max(0, targetTop),
-      behavior: settings.reducedMotion ? 'auto' : 'smooth',
-    });
+    animateScrollTo(container, targetTop, tweenMs);
   }, [
     variant,
     activeIndex,
@@ -204,6 +248,8 @@ export function LyricsEngine({
     settings.reducedMotion,
     settings.lyricsFontSize,
     settings.lyricsStyle,
+    settings.lyricsAnimationIntensity,
+    animateScrollTo,
   ]);
 
   const handleReturnToCurrent = () => {
@@ -216,10 +262,7 @@ export function LyricsEngine({
         activeEl.offsetTop -
         container.clientHeight * 0.4 +
         activeEl.clientHeight / 2;
-      container.scrollTo({
-        top: Math.max(0, targetTop),
-        behavior: settings.reducedMotion ? 'auto' : 'smooth',
-      });
+      animateScrollTo(container, targetTop, settings.reducedMotion ? 0 : 420);
     }
   };
 
@@ -636,10 +679,21 @@ export function LyricsEngine({
       </div>
     );
 
+  const isCanvasVariant = variant === 'dimensional-3d';
+
   if (!currentTrack) {
     return (
       <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
-        <div className="vybe-glass-subtle rounded-2xl px-8 py-7 max-w-md flex flex-col items-center gap-2.5">
+        <div
+          className={`rounded-2xl px-8 py-7 max-w-md flex flex-col items-center gap-2.5 ${
+            isCanvasVariant ? 'bg-transparent border-0 shadow-none' : 'vybe-glass-subtle'
+          }`}
+          style={
+            isCanvasVariant
+              ? { textShadow: '0 2px 16px rgba(0,0,0,0.85)' }
+              : undefined
+          }
+        >
           <MicOff className="w-6 h-6 text-zinc-400" />
           <h3 className="font-display text-lg font-medium text-white">
             No Song Playing
@@ -655,7 +709,16 @@ export function LyricsEngine({
   if (lyricsState.status === 'loading') {
     return (
       <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
-        <div className="vybe-glass-subtle rounded-2xl px-7 py-6 flex flex-col items-center gap-3">
+        <div
+          className={`rounded-2xl px-7 py-6 flex flex-col items-center gap-3 ${
+            isCanvasVariant ? 'bg-transparent border-0 shadow-none' : 'vybe-glass-subtle'
+          }`}
+          style={
+            isCanvasVariant
+              ? { textShadow: '0 2px 16px rgba(0,0,0,0.85)' }
+              : undefined
+          }
+        >
           <Loader2 className="w-6 h-6 text-zinc-200 animate-spin" />
           <p className="text-sm text-zinc-200 font-medium">
             Searching lyrics for {currentTrack.artistName} — {currentTrack.title}...
@@ -668,7 +731,16 @@ export function LyricsEngine({
   if (lyricsState.status === 'error') {
     return (
       <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
-        <div className="vybe-glass-subtle rounded-2xl px-8 py-6 max-w-md flex flex-col items-center gap-3">
+        <div
+          className={`rounded-2xl px-8 py-6 max-w-md flex flex-col items-center gap-3 ${
+            isCanvasVariant ? 'bg-transparent border-0 shadow-none' : 'vybe-glass-subtle'
+          }`}
+          style={
+            isCanvasVariant
+              ? { textShadow: '0 2px 16px rgba(0,0,0,0.85)' }
+              : undefined
+          }
+        >
           <AlertCircle className="w-6 h-6 text-amber-300" />
           <h3 className="font-display text-base font-semibold text-white">
             Lyrics Temporarily Unavailable
@@ -716,7 +788,16 @@ export function LyricsEngine({
   if (!lines || lines.length === 0) {
     return (
       <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
-        <div className="vybe-glass-subtle rounded-2xl px-8 py-7 max-w-md flex flex-col items-center gap-3">
+        <div
+          className={`rounded-2xl px-8 py-7 max-w-md flex flex-col items-center gap-3 ${
+            isCanvasVariant ? 'bg-transparent border-0 shadow-none' : 'vybe-glass-subtle'
+          }`}
+          style={
+            isCanvasVariant
+              ? { textShadow: '0 2px 16px rgba(0,0,0,0.85)' }
+              : undefined
+          }
+        >
           <MicOff className="w-6 h-6 text-zinc-400" />
           <h3 className="font-display text-lg font-medium text-white">
             {lyricsState.instrumental ? 'Instrumental Track' : 'Lyrics Not Available'}
@@ -980,7 +1061,7 @@ export function LyricsEngine({
       return Math.max(20, Math.min(60, px));
     };
 
-    // Smooth continuous transition config (no abrupt snap, fast controlled crossfade on distant seek)
+    // Smooth continuous transition config (no overshoot bounce, fast controlled crossfade on seek)
     const getTransition = () => {
       if (settings.reducedMotion) {
         return { duration: 0 };
@@ -989,18 +1070,18 @@ export function LyricsEngine({
         return { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const };
       }
       if (settings.lyricsAnimationIntensity === 'low') {
-        return { duration: 0.46, ease: [0.25, 0.9, 0.35, 1] as const };
+        return { duration: 0.42, ease: [0.25, 0.9, 0.35, 1] as const };
       }
       if (settings.lyricsAnimationIntensity === 'high') {
         return {
           type: 'spring' as const,
-          stiffness: 150,
-          damping: 23,
-          mass: 0.95,
+          stiffness: 175,
+          damping: 27,
+          mass: 0.92,
         };
       }
-      // Medium default: smooth 580ms continuous cubic-bezier glide
-      return { duration: 0.58, ease: [0.22, 1, 0.36, 1] as const };
+      // Medium default: smooth 540ms continuous cubic-bezier glide
+      return { duration: 0.54, ease: [0.22, 1, 0.36, 1] as const };
     };
 
     const transitionConfig = getTransition();
@@ -1078,7 +1159,6 @@ export function LyricsEngine({
                   return `${textDepthShadow}, 0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)`;
                 })();
 
-                const isFloatingCard = lyricStyle === 'floating-depth';
                 const isCinematicReveal = lyricStyle === 'cinematic-reveal';
                 const isDepthZoom = lyricStyle === 'cinematic-3d';
 
@@ -1095,27 +1175,30 @@ export function LyricsEngine({
                         : isCinematicReveal
                           ? {
                               opacity: 0,
-                              x: -28,
+                              x: -24,
                               y: targetY + 12,
                               clipPath: 'inset(0 100% 0 0)',
                               scale: metrics.scale * 0.96,
+                              filter: 'blur(2px)',
                             }
                           : isDepthZoom
                             ? {
                                 opacity: 0,
                                 x: 0,
-                                y: targetY + (offset >= 0 ? 46 : -46),
-                                z: -260,
+                                y: targetY + (offset >= 0 ? 44 : -44),
+                                z: -240,
                                 rotateX: metrics.rotateX,
-                                scale: 0.45,
+                                scale: 0.52,
+                                filter: 'blur(2px)',
                               }
                             : {
                                 opacity: 0,
                                 x: metrics.translateX,
-                                y: targetY + (offset >= 0 ? 52 : -52),
-                                z: metrics.translateZ - 40,
+                                y: targetY + (offset >= 0 ? 46 : -46),
+                                z: metrics.translateZ - 36,
                                 rotateX: metrics.rotateX,
-                                scale: metrics.scale * 0.9,
+                                scale: metrics.scale * 0.92,
+                                filter: 'blur(1.5px)',
                               }
                     }
                     animate={{
@@ -1127,6 +1210,10 @@ export function LyricsEngine({
                       rotateY: metrics.rotateY,
                       rotateZ: metrics.rotateZ,
                       scale: metrics.scale,
+                      filter:
+                        metrics.blurPx > 0
+                          ? `blur(${metrics.blurPx}px)`
+                          : 'blur(0px)',
                       ...(isCinematicReveal
                         ? { clipPath: metrics.clipPath || 'inset(0 0% 0 0)' }
                         : {}),
@@ -1137,23 +1224,26 @@ export function LyricsEngine({
                         : isCinematicReveal
                           ? {
                               opacity: 0,
-                              x: 24,
-                              y: targetY - 16,
+                              x: 22,
+                              y: targetY - 14,
                               clipPath: 'inset(0 0 0 100%)',
+                              filter: 'blur(2px)',
                             }
                           : isDepthZoom
                             ? {
                                 opacity: 0,
-                                y: targetY + (offset <= 0 ? -46 : 46),
-                                z: -260,
-                                scale: 0.55,
+                                y: targetY + (offset <= 0 ? -44 : 44),
+                                z: -240,
+                                scale: 0.58,
+                                filter: 'blur(2px)',
                               }
                             : {
                                 opacity: 0,
                                 x: metrics.translateX,
-                                y: targetY + (offset <= 0 ? -58 : 58),
-                                z: metrics.translateZ - 50,
-                                scale: metrics.scale * 0.86,
+                                y: targetY + (offset <= 0 ? -48 : 48),
+                                z: metrics.translateZ - 42,
+                                scale: metrics.scale * 0.88,
+                                filter: 'blur(1.5px)',
                               }
                     }
                     transition={transitionConfig}
@@ -1161,21 +1251,10 @@ export function LyricsEngine({
                       transformStyle: isStagePerspective
                         ? 'preserve-3d'
                         : undefined,
-                      filter:
-                        metrics.blurPx > 0
-                          ? `blur(${metrics.blurPx}px)`
-                          : undefined,
+                      willChange: 'transform, opacity, filter',
                       zIndex: 40 - absOff * 10,
                     }}
-                    className={`absolute inset-x-0 mx-auto w-full max-w-3xl text-center cursor-pointer focus-visible:outline-none ${
-                      isFloatingCard
-                        ? `px-5 py-3 rounded-2xl backdrop-blur-xl border transition-colors ${
-                            isCenter
-                              ? 'bg-white/[0.12] border-white/30 shadow-[0_20px_50px_rgba(0,0,0,0.55)]'
-                              : 'bg-white/[0.04] border-white/10'
-                          }`
-                        : 'px-3 sm:px-6'
-                    }`}
+                    className="absolute inset-x-0 mx-auto w-full max-w-3xl text-center cursor-pointer focus-visible:outline-none px-3 sm:px-6 bg-transparent border-0 shadow-none"
                   >
                     <span
                       className={`block max-w-[90%] mx-auto tracking-tight text-balance break-words leading-[1.18] transition-colors duration-300 ${
@@ -1198,10 +1277,6 @@ export function LyricsEngine({
                           isCenter &&
                           (!line.words || line.words.length === 0)
                             ? 'rgb(var(--vybe-accent))'
-                            : undefined,
-                        WebkitTextStroke:
-                          isCenter && lyricStyle !== 'minimal'
-                            ? '0.35px currentColor'
                             : undefined,
                         textShadow,
                       }}
@@ -1289,11 +1364,6 @@ export function LyricsEngine({
             ? Math.max(0.14, inactiveBaseOpacity * 0.68)
             : inactiveBaseOpacity;
 
-          const blurAmount =
-            !isActive && lyricStyle === 'smooth-flow'
-              ? 'blur(0.75px)'
-              : undefined;
-
           const activeShadow =
             lyricStyle === 'minimal'
               ? textDepthShadow
@@ -1328,18 +1398,22 @@ export function LyricsEngine({
                 scale: isActive
                   ? lyricStyle === 'minimal'
                     ? 1.04
-                    : 1.07
-                  : 0.94,
+                    : 1.06
+                  : 0.95,
                 x:
                   lyricStyle === 'cinematic-reveal' && isActive
                     ? 6
                     : 0,
+                filter:
+                  !isActive && lyricStyle === 'smooth-flow'
+                    ? 'blur(0.75px)'
+                    : 'blur(0px)',
               }}
               transition={{
                 duration: scrollDuration,
                 ease: [0.22, 1, 0.36, 1],
               }}
-              style={{ filter: blurAmount }}
+              style={{ willChange: 'transform, opacity' }}
               className={`block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 origin-left transition-colors ${
                 isFloatingCard
                   ? `rounded-2xl px-4 py-2.5 border ${
@@ -1363,11 +1437,6 @@ export function LyricsEngine({
                     (!line.words || line.words.length === 0)
                       ? 'rgb(var(--vybe-accent))'
                       : undefined,
-                  WebkitTextStroke: isActive
-                    ? lyricStyle === 'minimal'
-                      ? '0.2px currentColor'
-                      : '0.35px currentColor'
-                    : undefined,
                   textShadow: isActive ? activeShadow : textDepthShadow,
                 }}
               >

@@ -1,6 +1,6 @@
 export type VisualMode = 'normal' | 'canvas-lyrics' | 'lyrics-only';
 
-export type BackgroundMode = 'visualizer' | 'video';
+export type BackgroundMode = 'visualizer' | 'static-artwork' | 'video';
 
 export type VisibilityMode =
   | 'always'
@@ -295,6 +295,16 @@ export interface SpotifyArtistProfileData extends SpotifyArtistSummary {
   followSupported: boolean;
 }
 
+export interface SpotifyArtistTrackSearchResponse {
+  artistId: string;
+  query: string;
+  tracks: Track[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+  indexedReleaseCount: number;
+}
+
 export interface SpotifyAlbumDetailData extends SpotifyAlbumSummary {
   albumType: 'Album' | 'Single' | 'EP' | 'Compilation';
   totalDurationSec: number;
@@ -326,6 +336,7 @@ export interface SpotifyPlaylistDetailData {
 
 export type LayoutPresetId =
   | 'cinematic-minimal'
+  | 'ultra-minimal'
   | 'aether'
   | 'nocturne'
   | 'orbit-player'
@@ -349,6 +360,7 @@ export type LayoutModuleId =
 export type PlaybackBarPresetId =
   | 'floating-pill'
   | 'minimal-line'
+  | 'transparent-float'
   | 'cinematic-dock'
   | 'glass-console';
 

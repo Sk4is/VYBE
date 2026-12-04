@@ -32,6 +32,15 @@ export const LAYOUT_PRESETS: LayoutPresetMeta[] = [
     modules: ['clock', 'carousel', 'queue', 'progress', 'controls'],
   },
   {
+    id: 'ultra-minimal',
+    name: 'Ultra Minimal',
+    tagline: 'Transparent Controls · Pure Artwork · Zero Clutter',
+    subtitle:
+      'Whisper-light floating stage with transparent unboxed controls, centered artwork, queue tucked away until requested, and zero visual distractions.',
+    defaultBarPreset: 'transparent-float',
+    modules: ['clock', 'aetherStage', 'queue', 'progress', 'controls'],
+  },
+  {
     id: 'aether',
     name: 'Aether',
     tagline: 'Luminous Minimalism · Centered Artwork · Floating Pill',
@@ -214,6 +223,13 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
     progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
     controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },
   },
+  'ultra-minimal': {
+    clock: { xPct: 50, yPct: 16.5, wPct: 28, hPct: 14, visible: true },
+    aetherStage: { xPct: 50, yPct: 51.5, wPct: 44, hPct: 48, visible: true },
+    queue: { xPct: 11.5, yPct: 50, wPct: 18.5, hPct: 48, visible: true },
+    progress: { xPct: 50, yPct: 85.8, wPct: 48, hPct: 4.0, visible: true },
+    controls: { xPct: 50, yPct: 92.6, wPct: 62, hPct: 7.6, visible: true },
+  },
   aether: {
     clock: { xPct: 50, yPct: 15.5, wPct: 28, hPct: 14, visible: true },
     aetherStage: { xPct: 50, yPct: 51.5, wPct: 46, hPct: 50, visible: true },
@@ -230,7 +246,7 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
   },
   'orbit-player': {
     clock: { xPct: 12, yPct: 17, wPct: 20, hPct: 14, visible: true },
-    orbit: { xPct: 50, yPct: 47, wPct: 50, hPct: 64, visible: true },
+    orbit: { xPct: 50, yPct: 47, wPct: 68, hPct: 64, visible: true },
     queue: { xPct: 88, yPct: 48, wPct: 20, hPct: 52, visible: true },
     progress: { xPct: 50, yPct: 85.5, wPct: 50, hPct: 4.5, visible: true },
     controls: { xPct: 50, yPct: 92.5, wPct: 64, hPct: 8.5, visible: true },
@@ -305,6 +321,29 @@ export const PLAYBACK_BAR_PRESETS: PlaybackBarPresetMeta[] = [
       buttonStyle: 'outlined',
       shadowIntensity: 28,
       glowIntensity: 24,
+      density: 'compact',
+    },
+  },
+  {
+    id: 'transparent-float',
+    name: 'Transparent Float',
+    desc: 'Unboxed transparent transport floating directly over the animated canvas.',
+    defaults: {
+      transparency: 100,
+      glassIntensity: 0,
+      cornerRadius: 999,
+      widthPct: 64,
+      heightPx: 50,
+      spacing: 'spacious',
+      artworkSize: 'sm',
+      infoAlign: 'left',
+      typography: 'modern',
+      accentSource: 'artwork',
+      customAccentColor: '#f5b266',
+      progressStyle: 'line',
+      buttonStyle: 'soft',
+      shadowIntensity: 0,
+      glowIntensity: 28,
       density: 'compact',
     },
   },
@@ -444,28 +483,28 @@ export const CLOCK_SIZE_PRESET_PX: Record<ClockSizePreset, number> = {
 export function createDefaultClockConfig(
   preset: LayoutPresetId = 'cinematic-minimal'
 ): ClockConfig {
-  if (preset === 'aether') {
+  if (preset === 'aether' || preset === 'ultra-minimal') {
     return {
       visible: true,
       format: '12h',
       showSeconds: false,
-      showDate: true,
+      showDate: preset !== 'ultra-minimal',
       dateSize: 11,
       fontStyle: 'cinematic-thin',
       sizePreset: 'medium',
-      fontSizePx: 84,
+      fontSizePx: preset === 'ultra-minimal' ? 88 : 84,
       letterSpacingEm: 0.08,
       scaleX: 1,
       scaleY: 1,
-      lineHeight: 0.88,
+      lineHeight: 0.94,
       colorSource: 'artwork',
       customColor: '#f5b266',
       gradientText: false,
-      opacity: 76,
+      opacity: preset === 'ultra-minimal' ? 70 : 76,
       glassPanel: false,
       glassTransparency: 20,
-      glowIntensity: 24,
-      shadowDepth: 25,
+      glowIntensity: preset === 'ultra-minimal' ? 18 : 24,
+      shadowDepth: preset === 'ultra-minimal' ? 18 : 25,
       extrusion: 0,
       reflectionIntensity: 0,
       backdropContrast: 0,
@@ -567,16 +606,16 @@ export function createDefaultVisualizerConfig(
     reducedMotionMode: 'system',
   };
 
-  if (preset === 'aether') {
+  if (preset === 'aether' || preset === 'ultra-minimal') {
     return {
       ...base,
-      intensity: 76,
-      speed: 88,
-      particleDensity: 45,
+      intensity: preset === 'ultra-minimal' ? 72 : 76,
+      speed: preset === 'ultra-minimal' ? 82 : 88,
+      particleDensity: preset === 'ultra-minimal' ? 38 : 45,
       waveSmoothness: 88,
-      glowIntensity: 56,
-      blurPx: 4,
-      edgeWaveIntensity: 54,
+      glowIntensity: preset === 'ultra-minimal' ? 48 : 56,
+      blurPx: preset === 'ultra-minimal' ? 6 : 4,
+      edgeWaveIntensity: preset === 'ultra-minimal' ? 42 : 54,
     };
   }
 

@@ -5,6 +5,7 @@ import { AetherStage } from './components/AetherStage';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
 import { AudioReactiveBorder } from './components/AudioReactiveBorder';
 import { DraggablePanel } from './components/DraggablePanel';
+import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthorizedHtml5VideoBackground } from './components/FullscreenVideoStage';
 import { ImmersiveMusicCanvas } from './components/ImmersiveMusicCanvas';
 import { LargeClock } from './components/LargeClock';
@@ -164,8 +165,23 @@ function ModularHomeStage() {
     }
   };
 
+  const wrappedRenderModule = (mod: LayoutModuleId) => {
+    const inner = renderModule(mod);
+    if (!inner) return null;
+    return (
+      <ErrorBoundary
+        key={`eb-${mod}`}
+        sectionName={mod}
+        compact
+        resetKey={`${effectiveLayoutPreset}-${mod}`}
+      >
+        {inner}
+      </ErrorBoundary>
+    );
+  };
+
   return settings.reducedMotion ? (
-    <>{stageModules.map((mod) => renderModule(mod))}</>
+    <>{stageModules.map((mod) => wrappedRenderModule(mod))}</>
   ) : (
     <AnimatePresence initial={false}>
       <motion.div
@@ -176,7 +192,7 @@ function ModularHomeStage() {
         transition={{ duration: 0.22, ease: 'easeOut' }}
         className="absolute inset-0 w-full h-full pointer-events-none"
       >
-        {stageModules.map((mod) => renderModule(mod))}
+        {stageModules.map((mod) => wrappedRenderModule(mod))}
       </motion.div>
     </AnimatePresence>
   );
@@ -336,13 +352,18 @@ function VybeShell() {
                 : 'opacity-100 pointer-events-auto'
           }`}
         >
-          {settings.reducedMotion ? (
+              {settings.reducedMotion ? (
             <div
               className={`w-full h-full flex items-center justify-center ${
                 isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
             >
-              {renderMainStage()}
+              <ErrorBoundary
+                sectionName="Main Stage"
+                resetKey={stageTransitionKey}
+              >
+                {renderMainStage()}
+              </ErrorBoundary>
             </div>
           ) : (
             <AnimatePresence initial={false}>
@@ -356,7 +377,12 @@ function VybeShell() {
                   isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
                 }`}
               >
-                {renderMainStage()}
+                <ErrorBoundary
+                  sectionName="Main Stage"
+                  resetKey={stageTransitionKey}
+                >
+                  {renderMainStage()}
+                </ErrorBoundary>
               </motion.div>
             </AnimatePresence>
           )}
@@ -370,7 +396,9 @@ function VybeShell() {
               : 'opacity-100 pointer-events-auto'
           }`}
         >
-          <TopBar />
+          <ErrorBoundary sectionName="Navigation" compact>
+            <TopBar />
+          </ErrorBoundary>
         </div>
 
         {/* Transient Full-Stage Layout Preview Banner */}
@@ -417,7 +445,13 @@ function VybeShell() {
                 : 'opacity-100 pointer-events-auto'
             }`}
           >
-            <QueuePanel />
+            <ErrorBoundary
+              sectionName="Playback Queue"
+              compact
+              resetKey={`${activeView}-${settings.visualMode}`}
+            >
+              <QueuePanel />
+            </ErrorBoundary>
           </div>
         )}
 
@@ -428,7 +462,9 @@ function VybeShell() {
           className={playbackFadeClass}
         >
           <div className="w-full h-full">
-            <PlaybackProgressBar embedded />
+            <ErrorBoundary sectionName="Progress Bar" compact>
+              <PlaybackProgressBar embedded />
+            </ErrorBoundary>
           </div>
         </DraggablePanel>
         <DraggablePanel
@@ -437,7 +473,9 @@ function VybeShell() {
           className={playbackFadeClass}
         >
           <div className="w-full h-full flex items-center justify-center">
-            <PlaybackControlsCapsule embedded />
+            <ErrorBoundary sectionName="Playback Controls" compact>
+              <PlaybackControlsCapsule embedded />
+            </ErrorBoundary>
           </div>
         </DraggablePanel>
       </LayoutEditorStage>

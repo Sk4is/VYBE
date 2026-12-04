@@ -272,13 +272,16 @@ export function ImmersiveMusicCanvas({
 
   const isLyricsOnly = !previewMode && settings.visualMode === 'lyrics-only';
   const hasHtml5Video = Boolean(currentTrack?.videoUrl);
+  const isStaticArtworkBg =
+    !previewMode && settings.backgroundMode === 'static-artwork';
   const isVideoBg =
     !previewMode &&
     activeView === 'home' &&
     settings.backgroundMode === 'video' &&
     hasHtml5Video;
 
-  const isVisualizerActive = visConfig.enabled && !isVideoBg;
+  const isVisualizerActive =
+    visConfig.enabled && !isVideoBg && !isStaticArtworkBg;
   const effectiveReducedMotion =
     visConfig.reducedMotionMode === 'always'
       ? true
@@ -701,6 +704,35 @@ export function ImmersiveMusicCanvas({
   }, [isVisualizerActive, readAudioBands, getPlaybackTimingSnapshot]);
 
   const isCenteredMode = visConfig.presentation === 'centered';
+
+  const staticArtworkSrc =
+    currentTrack?.officialArtwork || currentTrack?.artwork || '';
+
+  // Static Artwork Background Mode: calm atmospheric still backdrop from current track artwork
+  if (isStaticArtworkBg) {
+    return (
+      <div
+        data-testid="static-artwork-backdrop"
+        className={`${previewMode ? 'absolute' : 'fixed'} inset-0 z-0 overflow-hidden bg-[#040509] pointer-events-none select-none`}
+        aria-hidden="true"
+      >
+        {staticArtworkSrc && (
+          <img
+            src={staticArtworkSrc}
+            alt=""
+            className="w-full h-full object-cover opacity-35 blur-3xl scale-110 transition-opacity duration-700"
+          />
+        )}
+        <div
+          className="absolute inset-0 transition-colors duration-700"
+          style={{
+            background:
+              'radial-gradient(circle at 50% 44%, rgba(var(--vybe-primary), 0.24) 0%, rgba(var(--vybe-deep), 0.72) 60%, rgba(4, 5, 9, 0.92) 100%)',
+          }}
+        />
+      </div>
+    );
+  }
 
   // When visualizer is disabled or local HTML5 video is covering the stage, render clean obsidian base with zero GPU work
   if (!isVisualizerActive) {

@@ -1,9 +1,20 @@
 import { Disc3, Pause, Play } from 'lucide-react';
-import { motion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { AnimatePresence, motion } from 'motion/react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import { fetchSpotifyAlbum } from '../services/spotifyProvider';
+import {
+  fetchSpotifyAlbum,
+  fetchSpotifyArtistProfile,
+  fetchSpotifyPlaylist,
+} from '../services/spotifyProvider';
+import { Track } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
+
+interface OrbitTrackNode {
+  track: Track;
+  queueIdx: number;
+  contextIdx: number;
+}
 
 export function OrbitPlayer() {
   const {
@@ -14,101 +25,360 @@ export function OrbitPlayer() {
     currentTime,
     duration,
     seek,
-    carouselEntries,
-    carouselIndex,
-    setCarouselIndex,
+    queue,
+    queueIndex,
+    getTrackById,
+    registerTracks,
+    playQueueIndex,
+    playTrackList,
+    playlists,
+    lastPlaylistContext,
+    homeFeed,
+    spotifyStatus,
     navigateTo,
     settings,
-    artistReleasesLoading,
   } = useVybe();
 
-  const total = carouselEntries.length;
-  const safeIndex =
-    total > 0 ? ((carouselIndex % total) + total) % total : 0;
+  const [albumContextTracks, setAlbumContextTracks] = useState<Track[]>([]);
+  const [artistContextTracks, setArtistContextTracks] = useState<Track[]>([]);
+  const [playlistContextTracks, setPlaylistContextTracks] = useState<Track[]>([]);
+  const [loadingContext, setLoadingContext] = useState(false);
+  const [hoveredTrackId, setHoveredTrackId] = useState<string | null>(null);
+  const [focusedRingIndex, setFocusedRingIndex] = useState<number>(0);
 
-  // Build a centered circular window of up to 10 entries so the active release is ALWAYS visible
-  const orbitWindow = useMemo(() => {
-    if (total === 0) return [];
-    const maxNodes = Math.min(10, total);
-    if (total <= 10) {
-      return carouselEntries.map((entry, origIndex) => ({
-        entry,
-        origIndex,
-      }));
+  const fetchedAlbumKeyRef = useRef<string | null>(null);
+  const fetchedArtistKeyRef = useRef<string | null>(null);
+  const fetchedPlaylistKeyRef = useRef<string | null>(null);
+
+  // Resolve current queue tracks
+  const resolvedQueueTracks = useMemo(() => {
+    const out: Array<{ track: Track; queueIdx: number }> = [];
+    const seen = new Set<string>();
+    for (let i = 0; i < queue.length; i++) {
+      const tr = getTrackById(queue[i]);
+      if (tr && !seen.has(tr.id)) {
+        seen.add(tr.id);
+        out.push({ track: tr, queueIdx: i });
+      }
     }
-    const start = safeIndex - Math.floor(maxNodes / 2);
-    const items: Array<{
-      entry: (typeof carouselEntries)[number];
-      origIndex: number;
-    }> = [];
-    for (let i = 0; i < maxNodes; i++) {
-      const origIndex = (((start + i) % total) + total) % total;
-      items.push({ entry: carouselEntries[origIndex], origIndex });
-    }
-    return items;
-  }, [carouselEntries, safeIndex, total]);
+    return out;
+  }, [queue, getTrackById]);
 
-  const focusedItem = carouselEntries[safeIndex] ?? null;
-
-  // Fallback Spotify album artwork lookup with AbortController + monotonic request guard
-  const [fallbackArtwork, setFallbackArtwork] = useState<string>('');
-  const artworkReqIdRef = useRef<number>(0);
-
+  // Load Spotify playlist tracks if active playlist context is Spotify and queue has < 2 items
   useEffect(() => {
-    const directArt =
-      currentTrack?.officialArtwork || currentTrack?.artwork || '';
-    if (directArt || !currentTrack?.albumId?.startsWith('sp-alb-')) {
-      setFallbackArtwork('');
+    if (
+      resolvedQueueTracks.length >= 2 ||
+      lastPlaylistContext?.kind !== 'spotify' ||
+      !spotifyStatus?.authenticated
+    ) {
       return;
     }
+    const plId = lastPlaylistContext.id;
+    if (!plId || fetchedPlaylistKeyRef.current === plId) return;
 
-    const reqId = ++artworkReqIdRef.current;
     const controller = new AbortController();
-    fetchSpotifyAlbum(currentTrack.albumId, controller.signal)
-      .then((alb) => {
-        if (controller.signal.aborted || artworkReqIdRef.current !== reqId) {
-          return;
-        }
-        if (alb.artwork) {
-          setFallbackArtwork(alb.artwork);
+    setLoadingContext(true);
+    fetchSpotifyPlaylist(plId, controller.signal)
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        fetchedPlaylistKeyRef.current = plId;
+        if (res.tracks.length > 0) {
+          registerTracks(res.tracks);
+          setPlaylistContextTracks(res.tracks);
         }
       })
       .catch(() => {
-        // Ignore fallback failure
+        // Ignore transient fetch errors
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingContext(false);
       });
 
     return () => controller.abort();
   }, [
-    currentTrack?.id,
-    currentTrack?.artwork,
-    currentTrack?.officialArtwork,
-    currentTrack?.albumId,
+    resolvedQueueTracks.length,
+    lastPlaylistContext,
+    spotifyStatus?.authenticated,
+    registerTracks,
   ]);
 
-  // Measure orbital field width to scale radius cleanly across screen sizes without clipping
+  // If queue only has 1 track (e.g. direct single search play), hydrate real tracks from its album & artist
+  useEffect(() => {
+    const albumId = currentTrack?.albumId || '';
+    if (!albumId.startsWith('sp-alb-') || !spotifyStatus?.authenticated) {
+      setAlbumContextTracks([]);
+      return;
+    }
+    if (resolvedQueueTracks.length >= 3) return;
+    if (fetchedAlbumKeyRef.current === albumId) return;
+
+    const controller = new AbortController();
+    setLoadingContext(true);
+    fetchSpotifyAlbum(albumId, controller.signal)
+      .then((alb) => {
+        if (controller.signal.aborted) return;
+        fetchedAlbumKeyRef.current = albumId;
+        if (alb.tracks.length > 0) {
+          registerTracks(alb.tracks);
+          setAlbumContextTracks(alb.tracks);
+        }
+      })
+      .catch(() => {
+        // Ignore album lookup error
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) setLoadingContext(false);
+      });
+
+    return () => controller.abort();
+  }, [
+    currentTrack?.albumId,
+    resolvedQueueTracks.length,
+    spotifyStatus?.authenticated,
+    registerTracks,
+  ]);
+
+  useEffect(() => {
+    if (!currentTrack || !spotifyStatus?.authenticated) {
+      setArtistContextTracks([]);
+      return;
+    }
+    const queueAndAlbumCount = new Set([
+      ...resolvedQueueTracks.map((r) => r.track.id),
+      ...albumContextTracks.map((t) => t.id),
+    ]).size;
+    if (queueAndAlbumCount >= 4) return;
+
+    const artistKey = currentTrack.artistId || currentTrack.artistName;
+    if (!artistKey || fetchedArtistKeyRef.current === artistKey) return;
+
+    const controller = new AbortController();
+    fetchSpotifyArtistProfile(
+      {
+        id: currentTrack.artistId?.startsWith('sp-art-')
+          ? currentTrack.artistId
+          : undefined,
+        name: currentTrack.artistName || undefined,
+      },
+      controller.signal
+    )
+      .then((prof) => {
+        if (controller.signal.aborted) return;
+        fetchedArtistKeyRef.current = artistKey;
+        if (prof.popularTracks.length > 0) {
+          registerTracks(prof.popularTracks);
+          setArtistContextTracks(prof.popularTracks);
+        }
+      })
+      .catch(() => {
+        // Ignore artist lookup error
+      });
+
+    return () => controller.abort();
+  }, [
+    currentTrack,
+    resolvedQueueTracks,
+    albumContextTracks,
+    spotifyStatus?.authenticated,
+    registerTracks,
+  ]);
+
+  // Build real contextual track pool (Queue -> Active Playlist -> Album/Artist -> Spotify Home Feed)
+  const { contextTracks, contextLabel } = useMemo(() => {
+    const localPlaylistTracks: Track[] =
+      lastPlaylistContext?.kind === 'local'
+        ? (
+            playlists.find((p) => p.id === lastPlaylistContext.id)?.trackIds ||
+            []
+          )
+            .map((id) => getTrackById(id))
+            .filter((t): t is Track => Boolean(t))
+        : [];
+
+    const activePlaylist =
+      localPlaylistTracks.length > 0
+        ? localPlaylistTracks
+        : playlistContextTracks;
+
+    // 1. Prefer active queue when it holds multiple tracks
+    if (resolvedQueueTracks.length >= 2) {
+      const merged: Track[] = resolvedQueueTracks.map((r) => r.track);
+      const label =
+        lastPlaylistContext?.title
+          ? `Playing · ${lastPlaylistContext.title}`
+          : currentTrack?.albumTitle
+            ? `Queue · ${currentTrack.albumTitle}`
+            : 'Playback Queue';
+      return { contextTracks: merged, contextLabel: label };
+    }
+
+    // 2. Active playlist when current track belongs to it or queue is small
+    if (activePlaylist.length >= 2) {
+      const plTitle =
+        lastPlaylistContext?.title ||
+        playlists.find((p) => p.id === lastPlaylistContext?.id)?.name ||
+        'Playlist';
+      return {
+        contextTracks: activePlaylist,
+        contextLabel: `Playlist · ${plTitle}`,
+      };
+    }
+
+    // 3. Album + artist tracks surrounding current track
+    if (currentTrack) {
+      const seen = new Set<string>([currentTrack.id]);
+      const combined: Track[] = [currentTrack];
+      for (const t of albumContextTracks) {
+        if (!seen.has(t.id)) {
+          seen.add(t.id);
+          combined.push(t);
+        }
+      }
+      for (const t of artistContextTracks) {
+        if (!seen.has(t.id)) {
+          seen.add(t.id);
+          combined.push(t);
+        }
+      }
+      if (combined.length >= 2) {
+        return {
+          contextTracks: combined,
+          contextLabel:
+            albumContextTracks.length >= 2 && currentTrack.albumTitle
+              ? currentTrack.albumTitle
+              : `${currentTrack.artistName} Radio`,
+        };
+      }
+      return {
+        contextTracks: combined,
+        contextLabel: currentTrack.albumTitle || currentTrack.artistName,
+      };
+    }
+
+    // 4. Cold-start fallback from user's real Spotify Home feed (never demo data)
+    const feedTracks =
+      homeFeed?.recentlyPlayed && homeFeed.recentlyPlayed.length > 0
+        ? homeFeed.recentlyPlayed
+        : homeFeed?.topTracks ?? [];
+    if (feedTracks.length > 0) {
+      return {
+        contextTracks: feedTracks,
+        contextLabel:
+          homeFeed?.recentlyPlayed && homeFeed.recentlyPlayed.length > 0
+            ? 'Recently Played on Spotify'
+            : 'Your Top Spotify Tracks',
+      };
+    }
+
+    return { contextTracks: [] as Track[], contextLabel: 'Spotify Music Wheel' };
+  }, [
+    resolvedQueueTracks,
+    lastPlaylistContext,
+    playlists,
+    playlistContextTracks,
+    getTrackById,
+    currentTrack,
+    albumContextTracks,
+    artistContextTracks,
+    homeFeed?.recentlyPlayed,
+    homeFeed?.topTracks,
+  ]);
+
+  // Select center track + up to 8 surrounding orbit nodes with zero overlap
+  const centerTrack = currentTrack ?? contextTracks[0] ?? null;
+
+  const surroundingNodes: OrbitTrackNode[] = useMemo(() => {
+    if (contextTracks.length === 0) return [];
+    const centerId = centerTrack?.id ?? null;
+
+    // Prioritize tracks centered near the active queue cursor if playing a large playlist/album
+    const activeIdx = centerId
+      ? contextTracks.findIndex((t) => t.id === centerId)
+      : 0;
+    const ordered: Array<{ track: Track; contextIdx: number }> = [];
+    const total = contextTracks.length;
+    const startOffset = activeIdx >= 0 ? activeIdx + 1 : 0;
+
+    for (let step = 0; step < total; step++) {
+      const idx = (startOffset + step) % total;
+      const tr = contextTracks[idx];
+      if (!tr || tr.id === centerId) continue;
+      if (ordered.some((o) => o.track.id === tr.id)) continue;
+      ordered.push({ track: tr, contextIdx: idx });
+      if (ordered.length >= 8) break;
+    }
+
+    return ordered.map(({ track, contextIdx }) => {
+      const qIdx = queue.indexOf(track.id);
+      return { track, queueIdx: qIdx, contextIdx };
+    });
+  }, [contextTracks, centerTrack?.id, queue]);
+
+  useEffect(() => {
+    if (focusedRingIndex >= surroundingNodes.length) {
+      setFocusedRingIndex(0);
+    }
+  }, [focusedRingIndex, surroundingNodes.length]);
+
+  // Measure orbital field container cleanly for responsive ring radius
   const fieldRef = useRef<HTMLDivElement | null>(null);
   const [fieldSizePx, setFieldSizePx] = useState<number>(380);
 
   useEffect(() => {
     const el = fieldRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
-    const ro = new ResizeObserver((entries) => {
-      const rect = entries[0]?.contentRect;
-      if (rect) {
-        const minSide = Math.min(rect.width, rect.height);
-        if (minSide > 180) {
-          setFieldSizePx(minSide);
-        }
+    const updateSize = () => {
+      const rect = el.getBoundingClientRect();
+      const minSide = Math.min(rect.width, rect.height);
+      if (minSide > 160) {
+        setFieldSizePx(minSide);
       }
-    });
+    };
+    updateSize();
+    const ro = new ResizeObserver(updateSize);
     ro.observe(el);
     return () => ro.disconnect();
   }, []);
 
+  const handleSelectOrbitTrack = useCallback(
+    (node: OrbitTrackNode) => {
+      if (
+        node.queueIdx >= 0 &&
+        node.queueIdx < queue.length &&
+        queue[node.queueIdx] === node.track.id
+      ) {
+        playQueueIndex(node.queueIdx);
+        return;
+      }
+      if (contextTracks.length > 0) {
+        playTrackList(contextTracks, node.contextIdx);
+      }
+    },
+    [queue, playQueueIndex, contextTracks, playTrackList]
+  );
+
+  const handleWheelKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
+    if (surroundingNodes.length === 0) return;
+    if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
+      e.preventDefault();
+      setFocusedRingIndex((prev) => (prev + 1) % surroundingNodes.length);
+    } else if (e.key === 'ArrowLeft' || e.key === 'ArrowUp') {
+      e.preventDefault();
+      setFocusedRingIndex(
+        (prev) => (prev - 1 + surroundingNodes.length) % surroundingNodes.length
+      );
+    } else if (e.key === 'Enter') {
+      const target = surroundingNodes[focusedRingIndex];
+      if (target) {
+        e.preventDefault();
+        handleSelectOrbitTrack(target);
+      }
+    }
+  };
+
   const progress =
     duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
-  // SVG circular progress ring geometry
   const ringRadius = 92;
   const circumference = 2 * Math.PI * ringRadius;
   const dashOffset = circumference * (1 - progress);
@@ -122,134 +392,179 @@ export function OrbitPlayer() {
     const dy = e.clientY - cy;
     let angle = Math.atan2(dy, dx) + Math.PI / 2;
     if (angle < 0) angle += Math.PI * 2;
-    const ratio = angle / (Math.PI * 2);
-    seek(ratio * duration);
+    seek((angle / (Math.PI * 2)) * duration);
   };
 
   const centerArtwork =
-    currentTrack?.officialArtwork ||
-    currentTrack?.artwork ||
-    fallbackArtwork ||
-    focusedItem?.artwork ||
-    '';
-
-  const centerTitle = currentTrack?.title || focusedItem?.title || 'Ready to Play';
-  const radiusPx = Math.max(114, Math.min(162, fieldSizePx * 0.4));
+    centerTrack?.officialArtwork || centerTrack?.artwork || '';
+  const centerTitle = centerTrack?.title || 'Ready to Play';
+  const radiusPx = Math.max(122, Math.min(176, fieldSizePx * 0.39));
   const [r, g, b] = activePalette.glow;
 
-  const openAlbumView = (albumId?: string) => {
-    if (albumId && albumId.startsWith('sp-alb-')) {
-      navigateTo('album', { albumId });
-    }
-  };
+  const hoveredNode = hoveredTrackId
+    ? surroundingNodes.find((n) => n.track.id === hoveredTrackId) ?? null
+    : null;
+
+  void queueIndex;
 
   return (
     <section
-      aria-label="Orbit Player radial stage"
-      className="w-full h-full flex flex-col items-center justify-center relative select-none px-2"
+      aria-label="Orbit Player radial music wheel"
+      tabIndex={0}
+      onKeyDown={handleWheelKeyDown}
+      className="w-full h-full flex flex-col items-center justify-center relative select-none px-4 overflow-visible focus:outline-none"
     >
+      {/* Context Micro-Label */}
+      <p
+        className="text-[10px] uppercase tracking-[0.2em] text-zinc-300/75 mb-1 truncate max-w-[320px]"
+        style={{ textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}
+      >
+        {hoveredNode
+          ? `Up Next · ${hoveredNode.track.title}`
+          : contextLabel}
+      </p>
+
       {/* Orbital Field Container */}
       <div
         ref={fieldRef}
-        className="relative w-[min(340px,82vw,46vh)] h-[min(340px,82vw,46vh)] sm:w-[min(410px,46vw,52vh)] sm:h-[min(410px,46vw,52vh)] flex items-center justify-center shrink-0"
+        className="relative w-[min(360px,80vw,48vh)] h-[min(360px,80vw,48vh)] sm:w-[min(440px,46vw,54vh)] sm:h-[min(440px,46vw,54vh)] flex items-center justify-center shrink-0 overflow-visible"
       >
         {/* Subtle orbital halo rings */}
         <div
           aria-hidden="true"
-          className="absolute inset-5 rounded-full border border-white/[0.08] pointer-events-none"
+          className="absolute inset-4 rounded-full border border-white/[0.09] pointer-events-none"
         />
         <div
           aria-hidden="true"
-          className="absolute inset-14 rounded-full border border-white/[0.06] pointer-events-none"
+          className="absolute inset-16 rounded-full border border-white/[0.05] pointer-events-none"
         />
 
         {/* Ambient radial glow synced to activePalette */}
         <div
           aria-hidden="true"
-          className="absolute w-56 h-56 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
+          className="absolute w-64 h-64 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
           style={{
-            background: `radial-gradient(circle, rgba(${r}, ${g}, ${b}, 0.42) 0%, rgba(var(--vybe-primary), 0.16) 55%, transparent 78%)`,
+            background: `radial-gradient(circle, rgba(${r}, ${g}, ${b}, 0.44) 0%, rgba(var(--vybe-primary), 0.16) 58%, transparent 80%)`,
           }}
         />
 
-        {/* Interactive Radial Release Nodes */}
-        {orbitWindow.map(({ entry, origIndex }) => {
-          const count = orbitWindow.length;
+        {/* Surrounding Playable Spotify Track Nodes */}
+        {surroundingNodes.map((node, i) => {
+          const count = surroundingNodes.length;
           const stepRad = (Math.PI * 2) / Math.max(1, count);
-          const focusedPos = orbitWindow.findIndex(
-            (n) => n.origIndex === safeIndex
-          );
-          const windowPos = orbitWindow.findIndex(
-            (n) => n.origIndex === origIndex
-          );
-          const relOffset = windowPos - (focusedPos === -1 ? 0 : focusedPos);
-          const angle = -Math.PI / 2 + relOffset * stepRad;
+          const angle = -Math.PI / 2 + i * stepRad;
           const x = Math.cos(angle) * radiusPx;
           const y = Math.sin(angle) * radiusPx;
-          const isFocused = origIndex === safeIndex;
+          const cosA = Math.cos(angle);
+          const sinA = Math.sin(angle);
+
+          const isHovered = hoveredTrackId === node.track.id;
+          const isKeyboardFocused = focusedRingIndex === i;
+
+          // Position readable labels radially outward so adjacent tracks never overlap covers or each other
+          let labelPlacementClass =
+            'left-full ml-2.5 top-1/2 -translate-y-1/2 text-left items-start';
+          if (cosA > 0.28) {
+            labelPlacementClass =
+              'left-full ml-2.5 top-1/2 -translate-y-1/2 text-left items-start';
+          } else if (cosA < -0.28) {
+            labelPlacementClass =
+              'right-full mr-2.5 top-1/2 -translate-y-1/2 text-right items-end';
+          } else if (sinA < 0) {
+            labelPlacementClass =
+              'bottom-full mb-2 left-1/2 -translate-x-1/2 text-center items-center';
+          } else {
+            labelPlacementClass =
+              'top-full mt-2 left-1/2 -translate-x-1/2 text-center items-center';
+          }
 
           return (
-            <motion.button
-              key={entry.id}
-              type="button"
+            <motion.div
+              key={node.track.id}
               initial={false}
               animate={{
                 x,
                 y,
-                scale: isFocused ? 1.18 : 0.88,
-                opacity: isFocused ? 1 : 0.78,
+                scale: isHovered ? 1.12 : 1,
+                opacity: isHovered ? 1 : 0.9,
               }}
-              whileHover={{ scale: isFocused ? 1.24 : 1.04, opacity: 1 }}
               transition={
                 settings.reducedMotion
                   ? { duration: 0 }
-                  : { type: 'spring', stiffness: 210, damping: 24 }
+                  : { type: 'spring', stiffness: 220, damping: 24 }
               }
-              onClick={() => {
-                if (!isFocused) {
-                  setCarouselIndex(origIndex);
-                } else if (
-                  entry.kind === 'spotify-album' &&
-                  entry.spotifyAlbum
-                ) {
-                  navigateTo('album', { albumId: entry.spotifyAlbum.id });
-                } else if (currentTrack) {
-                  togglePlay();
-                } else {
-                  navigateTo('search');
-                }
-              }}
-              title={`${entry.title} · ${entry.subtitle}`}
-              aria-label={
-                isFocused
-                  ? `Open ${entry.title}`
-                  : `Rotate ${entry.title} to focus`
-              }
-              className={`absolute w-11 h-11 sm:w-13 sm:h-13 rounded-full overflow-hidden shadow-xl cursor-pointer transition-shadow ${
-                isFocused
-                  ? 'ring-2 ring-white/90 z-20'
-                  : entry.isCurrentRelease
-                    ? 'ring-2 ring-amber-300/70 z-15'
-                    : 'ring-1 ring-white/25 z-10'
+              className={`absolute flex items-center justify-center ${
+                isHovered ? 'z-40' : isKeyboardFocused ? 'z-25' : 'z-20'
               }`}
-              style={{
-                boxShadow: isFocused
-                  ? `0 10px 26px rgba(0,0,0,0.75), 0 0 22px rgba(${r}, ${g}, ${b}, 0.55)`
-                  : '0 8px 18px rgba(0,0,0,0.6)',
-              }}
             >
-              <ArtworkImage
-                src={entry.artwork}
-                alt={entry.title}
-                fallbackLabel={entry.title}
-                className="w-full h-full object-cover"
-              />
-            </motion.button>
+              <button
+                type="button"
+                onClick={() => handleSelectOrbitTrack(node)}
+                onMouseEnter={() => {
+                  setHoveredTrackId(node.track.id);
+                  setFocusedRingIndex(i);
+                }}
+                onMouseLeave={() => setHoveredTrackId(null)}
+                onFocus={() => setFocusedRingIndex(i)}
+                aria-label={`Play ${node.track.title} by ${node.track.artistName}`}
+                className={`group relative w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden cursor-pointer transition-all duration-200 ${
+                  isHovered
+                    ? 'ring-2 ring-white shadow-2xl'
+                    : isKeyboardFocused
+                      ? 'ring-2 ring-white/65 shadow-xl'
+                      : 'ring-1 ring-white/30 shadow-lg hover:ring-white/80'
+                }`}
+                style={{
+                  boxShadow: isHovered
+                    ? `0 12px 28px rgba(0,0,0,0.8), 0 0 22px rgba(${r}, ${g}, ${b}, 0.65)`
+                    : '0 8px 20px rgba(0,0,0,0.65)',
+                }}
+              >
+                <ArtworkImage
+                  src={node.track.artwork}
+                  alt={node.track.title}
+                  fallbackLabel={node.track.title}
+                  className="w-full h-full object-cover transition-transform duration-300 group-hover:scale-105"
+                />
+                <span className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                  <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                </span>
+              </button>
+
+              {/* Non-overlapping outward track label */}
+              <button
+                type="button"
+                onClick={() => handleSelectOrbitTrack(node)}
+                onMouseEnter={() => {
+                  setHoveredTrackId(node.track.id);
+                  setFocusedRingIndex(i);
+                }}
+                onMouseLeave={() => setHoveredTrackId(null)}
+                className={`hidden sm:flex flex-col absolute pointer-events-auto max-w-[122px] lg:max-w-[144px] px-1.5 py-0.5 rounded-lg transition-colors duration-200 cursor-pointer ${
+                  isHovered ? 'bg-black/45 backdrop-blur-sm' : 'bg-transparent'
+                } ${labelPlacementClass}`}
+                style={{
+                  textShadow:
+                    '0 2px 10px rgba(0, 0, 0, 0.92), 0 1px 3px rgba(0, 0, 0, 0.95)',
+                }}
+              >
+                <span
+                  className={`text-[11px] font-semibold leading-tight truncate max-w-full ${
+                    isHovered ? 'text-white' : 'text-zinc-100/90'
+                  }`}
+                >
+                  {node.track.title}
+                </span>
+                <span className="text-[9.5px] text-zinc-300/75 leading-tight truncate max-w-full">
+                  {node.track.artistName}
+                </span>
+              </button>
+            </motion.div>
           );
         })}
 
         {/* Central Circular Artwork + Optional Progress Ring */}
-        <div className="relative w-44 h-44 sm:w-48 sm:h-48 flex items-center justify-center z-30">
+        <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center z-30">
           {settings.orbitProgressRing && (
             <svg
               viewBox="0 0 200 200"
@@ -267,7 +582,7 @@ export function OrbitPlayer() {
                 r={ringRadius}
                 fill="none"
                 stroke="rgba(255,255,255,0.14)"
-                strokeWidth="4"
+                strokeWidth="3.5"
               />
               <circle
                 cx="100"
@@ -275,7 +590,7 @@ export function OrbitPlayer() {
                 r={ringRadius}
                 fill="none"
                 stroke="rgb(var(--vybe-accent))"
-                strokeWidth="4"
+                strokeWidth="3.5"
                 strokeLinecap="round"
                 strokeDasharray={circumference}
                 strokeDashoffset={dashOffset}
@@ -292,10 +607,8 @@ export function OrbitPlayer() {
             onClick={() => {
               if (currentTrack) {
                 togglePlay();
-              } else if (focusedItem?.spotifyAlbum) {
-                navigateTo('album', {
-                  albumId: focusedItem.spotifyAlbum.id,
-                });
+              } else if (centerTrack) {
+                playTrackList(contextTracks, 0);
               } else {
                 navigateTo('search');
               }
@@ -305,33 +618,53 @@ export function OrbitPlayer() {
                 ? isPlaying
                   ? 'Pause track'
                   : 'Play track'
-                : 'Search Spotify'
+                : centerTrack
+                  ? `Play ${centerTrack.title}`
+                  : 'Search Spotify'
             }
-            className="group relative w-36 h-36 sm:w-40 sm:h-40 rounded-full overflow-hidden ring-2 ring-white/30 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center"
+            className="group relative w-36 h-36 sm:w-42 sm:h-42 rounded-full overflow-hidden ring-2 ring-white/35 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center cursor-pointer"
             style={{
-              boxShadow: `0 22px 50px -10px rgba(0,0,0,0.85), 0 0 40px -10px rgba(${r}, ${g}, ${b}, 0.55)`,
+              boxShadow: `0 24px 55px -10px rgba(0,0,0,0.88), 0 0 46px -8px rgba(${r}, ${g}, ${b}, 0.6)`,
             }}
           >
-            {centerArtwork ? (
-              <ArtworkImage
-                src={centerArtwork}
-                alt={centerTitle}
-                className={`w-full h-full object-cover ${
-                  isPlaying && !settings.reducedMotion
-                    ? 'animate-[spin_28s_linear_infinite]'
-                    : ''
-                }`}
-              />
-            ) : (
-              <Disc3
-                className={`w-10 h-10 text-zinc-400 ${
-                  artistReleasesLoading ? 'animate-spin' : ''
-                }`}
-              />
-            )}
+            <AnimatePresence mode="wait" initial={false}>
+              <motion.div
+                key={centerTrack?.id || 'idle'}
+                initial={
+                  settings.reducedMotion ? false : { opacity: 0.4, scale: 0.94 }
+                }
+                animate={{ opacity: 1, scale: 1 }}
+                exit={
+                  settings.reducedMotion
+                    ? undefined
+                    : { opacity: 0.4, scale: 0.94 }
+                }
+                transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
+                className="w-full h-full flex items-center justify-center"
+              >
+                {centerArtwork ? (
+                  <ArtworkImage
+                    src={centerArtwork}
+                    alt={centerTitle}
+                    className={`w-full h-full object-cover ${
+                      isPlaying && !settings.reducedMotion
+                        ? 'animate-[spin_30s_linear_infinite]'
+                        : ''
+                    }`}
+                  />
+                ) : (
+                  <Disc3
+                    className={`w-10 h-10 text-zinc-400 ${
+                      loadingContext ? 'animate-spin' : ''
+                    }`}
+                  />
+                )}
+              </motion.div>
+            </AnimatePresence>
+
             <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
               <div className="w-11 h-11 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center border border-white/25">
-                {isPlaying ? (
+                {isPlaying && currentTrack?.id === centerTrack?.id ? (
                   <Pause className="w-5 h-5 text-white fill-white" />
                 ) : (
                   <Play className="w-5 h-5 text-white fill-white ml-0.5" />
@@ -342,24 +675,35 @@ export function OrbitPlayer() {
         </div>
       </div>
 
-      {/* Compact Orbit Track & Focused Release Caption */}
-      <div className="mt-1.5 text-center max-w-sm px-3">
-        <p className="font-display text-base sm:text-lg font-semibold text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
-          {centerTitle}
-        </p>
-        <div className="flex items-center justify-center gap-1.5 text-xs text-zinc-300/85 truncate mt-0.5">
-          {currentTrack ? (
+      {/* Central Track Metadata & Playback State */}
+      <div className="mt-2 text-center max-w-md px-3">
+        <div className="flex items-center justify-center gap-2">
+          <span
+            className={`w-1.5 h-1.5 rounded-full shrink-0 ${
+              isPlaying && currentTrack
+                ? 'bg-emerald-400 animate-pulse'
+                : currentTrack
+                  ? 'bg-amber-300/80'
+                  : 'bg-zinc-500'
+            }`}
+          />
+          <p className="font-display text-base sm:text-lg font-semibold text-white truncate drop-shadow-[0_2px_10px_rgba(0,0,0,0.85)]">
+            {centerTitle}
+          </p>
+        </div>
+        <div className="flex items-center justify-center gap-1.5 text-xs text-zinc-200/85 truncate mt-0.5">
+          {centerTrack ? (
             <button
               type="button"
               onClick={() =>
                 navigateTo('artist', {
-                  artistId: currentTrack.artistId || undefined,
-                  artistName: currentTrack.artistName,
+                  artistId: centerTrack.artistId || undefined,
+                  artistName: centerTrack.artistName,
                 })
               }
               className="hover:text-white hover:underline underline-offset-2 truncate"
             >
-              {currentTrack.artistName}
+              {centerTrack.artistName}
             </button>
           ) : (
             <button
@@ -367,25 +711,23 @@ export function OrbitPlayer() {
               onClick={() => navigateTo('search')}
               className="hover:text-white hover:underline underline-offset-2 truncate"
             >
-              {focusedItem?.subtitle || 'Search Spotify to begin'}
+              Search Spotify to load your wheel
             </button>
           )}
-          {currentTrack && (currentTrack.albumTitle || focusedItem?.title) && (
+          {centerTrack?.albumTitle && (
             <>
-              <span>·</span>
+              <span className="text-zinc-500">·</span>
               <button
                 type="button"
-                onClick={() =>
-                  openAlbumView(
-                    focusedItem?.spotifyAlbum?.id || currentTrack.albumId
-                  )
-                }
-                className="inline-flex items-center gap-1 text-zinc-400 hover:text-white truncate transition-colors"
+                onClick={() => {
+                  if (centerTrack.albumId?.startsWith('sp-alb-')) {
+                    navigateTo('album', { albumId: centerTrack.albumId });
+                  }
+                }}
+                className="inline-flex items-center gap-1 text-zinc-300/80 hover:text-white truncate transition-colors"
               >
                 <Disc3 className="w-3 h-3 shrink-0" />
-                <span className="truncate">
-                  {focusedItem?.title || currentTrack.albumTitle}
-                </span>
+                <span className="truncate">{centerTrack.albumTitle}</span>
               </button>
             </>
           )}

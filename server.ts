@@ -2628,6 +2628,305 @@ async function createServer() {
     }
   });
 
+  // Exact-Artist Spotify Catalog Track Search (strictly filtered by Spotify artist ID)
+  app.get('/api/spotify/artist/search', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { session } = getSpotifySessionFromReq(req);
+    const token = await ensureFreshSpotifyToken(req);
+    if (!token || !session) {
+      res.status(401).json({
+        error: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'Connect Spotify to search artist tracks.',
+      });
+      return;
+    }
+
+    const id = stripSpotifyPrefix(String(req.query.id || ''), 'sp-art-');
+    const q = String(req.query.q || '').trim().slice(0, 100);
+    const offset = Math.max(
+      0,
+      Math.min(500, Math.floor(Number(req.query.offset || 0) || 0))
+    );
+    const limit = Math.min(
+      50,
+      Math.max(1, Math.floor(Number(req.query.limit || 25) || 25))
+    );
+
+    if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
+      res.status(400).json({
+        error: 'INVALID_ID',
+        message: 'Invalid Spotify artist ID.',
+      });
+      return;
+    }
+    if (!q) {
+      res.status(400).json({
+        error: 'INVALID_QUERY',
+        message: 'Search query must not be empty.',
+      });
+      return;
+    }
+
+    const market =
+      session.country && /^[A-Z]{2}$/.test(session.country)
+        ? session.country
+        : 'US';
+
+    try {
+      const catalogCacheKey = `sp:artist:catalog:v1:${id}:${market}`;
+      const catalogIndex = await cachedFetch(
+        catalogCacheKey,
+        10 * 60 * 1000,
+        async () => {
+          type CatalogEntry = {
+            track: ReturnType<typeof mapSpotifyTrack>;
+            isPopular: boolean;
+            groupRank: number;
+            titleNorm: string;
+            albumNorm: string;
+            artistIdsNorm: string;
+          };
+
+          const [topTracksRes, page1Res, appearsRes] = await Promise.all([
+            fetchSpotifyWithAuth<{ tracks?: (SpotifyApiTrack | null)[] }>(
+              req,
+              `https://api.spotify.com/v1/artists/${encodeURIComponent(id)}/top-tracks?market=${market}`
+            ).catch(() => ({ tracks: [] })),
+            fetchSpotifyWithAuth<{
+              items?: (SpotifyApiAlbum | null)[];
+              next?: string | null;
+            }>(
+              req,
+              `https://api.spotify.com/v1/artists/${encodeURIComponent(id)}/albums?include_groups=album,single,compilation&limit=50&offset=0&market=${market}`
+            ).catch(() => ({ items: [], next: null })),
+            fetchSpotifyWithAuth<{ items?: (SpotifyApiAlbum | null)[] }>(
+              req,
+              `https://api.spotify.com/v1/artists/${encodeURIComponent(id)}/albums?include_groups=appears_on&limit=25&offset=0&market=${market}`
+            ).catch(() => ({ items: [] })),
+          ]);
+
+          let page2Items: (SpotifyApiAlbum | null)[] = [];
+          if (page1Res.next) {
+            const page2Res = await fetchSpotifyWithAuth<{
+              items?: (SpotifyApiAlbum | null)[];
+            }>(
+              req,
+              `https://api.spotify.com/v1/artists/${encodeURIComponent(id)}/albums?include_groups=album,single,compilation&limit=50&offset=50&market=${market}`
+            ).catch(() => ({ items: [] }));
+            page2Items = page2Res.items || [];
+          }
+
+          const primaryRaw = [
+            ...(page1Res.items || []),
+            ...page2Items,
+          ].filter((a): a is SpotifyApiAlbum => Boolean(a && a.id && a.name));
+
+          const appearsRaw = (appearsRes.items || []).filter(
+            (a): a is SpotifyApiAlbum => Boolean(a && a.id && a.name)
+          );
+
+          const dedupedPrimary = deduplicateSpotifyAlbums(primaryRaw);
+          const dedupedAppears = deduplicateSpotifyAlbums(appearsRaw);
+          const seenAlbumIds = new Set<string>();
+          const orderedAlbums: Array<{ album: SpotifyApiAlbum; rank: number }> =
+            [];
+
+          for (const alb of dedupedPrimary) {
+            if (!alb.id || seenAlbumIds.has(alb.id)) continue;
+            seenAlbumIds.add(alb.id);
+            const grp = alb.album_group || alb.album_type || 'album';
+            const rank = grp === 'album' ? 3 : grp === 'single' ? 2 : 1;
+            orderedAlbums.push({ album: alb, rank });
+          }
+          for (const alb of dedupedAppears) {
+            if (!alb.id || seenAlbumIds.has(alb.id)) continue;
+            seenAlbumIds.add(alb.id);
+            orderedAlbums.push({ album: alb, rank: 0 });
+          }
+
+          // Cap batched album detail lookups at 40 releases (2 Spotify API calls of 20 IDs)
+          const albumsToFetch = orderedAlbums.slice(0, 40);
+          const fullAlbums: Array<{
+            album: SpotifyApiAlbum & {
+              tracks?: { items?: (SpotifyApiTrack | null)[] };
+            };
+            rank: number;
+          }> = [];
+
+          for (let i = 0; i < albumsToFetch.length; i += 20) {
+            const batch = albumsToFetch.slice(i, i + 20);
+            const idsParam = batch
+              .map((b) => b.album.id)
+              .filter(Boolean)
+              .join(',');
+            if (!idsParam) continue;
+            const rankById = new Map(
+              batch.map((b) => [b.album.id || '', b.rank])
+            );
+            const batchRes = await fetchSpotifyWithAuth<{
+              albums?: Array<
+                | (SpotifyApiAlbum & {
+                    tracks?: { items?: (SpotifyApiTrack | null)[] };
+                  })
+                | null
+              >;
+            }>(
+              req,
+              `https://api.spotify.com/v1/albums?ids=${encodeURIComponent(idsParam)}&market=${market}`
+            ).catch(() => ({ albums: [] }));
+
+            for (const fullAlb of batchRes.albums || []) {
+              if (!fullAlb || !fullAlb.id) continue;
+              fullAlbums.push({
+                album: fullAlb,
+                rank: rankById.get(fullAlb.id) ?? 1,
+              });
+            }
+          }
+
+          const trackMap = new Map<string, CatalogEntry>();
+          const hasExactArtist = (t: SpotifyApiTrack) =>
+            (t.artists || []).some((a) => a?.id === id);
+
+          const registerCandidate = (
+            rawTrack: SpotifyApiTrack,
+            albumObj: SpotifyApiAlbum | undefined,
+            isPopular: boolean,
+            groupRank: number
+          ) => {
+            if (!rawTrack.id || !rawTrack.name || !hasExactArtist(rawTrack)) {
+              return;
+            }
+            const mapped = mapSpotifyTrack(rawTrack, albumObj);
+            const titleNorm = normalizeCompare(mapped.title);
+            if (!titleNorm) return;
+            const artistIdsNorm = (mapped.artists || [])
+              .map((a) => a.spotifyId || a.name)
+              .sort()
+              .join(',');
+            const dedupeKey = `${titleNorm}::${artistIdsNorm}`;
+            const existing = trackMap.get(dedupeKey);
+            if (!existing) {
+              trackMap.set(dedupeKey, {
+                track: mapped,
+                isPopular,
+                groupRank,
+                titleNorm,
+                albumNorm: normalizeCompare(mapped.albumTitle || ''),
+                artistIdsNorm,
+              });
+              return;
+            }
+
+            // Prefer popular track, playable copy, higher release rank (album > single > compilation > appears_on)
+            const existingPlayable = existing.track.isPlayable !== false ? 1 : 0;
+            const nextPlayable = mapped.isPlayable !== false ? 1 : 0;
+            const betterPlayability = nextPlayable > existingPlayable;
+            const samePlayabilityBetterRank =
+              nextPlayable === existingPlayable &&
+              (groupRank > existing.groupRank ||
+                (groupRank === existing.groupRank &&
+                  isPopular &&
+                  !existing.isPopular));
+
+            if (betterPlayability || samePlayabilityBetterRank) {
+              trackMap.set(dedupeKey, {
+                track: mapped,
+                isPopular: existing.isPopular || isPopular,
+                groupRank: Math.max(existing.groupRank, groupRank),
+                titleNorm,
+                albumNorm: normalizeCompare(mapped.albumTitle || ''),
+                artistIdsNorm,
+              });
+            } else if (isPopular && !existing.isPopular) {
+              existing.isPopular = true;
+            }
+          };
+
+          for (const topTrk of topTracksRes.tracks || []) {
+            if (topTrk) registerCandidate(topTrk, topTrk.album, true, 3);
+          }
+
+          for (const { album, rank } of fullAlbums) {
+            for (const albTrk of album.tracks?.items || []) {
+              if (albTrk) registerCandidate(albTrk, album, false, rank);
+            }
+          }
+
+          return {
+            entries: Array.from(trackMap.values()),
+            indexedReleaseCount: fullAlbums.length,
+          };
+        }
+      );
+
+      const qNorm = normalizeCompare(q);
+      const qTokens = qNorm.split(' ').filter((w) => w.length >= 1);
+
+      const scored = catalogIndex.entries
+        .map((entry) => {
+          if (!qNorm) return { entry, score: 0 };
+          const combined = `${entry.titleNorm} ${entry.albumNorm}`.trim();
+          let score = 0;
+
+          if (entry.titleNorm === qNorm) {
+            score = 150;
+          } else if (entry.titleNorm.startsWith(qNorm)) {
+            score = 110;
+          } else if (entry.titleNorm.includes(qNorm)) {
+            score = 82;
+          } else if (
+            qTokens.length > 0 &&
+            qTokens.every((tok) => entry.titleNorm.includes(tok))
+          ) {
+            score = 68 + tokenSimilarity(qNorm, entry.titleNorm) * 20;
+          } else if (entry.albumNorm.includes(qNorm)) {
+            score = 52;
+          } else if (
+            qTokens.length > 0 &&
+            qTokens.every((tok) => combined.includes(tok))
+          ) {
+            score = 44;
+          } else {
+            const sim = tokenSimilarity(qNorm, entry.titleNorm);
+            if (sim >= 0.45) {
+              score = sim * 52;
+            }
+          }
+
+          if (score <= 0) return { entry, score: 0 };
+          if (entry.isPopular) score += 10;
+          score += entry.groupRank * 2;
+          return { entry, score };
+        })
+        .filter((item) => item.score > 0)
+        .sort((a, b) => {
+          if (b.score !== a.score) return b.score - a.score;
+          return (b.entry.track.releaseDate || '').localeCompare(
+            a.entry.track.releaseDate || ''
+          );
+        });
+
+      const page = scored
+        .slice(offset, offset + limit)
+        .map((s) => s.entry.track);
+      const nextOffset =
+        offset + page.length < scored.length ? offset + page.length : null;
+
+      res.json({
+        artistId: `sp-art-${id}`,
+        query: q,
+        tracks: page,
+        total: scored.length,
+        hasMore: nextOffset !== null,
+        nextOffset,
+        indexedReleaseCount: catalogIndex.indexedReleaseCount,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Spotify Artist Follow / Unfollow
   app.post('/api/spotify/artist/follow', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');

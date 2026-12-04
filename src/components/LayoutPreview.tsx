@@ -129,7 +129,7 @@ export function LayoutPresetMiniPreview({
         </div>
       )}
 
-      {presetId === 'aether' && (
+      {(presetId === 'aether' || presetId === 'ultra-minimal') && (
         <div className="relative z-10 w-full h-full p-2.5 flex flex-col justify-between items-center">
           <div
             className={`font-clock tracking-[0.14em] text-white/75 leading-none ${
@@ -140,18 +140,20 @@ export function LayoutPresetMiniPreview({
           </div>
 
           <div className="relative w-full flex items-center justify-center">
-            <div
-              className={`absolute left-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-white/[0.06] border border-white/10 ${
-                compact ? 'w-5 h-9' : 'w-16 h-24 p-2 space-y-1.5'
-              }`}
-            >
-              {!compact && (
-                <>
-                  <div className="h-1 w-8 rounded bg-white/25" />
-                  <div className="h-1 w-10 rounded bg-white/12" />
-                </>
-              )}
-            </div>
+            {presetId === 'aether' && (
+              <div
+                className={`absolute left-1.5 top-1/2 -translate-y-1/2 rounded-lg bg-white/[0.06] border border-white/10 ${
+                  compact ? 'w-5 h-9' : 'w-16 h-24 p-2 space-y-1.5'
+                }`}
+              >
+                {!compact && (
+                  <>
+                    <div className="h-1 w-8 rounded bg-white/25" />
+                    <div className="h-1 w-10 rounded bg-white/12" />
+                  </>
+                )}
+              </div>
+            )}
 
             <div className="flex flex-col items-center gap-1">
               <ArtworkTile
@@ -176,9 +178,11 @@ export function LayoutPresetMiniPreview({
           </div>
 
           <div
-            className={`rounded-full bg-white/12 border border-white/20 backdrop-blur-md ${
-              compact ? 'w-1/2 h-2' : 'w-1/2 h-4'
-            }`}
+            className={`rounded-full ${
+              presetId === 'ultra-minimal'
+                ? 'bg-transparent border border-dashed border-white/25'
+                : 'bg-white/12 border border-white/20 backdrop-blur-md'
+            } ${compact ? 'w-1/2 h-2' : 'w-1/2 h-4'}`}
           />
         </div>
       )}

@@ -264,7 +264,7 @@ function normalizePlaybackBarConfig(
 
   return {
     preset: barPreset,
-    transparency: clampNum(raw.transparency, 0, 95, base.transparency),
+    transparency: clampNum(raw.transparency, 0, 100, base.transparency),
     glassIntensity: clampNum(raw.glassIntensity, 0, 100, base.glassIntensity),
     cornerRadius: rawRadius,
     widthPct: clampNum(raw.widthPct, 48, 94, base.widthPct),
@@ -461,7 +461,11 @@ function readNormalizedSettings(): VybeSettings {
     }
 
     let backgroundMode: BackgroundMode =
-      parsed.backgroundMode === 'video' ? 'video' : 'visualizer';
+      parsed.backgroundMode === 'video'
+        ? 'video'
+        : parsed.backgroundMode === 'static-artwork'
+          ? 'static-artwork'
+          : 'visualizer';
     try {
       const hadForcedVideo = localStorage.getItem('vybe_video_stage_default_v2');
       const didAmbientRestore = localStorage.getItem(
@@ -3820,6 +3824,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const setLayoutPreset = useCallback((preset: LayoutPresetId) => {
     setSelectedLayoutModule(null);
     setPreviewLayoutPreset(null);
+    if (preset === 'ultra-minimal') {
+      setIsQueueOpen(false);
+    }
     setSettings((prev) => {
       const presetClock =
         prev.clockByPreset[preset] ?? createDefaultClockConfig(preset);

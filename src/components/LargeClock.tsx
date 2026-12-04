@@ -1,4 +1,4 @@
-import { AnimatePresence, motion } from 'motion/react';
+import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { ClockConfig, ClockFontStyle } from '../types/music';
@@ -101,18 +101,20 @@ export function LargeClock({
         ? paletteColor
         : 'rgb(var(--vybe-accent))';
 
-  // Layered typography effects: glow, shadow depth, 3D extrusion (strictly text-local)
+  // Soft text-local glow and subtle readability shadow without hard bands or rectangular artifacts
   const shadows: string[] = [];
   if (cfg.shadowDepth > 0 || (!cfg.glassPanel && cfg.backdropContrast > 0)) {
-    const contrastBoost = !cfg.glassPanel ? (cfg.backdropContrast / 100) * 0.45 : 0;
-    const sAlpha = Math.min(0.85, (cfg.shadowDepth / 100) * 0.65 + contrastBoost);
-    const sBlur = 18 + cfg.shadowDepth * 0.3 + (!cfg.glassPanel ? cfg.backdropContrast * 0.18 : 0);
-    shadows.push(`0 10px ${Math.round(sBlur)}px rgba(0, 0, 0, ${sAlpha.toFixed(2)})`);
+    const contrastBoost = !cfg.glassPanel ? (cfg.backdropContrast / 100) * 0.25 : 0;
+    const sAlpha = Math.min(0.48, (cfg.shadowDepth / 100) * 0.36 + contrastBoost);
+    const sBlur = 20 + cfg.shadowDepth * 0.32 + (!cfg.glassPanel ? cfg.backdropContrast * 0.16 : 0);
+    if (sAlpha > 0.02) {
+      shadows.push(`0 4px ${Math.round(sBlur)}px rgba(0, 0, 0, ${sAlpha.toFixed(2)})`);
+    }
   }
   if (cfg.extrusion > 0) {
     const steps = Math.max(2, Math.round((cfg.extrusion / 100) * 5));
     for (let i = 1; i <= steps; i++) {
-      const a = Math.max(0.08, 0.34 - i * 0.05);
+      const a = Math.max(0.06, 0.26 - i * 0.04);
       shadows.push(`0 ${i * 1.4}px 0 rgba(0, 0, 0, ${a.toFixed(2)})`);
     }
   }
@@ -124,11 +126,11 @@ export function LargeClock({
     const gColor =
       cfg.colorSource === 'custom'
         ? cfg.customColor
-        : `rgba(var(--vybe-glow), ${(0.55 * gScale).toFixed(2)})`;
-    shadows.push(`0 0 ${Math.round(28 * gScale)}px ${gColor}`);
+        : `rgba(var(--vybe-glow), ${(0.45 * gScale).toFixed(2)})`;
+    shadows.push(`0 0 ${Math.round(24 * gScale)}px ${gColor}`);
     if (gScale > 0.35) {
       shadows.push(
-        `0 0 ${Math.round(64 * gScale)}px rgba(var(--vybe-primary), ${(0.32 * gScale).toFixed(2)})`
+        `0 0 ${Math.round(54 * gScale)}px rgba(var(--vybe-primary), ${(0.26 * gScale).toFixed(2)})`
       );
     }
   }
@@ -171,24 +173,26 @@ export function LargeClock({
 
   const digitStyle: React.CSSProperties = {
     fontSize: fontSizeCss,
-    lineHeight: cfg.lineHeight,
+    lineHeight: Math.max(0.95, cfg.lineHeight),
     letterSpacing: `${cfg.letterSpacingEm}em`,
-    transform: `scale(${cfg.scaleX}, ${cfg.scaleY})`,
+    transform:
+      cfg.scaleX === 1 && cfg.scaleY === 1
+        ? undefined
+        : `scale(${cfg.scaleX}, ${cfg.scaleY})`,
     transformOrigin: 'center center',
     textShadow: cfg.gradientText
       ? undefined
       : shadows.length > 0
         ? shadows.join(', ')
         : undefined,
-    filter: cfg.gradientText && shadows.length > 0
-      ? `drop-shadow(0 6px 20px rgba(0, 0, 0, ${(cfg.shadowDepth / 100) * 0.65}))`
-      : undefined,
+    filter:
+      cfg.gradientText && cfg.shadowDepth > 0
+        ? `drop-shadow(0 4px 14px rgba(0, 0, 0, ${((cfg.shadowDepth / 100) * 0.42).toFixed(2)}))`
+        : undefined,
     WebkitTextStroke:
       cfg.fontStyle === 'crystal-glass'
-        ? '1px rgba(255, 255, 255, 0.42)'
-        : cfg.fontStyle === 'cinematic-thin'
-          ? '1px rgba(255, 255, 255, 0.22)'
-          : undefined,
+        ? '1px rgba(255, 255, 255, 0.36)'
+        : undefined,
     ...(cfg.gradientText
       ? {
           backgroundImage:
@@ -202,25 +206,42 @@ export function LargeClock({
       : {
           color:
             cfg.fontStyle === 'crystal-glass'
-              ? 'rgba(255, 255, 255, 0.72)'
+              ? 'rgba(255, 255, 255, 0.78)'
               : baseColor,
         }),
+  };
+
+  // Reflection must never copy dark textShadow/drop-shadow, which flips upward as a dark band
+  const reflectionStyle: React.CSSProperties = {
+    ...digitStyle,
+    textShadow: 'none',
+    filter: 'blur(0.75px)',
+    WebkitTextStroke: undefined,
+    opacity: (cfg.reflectionIntensity / 100) * 0.28,
+    transform: `scale(${cfg.scaleX}, ${-cfg.scaleY * 0.68})`,
+    maskImage: 'linear-gradient(to bottom, rgba(255,255,255,0.65) 0%, transparent 92%)',
+    WebkitMaskImage:
+      'linear-gradient(to bottom, rgba(255,255,255,0.65) 0%, transparent 92%)',
   };
 
   return (
     <div
       ref={containerRef}
       data-testid={previewMode ? 'vybe-clock-preview' : 'vybe-clock'}
-      className={`select-none flex flex-col items-center justify-center text-center transition-all duration-500 ${
-        embedded || previewMode
-          ? 'w-full h-full px-3 py-2 overflow-hidden'
-          : 'pointer-events-none'
+      className={`select-none flex flex-col items-center justify-center text-center transition-opacity duration-500 overflow-visible ${
+        embedded || previewMode ? 'w-full h-full px-3 py-2' : 'pointer-events-none'
       }`}
-      style={{ opacity: cfg.visible ? opacityValue : 0.25 }}
+      style={{
+        opacity: cfg.visible ? opacityValue : 0.25,
+        background: 'transparent',
+        boxShadow: 'none',
+        border: 'none',
+        backdropFilter: 'none',
+      }}
       aria-label={`Current time ${timeString}`}
     >
       <div
-        className={`relative inline-flex flex-col items-center justify-center transition-all duration-500 ${
+        className={`relative inline-flex flex-col items-center justify-center transition-all duration-500 overflow-visible ${
           cfg.glassPanel ? 'rounded-3xl px-6 py-3 backdrop-blur-xl' : 'px-3 py-1'
         }`}
         style={
@@ -231,51 +252,47 @@ export function LargeClock({
                   '0 20px 50px -15px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.22)',
                 border: '1px solid rgba(255,255,255,0.14)',
               }
-            : undefined
+            : {
+                background: 'transparent',
+                boxShadow: 'none',
+                border: 'none',
+                backdropFilter: 'none',
+              }
         }
       >
         {cfg.showDate && (
           <span
-            className="font-medium tracking-wider uppercase text-zinc-200/85 drop-shadow-[0_2px_8px_rgba(0,0,0,0.65)] mb-0.5"
-            style={{ fontSize: `${cfg.dateSize}px` }}
+            className="font-medium tracking-wider uppercase text-zinc-200/85 mb-0.5"
+            style={{
+              fontSize: `${cfg.dateSize}px`,
+              textShadow: '0 2px 10px rgba(0, 0, 0, 0.35)',
+            }}
           >
             {dateLabel}
           </span>
         )}
 
-        <time className={`inline-flex items-baseline justify-center ${fontClass}`}>
+        <time className={`inline-flex items-baseline justify-center overflow-visible ${fontClass}`}>
           {settings.reducedMotion ? (
             <span style={digitStyle}>{timeString}</span>
           ) : (
-            <AnimatePresence mode="popLayout" initial={false}>
-              <motion.span
-                key={timeString}
-                initial={{ opacity: 0.55, y: 4 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={{ opacity: 0, y: -4 }}
-                transition={{ duration: 0.28, ease: 'easeOut' }}
-                style={digitStyle}
-              >
-                {timeString}
-              </motion.span>
-            </AnimatePresence>
+            <motion.span
+              key={timeString}
+              initial={{ opacity: 0.78 }}
+              animate={{ opacity: 1 }}
+              transition={{ duration: 0.24, ease: 'easeOut' }}
+              style={digitStyle}
+            >
+              {timeString}
+            </motion.span>
           )}
         </time>
 
         {cfg.reflectionIntensity > 0 && (
           <span
             aria-hidden="true"
-            className={`pointer-events-none select-none overflow-hidden h-5 mt-0.5 ${fontClass}`}
-            style={{
-              ...digitStyle,
-              opacity: (cfg.reflectionIntensity / 100) * 0.34,
-              transform: `scale(${cfg.scaleX}, ${-cfg.scaleY * 0.72})`,
-              maskImage:
-                'linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, transparent 100%)',
-              WebkitMaskImage:
-                'linear-gradient(to bottom, rgba(0,0,0,0.8) 0%, transparent 100%)',
-              filter: 'blur(0.75px)',
-            }}
+            className={`pointer-events-none select-none overflow-visible h-5 mt-1 ${fontClass}`}
+            style={reflectionStyle}
           >
             {timeString}
           </span>

@@ -337,11 +337,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     registerTracks,
   ]);
 
-  if (!isQueueOpen) {
-    return null;
-  }
-
-  // Resolve deterministic current slot inside queue
+  // Resolve deterministic current slot inside queue (must run unconditionally before early return)
   const activeQueueIdx = useMemo(() => {
     if (queue.length === 0) return -1;
     if (
@@ -366,6 +362,10 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     }
     return out;
   }, [queue, activeQueueIdx, getTrackById]);
+
+  if (!isQueueOpen) {
+    return null;
+  }
 
   const starterTracks =
     homeFeed?.recentlyPlayed && homeFeed.recentlyPlayed.length > 0

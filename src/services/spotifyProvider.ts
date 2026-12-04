@@ -3,6 +3,7 @@ import {
   SpotifyAlbumSummary,
   SpotifyArtistAlbumGroup,
   SpotifyArtistProfileData,
+  SpotifyArtistTrackSearchResponse,
   SpotifyConnectDevice,
   SpotifyHomeFeed,
   SpotifyPlaylistDetailData,
@@ -412,6 +413,44 @@ export async function fetchSpotifyArtistAlbums(
     throw await parseSpotifyErrorResponse(res);
   }
   return await res.json();
+}
+
+export async function searchSpotifyArtistCatalog(
+  artistId: string,
+  query: string,
+  options: { offset?: number; limit?: number } = {},
+  signal?: AbortSignal
+): Promise<SpotifyArtistTrackSearchResponse> {
+  const cleanId = artistId.trim();
+  const cleanQuery = query.trim().slice(0, 100);
+  const offset = Math.max(0, Math.floor(options.offset ?? 0));
+  const limit = Math.min(50, Math.max(1, Math.floor(options.limit ?? 25)));
+  const cacheKey = `sp:artist:search:${cleanId}:${cleanQuery.toLowerCase()}:${offset}:${limit}`;
+  const hit = await getPersistentCache<SpotifyArtistTrackSearchResponse>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeInflight(cacheKey, async () => {
+    const params = new URLSearchParams({
+      id: cleanId,
+      q: cleanQuery,
+      offset: String(offset),
+      limit: String(limit),
+    });
+    const res = await fetch(
+      `/api/spotify/artist/search?${params.toString()}`,
+      {
+        signal,
+        credentials: 'include',
+        cache: 'no-store',
+      }
+    );
+    if (!res.ok) {
+      throw await parseSpotifyErrorResponse(res);
+    }
+    const data = (await res.json()) as SpotifyArtistTrackSearchResponse;
+    await setPersistentCache(cacheKey, 'search', data);
+    return data;
+  });
 }
 
 export async function setSpotifyArtistFollowing(

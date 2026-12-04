@@ -9,17 +9,20 @@ import {
   Loader2,
   Pause,
   Play,
+  Search,
   Shuffle,
   Sparkles,
   UserPlus,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { formatTime } from '../../services/musicProvider';
 import {
   fetchSpotifyArtistAlbums,
   fetchSpotifyArtistProfile,
+  searchSpotifyArtistCatalog,
   setSpotifyArtistFollowing,
   SpotifyServiceError,
   startSpotifyAuthPopup,
@@ -94,6 +97,91 @@ export function ArtistProfileView() {
   const [followBusy, setFollowBusy] = useState(false);
   const [followNotice, setFollowNotice] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
+
+  // Artist-scoped catalog search state
+  const [artistSearchInput, setArtistSearchInput] = useState('');
+  const [debouncedSearchQuery, setDebouncedSearchQuery] = useState('');
+  const [searchResults, setSearchResults] = useState<Track[]>([]);
+  const [searchTotal, setSearchTotal] = useState(0);
+  const [searchNextOffset, setSearchNextOffset] = useState<number | null>(null);
+  const [searchIndexedReleases, setSearchIndexedReleases] = useState(0);
+  const [searchLoading, setSearchLoading] = useState(false);
+  const [searchLoadingMore, setSearchLoadingMore] = useState(false);
+  const [searchError, setSearchError] = useState<string | null>(null);
+  const [searchRetryCounter, setSearchRetryCounter] = useState(0);
+  const searchInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    const trimmed = artistSearchInput.trim();
+    if (!trimmed) {
+      setDebouncedSearchQuery('');
+      setSearchResults([]);
+      setSearchTotal(0);
+      setSearchNextOffset(null);
+      setSearchError(null);
+      setSearchLoading(false);
+      return;
+    }
+    const timer = window.setTimeout(() => {
+      setDebouncedSearchQuery(trimmed);
+    }, 260);
+    return () => window.clearTimeout(timer);
+  }, [artistSearchInput]);
+
+  useEffect(() => {
+    setArtistSearchInput('');
+    setDebouncedSearchQuery('');
+    setSearchResults([]);
+    setSearchTotal(0);
+    setSearchNextOffset(null);
+    setSearchIndexedReleases(0);
+    setSearchError(null);
+    setSearchLoading(false);
+  }, [targetArtistId, targetArtistName]);
+
+  useEffect(() => {
+    if (!spAuthenticated || !profile?.id || !debouncedSearchQuery) {
+      return;
+    }
+    const controller = new AbortController();
+    setSearchLoading(true);
+    setSearchError(null);
+
+    searchSpotifyArtistCatalog(
+      profile.id,
+      debouncedSearchQuery,
+      { offset: 0, limit: 25 },
+      controller.signal
+    )
+      .then((res) => {
+        if (controller.signal.aborted) return;
+        if (res.tracks.length > 0) {
+          registerTracks(res.tracks);
+        }
+        setSearchResults(res.tracks);
+        setSearchTotal(res.total);
+        setSearchNextOffset(res.hasMore ? res.nextOffset : null);
+        setSearchIndexedReleases(res.indexedReleaseCount || 0);
+      })
+      .catch((err) => {
+        if (controller.signal.aborted) return;
+        setSearchError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to search this artist catalog right now.'
+        );
+        setSearchResults([]);
+        setSearchTotal(0);
+        setSearchNextOffset(null);
+      })
+      .finally(() => {
+        if (!controller.signal.aborted) {
+          setSearchLoading(false);
+        }
+      });
+
+    return () => controller.abort();
+  }, [spAuthenticated, profile?.id, debouncedSearchQuery, searchRetryCounter, registerTracks]);
 
   useEffect(() => {
     if (!spAuthenticated || (!targetArtistId && !targetArtistName)) {
@@ -267,6 +355,38 @@ export function ArtistProfileView() {
     }
   };
 
+  const handleLoadMoreSearchResults = async () => {
+    if (
+      !profile ||
+      !debouncedSearchQuery ||
+      searchNextOffset === null ||
+      searchLoadingMore
+    ) {
+      return;
+    }
+    setSearchLoadingMore(true);
+    try {
+      const res = await searchSpotifyArtistCatalog(
+        profile.id,
+        debouncedSearchQuery,
+        { offset: searchNextOffset, limit: 25 }
+      );
+      if (res.tracks.length > 0) {
+        registerTracks(res.tracks);
+      }
+      setSearchResults((prev) => {
+        const seen = new Set(prev.map((t) => t.id));
+        return [...prev, ...res.tracks.filter((t) => !seen.has(t.id))];
+      });
+      setSearchTotal(res.total);
+      setSearchNextOffset(res.hasMore ? res.nextOffset : null);
+    } catch {
+      // Non-fatal search pagination error
+    } finally {
+      setSearchLoadingMore(false);
+    }
+  };
+
   const renderTrackArtists = (track: Track) => {
     const list =
       track.artists && track.artists.length > 0
@@ -302,6 +422,115 @@ export function ArtistProfileView() {
       </span>
     );
   };
+
+  const renderTrackRow = (track: Track, idx: number, trackList: Track[]) => {
+    const isActive = currentTrack?.id === track.id;
+    const liked = isFavoriteTrack(track.id);
+    const playable = track.isPlayable !== false;
+
+    return (
+      <div
+        key={track.id}
+        onClick={() => {
+          if (!playable) return;
+          if (isActive) togglePlay();
+          else playTrackList(trackList, idx);
+        }}
+        className={`group flex items-center justify-between gap-4 px-3 py-2.5 rounded-xl transition-colors ${
+          playable ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
+        } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
+      >
+        <div className="flex items-center gap-3 min-w-0 flex-1">
+          <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+            {isActive && isPlaying ? (
+              <Pause className="w-3.5 h-3.5 text-white mx-auto" />
+            ) : (
+              idx + 1
+            )}
+          </span>
+          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+            <ArtworkImage
+              src={track.artwork}
+              alt={track.title}
+              className="w-full h-full object-cover"
+            />
+          </div>
+          <div className="min-w-0 flex-1">
+            <div className="flex items-center gap-1.5">
+              <p className="text-sm font-medium text-white truncate">
+                {track.title}
+              </p>
+              {track.explicit && (
+                <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                  E
+                </span>
+              )}
+            </div>
+            <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
+              {renderTrackArtists(track)}
+              {track.albumTitle && track.albumId.startsWith('sp-alb-') && (
+                <>
+                  <span>·</span>
+                  <button
+                    type="button"
+                    onClick={(e) => {
+                      e.stopPropagation();
+                      navigateTo('album', {
+                        albumId: track.albumId,
+                      });
+                    }}
+                    className="hover:text-white hover:underline underline-offset-2 truncate"
+                  >
+                    {track.albumTitle}
+                  </button>
+                </>
+              )}
+            </div>
+          </div>
+        </div>
+
+        <div
+          className="flex items-center gap-1.5 shrink-0"
+          onClick={(e) => e.stopPropagation()}
+        >
+          <button
+            type="button"
+            onClick={() => toggleFavoriteTrack(track.id, track)}
+            aria-label="Toggle favorite"
+            className={`p-1.5 rounded-lg ${
+              liked ? 'text-rose-400' : 'text-zinc-400 hover:text-white'
+            }`}
+          >
+            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+          </button>
+          <button
+            type="button"
+            onClick={() => playNext(track.id, track)}
+            aria-label={`Play ${track.title} next`}
+            title="Play next"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+          >
+            <CornerDownRight className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => addToQueue(track.id, track)}
+            aria-label={`Add ${track.title} to queue`}
+            title="Add to queue"
+            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+          >
+            <ListPlus className="w-4 h-4" />
+          </button>
+          <AddToPlaylistButton trackId={track.id} trackObj={track} compact />
+          <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right">
+            {formatTime(track.duration)}
+          </span>
+        </div>
+      </div>
+    );
+  };
+
+  const isSearchingArtist = artistSearchInput.trim().length > 0;
 
   return (
     <motion.div
@@ -505,130 +734,144 @@ export function ArtistProfileView() {
               </div>
             </div>
 
+            {/* Artist-Scoped Catalog Search */}
+            <section aria-label="Search this artist" className="space-y-3">
+              <div className="relative flex items-center rounded-2xl bg-white/[0.06] border border-white/15 focus-within:border-white/35 focus-within:bg-white/[0.09] transition-all shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]">
+                <Search className="w-4 h-4 text-zinc-400 ml-4 shrink-0" />
+                <input
+                  ref={searchInputRef}
+                  type="text"
+                  value={artistSearchInput}
+                  onChange={(e) => setArtistSearchInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Escape' && artistSearchInput) {
+                      e.preventDefault();
+                      setArtistSearchInput('');
+                    }
+                  }}
+                  placeholder={`Search songs by ${profile.name}...`}
+                  aria-label={`Search ${profile.name} catalog`}
+                  className="w-full bg-transparent px-3 py-3 text-sm text-white placeholder:text-zinc-400 focus:outline-none"
+                />
+                {searchLoading && (
+                  <Loader2 className="w-4 h-4 text-zinc-300 animate-spin mr-2 shrink-0" />
+                )}
+                {artistSearchInput && (
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setArtistSearchInput('');
+                      searchInputRef.current?.focus();
+                    }}
+                    aria-label="Clear artist search"
+                    className="p-2 mr-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                )}
+              </div>
+
+              {isSearchingArtist && (
+                <div className="space-y-3 pt-1">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="flex items-center gap-2.5">
+                      <h2 className="font-display text-lg font-semibold text-white">
+                        Search Results in {profile.name}
+                      </h2>
+                      {!searchLoading && !searchError && (
+                        <span className="text-xs text-zinc-400 tabular-nums">
+                          {searchTotal} {searchTotal === 1 ? 'song' : 'songs'}
+                          {searchIndexedReleases > 0
+                            ? ` · ${searchIndexedReleases} releases scanned`
+                            : ''}
+                        </span>
+                      )}
+                    </div>
+
+                    {searchResults.length > 0 && (
+                      <button
+                        type="button"
+                        onClick={() => playTrackList(searchResults, 0, false)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white transition-colors"
+                      >
+                        <Play className="w-3.5 h-3.5 fill-white" />
+                        <span>Play Results</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {searchLoading && searchResults.length === 0 ? (
+                    <div className="py-10 flex flex-col items-center gap-2.5 text-zinc-300 vybe-glass-subtle rounded-2xl">
+                      <Loader2 className="w-5 h-5 animate-spin" />
+                      <p className="text-xs">
+                        Searching {profile.name}&apos;s Spotify catalog...
+                      </p>
+                    </div>
+                  ) : searchError ? (
+                    <div className="py-8 px-4 flex flex-col items-center gap-2.5 text-center vybe-glass-subtle rounded-2xl">
+                      <AlertTriangle className="w-5 h-5 text-amber-300" />
+                      <p className="text-xs text-zinc-300 max-w-md">
+                        {searchError}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setSearchRetryCounter((c) => c + 1)}
+                        className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white transition-colors"
+                      >
+                        Retry
+                      </button>
+                    </div>
+                  ) : searchResults.length === 0 ? (
+                    <div className="py-10 px-4 text-center space-y-2.5 vybe-glass-subtle rounded-2xl">
+                      <p className="text-sm text-zinc-200">
+                        No matching songs found for &ldquo;{debouncedSearchQuery || artistSearchInput.trim()}&rdquo; in {profile.name}&apos;s catalog.
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setArtistSearchInput('')}
+                        className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white transition-colors"
+                      >
+                        Clear Search
+                      </button>
+                    </div>
+                  ) : (
+                    <>
+                      <div className="space-y-1">
+                        {searchResults.map((track, idx) =>
+                          renderTrackRow(track, idx, searchResults)
+                        )}
+                      </div>
+
+                      {searchNextOffset !== null && (
+                        <div className="flex justify-center pt-2">
+                          <button
+                            type="button"
+                            onClick={() => void handleLoadMoreSearchResults()}
+                            disabled={searchLoadingMore}
+                            className="px-4 py-2 rounded-xl text-xs font-medium text-white vybe-glass-subtle hover:bg-white/15 disabled:opacity-50 transition-colors"
+                          >
+                            {searchLoadingMore
+                              ? 'Loading...'
+                              : 'Load More Matching Songs'}
+                          </button>
+                        </div>
+                      )}
+                    </>
+                  )}
+                </div>
+              )}
+            </section>
+
             {/* Popular Tracks */}
-            {profile.popularTracks.length > 0 && (
+            {!isSearchingArtist && profile.popularTracks.length > 0 && (
               <section className="space-y-3">
                 <h2 className="font-display text-lg font-semibold text-white">
                   Popular
                 </h2>
                 <div className="space-y-1">
-                  {profile.popularTracks.map((track, idx) => {
-                    const isActive = currentTrack?.id === track.id;
-                    const liked = isFavoriteTrack(track.id);
-                    const playable = track.isPlayable !== false;
-
-                    return (
-                      <div
-                        key={track.id}
-                        onClick={() => {
-                          if (!playable) return;
-                          if (isActive) togglePlay();
-                          else playTrackList(profile.popularTracks, idx);
-                        }}
-                        className={`group flex items-center justify-between gap-4 px-3 py-2.5 rounded-xl transition-colors ${
-                          playable
-                            ? 'cursor-pointer'
-                            : 'opacity-50 cursor-not-allowed'
-                        } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
-                      >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
-                          <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                            {isActive && isPlaying ? (
-                              <Pause className="w-3.5 h-3.5 text-white mx-auto" />
-                            ) : (
-                              idx + 1
-                            )}
-                          </span>
-                          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
-                            <ArtworkImage
-                              src={track.artwork}
-                              alt={track.title}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <div className="flex items-center gap-1.5">
-                              <p className="text-sm font-medium text-white truncate">
-                                {track.title}
-                              </p>
-                              {track.explicit && (
-                                <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
-                                  E
-                                </span>
-                              )}
-                            </div>
-                            <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
-                              {renderTrackArtists(track)}
-                              {track.albumTitle &&
-                                track.albumId.startsWith('sp-alb-') && (
-                                  <>
-                                    <span>·</span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        navigateTo('album', {
-                                          albumId: track.albumId,
-                                        });
-                                      }}
-                                      className="hover:text-white hover:underline underline-offset-2 truncate"
-                                    >
-                                      {track.albumTitle}
-                                    </button>
-                                  </>
-                                )}
-                            </div>
-                          </div>
-                        </div>
-
-                        <div
-                          className="flex items-center gap-1.5 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => toggleFavoriteTrack(track.id, track)}
-                            aria-label="Toggle favorite"
-                            className={`p-1.5 rounded-lg ${
-                              liked
-                                ? 'text-rose-400'
-                                : 'text-zinc-400 hover:text-white'
-                            }`}
-                          >
-                            <Heart
-                              className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => playNext(track.id, track)}
-                            aria-label={`Play ${track.title} next`}
-                            title="Play next"
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
-                          >
-                            <CornerDownRight className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => addToQueue(track.id, track)}
-                            aria-label={`Add ${track.title} to queue`}
-                            title="Add to queue"
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
-                          >
-                            <ListPlus className="w-4 h-4" />
-                          </button>
-                          <AddToPlaylistButton
-                            trackId={track.id}
-                            trackObj={track}
-                            compact
-                          />
-                          <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right">
-                            {formatTime(track.duration)}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
+                  {profile.popularTracks.map((track, idx) =>
+                    renderTrackRow(track, idx, profile.popularTracks)
+                  )}
                 </div>
               </section>
             )}

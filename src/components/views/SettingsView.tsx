@@ -353,12 +353,17 @@ export function SettingsView() {
   }[] = [
     {
       id: 'visualizer',
-      title: 'Ambient Canvas (Default)',
-      desc: 'Fluid animated WebGL gradients driven by true song colors behind the 3D carousel and Spotify playback stage.',
+      title: 'VYBE Ambient Canvas (Default)',
+      desc: 'Fluid animated WebGL gradients driven by true song colors and playback rhythm behind the stage.',
+    },
+    {
+      id: 'static-artwork',
+      title: 'Static Artwork Backdrop',
+      desc: 'Calm blurred still album artwork tinted by the song palette with zero animated shader GPU load.',
     },
     {
       id: 'video',
-      title: 'Local Video Background',
+      title: 'Local HTML5 Video Background',
       desc: 'Edge-to-edge fullscreen <video> background for local HTML5 video files behind Clock, Lyrics & Queue.',
     },
   ];
@@ -766,8 +771,8 @@ export function SettingsView() {
               </div>
             </div>
 
-            {/* 4 Playback Bar Presets */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2.5">
+            {/* Playback Bar Presets */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {PLAYBACK_BAR_PRESETS.map((barOpt) => {
                 const active = draftBar.preset === barOpt.id;
                 return (
@@ -886,7 +891,7 @@ export function SettingsView() {
                   <input
                     type="range"
                     min={0}
-                    max={95}
+                    max={100}
                     value={draftBar.transparency}
                     onChange={(e) =>
                       updateDraftBar({ transparency: Number(e.target.value) })
@@ -1701,7 +1706,7 @@ export function SettingsView() {
             <h2 className="font-display text-base font-semibold text-white">
               Background Mode
             </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {backgroundModes.map((mode) => {
                 const active = settings.backgroundMode === mode.id;
                 return (
@@ -1726,7 +1731,7 @@ export function SettingsView() {
               })}
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Video playback architecture: The Ambient Canvas always remains active as the visual stage. Local HTML5 videos (.mp4, .webm, .mov) can fill the background behind Clock, Lyrics, Queue &amp; reactive borders.
+              Spotify Canvas &amp; background architecture: Official Spotify Canvas looping track videos are not exposed by Spotify&apos;s public Web API, so VYBE pairs Spotify playback with its live artwork-adaptive Ambient Canvas, Centered 1:1 Visualizer Frame (in the Visualizer tab), Static Artwork Backdrop, or local HTML5 videos (.mp4, .webm, .mov).
             </p>
           </section>
         )}
