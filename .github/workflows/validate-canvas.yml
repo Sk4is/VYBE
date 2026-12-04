@@ -27,5 +27,7 @@ jobs:
         run: npm install --no-audit --no-fund
       - name: TypeScript validation
         run: npm run lint
+      - name: Canvas matching tests
+        run: npx tsx --test tests/canvas-matching.test.ts
       - name: Production build
         run: npm run build
