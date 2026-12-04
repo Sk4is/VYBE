@@ -123,3 +123,13 @@ export function extractSpotifyTrackId(value: unknown): string | null {
     return match?.[1] ?? null;
   } catch { return null; }
 }
+
+/** A late response may only be displayed for the same Spotify recording. */
+export function canvasBelongsToCurrentTrack(
+  responseTrackId: string | null | undefined,
+  currentTrackId: string | null | undefined,
+): boolean {
+  const responseId = extractSpotifyTrackId(responseTrackId);
+  const currentId = extractSpotifyTrackId(currentTrackId);
+  return Boolean(responseId && currentId && responseId === currentId);
+}
