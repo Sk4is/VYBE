@@ -86,3 +86,44 @@ test('Canvas Downloader parser rejects unrelated or insecure MP4 links', () => {
 test('Canvas Downloader lookup rejects invalid Spotify track IDs before network access', async () => {
   assert.equal(await lookupCanvasDownloader('sp-track-not-a-spotify-id'), null);
 });
+
+test('Canvas lookup sends the exact Spotify track ID and returns its unique MP4', async () => {
+  const trackId = '6hxWB5a6jxTmi9etW4Iw62';
+  const mp4 = 'https://canvaz.scdn.co/upload/licensor/test/video/girls.cnvs.mp4';
+  const originalFetch = globalThis.fetch;
+  let calls = 0;
+  globalThis.fetch = async (input, init) => {
+    calls++;
+    const request = new URL(String(input));
+    assert.equal(request.hostname, 'www.canvasdownloader.com');
+    assert.equal(request.pathname, '/canvas');
+    assert.equal(request.searchParams.get('link'), 'https://open.spotify.com/track/' + trackId);
+    assert.equal(init?.redirect, 'error');
+    return new Response('<video src="' + mp4 + '"></video>', {
+      status: 200, headers: { 'content-type': 'text/html; charset=utf-8' },
+    });
+  };
+  try {
+    assert.equal(await lookupCanvasDownloader(trackId), mp4);
+    assert.equal(calls, 1);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Canvas lookup returns no video when source responds with two different MP4s', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response(
+    'https://canvaz.scdn.co/a.mp4 https://canvaz.scdn.co/b.mp4',
+    { status: 200, headers: { 'content-type': 'text/html' } },
+  );
+  try {
+    assert.equal(await lookupCanvasDownloader('4jJmDzh97ZHvZErGJHmQ6D'), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
+
+test('Canvas lookup falls back when the upstream response is unavailable', async () => {
+  const originalFetch = globalThis.fetch;
+  globalThis.fetch = async () => new Response('Unavailable', { status: 503 });
+  try {
+    assert.equal(await lookupCanvasDownloader('4jJmDzh97ZHvZErGJHmQ6D'), null);
+  } finally { globalThis.fetch = originalFetch; }
+});
