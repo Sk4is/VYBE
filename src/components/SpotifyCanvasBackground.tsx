@@ -17,7 +17,7 @@ export function SpotifyCanvasBackground() {
     setCanvas(null);
     if (!trackId || settings.backgroundMode !== 'video') return;
     const controller = new AbortController();
-    lookupAuthorizedCanvas({ trackId, title: currentTrack?.title ?? '', artist: currentTrack?.artistName ?? '', album: currentTrack?.albumTitle, durationMs: currentTrack?.duration }, controller.signal).then((url) => {
+    lookupAuthorizedCanvas({ trackId, title: currentTrack?.title ?? '', artist: currentTrack?.artistName ?? '', album: currentTrack?.albumTitle, durationMs: currentTrack?.duration ? currentTrack.duration * 1000 : undefined }, controller.signal).then((url) => {
       if (!controller.signal.aborted && url) setCanvas({ id: trackId, url });
     });
     return () => controller.abort();
