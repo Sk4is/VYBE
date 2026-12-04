@@ -1,0 +1,35 @@
+name: Probe user-confirmed Canvas tracks
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/canvas-background-foundation]
+    paths: ['.github/workflows/probe-user-canvas.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch user-provided Spotify songs
+        run: |
+          python3 - <<'PY'
+          import html,re,time,urllib.parse,urllib.request
+          tracks=[
+            ("Saint-Tropez - Post Malone","05mDaV9Vb3wrzjF6OPZnhq"),
+            ("Creeping - Lil Skies","7ms3VzLTfr7fXNOqA4Mkx9"),
+            ("Transportin - Kodak Black","1WIZiOuNO3woKfdlSK2gNn"),
+            ("girls - Lil Peep","6Z1KNUrW7f6oo97w8BNom7"),
+          ]
+          for index,(name,track_id) in enumerate(tracks):
+            if index:time.sleep(2)
+            query=urllib.parse.urlencode({"link":"https://open.spotify.com/track/"+track_id})
+            request=urllib.request.Request("https://www.canvasdownloader.com/canvas?"+query,headers={"User-Agent":"VYBE-Canvas-Research/1.0","Accept":"text/html"})
+            try:
+              with urllib.request.urlopen(request,timeout=12) as response:
+                body=html.unescape(response.read(200000).decode("utf-8","replace")).replace("\\/", "/")
+                matches=sorted(set(re.findall("https://canvaz[.]scdn[.]co/[^\\\"'<>]+?[.]mp4",body)))
+                print(name,"| HTTP",response.status,"| unique_mp4",len(matches),"|",("MATCH" if len(matches)==1 else "NOT_FOUND_OR_AMBIGUOUS"),flush=True)
+                for url in matches[:2]:print("  URL:",url,flush=True)
+            except Exception as error:print(name,"| ERROR",type(error).__name__,str(error)[:150],flush=True)
+          PY
