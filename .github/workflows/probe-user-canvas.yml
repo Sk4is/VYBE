@@ -20,7 +20,8 @@ jobs:
             ("Saint-Tropez - Post Malone","05mDaV9Vb3wrzjF6OPZnhq"),
             ("Creeping - Lil Skies","7ms3VzLTfr7fXNOqA4Mkx9"),
             ("Transportin - Kodak Black","1WIZiOuNO3woKfdlSK2gNn"),
-            ("girls - Lil Peep","6Z1KNUrW7f6oo97w8BNom7"),
+            ("girls - Lil Peep (previous ID)","6Z1KNUrW7f6oo97w8BNom7"),
+            ("girls - Lil Peep (user verified ID)","6hxWB5a6jxTmi9etW4Iw62"),
           ]
           for index,(name,track_id) in enumerate(tracks):
             if index:time.sleep(2)
