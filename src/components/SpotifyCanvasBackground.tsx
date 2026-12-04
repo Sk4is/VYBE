@@ -1,6 +1,6 @@
 import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import { extractSpotifyTrackId, lookupAuthorizedCanvas } from '../services/authorizedCanvasProvider';
+import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCanvas } from '../services/authorizedCanvasProvider';
 
 /**
  * Spotify audio remains entirely in the Spotify SDK.
@@ -47,7 +47,7 @@ export function SpotifyCanvasBackground() {
 
   const visible = Boolean(trackId && currentTrack?.sourceType === 'spotify' &&
     activeView === 'home' && settings.backgroundMode === 'video');
-  const videoUrl = canvas?.id === trackId ? canvas.url : null;
+  const videoUrl = canvasBelongsToCurrentTrack(canvas?.id, trackId) ? canvas!.url : null;
   const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
   const artwork = currentTrack?.officialArtwork || currentTrack?.artwork || null;
 
