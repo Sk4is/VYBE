@@ -6,108 +6,76 @@ import {
   Pause,
   Play,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import { fetchArtistProfile } from '../services/metadataService';
 import { formatTime } from '../services/musicProvider';
-import { ArtistProfileData } from '../types/music';
+import { fetchSpotifyArtistProfile } from '../services/spotifyProvider';
+import { SpotifyArtistProfileData } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
 
 function useCurrentArtistStudioData() {
-  const { currentTrack, artists, albums, tracks, registerTracks } = useVybe();
-  const [remoteProfile, setRemoteProfile] = useState<ArtistProfileData | null>(
-    null
-  );
+  const { currentTrack, spotifyStatus, registerTracks } = useVybe();
+  const [profile, setProfile] = useState<SpotifyArtistProfileData | null>(null);
   const [loading, setLoading] = useState(false);
 
-  const demoArtist = useMemo(
-    () =>
-      currentTrack.sourceType === 'demo'
-        ? artists.find((a) => a.id === currentTrack.artistId) ?? artists[0]
-        : null,
-    [currentTrack.sourceType, currentTrack.artistId, artists]
-  );
+  const spAuthenticated = Boolean(spotifyStatus?.authenticated);
 
   useEffect(() => {
-    if (currentTrack.sourceType === 'demo') {
-      setRemoteProfile(null);
+    if (!currentTrack || !spAuthenticated) {
+      setProfile(null);
       setLoading(false);
       return;
     }
 
     const controller = new AbortController();
     setLoading(true);
-    fetchArtistProfile(
-      currentTrack.artistName,
-      currentTrack.musicBrainz?.artistId,
+
+    const artistId = currentTrack.artistId?.startsWith('sp-art-')
+      ? currentTrack.artistId
+      : undefined;
+
+    fetchSpotifyArtistProfile(
+      {
+        id: artistId,
+        name: currentTrack.artistName,
+      },
       controller.signal
     )
       .then((data) => {
         if (controller.signal.aborted) return;
-        setRemoteProfile(data);
+        setProfile(data);
         if (data.popularTracks.length > 0) {
           registerTracks(data.popularTracks);
         }
       })
       .catch(() => {
-        if (!controller.signal.aborted) setRemoteProfile(null);
+        if (!controller.signal.aborted) setProfile(null);
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
       });
 
     return () => controller.abort();
-  }, [
-    currentTrack.sourceType,
-    currentTrack.artistName,
-    currentTrack.musicBrainz?.artistId,
-    registerTracks,
-  ]);
+  }, [currentTrack, spAuthenticated, registerTracks]);
 
-  const demoTracks = useMemo(() => {
-    if (!demoArtist) return [];
-    return tracks.filter(
-      (t) => t.sourceType === 'demo' && t.artistId === demoArtist.id
-    );
-  }, [demoArtist, tracks]);
-
-  const demoAlbums = useMemo(() => {
-    if (!demoArtist) return [];
-    return albums.filter((a) => a.artistId === demoArtist.id);
-  }, [demoArtist, albums]);
+  const releases = profile
+    ? [...profile.albums, ...profile.singlesAndEps, ...profile.compilations]
+    : [];
 
   return {
+    hasTrack: Boolean(currentTrack),
     loading,
-    isDemo: currentTrack.sourceType === 'demo',
-    artistName: remoteProfile?.name || demoArtist?.name || currentTrack.artistName,
+    artistName: profile?.name || currentTrack?.artistName || 'Select a Song',
     artistId:
-      remoteProfile?.artistId ||
-      demoArtist?.id ||
-      currentTrack.musicBrainz?.artistId ||
-      undefined,
-    origin: remoteProfile?.origin || demoArtist?.origin || '',
-    activeYears: remoteProfile?.activeYears || demoArtist?.activeYears || '',
-    genres:
-      remoteProfile?.genres?.length
-        ? remoteProfile.genres
-        : demoArtist?.genres || [currentTrack.genre],
-    bio: remoteProfile?.bio || demoArtist?.bio || null,
-    image:
-      remoteProfile?.image ||
-      demoArtist?.artwork ||
-      currentTrack.officialArtwork ||
-      currentTrack.artwork,
-    popularTracks: remoteProfile?.popularTracks?.length
-      ? remoteProfile.popularTracks
-      : demoTracks,
-    releases: remoteProfile
-      ? [
-          ...remoteProfile.albums,
-          ...remoteProfile.eps,
-          ...remoteProfile.singles,
-        ]
-      : [],
-    demoAlbums,
+      profile?.id ||
+      (currentTrack?.artistId?.startsWith('sp-art-')
+        ? currentTrack.artistId
+        : undefined),
+    genres: profile?.genres || (currentTrack?.genre ? [currentTrack.genre] : []),
+    followers: profile?.followers ?? null,
+    image: profile?.artwork || currentTrack?.artwork || '',
+    popularTracks: profile?.popularTracks || [],
+    releases,
   };
 }
 
@@ -121,12 +89,16 @@ export function ArtistInfoPanel() {
       className="w-full h-full vybe-glass-floating rounded-3xl p-4 flex flex-col gap-3 overflow-hidden"
     >
       <div className="flex items-start gap-3">
-        <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-zinc-900">
-          <ArtworkImage
-            src={data.image}
-            alt={data.artistName}
-            className="w-full h-full object-cover"
-          />
+        <div className="w-16 h-16 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-zinc-900 flex items-center justify-center">
+          {data.image ? (
+            <ArtworkImage
+              src={data.image}
+              alt={data.artistName}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <Disc3 className="w-6 h-6 text-zinc-500" />
+          )}
         </div>
         <div className="min-w-0 flex-1">
           <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-400">
@@ -136,42 +108,57 @@ export function ArtistInfoPanel() {
             {data.artistName}
           </h2>
           <p className="text-[11px] text-zinc-300/80 truncate">
-            {[data.origin, data.activeYears].filter(Boolean).join(' · ') ||
-              data.genres.slice(0, 2).join(' · ')}
+            {data.followers && data.followers > 0
+              ? `${data.followers.toLocaleString()} followers`
+              : data.genres.slice(0, 2).join(' · ') || 'Spotify Artist'}
           </p>
         </div>
-        <button
-          type="button"
-          onClick={() =>
-            navigateTo('artist', {
-              artistId: data.artistId,
-              artistName: data.artistName,
-            })
-          }
-          title="Open Full Artist Profile"
-          aria-label="Open Full Artist Profile"
-          className="p-1.5 rounded-xl vybe-glass-subtle text-zinc-200 hover:text-white hover:bg-white/15 shrink-0"
-        >
-          <ArrowUpRight className="w-3.5 h-3.5" />
-        </button>
+        {data.hasTrack && (
+          <button
+            type="button"
+            onClick={() =>
+              navigateTo('artist', {
+                artistId: data.artistId,
+                artistName: data.artistName,
+              })
+            }
+            title="Open Full Artist Profile"
+            aria-label="Open Full Artist Profile"
+            className="p-1.5 rounded-xl vybe-glass-subtle text-zinc-200 hover:text-white hover:bg-white/15 shrink-0"
+          >
+            <ArrowUpRight className="w-3.5 h-3.5" />
+          </button>
+        )}
       </div>
 
       {data.genres.length > 0 && (
-        <p className="text-[11px] text-zinc-300/90 truncate">
-          {data.genres.slice(0, 4).join(' · ')}
-        </p>
+        <div className="flex flex-wrap gap-1">
+          {data.genres.slice(0, 4).map((g) => (
+            <span
+              key={g}
+              className="px-2 py-0.5 rounded-full bg-white/[0.08] text-[10px] text-zinc-200 capitalize"
+            >
+              {g}
+            </span>
+          ))}
+        </div>
       )}
 
       <div className="flex-1 overflow-y-auto vybe-scroll pr-1">
         {data.loading ? (
           <div className="py-4 flex items-center gap-2 text-xs text-zinc-400">
             <Loader2 className="w-3.5 h-3.5 animate-spin" />
-            <span>Loading artist profile...</span>
+            <span>Loading Spotify artist profile...</span>
           </div>
+        ) : !data.hasTrack ? (
+          <p className="text-xs text-zinc-400 leading-relaxed">
+            Play any Spotify song to inspect the artist&apos;s genres, top
+            tracks, and discography here.
+          </p>
         ) : (
           <p className="text-xs text-zinc-300/85 leading-relaxed">
-            {data.bio ||
-              `Explore official releases, popular tracks, and live metadata for ${data.artistName}.`}
+            Explore {data.artistName}&apos;s top Spotify songs and complete
+            release catalog.
           </p>
         )}
       </div>
@@ -180,14 +167,8 @@ export function ArtistInfoPanel() {
 }
 
 export function ArtistTracksPanel() {
-  const {
-    currentTrack,
-    isPlaying,
-    playTrack,
-    togglePlay,
-    addToQueue,
-    resolvingTrackId,
-  } = useVybe();
+  const { currentTrack, isPlaying, playTrackList, togglePlay, addToQueue } =
+    useVybe();
   const data = useCurrentArtistStudioData();
 
   return (
@@ -196,32 +177,29 @@ export function ArtistTracksPanel() {
       className="w-full h-full vybe-glass-floating rounded-3xl p-4 flex flex-col gap-2.5 overflow-hidden"
     >
       <div className="flex items-center justify-between">
-        <h3 className="font-display text-sm font-semibold text-white">
-          Popular Tracks · {data.artistName}
+        <h3 className="font-display text-sm font-semibold text-white truncate">
+          Popular · {data.artistName}
         </h3>
-        {data.loading && <Loader2 className="w-3.5 h-3.5 text-zinc-400 animate-spin" />}
+        {data.loading && (
+          <Loader2 className="w-3.5 h-3.5 text-zinc-400 animate-spin shrink-0" />
+        )}
       </div>
 
       <div className="flex-1 overflow-y-auto vybe-scroll space-y-1 pr-1">
         {data.popularTracks.length === 0 ? (
           <p className="text-xs text-zinc-400 py-6 text-center">
-            No additional popular tracks loaded yet.
+            {data.hasTrack
+              ? 'No additional popular tracks loaded yet.'
+              : 'Play a song to view popular tracks.'}
           </p>
         ) : (
           data.popularTracks.slice(0, 12).map((tr, idx) => {
-            const active = currentTrack.id === tr.id;
-            const isResolving = resolvingTrackId === tr.id;
+            const active = currentTrack?.id === tr.id;
             return (
               <div
                 key={tr.id}
                 onClick={() =>
-                  active
-                    ? togglePlay()
-                    : playTrack(
-                        tr.id,
-                        data.popularTracks.map((x) => x.id),
-                        tr
-                      )
+                  active ? togglePlay() : playTrackList(data.popularTracks, idx)
                 }
                 className={`group flex items-center justify-between gap-2.5 px-2.5 py-2 rounded-xl cursor-pointer transition-colors ${
                   active ? 'bg-white/15' : 'hover:bg-white/[0.08]'
@@ -229,9 +207,7 @@ export function ArtistTracksPanel() {
               >
                 <div className="flex items-center gap-2.5 min-w-0">
                   <span className="w-4 text-[11px] font-mono-tabular text-zinc-400 text-right shrink-0">
-                    {isResolving ? (
-                      <Loader2 className="w-3 h-3 text-white animate-spin inline" />
-                    ) : active && isPlaying ? (
+                    {active && isPlaying ? (
                       <Pause className="w-3 h-3 text-white inline" />
                     ) : active ? (
                       <Play className="w-3 h-3 text-white inline" />
@@ -295,42 +271,19 @@ export function ArtistReleasesPanel() {
           Albums &amp; Releases
         </h3>
         <span className="text-[11px] text-zinc-400">
-          {data.isDemo
-            ? `${data.demoAlbums.length} demo`
-            : `${data.releases.length} releases`}
+          {data.releases.length} releases
         </span>
       </div>
 
       <div className="flex-1 overflow-y-auto vybe-scroll pr-1">
-        {data.isDemo ? (
-          <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
-            {data.demoAlbums.map((alb) => (
-              <button
-                key={alb.id}
-                type="button"
-                onClick={() => navigateTo('album', { albumId: alb.id })}
-                className="group p-2 rounded-2xl bg-white/[0.05] hover:bg-white/12 text-left transition-colors"
-              >
-                <div className="aspect-square rounded-xl overflow-hidden mb-1.5 bg-zinc-900">
-                  <ArtworkImage
-                    src={alb.artwork}
-                    alt={alb.title}
-                    className="w-full h-full object-cover group-hover:scale-105 transition-transform"
-                  />
-                </div>
-                <p className="text-xs font-medium text-white truncate">
-                  {alb.title}
-                </p>
-                <p className="text-[10px] text-zinc-400 tabular-nums">
-                  {alb.year} · Album
-                </p>
-              </button>
-            ))}
-          </div>
-        ) : data.releases.length === 0 ? (
+        {data.releases.length === 0 ? (
           <div className="py-6 flex flex-col items-center justify-center text-xs text-zinc-400">
             <Disc3 className="w-5 h-5 mb-1.5 opacity-60" />
-            <span>No official discography releases found.</span>
+            <span>
+              {data.hasTrack
+                ? 'No Spotify releases loaded.'
+                : 'Play a song to view discography.'}
+            </span>
           </div>
         ) : (
           <div className="grid grid-cols-2 sm:grid-cols-3 gap-2.5">
@@ -338,9 +291,7 @@ export function ArtistReleasesPanel() {
               <button
                 key={rel.id}
                 type="button"
-                onClick={() =>
-                  navigateTo('mb-album', { mbReleaseId: rel.id })
-                }
+                onClick={() => navigateTo('album', { albumId: rel.id })}
                 className="group p-2 rounded-2xl bg-white/[0.05] hover:bg-white/12 text-left transition-colors"
               >
                 <div className="aspect-square rounded-xl overflow-hidden mb-1.5 bg-zinc-900 flex items-center justify-center">

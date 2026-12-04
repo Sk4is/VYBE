@@ -1,175 +1,155 @@
 import {
   AlertTriangle,
+  Clock,
   Disc3,
   Heart,
+  ListMusic,
   ListPlus,
   Loader2,
   Pause,
   Play,
   Search as SearchIcon,
+  Sparkles,
   UserCheck,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
-import { MusicEntityArtistHit } from '../../services/metadataService';
 import { formatTime } from '../../services/musicProvider';
 import {
+  clearRecentSearches,
+  getRecentSearches,
+  saveRecentSearch,
   SEARCH_DEBOUNCE_MS,
-  unifiedMusicSearch,
 } from '../../services/musicSearchService';
 import {
-  fetchSpotifyAlbum,
-  fetchSpotifyPlaylist,
-  SpotifyAlbumHit,
-  SpotifyArtistHit,
-  SpotifyPlaylistHit,
+  searchSpotifyCatalog,
+  SpotifyServiceError,
+  startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import {
-  searchYouTubeMusic,
-  YouTubeServiceError,
-} from '../../services/youtubeService';
-import {
-  MusicBrainzReleaseGroup,
-  MusicSourceFilter,
+  SpotifySearchFilter,
+  SpotifySearchResponse,
   Track,
-  YouTubeChannelSummary,
-  YouTubePlaylistSummary,
 } from '../../types/music';
 import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
 
-type SearchFilter = 'all' | 'songs' | 'playlists' | 'channels';
+const FILTER_TABS: { id: SpotifySearchFilter; label: string }[] = [
+  { id: 'all', label: 'All' },
+  { id: 'songs', label: 'Songs' },
+  { id: 'artists', label: 'Artists' },
+  { id: 'albums', label: 'Albums' },
+  { id: 'playlists', label: 'Playlists' },
+];
 
 export function SearchView() {
   const {
     searchQuery,
     setSearchQuery,
-    youtubeConfigured,
-    youtubeNotice,
     spotifyStatus,
     refreshSpotifyStatus,
-    discoveredYouTubeTracks,
-    tracks,
-    albums,
-    artists,
-    playlists,
+    homeFeed,
     registerTracks,
     currentTrack,
     isPlaying,
     playTrack,
+    playTrackList,
     togglePlay,
     addToQueue,
     isFavoriteTrack,
     toggleFavoriteTrack,
     navigateTo,
     settings,
-    updateSettings,
   } = useVybe();
 
-  const [filter, setFilter] = useState<SearchFilter>('all');
-  const [ytLoading, setYtLoading] = useState(false);
-  const [ytLoadingMore, setYtLoadingMore] = useState(false);
-  const [ytError, setYtError] = useState<{
+  const [filter, setFilter] = useState<SpotifySearchFilter>('all');
+  const [loading, setLoading] = useState(false);
+  const [loadingMore, setLoadingMore] = useState(false);
+  const [connecting, setConnecting] = useState(false);
+  const [error, setError] = useState<{
     code: string;
     message: string;
-    retryable: boolean;
+    needsReconnect: boolean;
   } | null>(null);
-  const [spError, setSpError] = useState<{
-    code: string;
-    message: string;
-  } | null>(null);
-  const [retryCounter, setRetryCounter] = useState(0);
-  const [ytVideos, setYtVideos] = useState<Track[]>([]);
-  const [spTracks, setSpTracks] = useState<Track[]>([]);
-  const [spArtists, setSpArtists] = useState<SpotifyArtistHit[]>([]);
-  const [spAlbums, setSpAlbums] = useState<SpotifyAlbumHit[]>([]);
-  const [spPlaylists, setSpPlaylists] = useState<SpotifyPlaylistHit[]>([]);
-  const [loadingCollectionId, setLoadingCollectionId] = useState<string | null>(
-    null
+  const [results, setResults] = useState<SpotifySearchResponse | null>(null);
+  const [recentSearches, setRecentSearches] = useState<string[]>(() =>
+    getRecentSearches()
   );
-  const [ytPlaylists, setYtPlaylists] = useState<YouTubePlaylistSummary[]>([]);
-  const [ytChannels, setYtChannels] = useState<YouTubeChannelSummary[]>([]);
-  const [mbArtists, setMbArtists] = useState<MusicEntityArtistHit[]>([]);
-  const [mbReleases, setMbReleases] = useState<MusicBrainzReleaseGroup[]>([]);
-  const [nextPageToken, setNextPageToken] = useState<string | null>(null);
-  const [usedCachedFallback, setUsedCachedFallback] = useState(false);
+  const [retryCounter, setRetryCounter] = useState(0);
   const latestSearchIdRef = useRef(0);
+  const inputRef = useRef<HTMLInputElement | null>(null);
 
   const q = searchQuery.trim();
-  const sourceFilter = settings.activeMusicSource;
   const spAuthenticated = Boolean(spotifyStatus?.authenticated);
 
-  // Debounced (600ms) centralized Music-Only search (YouTube + Spotify + MusicBrainz + Persistent Cache)
   useEffect(() => {
+    if (!spAuthenticated) {
+      setLoading(false);
+      setError(null);
+      setResults(null);
+      return;
+    }
+
     if (!q) {
       latestSearchIdRef.current += 1;
-      setYtVideos([]);
-      setSpTracks([]);
-      setSpArtists([]);
-      setSpAlbums([]);
-      setSpPlaylists([]);
-      setYtPlaylists([]);
-      setYtChannels([]);
-      setMbArtists([]);
-      setMbReleases([]);
-      setNextPageToken(null);
-      setYtError(null);
-      setSpError(null);
-      setUsedCachedFallback(false);
-      setYtLoading(false);
+      setLoading(false);
+      setError(null);
+      setResults(null);
       return;
     }
 
     const searchId = ++latestSearchIdRef.current;
     const controller = new AbortController();
+
     const timer = window.setTimeout(async () => {
-      setYtLoading(true);
-      setYtError(null);
-      setSpError(null);
-      setUsedCachedFallback(false);
+      setLoading(true);
+      setError(null);
       try {
-        const res = await unifiedMusicSearch({
-          query: q,
-          filter,
-          pageToken: null,
-          includeYouTube:
-            youtubeConfigured &&
-            sourceFilter !== 'local-demo' &&
-            sourceFilter !== 'spotify',
-          includeSpotify:
-            spAuthenticated &&
-            sourceFilter !== 'local-demo' &&
-            sourceFilter !== 'youtube',
-          signal: controller.signal,
-        });
+        const res = await searchSpotifyCatalog(q, filter, 0, controller.signal);
         if (controller.signal.aborted || latestSearchIdRef.current !== searchId) {
           return;
         }
-
-        const toRegister = [...res.videos, ...res.spotifyTracks];
-        if (toRegister.length > 0) {
-          registerTracks(toRegister);
+        if (res.tracks.length > 0) {
+          registerTracks(res.tracks);
         }
-        setYtVideos(res.videos);
-        setSpTracks(res.spotifyTracks);
-        setSpArtists(res.spotifyArtists);
-        setSpAlbums(res.spotifyAlbums);
-        setSpPlaylists(res.spotifyPlaylists);
-        setYtPlaylists(res.playlists);
-        setYtChannels(res.channels);
-        setNextPageToken(res.nextPageToken);
-        setMbArtists(res.mbArtists);
-        setMbReleases(res.mbReleases);
-        setYtError(res.ytError);
-        setSpError(res.spotifyError);
-        if (res.spotifyError?.code === 'SPOTIFY_UNAUTHENTICATED') {
-          void refreshSpotifyStatus();
+        setResults(res);
+        if (
+          res.tracks.length > 0 ||
+          res.artists.length > 0 ||
+          res.albums.length > 0 ||
+          res.playlists.length > 0
+        ) {
+          setRecentSearches(saveRecentSearch(q));
         }
-        setUsedCachedFallback(res.usedCachedFallback);
+      } catch (err) {
+        if (controller.signal.aborted || latestSearchIdRef.current !== searchId) {
+          return;
+        }
+        if (err instanceof SpotifyServiceError) {
+          if (err.code === 'SPOTIFY_UNAUTHENTICATED') {
+            void refreshSpotifyStatus();
+          }
+          setError({
+            code: err.code,
+            message: err.message,
+            needsReconnect:
+              err.needsScopeReconnect || err.code === 'SPOTIFY_UNAUTHENTICATED',
+          });
+        } else {
+          setError({
+            code: 'SPOTIFY_ERROR',
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Unable to search Spotify right now.',
+            needsReconnect: false,
+          });
+        }
       } finally {
         if (!controller.signal.aborted && latestSearchIdRef.current === searchId) {
-          setYtLoading(false);
+          setLoading(false);
         }
       }
     }, SEARCH_DEBOUNCE_MS);
@@ -181,868 +161,1045 @@ export function SearchView() {
   }, [
     q,
     filter,
-    youtubeConfigured,
     spAuthenticated,
-    sourceFilter,
     registerTracks,
     refreshSpotifyStatus,
     retryCounter,
   ]);
 
   const handleLoadMore = async () => {
-    if (!q || !nextPageToken || ytLoadingMore) return;
-    setYtLoadingMore(true);
+    if (!q || !results?.hasMore || results.nextOffset === null || loadingMore) {
+      return;
+    }
+    setLoadingMore(true);
     try {
-      const res = await searchYouTubeMusic(q, filter, nextPageToken);
-      registerTracks(res.videos);
-      setYtVideos((prev) => [...prev, ...res.videos]);
-      setYtPlaylists((prev) => [...prev, ...res.playlists]);
-      setYtChannels((prev) => [...prev, ...res.channels]);
-      setNextPageToken(res.nextPageToken);
+      const more = await searchSpotifyCatalog(q, filter, results.nextOffset);
+      if (more.tracks.length > 0) {
+        registerTracks(more.tracks);
+      }
+      setResults((prev) =>
+        prev
+          ? {
+              ...prev,
+              tracks: [...prev.tracks, ...more.tracks],
+              artists: [...prev.artists, ...more.artists],
+              albums: [...prev.albums, ...more.albums],
+              playlists: [...prev.playlists, ...more.playlists],
+              hasMore: more.hasMore,
+              nextOffset: more.nextOffset,
+            }
+          : more
+      );
     } catch (err) {
-      setYtError({
-        code: err instanceof YouTubeServiceError ? err.code : 'YOUTUBE_ERROR',
-        message:
-          err instanceof Error ? err.message : 'Unable to load more results.',
-        retryable:
-          err instanceof YouTubeServiceError ? err.retryable : true,
-      });
-    } finally {
-      setYtLoadingMore(false);
-    }
-  };
-
-  // Local catalog & saved playlists filter (works immediately offline & as fallback)
-  const localResults = useMemo(() => {
-    const ql = q.toLowerCase();
-    if (!ql) {
-      return {
-        songs:
-          discoveredYouTubeTracks.length > 0
-            ? discoveredYouTubeTracks
-            : tracks.slice(0, 8),
-        artists,
-        albums,
-        playlists,
-      };
-    }
-
-    return {
-      songs: tracks.filter(
-        (t) =>
-          t.sourceType === 'demo' &&
-          (t.title.toLowerCase().includes(ql) ||
-            t.artistName.toLowerCase().includes(ql) ||
-            t.albumTitle.toLowerCase().includes(ql))
-      ),
-      artists: artists.filter(
-        (a) =>
-          a.name.toLowerCase().includes(ql) ||
-          a.genres.some((g) => g.toLowerCase().includes(ql))
-      ),
-      albums: albums.filter(
-        (a) =>
-          a.title.toLowerCase().includes(ql) ||
-          a.artistName.toLowerCase().includes(ql)
-      ),
-      playlists: playlists.filter(
-        (p) =>
-          p.name.toLowerCase().includes(ql) ||
-          p.description.toLowerCase().includes(ql)
-      ),
-    };
-  }, [q, discoveredYouTubeTracks, tracks, artists, albums, playlists]);
-
-  const savedSpotifyTracks = useMemo(() => {
-    const spOnly = tracks.filter((t) => t.sourceType === 'spotify');
-    if (!q) return spOnly;
-    const ql = q.toLowerCase();
-    return spOnly.filter(
-      (t) =>
-        t.title.toLowerCase().includes(ql) ||
-        t.artistName.toLowerCase().includes(ql) ||
-        t.albumTitle.toLowerCase().includes(ql)
-    );
-  }, [q, tracks]);
-
-  const handleOpenSpotifyCollection = async (
-    kind: 'album' | 'playlist',
-    id: string
-  ) => {
-    if (loadingCollectionId) return;
-    setLoadingCollectionId(`${kind}:${id}`);
-    setSpError(null);
-    try {
-      const data =
-        kind === 'album'
-          ? await fetchSpotifyAlbum(id)
-          : await fetchSpotifyPlaylist(id);
-      if (data.tracks.length > 0) {
-        registerTracks(data.tracks);
-        playTrack(
-          data.tracks[0].id,
-          data.tracks.map((t) => t.id),
-          data.tracks[0]
-        );
-      } else {
-        setSpError({
-          code: 'SPOTIFY_EMPTY',
-          message: `No playable tracks found in that Spotify ${kind}.`,
+      if (err instanceof SpotifyServiceError) {
+        setError({
+          code: err.code,
+          message: err.message,
+          needsReconnect:
+            err.needsScopeReconnect || err.code === 'SPOTIFY_UNAUTHENTICATED',
         });
       }
-    } catch {
-      setSpError({
-        code: 'SPOTIFY_LOAD_FAILED',
-        message: `Unable to load tracks for that Spotify ${kind}.`,
-      });
     } finally {
-      setLoadingCollectionId(null);
+      setLoadingMore(false);
     }
   };
 
-  const displayedSongs = useMemo(() => {
-    if (sourceFilter === 'local-demo') return localResults.songs;
-    if (sourceFilter === 'spotify') {
-      return q ? spTracks : savedSpotifyTracks;
+  const handleConnectSpotify = async () => {
+    if (connecting) return;
+    setConnecting(true);
+    try {
+      await startSpotifyAuthPopup();
+      await refreshSpotifyStatus();
+    } finally {
+      setConnecting(false);
     }
-    if (sourceFilter === 'youtube') {
-      return q ? ytVideos : localResults.songs;
+  };
+
+  const renderTrackArtists = (track: Track) => {
+    const list =
+      track.artists && track.artists.length > 0
+        ? track.artists
+        : [
+            {
+              id: track.artistId,
+              spotifyId: track.artistId.replace(/^sp-art-/, ''),
+              name: track.artistName,
+            },
+          ];
+
+    return (
+      <span className="truncate">
+        {list.map((a, idx) => (
+          <span key={`${a.id}-${idx}`}>
+            {idx > 0 && ', '}
+            <button
+              type="button"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigateTo('artist', {
+                  artistId: a.id || undefined,
+                  artistName: a.name,
+                });
+              }}
+              className="hover:text-white hover:underline underline-offset-2 text-left"
+            >
+              {a.name}
+            </button>
+          </span>
+        ))}
+      </span>
+    );
+  };
+
+  const showArtistsSection =
+    (filter === 'all' || filter === 'artists') &&
+    (results?.artists.length ?? 0) > 0;
+  const showSongsSection =
+    (filter === 'all' || filter === 'songs') &&
+    (results?.tracks.length ?? 0) > 0;
+  const showAlbumsSection =
+    (filter === 'all' || filter === 'albums') &&
+    (results?.albums.length ?? 0) > 0;
+  const showPlaylistsSection =
+    (filter === 'all' || filter === 'playlists') &&
+    (results?.playlists.length ?? 0) > 0;
+
+  const hasAnyResults = Boolean(
+    results &&
+      (results.topResult ||
+        results.tracks.length > 0 ||
+        results.artists.length > 0 ||
+        results.albums.length > 0 ||
+        results.playlists.length > 0)
+  );
+
+  const renderTopResult = () => {
+    if (!results?.topResult || filter !== 'all') return null;
+    const top = results.topResult;
+
+    if (top.type === 'artist') {
+      const a = top.item;
+      return (
+        <div
+          onClick={() =>
+            navigateTo('artist', { artistId: a.id, artistName: a.name })
+          }
+          className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
+        >
+          <div className="flex items-center gap-4">
+            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden bg-zinc-900 ring-1 ring-white/20 shrink-0">
+              <ArtworkImage
+                src={a.artwork}
+                alt={a.name}
+                fallbackLabel={a.name}
+                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
+                Artist
+              </span>
+              <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
+                {a.name}
+              </h3>
+              {a.genres.length > 0 && (
+                <p className="text-xs text-zinc-400 truncate mt-1">
+                  {a.genres.slice(0, 3).join(' · ')}
+                </p>
+              )}
+            </div>
+          </div>
+          <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+            <span className="text-xs text-zinc-400">Open artist profile</span>
+            <span className="px-3.5 py-1.5 rounded-full bg-white/15 group-hover:bg-white/25 text-xs font-medium text-white transition-colors">
+              View Artist
+            </span>
+          </div>
+        </div>
+      );
     }
-    if (q) {
-      const combined = [...spTracks, ...ytVideos];
-      return combined.length > 0 ? combined : localResults.songs;
+
+    if (top.type === 'track') {
+      const tr = top.item;
+      const active = currentTrack?.id === tr.id;
+      return (
+        <div
+          onClick={() =>
+            active ? togglePlay() : playTrack(tr.id, [tr.id], tr)
+          }
+          className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
+        >
+          <div className="flex items-center gap-4">
+            <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-zinc-900 shrink-0 shadow-lg">
+              <ArtworkImage
+                src={tr.artwork}
+                alt={tr.title}
+                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
+                Song
+              </span>
+              <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
+                {tr.title}
+              </h3>
+              <div className="text-xs text-zinc-300 truncate mt-1 flex items-center gap-1.5">
+                {renderTrackArtists(tr)}
+                {tr.albumTitle && tr.albumId.startsWith('sp-alb-') && (
+                  <>
+                    <span className="text-zinc-500">·</span>
+                    <button
+                      type="button"
+                      onClick={(e) => {
+                        e.stopPropagation();
+                        navigateTo('album', { albumId: tr.albumId });
+                      }}
+                      className="text-zinc-400 hover:text-white hover:underline underline-offset-2 truncate"
+                    >
+                      {tr.albumTitle}
+                    </button>
+                  </>
+                )}
+              </div>
+            </div>
+          </div>
+          <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+            <span className="text-xs font-mono-tabular text-zinc-400">
+              {formatTime(tr.duration)}
+            </span>
+            <span className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-emerald-500 text-zinc-950 text-xs font-semibold shadow-md">
+              {active && isPlaying ? (
+                <>
+                  <Pause className="w-3.5 h-3.5 fill-current" />
+                  <span>Pause</span>
+                </>
+              ) : (
+                <>
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                  <span>Play</span>
+                </>
+              )}
+            </span>
+          </div>
+        </div>
+      );
     }
-    return savedSpotifyTracks.length > 0
-      ? [...savedSpotifyTracks.slice(0, 4), ...localResults.songs]
-      : localResults.songs;
-  }, [
-    sourceFilter,
-    q,
-    spTracks,
-    ytVideos,
-    savedSpotifyTracks,
-    localResults.songs,
-  ]);
+
+    if (top.type === 'album') {
+      const alb = top.item;
+      return (
+        <div
+          onClick={() => navigateTo('album', { albumId: alb.id })}
+          className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
+        >
+          <div className="flex items-center gap-4">
+            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-zinc-900 shrink-0 shadow-lg">
+              <ArtworkImage
+                src={alb.artwork}
+                alt={alb.title}
+                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+              />
+            </div>
+            <div className="min-w-0">
+              <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
+                {alb.primaryType}
+              </span>
+              <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
+                {alb.title}
+              </h3>
+              <p className="text-xs text-zinc-400 truncate mt-1">
+                {alb.artistName}
+                {alb.releaseDate ? ` · ${alb.releaseDate.slice(0, 4)}` : ''}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+            <span className="text-xs text-zinc-400">
+              {alb.totalTracks > 0 ? `${alb.totalTracks} tracks` : 'Release'}
+            </span>
+            <span className="px-3.5 py-1.5 rounded-full bg-white/15 group-hover:bg-white/25 text-xs font-medium text-white transition-colors">
+              Open {alb.primaryType}
+            </span>
+          </div>
+        </div>
+      );
+    }
+
+    const pl = top.item;
+    return (
+      <div
+        onClick={() => navigateTo('playlist', { playlistId: pl.id })}
+        className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
+      >
+        <div className="flex items-center gap-4">
+          <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-zinc-900 shrink-0 shadow-lg">
+            <ArtworkImage
+              src={pl.artwork}
+              alt={pl.title}
+              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+            />
+          </div>
+          <div className="min-w-0">
+            <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
+              Playlist
+            </span>
+            <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
+              {pl.title}
+            </h3>
+            <p className="text-xs text-zinc-400 truncate mt-1">
+              By {pl.ownerName} · {pl.trackCount} tracks
+            </p>
+          </div>
+        </div>
+        <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
+          <span className="text-xs text-zinc-400">Spotify playlist</span>
+          <span className="px-3.5 py-1.5 rounded-full bg-white/15 group-hover:bg-white/25 text-xs font-medium text-white transition-colors">
+            Open Playlist
+          </span>
+        </div>
+      </div>
+    );
+  };
 
   return (
     <motion.div
-      initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
+      initial={settings.reducedMotion ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.3 }}
+      transition={{ duration: 0.28 }}
       className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
-      <div className="max-w-5xl mx-auto vybe-glass-floating rounded-3xl p-6 sm:p-8 space-y-7">
-        {/* Header & Music-Only Search Filter */}
-        <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-4 border-b border-white/10 pb-5">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
-              {q ? `Results for "${q}"` : 'Discover Music'}
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-              {youtubeConfigured || spAuthenticated
-                ? 'Music-only discovery: official tracks, artists, albums, EPs, singles & playlists.'
-                : 'Local demonstration catalog active.'}
-            </p>
-          </div>
-
-          <div className="flex items-center gap-2 flex-wrap">
-            {/* Active Source Filter */}
-            <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
-              {(
-                [
-                  { id: 'all', label: 'All Sources' },
-                  { id: 'youtube', label: 'YouTube' },
-                  { id: 'spotify', label: 'Spotify' },
-                  { id: 'local-demo', label: 'Local & Demo' },
-                ] as { id: MusicSourceFilter; label: string }[]
-              ).map((src) => (
-                <button
-                  key={src.id}
-                  type="button"
-                  onClick={() => updateSettings({ activeMusicSource: src.id })}
-                  className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                    sourceFilter === src.id
-                      ? 'bg-white/20 text-white'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {src.label}
-                </button>
-              ))}
+      <div className="max-w-5xl mx-auto space-y-6">
+        {/* Glassmorphic Search Header & Input */}
+        <div className="vybe-glass-floating rounded-3xl p-5 sm:p-6 space-y-4">
+          <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight">
+                {q ? `Search "${q}"` : 'Search Spotify'}
+              </h1>
+              <p className="text-xs text-zinc-400 mt-0.5">
+                Songs, artists, albums, EPs, singles, and Spotify playlists
+              </p>
             </div>
 
-            {youtubeConfigured &&
-              sourceFilter !== 'local-demo' &&
-              sourceFilter !== 'spotify' && (
-              <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
-                {(
-                  [
-                    { id: 'all', label: 'All' },
-                    { id: 'songs', label: 'Songs' },
-                    { id: 'playlists', label: 'Playlists' },
-                    { id: 'channels', label: 'Channels' },
-                  ] as { id: SearchFilter; label: string }[]
-                ).map((item) => (
-                  <button
-                    key={item.id}
-                    type="button"
-                    onClick={() => setFilter(item.id)}
-                    className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
-                      filter === item.id
-                        ? 'bg-white/15 text-white'
-                        : 'text-zinc-400 hover:text-white'
-                    }`}
-                  >
-                    {item.label}
-                  </button>
-                ))}
+            {spAuthenticated && (
+              <div
+                role="tablist"
+                aria-label="Search result filters"
+                className="flex items-center gap-1 p-1 rounded-2xl bg-white/[0.05] border border-white/10 self-start sm:self-auto"
+              >
+                {FILTER_TABS.map((tab) => {
+                  const active = filter === tab.id;
+                  return (
+                    <button
+                      key={tab.id}
+                      type="button"
+                      role="tab"
+                      aria-selected={active}
+                      onClick={() => setFilter(tab.id)}
+                      className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                        active
+                          ? 'bg-white text-zinc-950 shadow-sm'
+                          : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                      }`}
+                    >
+                      {tab.label}
+                    </button>
+                  );
+                })}
               </div>
             )}
+          </div>
 
-            {q && (
-              <button
-                type="button"
-                onClick={() => setSearchQuery('')}
-                className="px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15"
-              >
-                Clear
-              </button>
-            )}
+          {/* Dedicated Minimal Glass Search Bar */}
+          <div className="relative">
+            <SearchIcon className="w-4 h-4 text-zinc-400 absolute left-4 top-1/2 -translate-y-1/2 pointer-events-none" />
+            <input
+              ref={inputRef}
+              type="text"
+              value={searchQuery}
+              onChange={(e) => setSearchQuery(e.target.value)}
+              onKeyDown={(e) => {
+                if (e.key === 'Escape' && searchQuery) {
+                  setSearchQuery('');
+                }
+              }}
+              placeholder="What do you want to listen to?"
+              aria-label="Search Spotify songs, artists, albums, and playlists"
+              className="w-full pl-11 pr-20 py-3 rounded-2xl bg-white/[0.07] hover:bg-white/[0.09] focus:bg-white/[0.11] border border-white/15 focus:border-white/35 text-sm text-white placeholder:text-zinc-400 focus:outline-none transition-all backdrop-blur-xl"
+            />
+            <div className="absolute right-3 top-1/2 -translate-y-1/2 flex items-center gap-1.5">
+              {loading && (
+                <Loader2
+                  aria-label="Searching"
+                  className="w-4 h-4 text-zinc-300 animate-spin"
+                />
+              )}
+              {searchQuery && (
+                <button
+                  type="button"
+                  onClick={() => {
+                    setSearchQuery('');
+                    inputRef.current?.focus();
+                  }}
+                  aria-label="Clear search query"
+                  className="p-1.5 rounded-xl text-zinc-400 hover:text-white hover:bg-white/15 transition-colors"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              )}
+            </div>
           </div>
         </div>
 
-        {/* Notices / Quota / Configuration */}
-        {youtubeNotice && !q && (
-          <div className="vybe-glass-subtle rounded-2xl p-4 flex items-start gap-3 text-xs text-zinc-300">
-            <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-            <p>{youtubeNotice}</p>
-          </div>
-        )}
-
-        {ytError && (
-          <div className="rounded-2xl p-4 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold text-amber-200">
-                  {ytError.code === 'YOUTUBE_QUOTA_EXCEEDED'
-                    ? 'YouTube API Daily Quota Reached'
-                    : ytError.code === 'YOUTUBE_RATE_LIMITED'
-                      ? 'YouTube API Temporarily Rate-Limited'
-                      : ytError.code === 'YOUTUBE_AUTH_ERROR'
-                        ? 'YouTube API Configuration Error'
-                        : 'YouTube Search Unavailable'}
-                </p>
-                <p className="mt-0.5 text-amber-100/90">
-                  {ytError.message}
-                  {usedCachedFallback
-                    ? ' Displaying previously cached matches below.'
-                    : ''}
-                </p>
-              </div>
+        {/* Unauthenticated Empty State */}
+        {!spAuthenticated ? (
+          <div className="vybe-glass-floating rounded-3xl p-8 sm:p-10 text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl mx-auto flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
+              <Sparkles className="w-6 h-6 text-emerald-300" />
             </div>
-            {ytError.retryable && (
+            <div className="space-y-1.5">
+              <h2 className="font-display text-xl font-semibold text-white">
+                Connect Spotify to Search
+              </h2>
+              <p className="text-sm text-zinc-300 max-w-md mx-auto leading-relaxed">
+                Sign in with your Spotify account to unlock instant catalog
+                search, artist discographies, album pages, and Chrome Premium
+                playback.
+              </p>
+            </div>
+            {spotifyStatus && !spotifyStatus.configured ? (
+              <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-400/25 rounded-2xl px-4 py-3 max-w-md mx-auto">
+                Spotify client configuration is required on the server
+                (SPOTIFY_CLIENT_ID).
+              </p>
+            ) : (
               <button
                 type="button"
-                onClick={() => setRetryCounter((c) => c + 1)}
-                className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-amber-100 font-medium transition-colors"
+                onClick={() => void handleConnectSpotify()}
+                disabled={connecting}
+                className="px-6 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold transition-colors disabled:opacity-60"
               >
-                Retry Search
+                {connecting ? 'Opening Spotify...' : 'Connect Spotify'}
               </button>
             )}
-          </div>
-        )}
-
-        {spError && (
-          <div className="rounded-2xl p-4 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
-            <div className="flex items-start gap-3">
-              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
-              <div>
-                <p className="font-semibold text-amber-200">
-                  Spotify Search Unavailable
-                </p>
-                <p className="mt-0.5 text-amber-100/90">{spError.message}</p>
-              </div>
-            </div>
-            {spError.code === 'SPOTIFY_UNAUTHENTICATED' && (
-              <button
-                type="button"
-                onClick={() => navigateTo('settings')}
-                className="px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 font-medium transition-colors"
-              >
-                Reconnect Spotify
-              </button>
-            )}
-          </div>
-        )}
-
-        {sourceFilter === 'spotify' && !spAuthenticated && (
-          <div className="rounded-2xl p-4 bg-emerald-500/10 border border-emerald-400/20 flex flex-wrap items-center justify-between gap-3 text-xs text-emerald-100">
-            <p>
-              Connect your Spotify account in Settings to search Spotify tracks,
-              artists, albums, and playlists.
-            </p>
-            <button
-              type="button"
-              onClick={() => navigateTo('settings')}
-              className="px-3 py-1.5 rounded-xl bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 font-medium transition-colors"
-            >
-              Open Settings
-            </button>
-          </div>
-        )}
-
-        {ytLoading ? (
-          <div className="py-16 flex flex-col items-center justify-center text-zinc-300 gap-3">
-            <Loader2 className="w-6 h-6 animate-spin" />
-            <p className="text-sm">Searching music catalog...</p>
           </div>
         ) : (
           <>
-            {/* Spotify, MusicBrainz & Demo Artists */}
-            {q &&
-              (spArtists.length > 0 ||
-                mbArtists.length > 0 ||
-                localResults.artists.length > 0) && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  Artists
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
-                  {spArtists.map((artist) => (
-                    <button
-                      key={`sp-art-${artist.id}`}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('artist', {
-                          artistName: artist.name,
-                        })
-                      }
-                      className="flex items-center gap-3 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors text-left"
-                    >
-                      <div className="w-10 h-10 rounded-full overflow-hidden bg-white/10 flex items-center justify-center shrink-0">
-                        {artist.artwork ? (
-                          <ArtworkImage
-                            src={artist.artwork}
-                            alt={artist.name}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <UserCheck className="w-4 h-4 text-emerald-300" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {artist.name}
-                        </p>
-                        <p className="text-[11px] text-emerald-300/85 truncate">
-                          {artist.genres.slice(0, 2).join(' · ') ||
-                            'Spotify Artist'}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                  {mbArtists.map((artist) => (
-                    <button
-                      key={artist.id}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('artist', {
-                          artistId: artist.id,
-                          artistName: artist.name,
-                        })
-                      }
-                      className="flex items-center gap-3 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors text-left"
-                    >
-                      <div className="w-10 h-10 rounded-full bg-white/10 flex items-center justify-center shrink-0">
-                        <UserCheck className="w-4 h-4 text-zinc-200" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {artist.name}
-                        </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {artist.disambiguation ||
-                            artist.genres?.slice(0, 2).join(' · ') ||
-                            'Official Music Artist'}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                  {localResults.artists.map((artist) => (
-                    <button
-                      key={artist.id}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('artist', {
-                          artistId: artist.id,
-                          artistName: artist.name,
-                        })
-                      }
-                      className="flex items-center gap-3 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors text-left"
-                    >
-                      <div className="w-10 h-10 rounded-full overflow-hidden shrink-0">
-                        <ArtworkImage
-                          src={artist.artwork}
-                          alt={artist.name}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {artist.name}
-                        </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {artist.genres.slice(0, 2).join(' · ')}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
+            {/* Error Banner */}
+            {error && (
+              <div className="rounded-2xl p-4 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-3 text-xs text-amber-100">
+                <div className="flex items-start gap-2.5">
+                  <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                  <div>
+                    <p className="font-semibold text-amber-200">
+                      Spotify Search Notice
+                    </p>
+                    <p className="mt-0.5 text-amber-100/90">{error.message}</p>
+                  </div>
                 </div>
-              </section>
+                <div className="flex items-center gap-2">
+                  {error.needsReconnect && (
+                    <button
+                      type="button"
+                      onClick={() => void handleConnectSpotify()}
+                      className="px-3.5 py-1.5 rounded-xl bg-emerald-500 text-zinc-950 font-semibold hover:bg-emerald-400 transition-colors"
+                    >
+                      Reconnect Spotify
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    onClick={() => setRetryCounter((c) => c + 1)}
+                    className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-medium transition-colors"
+                  >
+                    Retry
+                  </button>
+                </div>
+              </div>
             )}
 
-            {/* Spotify Albums, MusicBrainz Albums, EPs & Singles */}
-            {q &&
-              (spAlbums.length > 0 ||
-                mbReleases.length > 0 ||
-                localResults.albums.length > 0) && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  Albums, EPs &amp; Singles
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-3">
-                  {spAlbums.map((alb) => (
-                    <button
-                      key={`sp-alb-${alb.id}`}
-                      type="button"
-                      disabled={loadingCollectionId === `album:${alb.id}`}
-                      onClick={() =>
-                        void handleOpenSpotifyCollection('album', alb.id)
-                      }
-                      className="group text-left p-2.5 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors disabled:opacity-60"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden mb-2 bg-zinc-900 flex items-center justify-center">
-                        {alb.artwork ? (
-                          <ArtworkImage
-                            src={alb.artwork}
-                            alt={alb.title}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        ) : (
-                          <Disc3 className="w-6 h-6 text-zinc-500" />
-                        )}
+            {/* Empty Query: Recent Searches & Quick Home Discovery */}
+            {!q && (
+              <div className="space-y-6">
+                {recentSearches.length > 0 && (
+                  <section className="vybe-glass-subtle rounded-3xl p-5 space-y-3">
+                    <div className="flex items-center justify-between">
+                      <div className="flex items-center gap-2">
+                        <Clock className="w-4 h-4 text-zinc-400" />
+                        <h2 className="font-display text-sm font-semibold text-white">
+                          Recent Searches
+                        </h2>
                       </div>
-                      <p className="text-xs font-semibold text-white truncate">
-                        {alb.title}
-                      </p>
-                      <p className="text-[11px] text-emerald-300/85 truncate">
-                        {alb.artistName} · Spotify
-                      </p>
-                    </button>
-                  ))}
-                  {mbReleases.map((rel) => (
-                    <button
-                      key={rel.id}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('mb-album', { mbReleaseId: rel.id })
-                      }
-                      className="group text-left p-2.5 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden mb-2 bg-zinc-900 flex items-center justify-center">
-                        {rel.artwork ? (
-                          <ArtworkImage
-                            src={rel.artwork}
-                            alt={rel.title}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
-                        ) : (
-                          <Disc3 className="w-6 h-6 text-zinc-500" />
-                        )}
-                      </div>
-                      <p className="text-xs font-semibold text-white truncate">
-                        {rel.title}
-                      </p>
-                      <p className="text-[11px] text-zinc-400 truncate">
-                        {rel.artistName} · {rel.primaryType}
-                      </p>
-                    </button>
-                  ))}
-                  {localResults.albums.map((album) => (
-                    <button
-                      key={album.id}
-                      type="button"
-                      onClick={() => navigateTo('album', { albumId: album.id })}
-                      className="group text-left p-2.5 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden mb-2">
-                        <ArtworkImage
-                          src={album.artwork}
-                          alt={album.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="text-xs font-semibold text-white truncate">
-                        {album.title}
-                      </p>
-                      <p className="text-[11px] text-zinc-400 truncate">
-                        {album.artistName} · Demo Album
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Songs & Videos */}
-            {displayedSongs.length > 0 && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  {q
-                    ? sourceFilter === 'spotify'
-                      ? 'Spotify Tracks'
-                      : sourceFilter !== 'local-demo' &&
-                          (spTracks.length > 0 || ytVideos.length > 0)
-                        ? 'Music Tracks & Official Videos'
-                        : 'Local Demo Matches'
-                    : discoveredYouTubeTracks.length > 0
-                      ? 'Trending Music on YouTube'
-                      : 'Featured Demo Tracks'}
-                </h2>
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2">
-                  {displayedSongs.map((track) => {
-                    const isActive = currentTrack.id === track.id;
-                    const liked = isFavoriteTrack(track.id);
-
-                    return (
-                      <div
-                        key={track.id}
-                        onClick={() =>
-                          isActive
-                            ? togglePlay()
-                            : playTrack(
-                                track.id,
-                                displayedSongs.map((s) => s.id),
-                                track
-                              )
-                        }
-                        className={`group flex items-center justify-between gap-3 p-2.5 rounded-xl cursor-pointer transition-colors ${
-                          isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'
-                        }`}
+                      <button
+                        type="button"
+                        onClick={() => setRecentSearches(clearRecentSearches())}
+                        className="text-xs text-zinc-400 hover:text-white transition-colors"
                       >
-                        <div className="flex items-center gap-3 min-w-0">
-                          <div className="relative w-12 h-12 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                        Clear
+                      </button>
+                    </div>
+                    <div className="flex flex-wrap gap-2">
+                      {recentSearches.map((term) => (
+                        <button
+                          key={term}
+                          type="button"
+                          onClick={() => setSearchQuery(term)}
+                          className="px-3.5 py-1.5 rounded-full bg-white/[0.08] hover:bg-white/15 border border-white/10 text-xs text-zinc-100 transition-colors"
+                        >
+                          {term}
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {homeFeed && homeFeed.topArtists.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Your Top Artists
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
+                      {homeFeed.topArtists.slice(0, 6).map((artist) => (
+                        <button
+                          key={artist.id}
+                          type="button"
+                          onClick={() =>
+                            navigateTo('artist', {
+                              artistId: artist.id,
+                              artistName: artist.name,
+                            })
+                          }
+                          className="group vybe-glass-subtle hover:bg-white/12 rounded-2xl p-3 text-center transition-all"
+                        >
+                          <div className="aspect-square rounded-full overflow-hidden mb-2.5 bg-zinc-900 ring-1 ring-white/15">
                             <ArtworkImage
-                              src={track.artwork}
-                              alt={track.title}
-                              className="w-full h-full object-cover"
+                              src={artist.artwork}
+                              alt={artist.name}
+                              fallbackLabel={artist.name}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
-                            <div
-                              className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
-                                isActive
-                                  ? 'opacity-100'
-                                  : 'opacity-0 group-hover:opacity-100'
-                              }`}
-                            >
-                              {isActive && isPlaying ? (
-                                <Pause className="w-4 h-4 text-white fill-white" />
-                              ) : (
-                                <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                              )}
+                          </div>
+                          <p className="text-xs font-medium text-white truncate">
+                            {artist.name}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {homeFeed && homeFeed.recentlyPlayed.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Jump Back In
+                    </h2>
+                    <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/[0.06]">
+                      {homeFeed.recentlyPlayed.slice(0, 6).map((track, idx) => {
+                        const active = currentTrack?.id === track.id;
+                        return (
+                          <div
+                            key={`${track.id}-${idx}`}
+                            onClick={() =>
+                              active
+                                ? togglePlay()
+                                : playTrackList(homeFeed.recentlyPlayed, idx)
+                            }
+                            className="group flex items-center justify-between gap-3 px-4 py-2.5 cursor-pointer hover:bg-white/[0.06] transition-colors"
+                          >
+                            <div className="flex items-center gap-3 min-w-0">
+                              <div className="w-10 h-10 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                                <ArtworkImage
+                                  src={track.artwork}
+                                  alt={track.title}
+                                  className="w-full h-full object-cover"
+                                />
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-sm font-medium text-white truncate">
+                                  {track.title}
+                                </p>
+                                <p className="text-xs text-zinc-400 truncate">
+                                  {track.artistName}
+                                </p>
+                              </div>
                             </div>
+                            <span className="text-xs font-mono-tabular text-zinc-400 shrink-0">
+                              {formatTime(track.duration)}
+                            </span>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {!recentSearches.length &&
+                  (!homeFeed ||
+                    (homeFeed.topArtists.length === 0 &&
+                      homeFeed.recentlyPlayed.length === 0)) && (
+                    <div className="vybe-glass-subtle rounded-3xl py-16 px-6 text-center text-zinc-400 space-y-2">
+                      <SearchIcon className="w-8 h-8 mx-auto opacity-55" />
+                      <p className="text-base font-medium text-zinc-200">
+                        Explore the Spotify catalog
+                      </p>
+                      <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                        Type a song title, artist name, album, or playlist above
+                        to start discovering music.
+                      </p>
+                    </div>
+                  )}
+              </div>
+            )}
+
+            {/* Loading Skeleton */}
+            {q && loading && !results && (
+              <div className="space-y-6">
+                <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
+                  <div className="lg:col-span-5 h-48 rounded-2xl vybe-glass-subtle animate-pulse" />
+                  <div className="lg:col-span-7 space-y-2">
+                    {Array.from({ length: 4 }).map((_, i) => (
+                      <div
+                        key={i}
+                        className="h-14 rounded-xl vybe-glass-subtle animate-pulse"
+                      />
+                    ))}
+                  </div>
+                </div>
+              </div>
+            )}
+
+            {/* Live Spotify Results */}
+            {q && results && (
+              <div className="space-y-8">
+                {/* Top Result + Songs Split in 'All' Mode */}
+                {filter === 'all' &&
+                  (results.topResult || results.tracks.length > 0) && (
+                    <div className="grid grid-cols-1 lg:grid-cols-12 gap-5 items-start">
+                      {results.topResult && (
+                        <section className="lg:col-span-5 space-y-3">
+                          <h2 className="font-display text-lg font-semibold text-white">
+                            Top Result
+                          </h2>
+                          {renderTopResult()}
+                        </section>
+                      )}
+
+                      {results.tracks.length > 0 && (
+                        <section
+                          className={`${
+                            results.topResult
+                              ? 'lg:col-span-7'
+                              : 'lg:col-span-12'
+                          } space-y-3`}
+                        >
+                          <div className="flex items-center justify-between">
+                            <h2 className="font-display text-lg font-semibold text-white">
+                              Songs
+                            </h2>
+                            <button
+                              type="button"
+                              onClick={() => setFilter('songs')}
+                              className="text-xs text-zinc-400 hover:text-white transition-colors"
+                            >
+                              See all songs
+                            </button>
                           </div>
 
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-white truncate">
-                              {track.title}
-                            </p>
-                            <p className="text-xs text-zinc-400 truncate">
+                          <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
+                            {results.tracks.slice(0, 5).map((track, idx) => {
+                              const isActive = currentTrack?.id === track.id;
+                              const liked = isFavoriteTrack(track.id);
+                              const playable = track.isPlayable !== false;
+
+                              return (
+                                <div
+                                  key={track.id}
+                                  onClick={() => {
+                                    if (!playable) return;
+                                    if (isActive) togglePlay();
+                                    else playTrackList(results.tracks, idx);
+                                  }}
+                                  className={`group flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
+                                    playable
+                                      ? 'cursor-pointer'
+                                      : 'opacity-50 cursor-not-allowed'
+                                  } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
+                                >
+                                  <div className="flex items-center gap-3 min-w-0">
+                                    <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                                      <ArtworkImage
+                                        src={track.artwork}
+                                        alt={track.title}
+                                        className="w-full h-full object-cover"
+                                      />
+                                      {playable && (
+                                        <div
+                                          className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                            isActive
+                                              ? 'opacity-100'
+                                              : 'opacity-0 group-hover:opacity-100'
+                                          }`}
+                                        >
+                                          {isActive && isPlaying ? (
+                                            <Pause className="w-4 h-4 text-white fill-white" />
+                                          ) : (
+                                            <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                          )}
+                                        </div>
+                                      )}
+                                    </div>
+
+                                    <div className="min-w-0">
+                                      <div className="flex items-center gap-1.5">
+                                        <p className="text-sm font-medium text-white truncate">
+                                          {track.title}
+                                        </p>
+                                        {track.explicit && (
+                                          <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                                            E
+                                          </span>
+                                        )}
+                                      </div>
+                                      <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
+                                        {renderTrackArtists(track)}
+                                      </div>
+                                    </div>
+                                  </div>
+
+                                  <div
+                                    className="flex items-center gap-1 shrink-0"
+                                    onClick={(e) => e.stopPropagation()}
+                                  >
+                                    <button
+                                      type="button"
+                                      onClick={() =>
+                                        toggleFavoriteTrack(track.id, track)
+                                      }
+                                      aria-label="Favorite track"
+                                      className={`p-1.5 rounded-lg transition-colors ${
+                                        liked
+                                          ? 'text-rose-400'
+                                          : 'text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white'
+                                      }`}
+                                    >
+                                      <Heart
+                                        className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
+                                      />
+                                    </button>
+                                    <button
+                                      type="button"
+                                      onClick={() => addToQueue(track.id, track)}
+                                      aria-label={`Add ${track.title} to queue`}
+                                      className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white"
+                                    >
+                                      <ListPlus className="w-3.5 h-3.5" />
+                                    </button>
+                                    <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                                      <AddToPlaylistButton
+                                        trackId={track.id}
+                                        trackObj={track}
+                                        compact
+                                      />
+                                    </div>
+                                    <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right">
+                                      {formatTime(track.duration)}
+                                    </span>
+                                  </div>
+                                </div>
+                              );
+                            })}
+                          </div>
+                        </section>
+                      )}
+                    </div>
+                  )}
+
+                {/* Full Songs List in 'Songs' Tab */}
+                {filter === 'songs' && showSongsSection && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Songs
+                    </h2>
+                    <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
+                      {results.tracks.map((track, idx) => {
+                        const isActive = currentTrack?.id === track.id;
+                        const liked = isFavoriteTrack(track.id);
+                        const playable = track.isPlayable !== false;
+
+                        return (
+                          <div
+                            key={`${track.id}-${idx}`}
+                            onClick={() => {
+                              if (!playable) return;
+                              if (isActive) togglePlay();
+                              else playTrackList(results.tracks, idx);
+                            }}
+                            className={`group flex items-center justify-between gap-3 px-4 py-2.5 transition-colors ${
+                              playable
+                                ? 'cursor-pointer'
+                                : 'opacity-50 cursor-not-allowed'
+                            } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                                <ArtworkImage
+                                  src={track.artwork}
+                                  alt={track.title}
+                                  className="w-full h-full object-cover"
+                                />
+                                {playable && (
+                                  <div
+                                    className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                      isActive
+                                        ? 'opacity-100'
+                                        : 'opacity-0 group-hover:opacity-100'
+                                    }`}
+                                  >
+                                    {isActive && isPlaying ? (
+                                      <Pause className="w-4 h-4 text-white fill-white" />
+                                    ) : (
+                                      <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                    )}
+                                  </div>
+                                )}
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="text-sm font-medium text-white truncate">
+                                    {track.title}
+                                  </p>
+                                  {track.explicit && (
+                                    <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                                      E
+                                    </span>
+                                  )}
+                                  {!playable && (
+                                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-zinc-400 shrink-0">
+                                      Unavailable
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
+                                  {renderTrackArtists(track)}
+                                  {track.albumTitle &&
+                                    track.albumId.startsWith('sp-alb-') && (
+                                      <>
+                                        <span>·</span>
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            navigateTo('album', {
+                                              albumId: track.albumId,
+                                            });
+                                          }}
+                                          className="hover:text-white hover:underline underline-offset-2 truncate"
+                                        >
+                                          {track.albumTitle}
+                                        </button>
+                                      </>
+                                    )}
+                                </div>
+                              </div>
+                            </div>
+
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
                               <button
                                 type="button"
-                                onClick={(e) => {
-                                  e.stopPropagation();
-                                  navigateTo('artist', {
-                                    artistId:
-                                      track.sourceType === 'demo'
-                                        ? track.artistId
-                                        : track.musicBrainz?.artistId,
-                                    artistName: track.artistName,
-                                  });
-                                }}
-                                className="hover:text-white hover:underline underline-offset-2 text-left"
+                                onClick={() =>
+                                  toggleFavoriteTrack(track.id, track)
+                                }
+                                aria-label="Favorite track"
+                                className={`p-1.5 rounded-lg ${
+                                  liked
+                                    ? 'text-rose-400'
+                                    : 'text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white'
+                                }`}
                               >
-                                {track.featuredArtists &&
-                                track.featuredArtists.length > 0 &&
-                                !track.artistName.toLowerCase().includes('ft.') &&
-                                !track.artistName.toLowerCase().includes('feat.')
-                                  ? `${track.artistName} ft. ${track.featuredArtists.join(', ')}`
-                                  : track.artistName}
+                                <Heart
+                                  className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                                />
                               </button>
-                              {track.isOfficialHint ? ' · Official' : ''}
-                              {' · '}
-                              {track.sourceLabel}
-                            </p>
+                              <button
+                                type="button"
+                                onClick={() => addToQueue(track.id, track)}
+                                aria-label={`Add ${track.title} to queue`}
+                                className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white"
+                              >
+                                <ListPlus className="w-4 h-4" />
+                              </button>
+                              <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                                <AddToPlaylistButton
+                                  trackId={track.id}
+                                  trackObj={track}
+                                  compact
+                                />
+                              </div>
+                              <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right">
+                                {formatTime(track.duration)}
+                              </span>
+                            </div>
                           </div>
-                        </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
 
-                        <div
-                          className="flex items-center gap-1 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
+                {/* Artists */}
+                {showArtistsSection && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Artists
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                      {results.artists.map((artist) => (
+                        <button
+                          key={artist.id}
+                          type="button"
+                          onClick={() =>
+                            navigateTo('artist', {
+                              artistId: artist.id,
+                              artistName: artist.name,
+                            })
+                          }
+                          className="group text-center vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-3.5 transition-all"
                         >
-                          <button
-                            type="button"
-                            onClick={() => toggleFavoriteTrack(track.id, track)}
-                            aria-label="Favorite track"
-                            className={`p-1.5 rounded-lg ${
-                              liked
-                                ? 'text-rose-400'
-                                : 'text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white'
-                            }`}
-                          >
-                            <Heart
-                              className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => addToQueue(track.id, track)}
-                            aria-label="Add to queue"
-                            className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white"
-                          >
-                            <ListPlus className="w-3.5 h-3.5" />
-                          </button>
-                          <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
-                            <AddToPlaylistButton
-                              trackId={track.id}
-                              trackObj={track}
-                              compact
-                            />
+                          <div className="aspect-square rounded-full overflow-hidden mb-2.5 bg-zinc-900 ring-1 ring-white/15 flex items-center justify-center">
+                            {artist.artwork ? (
+                              <ArtworkImage
+                                src={artist.artwork}
+                                alt={artist.name}
+                                fallbackLabel={artist.name}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <UserCheck className="w-7 h-7 text-zinc-500" />
+                            )}
                           </div>
-                          <span className="text-xs font-mono-tabular text-zinc-400 ml-1">
-                            {formatTime(track.duration)}
-                          </span>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </section>
-            )}
+                          <p className="text-xs font-semibold text-white truncate">
+                            {artist.name}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                            {artist.genres[0] || 'Artist'}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
 
-            {/* YouTube Channels / Artists */}
-            {ytChannels.length > 0 && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  Artist Channels
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                  {ytChannels.map((ch) => (
+                {/* Albums, EPs & Singles */}
+                {showAlbumsSection && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Albums, EPs &amp; Singles
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                      {results.albums.map((alb) => (
+                        <button
+                          key={alb.id}
+                          type="button"
+                          onClick={() =>
+                            navigateTo('album', { albumId: alb.id })
+                          }
+                          className="group text-left vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-3 transition-all"
+                        >
+                          <div className="aspect-square rounded-xl overflow-hidden mb-2.5 bg-zinc-900 flex items-center justify-center">
+                            {alb.artwork ? (
+                              <ArtworkImage
+                                src={alb.artwork}
+                                alt={alb.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <Disc3 className="w-7 h-7 text-zinc-500" />
+                            )}
+                          </div>
+                          <p className="text-xs font-semibold text-white truncate">
+                            {alb.title}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                            {alb.releaseDate ? `${alb.releaseDate.slice(0, 4)} · ` : ''}
+                            {alb.primaryType} · {alb.artistName}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Playlists */}
+                {showPlaylistsSection && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      Playlists
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
+                      {results.playlists.map((pl) => (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() =>
+                            navigateTo('playlist', { playlistId: pl.id })
+                          }
+                          className="group text-left vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-3 transition-all"
+                        >
+                          <div className="aspect-square rounded-xl overflow-hidden mb-2.5 bg-zinc-900 flex items-center justify-center">
+                            {pl.artwork ? (
+                              <ArtworkImage
+                                src={pl.artwork}
+                                alt={pl.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <ListMusic className="w-7 h-7 text-zinc-500" />
+                            )}
+                          </div>
+                          <p className="text-xs font-semibold text-white truncate">
+                            {pl.title}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                            {pl.ownerName} · {pl.trackCount} tracks
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* Empty Results */}
+                {!loading && !hasAnyResults && (
+                  <div className="vybe-glass-subtle rounded-3xl py-16 px-6 text-center text-zinc-400 space-y-2">
+                    <SearchIcon className="w-8 h-8 mx-auto opacity-60" />
+                    <p className="text-base font-medium text-zinc-200">
+                      No Spotify matches found for &ldquo;{q}&rdquo;
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Try checking the spelling or switching to another filter
+                      tab.
+                    </p>
+                  </div>
+                )}
+
+                {/* Pagination */}
+                {results.hasMore && results.nextOffset !== null && (
+                  <div className="flex justify-center pt-2">
                     <button
-                      key={ch.id}
                       type="button"
-                      onClick={() =>
-                        navigateTo('yt-channel', { youtubeChannelId: ch.id })
-                      }
-                      className="group flex flex-col items-center text-center p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
+                      onClick={() => void handleLoadMore()}
+                      disabled={loadingMore}
+                      className="px-5 py-2.5 rounded-xl text-xs font-medium text-white vybe-glass-subtle hover:bg-white/15 disabled:opacity-50 transition-colors"
                     >
-                      <div className="w-20 h-20 rounded-full overflow-hidden mb-2.5 ring-1 ring-white/15">
-                        <ArtworkImage
-                          src={ch.artwork}
-                          alt={ch.name}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="text-xs font-semibold text-white truncate w-full flex items-center justify-center gap-1">
-                        <span className="truncate">{ch.name}</span>
-                        <UserCheck className="w-3 h-3 text-zinc-400 shrink-0" />
-                      </p>
-                      <p className="text-[11px] text-zinc-400 mt-0.5">
-                        Channel
-                      </p>
+                      {loadingMore ? 'Loading more...' : 'Load More Results'}
                     </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Spotify & YouTube Playlists */}
-            {spPlaylists.length > 0 && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  Spotify Playlists
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {spPlaylists.map((pl) => (
-                    <button
-                      key={`sp-pl-${pl.id}`}
-                      type="button"
-                      disabled={loadingCollectionId === `playlist:${pl.id}`}
-                      onClick={() =>
-                        void handleOpenSpotifyCollection('playlist', pl.id)
-                      }
-                      className="flex items-center gap-3.5 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors text-left disabled:opacity-60"
-                    >
-                      <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-white/10 flex items-center justify-center">
-                        {pl.artwork ? (
-                          <ArtworkImage
-                            src={pl.artwork}
-                            alt={pl.title}
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <Disc3 className="w-5 h-5 text-zinc-400" />
-                        )}
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {pl.title}
-                        </p>
-                        <p className="text-xs text-emerald-300/85 truncate mt-0.5">
-                          {pl.ownerName} · {pl.trackCount} tracks
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {ytPlaylists.length > 0 && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  YouTube Playlists
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {ytPlaylists.map((pl) => (
-                    <button
-                      key={pl.id}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('yt-playlist', { youtubePlaylistId: pl.id })
-                      }
-                      className="flex items-center gap-3.5 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors text-left"
-                    >
-                      <div className="w-16 h-16 rounded-xl overflow-hidden shrink-0 bg-white/10">
-                        <ArtworkImage
-                          src={pl.artwork}
-                          alt={pl.title}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {pl.title}
-                        </p>
-                        <p className="text-xs text-zinc-400 truncate mt-0.5">
-                          {pl.channelTitle}
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Local Demo Albums & Saved Playlists */}
-            {!q && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  Demo Soundscapes
-                </h2>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-4">
-                  {localResults.albums.map((album) => (
-                    <button
-                      key={album.id}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('album', { albumId: album.id })
-                      }
-                      className="group text-left p-2.5 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden mb-2">
-                        <ArtworkImage
-                          src={album.artwork}
-                          alt={album.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="text-xs font-semibold text-white truncate">
-                        {album.title}
-                      </p>
-                      <p className="text-[11px] text-zinc-400 truncate">
-                        {album.artistName}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {localResults.playlists.length > 0 && (
-              <section>
-                <h2 className="font-display text-lg font-semibold text-white mb-3">
-                  Your Local Playlists
-                </h2>
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {localResults.playlists.map((pl) => (
-                    <button
-                      key={pl.id}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('playlist', { playlistId: pl.id })
-                      }
-                      className="flex items-center gap-3.5 p-3.5 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors text-left"
-                    >
-                      <div className="w-12 h-12 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                        <Disc3 className="w-5 h-5 text-zinc-300" />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-semibold text-white truncate">
-                          {pl.name}
-                        </p>
-                        <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                          {pl.trackIds.length} tracks
-                        </p>
-                      </div>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Empty Search State */}
-            {q &&
-              displayedSongs.length === 0 &&
-              spArtists.length === 0 &&
-              spAlbums.length === 0 &&
-              spPlaylists.length === 0 &&
-              mbArtists.length === 0 &&
-              mbReleases.length === 0 &&
-              ytPlaylists.length === 0 &&
-              ytChannels.length === 0 && (
-                <div className="py-16 flex flex-col items-center text-center text-zinc-400">
-                  <SearchIcon className="w-8 h-8 mb-3 opacity-60" />
-                  <p className="text-base font-medium text-zinc-200">
-                    No matches found
-                  </p>
-                  <p className="text-sm mt-1">
-                    Try another song title, artist name, or filter.
-                  </p>
-                </div>
-              )}
-
-            {/* Pagination Load More */}
-            {q && nextPageToken && (
-              <div className="flex justify-center pt-2">
-                <button
-                  type="button"
-                  onClick={handleLoadMore}
-                  disabled={ytLoadingMore}
-                  className="px-5 py-2.5 rounded-xl text-xs font-medium text-white vybe-glass-subtle hover:bg-white/15 disabled:opacity-50 transition-colors"
-                >
-                  {ytLoadingMore ? 'Loading more...' : 'Load More Results'}
-                </button>
+                  </div>
+                )}
               </div>
             )}
           </>

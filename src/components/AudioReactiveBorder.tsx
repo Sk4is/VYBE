@@ -28,7 +28,7 @@ export function AudioReactiveBorder() {
   const enabled = settings.borderEnabled && masterIntensity > 0.01;
 
   const isRealAnalysisActive =
-    currentTrack.sourceType === 'demo' &&
+    currentTrack?.sourceType === 'local' &&
     audioAnalyserAvailable &&
     isPlaying &&
     settings.borderAudioReactive;
@@ -317,7 +317,7 @@ export function AudioReactiveBorder() {
           smoothSpec[i] += (target - smoothSpec[i]) * r;
         }
       } else {
-        // Expressive ambient fallback for YouTube playback (no audio spectrum access)
+        // Expressive ambient fallback for Spotify DRM playback (no Web Audio spectrum access)
         // Calms down cleanly when paused and resumes expressive motion when playing.
         const t = now / 1000;
         const playFactor = playing ? 1 : 0.14;

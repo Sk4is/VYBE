@@ -224,7 +224,7 @@ export function ImmersiveMusicCanvas() {
   const pointerRef = useRef({ nx: 0, ny: 0, tx: 0, ty: 0 });
 
   const isLyricsOnly = settings.visualMode === 'lyrics-only';
-  const hasHtml5Video = Boolean(currentTrack.videoUrl);
+  const hasHtml5Video = Boolean(currentTrack?.videoUrl);
   const isVideoBg =
     activeView === 'home' &&
     settings.backgroundMode === 'video' &&
@@ -234,13 +234,13 @@ export function ImmersiveMusicCanvas() {
 
   const trackVisualSignature = useMemo(() => {
     const seedInt = hashSeed(
-      `${currentTrack.id}:${currentTrack.title}:${currentTrack.artistName}`
+      `${currentTrack?.id || 'idle'}:${currentTrack?.title || 'vybe'}:${currentTrack?.artistName || 'stage'}`
     );
     return {
       mode: (seedInt % 4) as CompositionMode,
       seedNorm: (seedInt % 1000) / 1000,
     };
-  }, [currentTrack.id, currentTrack.title, currentTrack.artistName]);
+  }, [currentTrack?.id, currentTrack?.title, currentTrack?.artistName]);
 
   const stateRef = useRef({
     intensity,

@@ -1,4 +1,5 @@
 import {
+  Disc3,
   Film,
   Heart,
   ListMusic,
@@ -11,8 +12,6 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
-  Video,
-  VideoOff,
   Volume2,
   VolumeX,
 } from 'lucide-react';
@@ -32,9 +31,13 @@ export function PlaybackProgressBar({
 }: {
   embedded?: boolean;
 }) {
-  const { currentTime, duration, seek } = useVybe();
+  const { currentTrack, currentTime, duration, seek } = useVybe();
+  const safeDuration = currentTrack && duration > 0 ? duration : 0;
+  const safeTime = currentTrack ? currentTime : 0;
   const progressPct =
-    duration > 0 ? Math.min(100, Math.max(0, (currentTime / duration) * 100)) : 0;
+    safeDuration > 0
+      ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100))
+      : 0;
 
   return (
     <div
@@ -46,7 +49,7 @@ export function PlaybackProgressBar({
       }
     >
       <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
-        {formatTime(currentTime)}
+        {formatTime(safeTime)}
       </span>
 
       <div className="relative flex-1 h-4 flex items-center group">
@@ -64,17 +67,18 @@ export function PlaybackProgressBar({
         <input
           type="range"
           min={0}
-          max={duration || 1}
+          max={safeDuration || 1}
           step={0.1}
-          value={currentTime}
+          value={safeTime}
+          disabled={!currentTrack || safeDuration <= 0}
           onChange={(e) => seek(Number(e.target.value))}
           aria-label="Playback progress"
-          className="vybe-slider absolute inset-0 w-full h-full opacity-0 group-hover:opacity-100 focus:opacity-100"
+          className="vybe-slider absolute inset-0 w-full h-full opacity-0 group-hover:opacity-100 focus:opacity-100 disabled:cursor-default"
         />
       </div>
 
       <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
-        {formatTime(duration)}
+        {formatTime(safeDuration)}
       </span>
     </div>
   );
@@ -87,6 +91,7 @@ export function PlaybackControlsCapsule({
 }) {
   const {
     currentTrack,
+    queue,
     isPlaying,
     shuffle,
     repeat,
@@ -105,50 +110,43 @@ export function PlaybackControlsCapsule({
     toggleFavoriteTrack,
     setVisualMode,
     setBackgroundMode,
-    toggleVideoWindowHidden,
     navigateTo,
   } = useVybe();
 
-  const liked = isFavoriteTrack(currentTrack.id);
+  const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
   const activeVol = isMuted ? 0 : settings.volume;
+  const canPlayOrControl = Boolean(currentTrack) || queue.length > 0;
 
-  const artistDisplay =
-    currentTrack.featuredArtists &&
-    currentTrack.featuredArtists.length > 0 &&
-    !currentTrack.artistName.toLowerCase().includes('ft.') &&
-    !currentTrack.artistName.toLowerCase().includes('feat.')
+  const artistDisplay = currentTrack
+    ? currentTrack.featuredArtists &&
+      currentTrack.featuredArtists.length > 0 &&
+      !currentTrack.artistName.toLowerCase().includes('ft.') &&
+      !currentTrack.artistName.toLowerCase().includes('feat.')
       ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
-      : currentTrack.artistName;
+      : currentTrack.artistName
+    : '';
 
-  const openArtistOrChannel = () => {
+  const openArtist = () => {
+    if (!currentTrack) return;
     navigateTo('artist', {
-      artistId:
-        currentTrack.sourceType === 'demo'
-          ? currentTrack.artistId
-          : currentTrack.musicBrainz?.artistId,
+      artistId: currentTrack.artistId || undefined,
       artistName: currentTrack.artistName,
     });
   };
 
   const openAlbumOrDetails = () => {
-    if (currentTrack.musicBrainz?.releaseGroupId) {
-      navigateTo('mb-album', {
-        mbReleaseId: currentTrack.musicBrainz.releaseGroupId,
-      });
-    } else if (currentTrack.sourceType === 'demo') {
+    if (!currentTrack) {
+      navigateTo('search');
+      return;
+    }
+    if (currentTrack.albumId && currentTrack.albumId.startsWith('sp-alb-')) {
       navigateTo('album', { albumId: currentTrack.albumId });
-    } else if (currentTrack.channelId) {
-      navigateTo('yt-channel', { youtubeChannelId: currentTrack.channelId });
-    } else if (currentTrack.sourceType === 'spotify') {
-      navigateTo('artist', {
-        artistId: currentTrack.musicBrainz?.artistId,
-        artistName: currentTrack.artistName,
-      });
+    } else if (currentTrack.artistId || currentTrack.artistName) {
+      openArtist();
     }
   };
 
-  const hasVideoTrack =
-    currentTrack.sourceType === 'youtube' || Boolean(currentTrack.videoUrl);
+  const hasLocalVideo = Boolean(currentTrack?.videoUrl);
 
   return (
     <div
@@ -161,48 +159,70 @@ export function PlaybackControlsCapsule({
     >
       {/* Left: Artwork, Track Info & Favorite */}
       <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[225px]">
-        <button
-          type="button"
-          onClick={openAlbumOrDetails}
-          className="w-9 h-9 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 hover:scale-105 transition-transform shadow-md"
-          aria-label={`Open ${currentTrack.title}`}
-        >
-          <ArtworkImage
-            src={currentTrack.artwork}
-            alt={`${currentTrack.albumTitle} artwork`}
-            className="w-full h-full object-cover"
-          />
-        </button>
+        {currentTrack ? (
+          <>
+            <button
+              type="button"
+              onClick={openAlbumOrDetails}
+              className="w-9 h-9 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 hover:scale-105 transition-transform shadow-md"
+              aria-label={`Open ${currentTrack.title}`}
+            >
+              <ArtworkImage
+                src={currentTrack.artwork}
+                alt={`${currentTrack.albumTitle} artwork`}
+                className="w-full h-full object-cover"
+              />
+            </button>
 
-        <div className="min-w-0 flex-1">
+            <div className="min-w-0 flex-1">
+              <button
+                type="button"
+                onClick={openAlbumOrDetails}
+                className="block text-xs sm:text-sm font-medium text-white truncate hover:underline underline-offset-2 text-left max-w-full"
+              >
+                {currentTrack.title}
+              </button>
+              <button
+                type="button"
+                onClick={openArtist}
+                className="block text-[11px] text-zinc-300/80 truncate hover:text-white transition-colors text-left max-w-full"
+              >
+                {artistDisplay}
+              </button>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => toggleFavoriteTrack(currentTrack.id, currentTrack)}
+              aria-label={liked ? 'Remove from favorites' : 'Add to favorites'}
+              className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
+                liked
+                  ? 'text-rose-400 hover:bg-white/10'
+                  : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`} />
+            </button>
+          </>
+        ) : (
           <button
             type="button"
-            onClick={openAlbumOrDetails}
-            className="block text-xs sm:text-sm font-medium text-white truncate hover:underline underline-offset-2 text-left max-w-full"
+            onClick={() => navigateTo('search')}
+            className="flex items-center gap-2.5 min-w-0 text-left group"
           >
-            {currentTrack.title}
+            <div className="w-9 h-9 rounded-full bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-zinc-300 group-hover:text-white transition-colors">
+              <Disc3 className="w-4 h-4" />
+            </div>
+            <div className="min-w-0">
+              <p className="text-xs font-medium text-zinc-200 group-hover:text-white truncate">
+                Ready to Play
+              </p>
+              <p className="text-[11px] text-zinc-400 truncate">
+                Search Spotify to begin
+              </p>
+            </div>
           </button>
-          <button
-            type="button"
-            onClick={openArtistOrChannel}
-            className="block text-[11px] text-zinc-300/80 truncate hover:text-white transition-colors text-left max-w-full"
-          >
-            {artistDisplay}
-          </button>
-        </div>
-
-        <button
-          type="button"
-          onClick={() => toggleFavoriteTrack(currentTrack.id, currentTrack)}
-          aria-label={liked ? 'Remove from favorites' : 'Add to favorites'}
-          className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
-            liked
-              ? 'text-rose-400 hover:bg-white/10'
-              : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-          }`}
-        >
-          <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`} />
-        </button>
+        )}
       </div>
 
       {/* Center: Sculpted Transport Well with Depth Separation */}
@@ -223,8 +243,9 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={prevTrack}
+          disabled={!canPlayOrControl}
           aria-label="Previous track"
-          className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5"
+          className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none"
         >
           <SkipBack className="w-4 h-4 fill-current" />
         </button>
@@ -232,8 +253,9 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={togglePlay}
+          disabled={!canPlayOrControl}
           aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="w-9 h-9 rounded-full flex items-center justify-center text-white vybe-btn-depth active:scale-95 hover:scale-105"
+          className="w-9 h-9 rounded-full flex items-center justify-center text-white vybe-btn-depth active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none"
           style={{
             backgroundColor: 'rgb(var(--vybe-primary))',
             boxShadow:
@@ -250,8 +272,9 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={nextTrack}
+          disabled={!canPlayOrControl}
           aria-label="Next track"
-          className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5"
+          className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none"
         >
           <SkipForward className="w-4 h-4 fill-current" />
         </button>
@@ -277,7 +300,7 @@ export function PlaybackControlsCapsule({
         </button>
       </div>
 
-      {/* Right: Mode Selector, Lyrics, Video Bg, Queue, Volume */}
+      {/* Right: Mode Selector, Lyrics, Local Video Bg, Queue, Volume */}
       <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
         <div
           role="group"
@@ -324,58 +347,36 @@ export function PlaybackControlsCapsule({
 
         <button
           type="button"
-          disabled={!hasVideoTrack}
+          disabled={!hasLocalVideo}
           onClick={() => {
-            if (!hasVideoTrack) return;
-            if (currentTrack.sourceType === 'youtube') {
-              toggleVideoWindowHidden();
-            } else {
-              setBackgroundMode(
-                settings.backgroundMode === 'video' ? 'visualizer' : 'video'
-              );
-            }
+            if (!hasLocalVideo) return;
+            setBackgroundMode(
+              settings.backgroundMode === 'video' ? 'visualizer' : 'video'
+            );
           }}
           aria-label={
-            !hasVideoTrack
-              ? 'Video player unavailable for audio-only track'
-              : currentTrack.sourceType === 'youtube'
-                ? settings.videoWindow.hidden
-                  ? 'Show floating video window'
-                  : 'Hide floating video window'
-                : settings.backgroundMode === 'video'
-                  ? 'Switch to Ambient Canvas'
-                  : 'Switch to Video Background'
+            !hasLocalVideo
+              ? 'Ambient canvas active'
+              : settings.backgroundMode === 'video'
+                ? 'Switch to Ambient Canvas'
+                : 'Switch to Video Background'
           }
           title={
-            !hasVideoTrack
-              ? 'Ambient Canvas active (select a YouTube or local video track for Video Player)'
-              : currentTrack.sourceType === 'youtube'
-                ? settings.videoWindow.hidden
-                  ? 'Show YouTube video window'
-                  : 'Hide YouTube video window'
-                : settings.backgroundMode === 'video'
-                  ? 'Switch to Ambient Canvas'
-                  : 'Switch to Video Background'
+            !hasLocalVideo
+              ? 'Ambient Canvas active (load a local MP4/WebM file in Settings for Video Background)'
+              : settings.backgroundMode === 'video'
+                ? 'Switch to Ambient Canvas'
+                : 'Switch to Video Background'
           }
           className={`relative p-1.5 rounded-full transition-colors shrink-0 ${
-            !hasVideoTrack
+            !hasLocalVideo
               ? 'opacity-30 cursor-not-allowed text-zinc-400'
-              : currentTrack.sourceType === 'youtube'
-                ? !settings.videoWindow.hidden
-                  ? 'bg-white/20 text-white'
-                  : 'text-amber-300/90 hover:text-white hover:bg-white/10'
-                : settings.backgroundMode === 'video'
-                  ? 'bg-white/20 text-white'
-                  : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              : settings.backgroundMode === 'video'
+                ? 'bg-white/20 text-white'
+                : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
           }`}
         >
-          {currentTrack.sourceType === 'youtube' ? (
-            settings.videoWindow.hidden ? (
-              <VideoOff className="w-3.5 h-3.5" />
-            ) : (
-              <Video className="w-3.5 h-3.5" />
-            )
-          ) : settings.backgroundMode === 'video' && hasVideoTrack ? (
+          {settings.backgroundMode === 'video' && hasLocalVideo ? (
             <Sparkles className="w-3.5 h-3.5" />
           ) : (
             <Film className="w-3.5 h-3.5" />

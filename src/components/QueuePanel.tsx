@@ -3,7 +3,8 @@ import {
   ChevronUp,
   Pause,
   Play,
-  RotateCcw,
+  Search,
+  Sparkles,
   X,
 } from 'lucide-react';
 import { useVybe } from '../context/VybeContext';
@@ -20,12 +21,11 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     currentTrack,
     isPlaying,
     playTrack,
+    playTrackList,
     togglePlay,
     removeFromQueue,
     moveQueueItem,
-    resetQueueToAlbum,
-    currentAlbum,
-    albums,
+    homeFeed,
     isQueueOpen,
     setIsQueueOpen,
     navigateTo,
@@ -35,7 +35,10 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     return null;
   }
 
-  const fallbackAlbumId = currentAlbum?.id ?? albums[0].id;
+  const starterTracks =
+    homeFeed?.recentlyPlayed && homeFeed.recentlyPlayed.length > 0
+      ? homeFeed.recentlyPlayed
+      : homeFeed?.topTracks ?? [];
 
   return (
     <aside
@@ -52,14 +55,13 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             Continue Playing
           </h2>
           <p className="text-[11px] text-zinc-300/80 truncate">
-            {currentTrack.sourceType === 'youtube' ||
-            currentTrack.sourceType === 'spotify' ? (
+            {currentTrack ? (
               <>
                 <button
                   type="button"
                   onClick={() =>
                     navigateTo('artist', {
-                      artistId: currentTrack.musicBrainz?.artistId,
+                      artistId: currentTrack.artistId || undefined,
                       artistName: currentTrack.artistName,
                     })
                   }
@@ -70,7 +72,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 {` · ${queue.length} queued`}
               </>
             ) : (
-              `${currentAlbum?.title ?? 'Queue'} · ${queue.length} tracks`
+              `Queue · ${queue.length} tracks`
             )}
           </p>
         </div>
@@ -78,12 +80,12 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => resetQueueToAlbum(fallbackAlbumId)}
-            title="Load demo album into queue"
-            aria-label="Reset queue"
+            onClick={() => navigateTo('search')}
+            title="Search Spotify to add tracks"
+            aria-label="Search Spotify"
             className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
           >
-            <RotateCcw className="w-3.5 h-3.5" />
+            <Search className="w-3.5 h-3.5" />
           </button>
           <button
             type="button"
@@ -98,21 +100,32 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
       <div className="flex-1 overflow-y-auto vybe-scroll px-2 pb-2 space-y-1">
         {queue.length === 0 ? (
-          <div className="py-10 flex flex-col items-center justify-center text-center px-3 text-zinc-300 text-xs">
-            <p className="mb-2">Queue is empty.</p>
-            <button
-              type="button"
-              onClick={() => resetQueueToAlbum(fallbackAlbumId)}
-              className="px-3 py-1.5 rounded-lg bg-white/15 hover:bg-white/25 text-white transition-colors"
-            >
-              Load Starter Mix
-            </button>
+          <div className="py-10 flex flex-col items-center justify-center text-center px-3 text-zinc-300 text-xs space-y-2.5">
+            <p className="text-zinc-300/85">Queue is empty.</p>
+            {starterTracks.length > 0 ? (
+              <button
+                type="button"
+                onClick={() => playTrackList(starterTracks, 0)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>Queue Recent Tracks</span>
+              </button>
+            ) : (
+              <button
+                type="button"
+                onClick={() => navigateTo('search')}
+                className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
+              >
+                Search Spotify
+              </button>
+            )}
           </div>
         ) : (
           queue.map((trackId, index) => {
             const track = getTrackById(trackId);
             if (!track) return null;
-            const isActive = track.id === currentTrack.id;
+            const isActive = Boolean(currentTrack && track.id === currentTrack.id);
 
             return (
               <div

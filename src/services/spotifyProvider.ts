@@ -1,4 +1,23 @@
-import { SpotifyStatusInfo, Track } from '../types/music';
+import {
+  SpotifyAlbumDetailData,
+  SpotifyAlbumSummary,
+  SpotifyArtistAlbumGroup,
+  SpotifyArtistProfileData,
+  SpotifyHomeFeed,
+  SpotifyPlaylistDetailData,
+  SpotifySearchFilter,
+  SpotifySearchResponse,
+  SpotifyStatusInfo,
+} from '../types/music';
+import {
+  clearAllPersistentCache,
+  deletePersistentCacheByPrefix,
+  getPersistentCache,
+  recordClientDuplicatePrevented,
+  recordClientError,
+  recordClientRequest,
+  setPersistentCache,
+} from './persistentCache';
 
 const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   configured: false,
@@ -8,6 +27,11 @@ const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   displayName: null,
   product: null,
   expiresAt: null,
+  grantedScopes: [],
+  canPersonalize: false,
+  canModifyLibrary: false,
+  canFollow: false,
+  needsScopeReconnect: false,
   callbackPath: '/auth/spotify/callback',
   redirectOrigin: null,
   missingEnvVars: ['SPOTIFY_CLIENT_ID', 'SPOTIFY_REDIRECT_URI'],
@@ -16,43 +40,61 @@ const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   requiredEnvVars: ['SPOTIFY_CLIENT_ID', 'SPOTIFY_REDIRECT_URI'],
 };
 
-export interface SpotifyArtistHit {
-  id: string;
-  name: string;
-  artwork: string;
-  genres: string[];
-  followers: number | null;
-  externalUrl: string | null;
+export class SpotifyServiceError extends Error {
+  code: string;
+  status: number;
+  retryAfterSec?: number;
+  needsScopeReconnect: boolean;
+
+  constructor(
+    message: string,
+    code: string,
+    status: number,
+    retryAfterSec?: number
+  ) {
+    super(message);
+    this.code = code;
+    this.status = status;
+    this.retryAfterSec = retryAfterSec;
+    this.needsScopeReconnect = code === 'SPOTIFY_INSUFFICIENT_SCOPE';
+  }
 }
 
-export interface SpotifyAlbumHit {
-  id: string;
-  title: string;
-  artistId: string;
-  artistName: string;
-  primaryType: string;
-  releaseDate: string;
-  artwork: string;
-  totalTracks: number;
-  externalUrl: string | null;
+const inflightRequests = new Map<string, Promise<unknown>>();
+
+function dedupeInflight<T>(key: string, fn: () => Promise<T>): Promise<T> {
+  const existing = inflightRequests.get(key);
+  if (existing) {
+    recordClientDuplicatePrevented();
+    return existing as Promise<T>;
+  }
+  recordClientRequest();
+  const promise = fn().finally(() => {
+    inflightRequests.delete(key);
+  });
+  inflightRequests.set(key, promise);
+  return promise;
 }
 
-export interface SpotifyPlaylistHit {
-  id: string;
-  title: string;
-  ownerName: string;
-  description: string;
-  artwork: string;
-  trackCount: number;
-  externalUrl: string | null;
-}
+async function parseSpotifyErrorResponse(res: Response): Promise<SpotifyServiceError> {
+  const body = (await res.json().catch(() => null)) as {
+    error?: string;
+    message?: string;
+    retryAfterSec?: number;
+  } | null;
 
-export interface SpotifyCatalogSearchResponse {
-  tracks: Track[];
-  artists: SpotifyArtistHit[];
-  albums: SpotifyAlbumHit[];
-  playlists: SpotifyPlaylistHit[];
-  hasMore: boolean;
+  const code = body?.error || (res.status === 401 ? 'SPOTIFY_UNAUTHENTICATED' : 'SPOTIFY_ERROR');
+  const message =
+    body?.message ||
+    (res.status === 429
+      ? 'Spotify rate limit reached. Please wait a moment and try again.'
+      : res.status === 403
+        ? 'Additional Spotify permission is required. Reconnect Spotify in Settings.'
+        : res.status === 401
+          ? 'Your Spotify session expired. Please reconnect your account.'
+          : 'Spotify request failed.');
+  recordClientError(message);
+  return new SpotifyServiceError(message, code, res.status, body?.retryAfterSec);
 }
 
 export async function fetchSpotifyStatus(
@@ -141,7 +183,6 @@ export async function startSpotifyAuthPopup(): Promise<{
         });
       }, 180_000);
 
-      // If user closes popup manually or popup completes without message, re-check server session
       const closedPoll = window.setInterval(async () => {
         if (settled) return;
         try {
@@ -171,9 +212,7 @@ export async function startSpotifyAuthPopup(): Promise<{
       }, 500);
 
       const onMsg = async (ev: MessageEvent) => {
-        if (!allowedOrigins.has(ev.origin)) {
-          return;
-        }
+        if (!allowedOrigins.has(ev.origin)) return;
         const d = ev.data as {
           type?: string;
           message?: string;
@@ -194,6 +233,7 @@ export async function startSpotifyAuthPopup(): Promise<{
               // Fallback relies on direct cookie if claim request fails transiently
             }
           }
+          await deletePersistentCacheByPrefix('sp:');
           finish({
             ok: true,
             message: d.message || 'Spotify account connected.',
@@ -222,6 +262,7 @@ export async function disconnectSpotify(): Promise<boolean> {
       method: 'POST',
       credentials: 'include',
     });
+    await clearAllPersistentCache();
     return res.ok;
   } catch {
     return false;
@@ -240,79 +281,209 @@ export async function refreshSpotifySession(): Promise<boolean> {
   }
 }
 
-export class SpotifyServiceError extends Error {
-  code: string;
-  status: number;
-  constructor(message: string, code: string, status: number) {
-    super(message);
-    this.code = code;
-    this.status = status;
+export async function fetchSpotifyHome(
+  forceRefresh = false,
+  signal?: AbortSignal
+): Promise<SpotifyHomeFeed> {
+  const cacheKey = 'sp:home:v1';
+  if (!forceRefresh) {
+    const hit = await getPersistentCache<SpotifyHomeFeed>(cacheKey);
+    if (hit) return hit;
   }
+
+  return dedupeInflight(`home:${forceRefresh ? 'fresh' : 'cached'}`, async () => {
+    const res = await fetch(
+      `/api/spotify/home${forceRefresh ? '?refresh=1' : ''}`,
+      {
+        signal,
+        credentials: 'include',
+        cache: 'no-store',
+      }
+    );
+    if (!res.ok) {
+      throw await parseSpotifyErrorResponse(res);
+    }
+    const data = (await res.json()) as SpotifyHomeFeed;
+    await setPersistentCache(cacheKey, 'home', data);
+    return data;
+  });
 }
 
 export async function searchSpotifyCatalog(
   query: string,
-  filter: 'all' | 'songs' | 'playlists' | 'channels' = 'all',
+  filter: SpotifySearchFilter = 'all',
+  offset = 0,
   signal?: AbortSignal
-): Promise<SpotifyCatalogSearchResponse> {
-  const params = new URLSearchParams({ q: query, filter });
-  const res = await fetch(`/api/spotify/search?${params.toString()}`, {
+): Promise<SpotifySearchResponse> {
+  const q = query.trim();
+  if (!q) {
+    return {
+      query: '',
+      filter,
+      topResult: null,
+      tracks: [],
+      artists: [],
+      albums: [],
+      playlists: [],
+      hasMore: false,
+      nextOffset: null,
+    };
+  }
+
+  const cacheKey = `sp:search:${filter}:${q.toLowerCase()}:${offset}`;
+  const hit = await getPersistentCache<SpotifySearchResponse>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeInflight(cacheKey, async () => {
+    const params = new URLSearchParams({
+      q,
+      filter,
+      offset: String(Math.max(0, offset)),
+    });
+    const res = await fetch(`/api/spotify/search?${params.toString()}`, {
+      signal,
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      throw await parseSpotifyErrorResponse(res);
+    }
+    const data = (await res.json()) as SpotifySearchResponse;
+    await setPersistentCache(cacheKey, 'search', data);
+    return data;
+  });
+}
+
+export async function fetchSpotifyArtistProfile(
+  options: { id?: string; name?: string },
+  signal?: AbortSignal
+): Promise<SpotifyArtistProfileData> {
+  const rawId = (options.id || '').trim();
+  const rawName = (options.name || '').trim();
+  const cacheKey = `sp:artist:${rawId || rawName.toLowerCase()}`;
+  const hit = await getPersistentCache<SpotifyArtistProfileData>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeInflight(cacheKey, async () => {
+    const params = new URLSearchParams();
+    if (rawId) params.set('id', rawId);
+    if (rawName) params.set('name', rawName);
+    const res = await fetch(`/api/spotify/artist?${params.toString()}`, {
+      signal,
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) {
+      throw await parseSpotifyErrorResponse(res);
+    }
+    const data = (await res.json()) as SpotifyArtistProfileData;
+    await setPersistentCache(cacheKey, 'artist', data);
+    return data;
+  });
+}
+
+export async function fetchSpotifyArtistAlbums(
+  artistId: string,
+  group: SpotifyArtistAlbumGroup,
+  offset = 0,
+  signal?: AbortSignal
+): Promise<{
+  items: SpotifyAlbumSummary[];
+  total: number;
+  hasMore: boolean;
+  nextOffset: number | null;
+}> {
+  const params = new URLSearchParams({
+    id: artistId,
+    group,
+    offset: String(offset),
+  });
+  const res = await fetch(`/api/spotify/artist/albums?${params.toString()}`, {
     signal,
     credentials: 'include',
     cache: 'no-store',
   });
   if (!res.ok) {
-    const errBody = (await res.json().catch(() => null)) as {
-      error?: string;
-      message?: string;
-    } | null;
-    throw new SpotifyServiceError(
-      errBody?.message || 'Spotify catalog search unavailable.',
-      errBody?.error || 'SPOTIFY_ERROR',
-      res.status
-    );
+    throw await parseSpotifyErrorResponse(res);
   }
-  return (await res.json()) as SpotifyCatalogSearchResponse;
+  return await res.json();
+}
+
+export async function setSpotifyArtistFollowing(
+  artistId: string,
+  follow: boolean
+): Promise<{ ok: boolean; isFollowing: boolean }> {
+  const res = await fetch('/api/spotify/artist/follow', {
+    method: follow ? 'POST' : 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ id: artistId }),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  await deletePersistentCacheByPrefix(`sp:artist:${artistId}`);
+  return await res.json();
 }
 
 export async function fetchSpotifyAlbum(
   albumId: string,
   signal?: AbortSignal
-): Promise<{
-  id: string;
-  title: string;
-  artistName: string;
-  releaseDate: string;
-  artwork: string;
-  tracks: Track[];
-}> {
-  const res = await fetch(
-    `/api/spotify/album?id=${encodeURIComponent(albumId)}`,
-    { signal, credentials: 'include' }
-  );
+): Promise<SpotifyAlbumDetailData> {
+  const cacheKey = `sp:album:${albumId}`;
+  const hit = await getPersistentCache<SpotifyAlbumDetailData>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeInflight(cacheKey, async () => {
+    const res = await fetch(
+      `/api/spotify/album?id=${encodeURIComponent(albumId)}`,
+      { signal, credentials: 'include', cache: 'no-store' }
+    );
+    if (!res.ok) {
+      throw await parseSpotifyErrorResponse(res);
+    }
+    const data = (await res.json()) as SpotifyAlbumDetailData;
+    await setPersistentCache(cacheKey, 'album', data);
+    return data;
+  });
+}
+
+export async function setSpotifyAlbumSaved(
+  albumId: string,
+  save: boolean
+): Promise<{ ok: boolean; isSaved: boolean }> {
+  const res = await fetch('/api/spotify/album/save', {
+    method: save ? 'POST' : 'DELETE',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ id: albumId }),
+  });
   if (!res.ok) {
-    throw new Error('Unable to load Spotify album.');
+    throw await parseSpotifyErrorResponse(res);
   }
+  await deletePersistentCacheByPrefix(`sp:album:${albumId}`);
+  await deletePersistentCacheByPrefix('sp:home:');
   return await res.json();
 }
 
 export async function fetchSpotifyPlaylist(
   playlistId: string,
   signal?: AbortSignal
-): Promise<{
-  id: string;
-  title: string;
-  ownerName: string;
-  description: string;
-  artwork: string;
-  tracks: Track[];
-}> {
-  const res = await fetch(
-    `/api/spotify/playlist?id=${encodeURIComponent(playlistId)}`,
-    { signal, credentials: 'include' }
-  );
-  if (!res.ok) {
-    throw new Error('Unable to load Spotify playlist.');
-  }
-  return await res.json();
+): Promise<SpotifyPlaylistDetailData> {
+  const cacheKey = `sp:playlist:${playlistId}`;
+  const hit = await getPersistentCache<SpotifyPlaylistDetailData>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeInflight(cacheKey, async () => {
+    const res = await fetch(
+      `/api/spotify/playlist?id=${encodeURIComponent(playlistId)}`,
+      { signal, credentials: 'include', cache: 'no-store' }
+    );
+    if (!res.ok) {
+      throw await parseSpotifyErrorResponse(res);
+    }
+    const data = (await res.json()) as SpotifyPlaylistDetailData;
+    await setPersistentCache(cacheKey, 'playlist', data);
+    return data;
+  });
 }

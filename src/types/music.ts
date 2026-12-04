@@ -19,10 +19,9 @@ export type AppView =
   | 'album'
   | 'artist'
   | 'playlist'
-  | 'yt-playlist'
-  | 'yt-channel'
-  | 'mb-album'
   | 'settings';
+
+export type HomeSurfaceMode = 'stage' | 'feed';
 
 export type RGBTuple = [number, number, number];
 
@@ -116,64 +115,6 @@ export interface TrackMetadataOverride {
   albumTitle?: string;
 }
 
-export interface MusicBrainzInfo {
-  recordingId?: string;
-  artistId?: string;
-  releaseGroupId?: string;
-  releaseId?: string;
-  confidence: 'high' | 'medium' | 'low';
-}
-
-export interface MusicBrainzReleaseGroup {
-  id: string;
-  title: string;
-  artistId: string;
-  artistName: string;
-  primaryType: 'Album' | 'Single' | 'EP' | string;
-  releaseDate: string;
-  artwork: string | null;
-}
-
-export interface MusicBrainzReleaseTrack {
-  id: string;
-  recordingId: string;
-  trackNumber: number;
-  title: string;
-  artistName: string;
-  duration: number;
-}
-
-export interface ArtistCollaboration {
-  id: string;
-  recordingId: string;
-  title: string;
-  artistCredit: string;
-  partnerArtists: string[];
-  duration: number;
-  releaseDate: string;
-}
-
-export interface ArtistProfileData {
-  artistId: string | null;
-  name: string;
-  origin: string;
-  activeYears: string;
-  disambiguation: string;
-  genres: string[];
-  bio: string | null;
-  bioSource: string | null;
-  image: string | null;
-  imageSource: string | null;
-  popularityBasis: 'youtube-views' | 'discovery-order' | 'musicbrainz-recordings';
-  popularTracks: Track[];
-  musicVideos: Track[];
-  albums: MusicBrainzReleaseGroup[];
-  eps: MusicBrainzReleaseGroup[];
-  singles: MusicBrainzReleaseGroup[];
-  singlesAndEps: MusicBrainzReleaseGroup[];
-  collaborations: ArtistCollaboration[];
-}
-
 export interface SynthProfile {
   rootHz: number;
   progression: number[][];
@@ -181,43 +122,44 @@ export interface SynthProfile {
   warmth: number;
 }
 
-export type TrackSourceType = 'youtube' | 'demo' | 'spotify';
+export type TrackSourceType = 'spotify' | 'local';
+
+export interface SpotifyArtistRef {
+  id: string;
+  spotifyId: string;
+  name: string;
+}
 
 export interface Track {
   id: string;
   sourceType: TrackSourceType;
-  youtubeVideoId?: string;
   spotifyId?: string;
   spotifyUri?: string;
+  isPlayable?: boolean;
+  explicit?: boolean;
   previewUrl?: string | null;
   externalUrl?: string | null;
-  embeddable?: boolean;
   isOfficialHint?: boolean;
   title: string;
   originalTitle?: string;
-  originalChannel?: string;
   featuredArtists?: string[];
   artistId: string;
   artistName: string;
-  channelId?: string;
+  artists?: SpotifyArtistRef[];
   albumId: string;
   albumTitle: string;
   releaseType?: string;
   releaseDate?: string;
+  discNumber?: number;
   trackNumber: number;
   duration: number;
   artwork: string;
   officialArtwork?: string | null;
-  youtubeArtwork?: string;
-  musicBrainz?: MusicBrainzInfo;
-  recordingId?: string;
   resolutionStatus?: 'resolved' | 'unresolved' | 'resolving';
   metadataStatus?: 'pending' | 'verified' | 'unmatched' | 'manual';
   genre: string;
   sourceLabel: string;
-  youtubeViewCount?: number | null;
   lyrics: LyricLine[] | null;
-  synth?: SynthProfile;
   audioUrl?: string;
   videoUrl?: string;
   mediaKind?: 'audio' | 'video';
@@ -256,26 +198,118 @@ export interface Playlist {
   createdAt: number;
 }
 
-export interface YouTubePlaylistSummary {
+export interface SpotifyArtistSummary {
   id: string;
-  title: string;
-  channelTitle: string;
-  description: string;
-  artwork: string;
-}
-
-export interface YouTubeChannelSummary {
-  id: string;
+  spotifyId: string;
   name: string;
-  description: string;
   artwork: string;
+  genres: string[];
+  followers: number | null;
+  externalUrl: string | null;
 }
 
-export interface YouTubeSearchResponse {
-  videos: Track[];
-  playlists: YouTubePlaylistSummary[];
-  channels: YouTubeChannelSummary[];
-  nextPageToken: string | null;
+export interface SpotifyAlbumSummary {
+  id: string;
+  spotifyId: string;
+  title: string;
+  artistId: string;
+  artistName: string;
+  artists: SpotifyArtistRef[];
+  primaryType: 'Album' | 'Single' | 'EP' | 'Compilation';
+  albumGroup?: string;
+  releaseDate: string;
+  artwork: string;
+  totalTracks: number;
+  externalUrl: string | null;
+}
+
+export interface SpotifyPlaylistSummary {
+  id: string;
+  spotifyId: string;
+  title: string;
+  ownerName: string;
+  description: string;
+  artwork: string;
+  trackCount: number;
+  externalUrl: string | null;
+}
+
+export type SpotifySearchFilter =
+  | 'all'
+  | 'songs'
+  | 'artists'
+  | 'albums'
+  | 'playlists';
+
+export type SpotifyTopResult =
+  | { type: 'artist'; item: SpotifyArtistSummary }
+  | { type: 'track'; item: Track }
+  | { type: 'album'; item: SpotifyAlbumSummary }
+  | { type: 'playlist'; item: SpotifyPlaylistSummary };
+
+export interface SpotifySearchResponse {
+  query: string;
+  filter: SpotifySearchFilter;
+  topResult: SpotifyTopResult | null;
+  tracks: Track[];
+  artists: SpotifyArtistSummary[];
+  albums: SpotifyAlbumSummary[];
+  playlists: SpotifyPlaylistSummary[];
+  hasMore: boolean;
+  nextOffset: number | null;
+}
+
+export interface SpotifyHomeFeed {
+  recentlyPlayed: Track[];
+  playlists: SpotifyPlaylistSummary[];
+  topArtists: SpotifyArtistSummary[];
+  topTracks: Track[];
+  savedAlbums: SpotifyAlbumSummary[];
+  newReleases: SpotifyAlbumSummary[];
+  needsScopeReconnect: boolean;
+  grantedScopes: string[];
+}
+
+export type SpotifyArtistAlbumGroup =
+  | 'album'
+  | 'single'
+  | 'compilation'
+  | 'appears_on';
+
+export interface SpotifyArtistProfileData extends SpotifyArtistSummary {
+  popularTracks: Track[];
+  albums: SpotifyAlbumSummary[];
+  singlesAndEps: SpotifyAlbumSummary[];
+  compilations: SpotifyAlbumSummary[];
+  appearsOn: SpotifyAlbumSummary[];
+  hasMorePrimary: boolean;
+  hasMoreSecondary: boolean;
+  isFollowing: boolean | null;
+  followSupported: boolean;
+}
+
+export interface SpotifyAlbumDetailData extends SpotifyAlbumSummary {
+  albumType: 'Album' | 'Single' | 'EP' | 'Compilation';
+  totalDurationSec: number;
+  label: string;
+  copyrights: string[];
+  tracks: Track[];
+  isSaved: boolean | null;
+  saveSupported: boolean;
+}
+
+export interface SpotifyPlaylistDetailData {
+  id: string;
+  spotifyId: string;
+  title: string;
+  ownerName: string;
+  description: string;
+  artwork: string;
+  totalTracks: number;
+  totalDurationSec: number;
+  externalUrl: string | null;
+  tracks: Track[];
+  hasMore: boolean;
 }
 
 export type LayoutPresetId =
@@ -302,10 +336,10 @@ export type LayoutModuleId =
   | 'artistReleases';
 
 export interface PanelGeometry {
-  xPct: number; // 0..100 center or top-left anchor depending on module, normalized to viewport width
-  yPct: number; // 0..100 normalized to viewport height
-  wPct?: number; // optional width in % of viewport
-  hPct?: number; // optional height in % of viewport
+  xPct: number;
+  yPct: number;
+  wPct?: number;
+  hPct?: number;
   visible?: boolean;
 }
 
@@ -326,28 +360,28 @@ export interface ClockConfig {
   format: ClockFormat;
   showSeconds: boolean;
   showDate: boolean;
-  dateSize: number; // 10..20 px
+  dateSize: number;
   fontStyle: ClockFontStyle;
   sizePreset: ClockSizePreset;
-  fontSizePx: number; // 44..168 px
-  letterSpacingEm: number; // -0.04..0.24
-  scaleX: number; // 0.75..1.35 (readable proportions)
-  scaleY: number; // 0.75..1.35
-  lineHeight: number; // 0.78..1.25
+  fontSizePx: number;
+  letterSpacingEm: number;
+  scaleX: number;
+  scaleY: number;
+  lineHeight: number;
   colorSource: ClockColorSource;
-  customColor: string; // hex
+  customColor: string;
   gradientText: boolean;
-  opacity: number; // 20..100
+  opacity: number;
   glassPanel: boolean;
-  glassTransparency: number; // 0..80
-  glowIntensity: number; // 0..100
-  shadowDepth: number; // 0..100
-  extrusion: number; // 0..100
-  reflectionIntensity: number; // 0..100
-  backdropContrast: number; // 0..100
+  glassTransparency: number;
+  glowIntensity: number;
+  shadowDepth: number;
+  extrusion: number;
+  reflectionIntensity: number;
+  backdropContrast: number;
 }
 
-export type MusicSourceFilter = 'all' | 'youtube' | 'spotify' | 'local-demo';
+export type MusicSourceFilter = 'all' | 'spotify' | 'local';
 
 export type VideoSizePreset = 'small' | 'medium' | 'large' | 'custom';
 
@@ -359,8 +393,8 @@ export type VideoDockCorner =
   | 'bottom-right';
 
 export interface VideoWindowState {
-  xPct: number; // left edge % of viewport (0..100)
-  yPct: number; // top edge % of viewport (0..100)
+  xPct: number;
+  yPct: number;
   widthPx: number;
   heightPx: number;
   sizePreset: VideoSizePreset;
@@ -385,30 +419,25 @@ export interface VybeSettings {
   orbitProgressRing: boolean;
   showClock: boolean;
   clockFormat: ClockFormat;
-  clockOpacity: number; // 20-100
+  clockOpacity: number;
   borderEnabled: boolean;
-  borderIntensity: number; // 0-100
+  borderIntensity: number;
   borderAudioReactive: boolean;
-  borderSensitivity: number; // 0-100
-  borderGlowIntensity: number; // 0-100
-  borderWaveAmplitude: number; // 0-100
+  borderSensitivity: number;
+  borderGlowIntensity: number;
+  borderWaveAmplitude: number;
   showAudioDiagnostic: boolean;
-  backgroundIntensity: number; // 0-100
+  backgroundIntensity: number;
   lyricsStyle: LyricStylePreset;
   lyricsFontSize: LyricSizeLevel;
   lyricsAnimationIntensity: LyricIntensityLevel;
   lyricsBackdropContrast: LyricIntensityLevel;
-  lyricsInactiveOpacity: number; // 15-75
+  lyricsInactiveOpacity: number;
   reducedMotion: boolean;
-  volume: number; // 0-1
+  volume: number;
 }
 
-export type ProviderId =
-  | 'youtube'
-  | 'local-demo'
-  | 'spotify'
-  | 'apple-music'
-  | 'soundcloud';
+export type ProviderId = 'spotify' | 'local';
 
 export interface MusicProviderCapabilityDetails {
   search: boolean;
@@ -439,6 +468,11 @@ export interface SpotifyStatusInfo {
   displayName: string | null;
   product: string | null;
   expiresAt: number | null;
+  grantedScopes: string[];
+  canPersonalize: boolean;
+  canModifyLibrary: boolean;
+  canFollow: boolean;
+  needsScopeReconnect: boolean;
   callbackPath: string;
   redirectOrigin?: string | null;
   missingEnvVars?: string[];
@@ -447,44 +481,16 @@ export interface SpotifyStatusInfo {
 }
 
 export interface VybeDiagnosticsSnapshot {
-  youtube: {
-    configured: boolean;
-    quotaExhausted: boolean;
-    quotaExhaustedUntil: number | null;
-    cooldownActive: boolean;
-    cooldownUntil: number | null;
-    quotaResetHint: string | null;
-    dateKeyPT: string;
-    requestsMade: number;
-    estimatedUnitsUsed: number;
-    dailyLimitReference: number;
-    requestsByEndpoint: Record<string, number>;
-    cacheHits: number;
-    cacheMisses: number;
-    staleHits: number;
-    negativeHits: number;
-    duplicatesPrevented: number;
-    retriesPerformed: number;
-    lastErrorCode: string | null;
-    lastErrorMessage: string | null;
-    lastErrorAt: number | null;
-    cacheEntries: number;
-    staleEntries: number;
-    timestamp: number;
-  };
   spotify: SpotifyStatusInfo;
   cache: {
     memoryEntries: number;
-    persistentEntries: number;
     inflightRequests: number;
   };
   client: {
     cacheHits: number;
     cacheMisses: number;
-    negativeHits: number;
     duplicatesPrevented: number;
     totalRequests: number;
-    quotaBlockedSkips: number;
     lastError: string | null;
     indexedDbEntries: number;
     activeProvider: string;

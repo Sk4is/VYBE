@@ -44,7 +44,7 @@ export function ArtworkImage({
       referrerPolicy="no-referrer"
       loading="lazy"
       onError={() => setFailed(true)}
-      className={className}
+      className={`block ${className}`}
     />
   );
 }

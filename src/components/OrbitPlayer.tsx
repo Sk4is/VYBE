@@ -102,12 +102,15 @@ export function OrbitPlayer() {
               onClick={() => {
                 if (!isFocused) {
                   setCarouselIndex(idx);
-                } else if (entry.kind === 'mb-release' && entry.mbRelease) {
-                  navigateTo('mb-album', { mbReleaseId: entry.mbRelease.id });
-                } else if (entry.kind === 'album' && entry.albumId) {
-                  navigateTo('album', { albumId: entry.albumId });
-                } else {
+                } else if (
+                  entry.kind === 'spotify-album' &&
+                  entry.spotifyAlbum
+                ) {
+                  navigateTo('album', { albumId: entry.spotifyAlbum.id });
+                } else if (currentTrack) {
                   togglePlay();
+                } else {
+                  navigateTo('search');
                 }
               }}
               title={`${entry.title} · ${entry.subtitle}`}
@@ -178,23 +181,45 @@ export function OrbitPlayer() {
 
           <button
             type="button"
-            onClick={togglePlay}
-            aria-label={isPlaying ? 'Pause track' : 'Play track'}
-            className="group relative w-40 h-40 rounded-full overflow-hidden ring-2 ring-white/30 shadow-2xl transition-transform hover:scale-[1.03]"
+            onClick={() => {
+              if (currentTrack) {
+                togglePlay();
+              } else if (orbitNodes[safeIndex]?.spotifyAlbum) {
+                navigateTo('album', {
+                  albumId: orbitNodes[safeIndex].spotifyAlbum.id,
+                });
+              } else {
+                navigateTo('search');
+              }
+            }}
+            aria-label={
+              currentTrack
+                ? isPlaying
+                  ? 'Pause track'
+                  : 'Play track'
+                : 'Search Spotify'
+            }
+            className="group relative w-40 h-40 rounded-full overflow-hidden ring-2 ring-white/30 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center"
             style={{
               boxShadow:
                 '0 22px 50px -10px rgba(0,0,0,0.85), 0 0 40px -10px rgba(var(--vybe-glow), 0.5)',
             }}
           >
-            <ArtworkImage
-              src={currentTrack.artwork}
-              alt={currentTrack.title}
-              className={`w-full h-full object-cover ${
-                isPlaying && !settings.reducedMotion
-                  ? 'animate-[spin_28s_linear_infinite]'
-                  : ''
-              }`}
-            />
+            {currentTrack || orbitNodes[safeIndex]?.artwork ? (
+              <ArtworkImage
+                src={
+                  currentTrack?.artwork || orbitNodes[safeIndex]?.artwork || ''
+                }
+                alt={currentTrack?.title || orbitNodes[safeIndex]?.title || 'VYBE'}
+                className={`w-full h-full object-cover ${
+                  isPlaying && !settings.reducedMotion
+                    ? 'animate-[spin_28s_linear_infinite]'
+                    : ''
+                }`}
+              />
+            ) : (
+              <Disc3 className="w-10 h-10 text-zinc-400" />
+            )}
             <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
               <div className="w-11 h-11 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center border border-white/25">
                 {isPlaying ? (
@@ -211,25 +236,32 @@ export function OrbitPlayer() {
       {/* Compact Orbit Track & Focused Release Caption */}
       <div className="mt-1 text-center max-w-sm px-3">
         <p className="font-display text-base sm:text-lg font-semibold text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
-          {currentTrack.title}
+          {currentTrack?.title || orbitNodes[safeIndex]?.title || 'Ready to Play'}
         </p>
         <div className="flex items-center justify-center gap-1.5 text-xs text-zinc-300/85 truncate mt-0.5">
-          <button
-            type="button"
-            onClick={() =>
-              navigateTo('artist', {
-                artistId:
-                  currentTrack.sourceType === 'demo'
-                    ? currentTrack.artistId
-                    : currentTrack.musicBrainz?.artistId,
-                artistName: currentTrack.artistName,
-              })
-            }
-            className="hover:text-white hover:underline underline-offset-2 truncate"
-          >
-            {currentTrack.artistName}
-          </button>
-          {orbitNodes[safeIndex] && (
+          {currentTrack ? (
+            <button
+              type="button"
+              onClick={() =>
+                navigateTo('artist', {
+                  artistId: currentTrack.artistId || undefined,
+                  artistName: currentTrack.artistName,
+                })
+              }
+              className="hover:text-white hover:underline underline-offset-2 truncate"
+            >
+              {currentTrack.artistName}
+            </button>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateTo('search')}
+              className="hover:text-white hover:underline underline-offset-2 truncate"
+            >
+              {orbitNodes[safeIndex]?.subtitle || 'Search Spotify to begin'}
+            </button>
+          )}
+          {currentTrack && orbitNodes[safeIndex] && (
             <>
               <span>·</span>
               <span className="inline-flex items-center gap-1 text-zinc-400 truncate">

@@ -60,7 +60,6 @@ export function SettingsView() {
     navigateTo,
     setVolume,
     audioAnalyserAvailable,
-    youtubeConfigured,
     spotifyStatus,
     spotifySdkReady,
     refreshSpotifyStatus,
@@ -79,11 +78,7 @@ export function SettingsView() {
     useState<VybeDiagnosticsSnapshot | null>(null);
   const [cacheClearedNote, setCacheClearedNote] = useState<string | null>(null);
 
-  const providers = getRegisteredProviders(
-    youtubeConfigured,
-    spotifyStatus,
-    spotifySdkReady
-  );
+  const providers = getRegisteredProviders(spotifyStatus, spotifySdkReady);
 
   const loadDiagnostics = async () => {
     setDiagLoading(true);
@@ -193,7 +188,7 @@ export function SettingsView() {
     {
       id: 'normal',
       title: 'Normal Player',
-      desc: 'Main stage with album carousel (Ambient Canvas), customizable floating YouTube window, or local HTML5 video.',
+      desc: 'Main stage with 3D album carousel (Ambient Canvas) or local HTML5 video.',
     },
     {
       id: 'canvas-lyrics',
@@ -203,7 +198,7 @@ export function SettingsView() {
     {
       id: 'lyrics-only',
       title: 'Lyrics Only',
-      desc: 'Artwork or floating video on the left with smooth scrolling lyrics on the right.',
+      desc: 'Artwork or local video on the left with smooth scrolling lyrics on the right.',
     },
   ];
 
@@ -215,12 +210,12 @@ export function SettingsView() {
     {
       id: 'visualizer',
       title: 'Ambient Canvas (Default)',
-      desc: 'Fluid animated WebGL gradients driven by true song colors behind the 3D carousel and floating YouTube player.',
+      desc: 'Fluid animated WebGL gradients driven by true song colors behind the 3D carousel and Spotify playback stage.',
     },
     {
       id: 'video',
-      title: 'Local Video Background + Floating Video',
-      desc: 'Edge-to-edge fullscreen <video> background for local HTML5 video files while YouTube remains an unobstructed floating window.',
+      title: 'Local Video Background',
+      desc: 'Edge-to-edge fullscreen <video> background for local HTML5 video files behind Clock, Lyrics & Queue.',
     },
   ];
 
@@ -289,7 +284,7 @@ export function SettingsView() {
   ];
 
   const isRealAnalysis =
-    currentTrack.sourceType === 'demo' &&
+    currentTrack?.sourceType === 'local' &&
     audioAnalyserAvailable &&
     isPlaying &&
     settings.borderAudioReactive;
@@ -503,7 +498,7 @@ export function SettingsView() {
             })}
           </div>
           <p className="text-[11px] text-zinc-400 leading-relaxed">
-            Video playback architecture: The Ambient Canvas always remains active as the visual stage. Local HTML5 videos (.mp4, .webm, .mov) can fill the background behind Clock, Lyrics, Queue &amp; reactive borders, while official YouTube IFrame playback renders in a customizable, draggable, resizable floating window without altering or obscuring native YouTube controls.
+            Video playback architecture: The Ambient Canvas always remains active as the visual stage. Local HTML5 videos (.mp4, .webm, .mov) can fill the background behind Clock, Lyrics, Queue &amp; reactive borders.
           </p>
         </section>
 
@@ -784,7 +779,7 @@ export function SettingsView() {
                 'radial-gradient(ellipse at 25% 30%, rgba(var(--vybe-primary), 0.38) 0%, transparent 62%), radial-gradient(ellipse at 78% 70%, rgba(var(--vybe-glow), 0.30) 0%, transparent 60%), #070910',
             }}
           >
-            {currentTrack.artwork && (
+            {currentTrack?.artwork && (
               <img
                 src={currentTrack.artwork}
                 alt=""
@@ -1317,11 +1312,11 @@ export function SettingsView() {
                   </span>
                 </div>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  {currentTrack.sourceType === 'youtube'
-                    ? 'YouTube IFrame does not expose audio spectrum data; edge borders use honest ambient motion synced only to play/pause state.'
+                  {currentTrack?.sourceType === 'spotify'
+                    ? 'Spotify Web Playback SDK uses protected DRM audio; edge borders run smooth ambient motion synced to track playback state.'
                     : isRealAnalysis
                       ? 'Web Audio AnalyserNode active — driving bass displacement, mid/treble ripples, RMS glow, and transient pulses.'
-                      : 'Uses Web Audio AnalyserNode for authorized demo, local audio & HTML5 video playback; calm ambient fallback when paused.'}
+                      : 'Uses Web Audio AnalyserNode for local audio & HTML5 video playback; calm ambient motion during Spotify playback or pause.'}
                 </p>
               </div>
               <button
@@ -1584,10 +1579,9 @@ export function SettingsView() {
               <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                 {(
                   [
-                    { id: 'all', label: 'All Sources' },
-                    { id: 'youtube', label: 'YouTube' },
+                    { id: 'all', label: 'All' },
                     { id: 'spotify', label: 'Spotify' },
-                    { id: 'local-demo', label: 'Local & Demo' },
+                    { id: 'local', label: 'Local Files' },
                   ] as { id: MusicSourceFilter; label: string }[]
                 ).map((src) => (
                   <button
@@ -1685,14 +1679,32 @@ export function SettingsView() {
                                 ? 'Premium'
                                 : spotifyStatus.product || 'Free'}
                             </p>
+                            {spotifyStatus.needsScopeReconnect && (
+                              <button
+                                type="button"
+                                onClick={handleSpotifyConnect}
+                                disabled={spotifyBusy}
+                                className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 disabled:opacity-50 transition-colors"
+                              >
+                                Reconnect for Full Discovery Scopes
+                              </button>
+                            )}
                             <div className="flex items-center gap-1.5">
+                              <button
+                                type="button"
+                                onClick={handleSpotifyConnect}
+                                disabled={spotifyBusy}
+                                className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
+                              >
+                                Reconnect
+                              </button>
                               <button
                                 type="button"
                                 onClick={handleSpotifyRefresh}
                                 disabled={spotifyBusy}
                                 className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
                               >
-                                Refresh Session
+                                Refresh
                               </button>
                               <button
                                 type="button"
@@ -1837,63 +1849,51 @@ export function SettingsView() {
                 </p>
               ) : (
                 <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
-                  {/* YouTube Quota & Requests */}
+                  {/* Spotify OAuth & Permissions */}
                   <div className="rounded-xl bg-black/25 border border-white/10 p-3.5 space-y-2">
                     <div className="flex items-center justify-between">
                       <span className="font-semibold text-white">
-                        YouTube Data API
+                        Spotify Integration
                       </span>
                       <span
-                        className={`text-[10px] font-mono-tabular ${
-                          diagSnapshot.youtube.quotaExhausted
-                            ? 'text-rose-300'
-                            : diagSnapshot.youtube.configured
-                              ? 'text-emerald-300'
-                              : 'text-zinc-400'
+                        className={`px-2 py-0.5 rounded text-[10px] font-mono-tabular ${
+                          diagSnapshot.spotify.authenticated
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : diagSnapshot.spotify.configured
+                              ? 'bg-sky-500/20 text-sky-200'
+                              : 'bg-amber-500/20 text-amber-200'
                         }`}
                       >
-                        {diagSnapshot.youtube.quotaExhausted
-                          ? 'QUOTA BLOCKED'
-                          : diagSnapshot.youtube.configured
-                            ? 'CONFIGURED'
-                            : 'NOT CONFIGURED'}
+                        {diagSnapshot.spotify.authenticated
+                          ? `AUTHENTICATED (${diagSnapshot.spotify.product || 'account'})`
+                          : diagSnapshot.spotify.configured
+                            ? 'READY FOR AUTH'
+                            : 'MISSING ENV CONFIG'}
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-y-1 text-[11px] text-zinc-300 font-mono-tabular">
-                      <span className="text-zinc-400">Outbound Requests:</span>
+                      <span className="text-zinc-400">Client ID / Redirect:</span>
                       <span className="text-right">
-                        {diagSnapshot.youtube.requestsMade}
+                        {diagSnapshot.spotify.hasClientId ? 'Set' : 'Missing'} /{' '}
+                        {diagSnapshot.spotify.hasRedirectUri ? 'Set' : 'Missing'}
                       </span>
-                      <span className="text-zinc-400">Estimated Quota:</span>
+                      <span className="text-zinc-400">Personalization Scope:</span>
                       <span className="text-right">
-                        {diagSnapshot.youtube.estimatedUnitsUsed} /{' '}
-                        {diagSnapshot.youtube.dailyLimitReference}
+                        {diagSnapshot.spotify.canPersonalize ? 'Granted' : 'Missing'}
                       </span>
-                      <span className="text-zinc-400">Search Calls (100u):</span>
+                      <span className="text-zinc-400">Library / Follow:</span>
                       <span className="text-right">
-                        {diagSnapshot.youtube.requestsByEndpoint?.search ?? 0}
+                        {diagSnapshot.spotify.canModifyLibrary ? 'Yes' : 'No'} /{' '}
+                        {diagSnapshot.spotify.canFollow ? 'Yes' : 'No'}
                       </span>
-                      <span className="text-zinc-400">Video/List Calls (1u):</span>
+                      <span className="text-zinc-400">Chrome Playback SDK:</span>
                       <span className="text-right">
-                        {(diagSnapshot.youtube.requestsByEndpoint?.videos ?? 0) +
-                          (diagSnapshot.youtube.requestsByEndpoint?.playlistItems ?? 0) +
-                          (diagSnapshot.youtube.requestsByEndpoint?.channels ?? 0) +
-                          (diagSnapshot.youtube.requestsByEndpoint?.playlists ?? 0)}
-                      </span>
-                      <span className="text-zinc-400">Retries / Cooldown:</span>
-                      <span className="text-right">
-                        {diagSnapshot.youtube.retriesPerformed} /{' '}
-                        {diagSnapshot.youtube.cooldownActive ? 'Active' : 'Idle'}
+                        {spotifySdkReady ? 'Ready' : 'Inactive'}
                       </span>
                     </div>
-                    {diagSnapshot.youtube.lastErrorCode && (
-                      <p className="text-[11px] text-amber-200 pt-1 border-t border-white/10">
-                        Last Error: {diagSnapshot.youtube.lastErrorCode}
-                        {diagSnapshot.youtube.lastErrorMessage
-                          ? ` — ${diagSnapshot.youtube.lastErrorMessage}`
-                          : ''}
-                      </p>
-                    )}
+                    <p className="text-[10px] text-zinc-400 pt-1 border-t border-white/10 truncate">
+                      Callback: {diagSnapshot.spotify.callbackPath}
+                    </p>
                   </div>
 
                   {/* Server & Client Cache Efficiency */}
@@ -1904,23 +1904,17 @@ export function SettingsView() {
                         <span>Cache &amp; Deduplication</span>
                       </span>
                       <span className="text-[10px] font-mono-tabular text-zinc-400">
-                        {diagSnapshot.cache.persistentEntries} disk entries
+                        {diagSnapshot.client.indexedDbEntries} IDB entries
                       </span>
                     </div>
                     <div className="grid grid-cols-2 gap-y-1 text-[11px] text-zinc-300 font-mono-tabular">
-                      <span className="text-zinc-400">Server Hits / Misses:</span>
+                      <span className="text-zinc-400">Server Memory Cache:</span>
                       <span className="text-right">
-                        {diagSnapshot.youtube.cacheHits} /{' '}
-                        {diagSnapshot.youtube.cacheMisses}
+                        {diagSnapshot.cache.memoryEntries} entries
                       </span>
-                      <span className="text-zinc-400">Server Stale / Neg:</span>
+                      <span className="text-zinc-400">Server In-Flight:</span>
                       <span className="text-right">
-                        {diagSnapshot.youtube.staleHits} /{' '}
-                        {diagSnapshot.youtube.negativeHits}
-                      </span>
-                      <span className="text-zinc-400">Server Deduplicated:</span>
-                      <span className="text-right">
-                        {diagSnapshot.youtube.duplicatesPrevented}
+                        {diagSnapshot.cache.inflightRequests} active
                       </span>
                       <span className="text-zinc-400">Client IDB Hits / Miss:</span>
                       <span className="text-right">
@@ -1931,45 +1925,12 @@ export function SettingsView() {
                       <span className="text-right">
                         {diagSnapshot.client.duplicatesPrevented}
                       </span>
-                      <span className="text-zinc-400">Quota-Gate Skips:</span>
-                      <span className="text-right">
-                        {diagSnapshot.client.quotaBlockedSkips}
-                      </span>
                     </div>
-                  </div>
-
-                  {/* Spotify OAuth Readiness */}
-                  <div className="sm:col-span-2 rounded-xl bg-black/25 border border-white/10 p-3.5 flex flex-wrap items-center justify-between gap-2 text-[11px]">
-                    <div className="space-y-0.5">
-                      <p className="font-semibold text-white">
-                        Spotify Integration Readiness
+                    {diagSnapshot.client.lastError && (
+                      <p className="text-[11px] text-amber-200 pt-1 border-t border-white/10 truncate">
+                        Last Client Notice: {diagSnapshot.client.lastError}
                       </p>
-                      <p className="text-zinc-400">
-                        Client ID:{' '}
-                        {diagSnapshot.spotify.hasClientId ? 'Set' : 'Missing'} ·
-                        Redirect URI:{' '}
-                        {diagSnapshot.spotify.hasRedirectUri ? 'Set' : 'Missing'}{' '}
-                        · Callback Path: {diagSnapshot.spotify.callbackPath}
-                        {diagSnapshot.spotify.missingEnvVars?.length
-                          ? ` · Missing: ${diagSnapshot.spotify.missingEnvVars.join(', ')}`
-                          : ''}
-                      </p>
-                    </div>
-                    <span
-                      className={`px-2 py-0.5 rounded font-mono-tabular ${
-                        diagSnapshot.spotify.authenticated
-                          ? 'bg-emerald-500/20 text-emerald-200'
-                          : diagSnapshot.spotify.configured
-                            ? 'bg-sky-500/20 text-sky-200'
-                            : 'bg-amber-500/20 text-amber-200'
-                      }`}
-                    >
-                      {diagSnapshot.spotify.authenticated
-                        ? `AUTHENTICATED (${diagSnapshot.spotify.product || 'account'})`
-                        : diagSnapshot.spotify.configured
-                          ? 'READY FOR AUTH'
-                          : 'MISSING ENV CONFIG'}
-                    </span>
+                    )}
                   </div>
                 </div>
               )}

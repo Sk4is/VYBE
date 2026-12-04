@@ -1,4 +1,4 @@
-import { Heart, Minus, Pause, Play, Plus } from 'lucide-react';
+import { Disc3, Heart, Minus, Pause, Play, Plus, Search } from 'lucide-react';
 import { useVybe } from '../context/VybeContext';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -15,16 +15,41 @@ export function NowPlayingCard() {
     adjustLyricsOffset,
   } = useVybe();
 
+  if (!currentTrack) {
+    return (
+      <section
+        aria-label="Currently playing"
+        className="w-full h-full vybe-glass-floating rounded-3xl p-4 flex flex-col items-center justify-center text-center gap-2 overflow-hidden"
+      >
+        <Disc3 className="w-6 h-6 text-zinc-400" />
+        <p className="text-xs font-medium text-zinc-200">Nothing Playing</p>
+        <button
+          type="button"
+          onClick={() => navigateTo('search')}
+          className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-xs text-white transition-colors"
+        >
+          <Search className="w-3 h-3" />
+          <span>Search Spotify</span>
+        </button>
+      </section>
+    );
+  }
+
   const liked = isFavoriteTrack(currentTrack.id);
 
   const openArtist = () => {
     navigateTo('artist', {
-      artistId:
-        currentTrack.sourceType === 'demo'
-          ? currentTrack.artistId
-          : currentTrack.musicBrainz?.artistId,
+      artistId: currentTrack.artistId || undefined,
       artistName: currentTrack.artistName,
     });
+  };
+
+  const openAlbum = () => {
+    if (currentTrack.albumId && currentTrack.albumId.startsWith('sp-alb-')) {
+      navigateTo('album', { albumId: currentTrack.albumId });
+    } else {
+      openArtist();
+    }
   };
 
   return (
@@ -57,9 +82,13 @@ export function NowPlayingCard() {
           <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-400">
             Now Playing
           </p>
-          <p className="font-display text-sm font-semibold text-white truncate mt-0.5">
+          <button
+            type="button"
+            onClick={openAlbum}
+            className="font-display text-sm font-semibold text-white truncate mt-0.5 hover:underline underline-offset-2 max-w-full text-left block"
+          >
             {currentTrack.title}
-          </p>
+          </button>
           <button
             type="button"
             onClick={openArtist}
@@ -98,7 +127,9 @@ export function NowPlayingCard() {
               <Minus className="w-2.5 h-2.5" />
             </button>
             <span className="font-mono-tabular text-zinc-200 min-w-[34px] text-center">
-              {lyricsOffset >= 0 ? `+${lyricsOffset.toFixed(1)}s` : `${lyricsOffset.toFixed(1)}s`}
+              {lyricsOffset >= 0
+                ? `+${lyricsOffset.toFixed(1)}s`
+                : `${lyricsOffset.toFixed(1)}s`}
             </span>
             <button
               type="button"

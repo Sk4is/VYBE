@@ -7,16 +7,14 @@ import { MusicSourceFilter } from '../types/music';
 
 const SOURCE_TABS: { id: MusicSourceFilter; label: string }[] = [
   { id: 'all', label: 'All' },
-  { id: 'youtube', label: 'YouTube' },
   { id: 'spotify', label: 'Spotify' },
-  { id: 'local-demo', label: 'Local' },
+  { id: 'local', label: 'Local' },
 ];
 
 export function MusicSourceSelector() {
   const {
     settings,
     updateSettings,
-    youtubeConfigured,
     spotifyStatus,
     spotifySdkReady,
     refreshSpotifyStatus,
@@ -28,11 +26,7 @@ export function MusicSourceSelector() {
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [connectingSpotify, setConnectingSpotify] = useState(false);
-  const providers = getRegisteredProviders(
-    youtubeConfigured,
-    spotifyStatus,
-    spotifySdkReady
-  );
+  const providers = getRegisteredProviders(spotifyStatus, spotifySdkReady);
 
   const handleQuickConnectSpotify = async () => {
     if (connectingSpotify) return;
@@ -56,7 +50,7 @@ export function MusicSourceSelector() {
             Music Sources
           </h2>
           <p className="text-[11px] text-zinc-400">
-            Select active discovery source
+            Spotify streaming &amp; local media
           </p>
         </div>
 
@@ -83,7 +77,7 @@ export function MusicSourceSelector() {
       </div>
 
       {/* Active Source Filter */}
-      <div className="grid grid-cols-4 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
+      <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
         {SOURCE_TABS.map((tab) => {
           const active = settings.activeMusicSource === tab.id;
           return (
@@ -165,7 +159,7 @@ export function MusicSourceSelector() {
                 type="button"
                 onClick={() => playTrack(tr.id, undefined, tr)}
                 className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs truncate transition-colors ${
-                  currentTrack.id === tr.id
+                  currentTrack?.id === tr.id
                     ? 'bg-white/20 text-white'
                     : 'text-zinc-300 hover:bg-white/10'
                 }`}

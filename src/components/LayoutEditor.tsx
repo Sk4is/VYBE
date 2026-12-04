@@ -71,7 +71,6 @@ export function LayoutEditorStage({
 }: LayoutEditorStageProps) {
   const {
     settings,
-    currentTrack,
     isEditingLayout,
     setIsEditingLayout,
     selectedLayoutModule,
@@ -102,7 +101,7 @@ export function LayoutEditorStage({
     });
   }, []);
 
-  // Build bounding boxes of all active modules + visible floating video window for collision checks
+  // Build bounding boxes of all active modules for collision checks
   const getModuleRects = useCallback((): RectPct[] => {
     const rects: RectPct[] = [];
     for (const id of activeModules) {
@@ -119,36 +118,8 @@ export function LayoutEditorStage({
         bottom: g.yPct + h / 2,
       });
     }
-
-    if (
-      currentTrack.sourceType === 'youtube' &&
-      !settings.videoWindow.hidden &&
-      typeof window !== 'undefined'
-    ) {
-      const vw = Math.max(480, window.innerWidth);
-      const vh = Math.max(480, window.innerHeight);
-      const vwState = settings.videoWindow;
-      const wPct = (vwState.widthPx / vw) * 100;
-      const totalH = vwState.minimized
-        ? 44
-        : vwState.heightPx + (vwState.showSongInfo ? 72 : 36);
-      const hPct = (totalH / vh) * 100;
-      rects.push({
-        id: 'videoWindow',
-        label: 'Video Player',
-        left: vwState.xPct,
-        right: vwState.xPct + wPct,
-        top: vwState.yPct,
-        bottom: vwState.yPct + hPct,
-      });
-    }
     return rects;
-  }, [
-    activeModules,
-    getModuleGeometry,
-    currentTrack.sourceType,
-    settings.videoWindow,
-  ]);
+  }, [activeModules, getModuleGeometry]);
 
   const collidingModules = useMemo(() => {
     const result: Partial<Record<LayoutModuleId, string[]>> = {};

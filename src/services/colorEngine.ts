@@ -2,6 +2,14 @@ import { RGBTuple, ThemePalette } from '../types/music';
 
 const paletteCache = new Map<string, ThemePalette>();
 
+export const DEFAULT_OBSIDIAN_PALETTE: ThemePalette = {
+  primary: [110, 128, 165],
+  secondary: [32, 38, 56],
+  accent: [204, 214, 232],
+  glow: [132, 152, 196],
+  deep: [10, 12, 18],
+};
+
 function clampByte(n: number): number {
   return Math.max(0, Math.min(255, Math.round(n)));
 }
@@ -267,15 +275,6 @@ async function extractSingleArtworkPalette(
     const natH = img.naturalHeight || img.height;
     if (natW <= 0 || natH <= 0) return null;
 
-    // Crop top/bottom 13% letterbox strips on 4:3 YouTube hqdefault thumbnails
-    const isYtLetterbox =
-      artworkUrl.includes('ytimg.com') &&
-      Math.abs(natW / natH - 4 / 3) < 0.08;
-    const sx = isYtLetterbox ? Math.round(natW * 0.06) : 0;
-    const sy = isYtLetterbox ? Math.round(natH * 0.14) : 0;
-    const sw = isYtLetterbox ? Math.round(natW * 0.88) : natW;
-    const sh = isYtLetterbox ? Math.round(natH * 0.72) : natH;
-
     const size = 64;
     const canvas = document.createElement('canvas');
     canvas.width = size;
@@ -283,7 +282,7 @@ async function extractSingleArtworkPalette(
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     if (!ctx) return null;
 
-    ctx.drawImage(img, sx, sy, sw, sh, 0, 0, size, size);
+    ctx.drawImage(img, 0, 0, natW, natH, 0, 0, size, size);
     const { data } = ctx.getImageData(0, 0, size, size);
 
     interface Bucket {
@@ -387,8 +386,7 @@ async function extractSingleArtworkPalette(
 
 /**
  * Extracts a vivid, coherent 5-color palette from official album artwork
- * (or ordered fallback candidates like YouTube thumbnail) via the allowlisted server thumbnail proxy.
- * Never touches cross-origin YouTube video frames.
+ * via the allowlisted server thumbnail proxy.
  */
 export async function extractPaletteFromArtwork(
   artworkSources: string | string[],

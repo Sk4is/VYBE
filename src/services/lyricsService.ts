@@ -7,25 +7,14 @@ export async function fetchLyricsForTrack(
   signal?: AbortSignal,
   forceRefresh = false
 ): Promise<LyricsState> {
-  // Local demo tracks already carry curated demo synchronized lyrics (or null for instrumental)
-  if (track.sourceType === 'demo') {
-    if (!track.lyrics || track.lyrics.length === 0) {
-      return {
-        status: 'missing',
-        synced: false,
-        instrumental: true,
-        lines: null,
-        plainLyrics: null,
-        source: 'Demo Catalog',
-      };
-    }
+  if (track.lyrics && track.lyrics.length > 0) {
     return {
       status: 'loaded',
       synced: true,
       instrumental: false,
       lines: track.lyrics,
       plainLyrics: track.lyrics.map((l) => l.text).join('\n'),
-      source: 'Demo Catalog',
+      source: 'Embedded Lyrics',
     };
   }
 
@@ -40,7 +29,6 @@ export async function fetchLyricsForTrack(
   const params = new URLSearchParams({
     title: track.title,
     artist: track.artistName,
-    channel: track.originalChannel || '',
     album: track.albumTitle || '',
     duration: String(Math.round(track.duration || 0)),
   });

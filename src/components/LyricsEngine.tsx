@@ -73,8 +73,8 @@ export function LyricsEngine({
 
   const lines = lyricsState.lines;
 
-  // Exact video intro offset formula:
-  // effectiveLyricTime = youtubePlaybackTime - videoIntroOffsetSeconds
+  // Exact lyrics offset formula:
+  // effectiveLyricTime = playbackTime - lyricsOffset
   const effectiveTime = currentTime - lyricsOffset;
 
   const activeIndex = useMemo(() => {
@@ -99,7 +99,7 @@ export function LyricsEngine({
     prevAnchorRef.current = baseAnchor;
   }, [baseAnchor]);
 
-  // Reset scroll & popovers strictly ONLY when switching tracks (never mid-song when MusicBrainz enriches metadata!)
+  // Reset scroll & popovers strictly ONLY when switching tracks
   useEffect(() => {
     setManualScrolling(false);
     setPickerOpen(false);
@@ -113,14 +113,14 @@ export function LyricsEngine({
     if (containerRef.current) {
       containerRef.current.scrollTo({ top: 0, behavior: 'auto' });
     }
-  }, [currentTrack.id]);
+  }, [currentTrack?.id]);
 
   // Sync manual search defaults cleanly without interrupting playback scrolling
   useEffect(() => {
-    setSearchTitle(currentTrack.title);
-    setSearchArtist(currentTrack.artistName);
+    setSearchTitle(currentTrack?.title || '');
+    setSearchArtist(currentTrack?.artistName || '');
     setManualResults(lyricsState.candidates || []);
-  }, [currentTrack.title, currentTrack.artistName, lyricsState.candidates]);
+  }, [currentTrack?.title, currentTrack?.artistName, lyricsState.candidates]);
 
   // Observe stage height so distant lines gracefully hide only if out of bounds
   useEffect(() => {
@@ -259,7 +259,7 @@ export function LyricsEngine({
   };
 
   const handleSaveMetadataAndRefresh = () => {
-    if (!searchTitle.trim() || !searchArtist.trim()) return;
+    if (!currentTrack || !searchTitle.trim() || !searchArtist.trim()) return;
     updateTrackMetadataOverride(currentTrack.id, {
       title: searchTitle.trim(),
       artistName: searchArtist.trim(),
@@ -272,6 +272,7 @@ export function LyricsEngine({
   };
 
   const openPicker = () => {
+    if (!currentTrack) return;
     setSearchTitle(currentTrack.title);
     setSearchArtist(currentTrack.artistName);
     setManualResults(lyricsState.candidates || []);
@@ -288,12 +289,12 @@ export function LyricsEngine({
     0.15,
     Math.min(0.75, settings.lyricsInactiveOpacity / 100)
   );
-  const contrastAlpha =
+  const textDepthShadow =
     settings.lyricsBackdropContrast === 'high'
-      ? 0.56
+      ? '0 2px 14px rgba(0, 0, 0, 0.82), 0 0 6px rgba(0, 0, 0, 0.48)'
       : settings.lyricsBackdropContrast === 'low'
-        ? 0.14
-        : 0.34;
+        ? '0 1px 6px rgba(0, 0, 0, 0.35)'
+        : '0 2px 10px rgba(0, 0, 0, 0.56)';
 
   const fontSizeMult =
     settings.lyricsFontSize === 'small'
@@ -362,7 +363,7 @@ export function LyricsEngine({
         </button>
       )}
 
-      {currentTrack.sourceType === 'youtube' && (
+      {Boolean(currentTrack) && (
         <button
           type="button"
           onClick={openPicker}
@@ -635,6 +636,22 @@ export function LyricsEngine({
       </div>
     );
 
+  if (!currentTrack) {
+    return (
+      <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
+        <div className="vybe-glass-subtle rounded-2xl px-8 py-7 max-w-md flex flex-col items-center gap-2.5">
+          <MicOff className="w-6 h-6 text-zinc-400" />
+          <h3 className="font-display text-lg font-medium text-white">
+            No Song Playing
+          </h3>
+          <p className="text-sm text-zinc-400 leading-relaxed">
+            Play any Spotify track to display live synchronized lyrics.
+          </p>
+        </div>
+      </div>
+    );
+  }
+
   if (lyricsState.status === 'loading') {
     return (
       <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
@@ -659,7 +676,7 @@ export function LyricsEngine({
           <p className="text-xs text-zinc-300 leading-relaxed">
             {lyricsState.errorMessage || 'Could not reach lyrics provider.'}
           </p>
-          {currentTrack.sourceType === 'youtube' && renderUtilityControls()}
+          {renderUtilityControls()}
         </div>
         {renderPickerModal()}
       </div>
@@ -709,9 +726,7 @@ export function LyricsEngine({
               ? `${currentTrack.title} has no vocal lyrics.`
               : `No reliable lyrics match found on LRCLIB for "${currentTrack.title}" by ${currentTrack.artistName}.`}
           </p>
-          {currentTrack.sourceType === 'youtube' && (
-            <div className="pt-1">{renderUtilityControls()}</div>
-          )}
+          <div className="pt-1">{renderUtilityControls()}</div>
         </div>
         {renderPickerModal()}
       </div>
@@ -878,11 +893,11 @@ export function LyricsEngine({
       lyricStyle === 'floating-depth' ||
       lyricStyle === 'karaoke-glow';
 
-    // Fallback estimated height before ResizeObserver fires on first paint
-    const estimateHeight = (text: string, isCenter: boolean) => {
+    // Fallback estimated height before ResizeObserver fires on first paint (invariant of active state)
+    const estimateHeight = (text: string) => {
       const charsPerLine = compactStage ? 22 : 34;
       const wrappedLines = Math.max(1, Math.ceil(text.length / charsPerLine));
-      const linePx = (isCenter ? 46 : 32) * fontSizeMult;
+      const linePx = 42 * fontSizeMult;
       return wrappedLines * linePx + 14;
     };
 
@@ -891,7 +906,7 @@ export function LyricsEngine({
       const idx = baseAnchor + offset;
       if (idx < 0 || idx >= lines.length) return 0;
       const rawH =
-        measuredHeights[idx] || estimateHeight(lines[idx].text, offset === 0);
+        measuredHeights[idx] || estimateHeight(lines[idx].text);
       const metrics = getStyleMetrics(offset);
       const persp = isStagePerspective
         ? STAGE_PERSPECTIVE / (STAGE_PERSPECTIVE - metrics.translateZ)
@@ -996,7 +1011,7 @@ export function LyricsEngine({
         data-lyrics-style={lyricStyle}
         className="relative w-full h-full flex flex-col min-h-0 select-none"
       >
-        {/* Main Lyric Stage Viewport */}
+        {/* Main Lyric Stage Viewport (completely transparent — no rectangular box behind lyrics) */}
         <div
           ref={stageRef}
           className="relative flex-1 min-h-0 w-full flex items-center justify-center px-4 sm:px-8 overflow-hidden"
@@ -1004,15 +1019,6 @@ export function LyricsEngine({
             perspective: isStagePerspective ? `${STAGE_PERSPECTIVE}px` : undefined,
           }}
         >
-          {/* Adjustable Contrast Backdrop Scrim */}
-          <div
-            className="absolute inset-4 rounded-3xl pointer-events-none transition-opacity duration-500"
-            style={{
-              background: `radial-gradient(ellipse at center, rgba(5, 7, 12, ${contrastAlpha}) 0%, rgba(5, 7, 12, ${(contrastAlpha * 0.45).toFixed(2)}) 58%, transparent 100%)`,
-            }}
-            aria-hidden="true"
-          />
-
           <div
             className={`relative w-full ${
               compactStage ? 'max-w-xl' : 'max-w-4xl'
@@ -1049,27 +1055,27 @@ export function LyricsEngine({
                     : 1;
 
                 const textShadow = (() => {
-                  if (!isCenter) return undefined;
+                  if (!isCenter) return textDepthShadow;
                   if (lyricStyle === 'minimal') {
-                    return '0 2px 12px rgba(0, 0, 0, 0.35)';
+                    return `${textDepthShadow}, 0 2px 12px rgba(0, 0, 0, 0.38)`;
                   }
                   if (lyricStyle === 'smooth-flow') {
-                    return '0 6px 24px rgba(0, 0, 0, 0.45), 0 0 28px rgba(var(--vybe-glow), 0.32)';
+                    return `${textDepthShadow}, 0 6px 24px rgba(0, 0, 0, 0.48), 0 0 28px rgba(var(--vybe-glow), 0.32)`;
                   }
                   if (lyricStyle === 'cinematic-reveal') {
-                    return '0 4px 20px rgba(0,0,0,0.55), 0 0 32px rgba(var(--vybe-accent), 0.48)';
+                    return `${textDepthShadow}, 0 4px 20px rgba(0,0,0,0.55), 0 0 32px rgba(var(--vybe-accent), 0.48)`;
                   }
                   if (lyricStyle === 'karaoke-glow') {
-                    return '0 0 22px rgba(var(--vybe-accent), 0.88), 0 0 52px rgba(var(--vybe-glow), 0.8), 0 8px 24px rgba(0,0,0,0.6)';
+                    return `${textDepthShadow}, 0 0 22px rgba(var(--vybe-accent), 0.88), 0 0 52px rgba(var(--vybe-glow), 0.8), 0 8px 24px rgba(0,0,0,0.6)`;
                   }
                   if (lyricStyle === 'curved-carousel') {
-                    return '0 4px 22px rgba(0, 0, 0, 0.58), 0 0 42px rgba(var(--vybe-glow), 0.58)';
+                    return `${textDepthShadow}, 0 4px 22px rgba(0, 0, 0, 0.58), 0 0 42px rgba(var(--vybe-glow), 0.58)`;
                   }
                   if (lyricStyle === 'floating-depth') {
-                    return '0 10px 34px rgba(0, 0, 0, 0.68), 0 0 42px rgba(var(--vybe-glow), 0.58)';
+                    return `${textDepthShadow}, 0 10px 34px rgba(0, 0, 0, 0.68), 0 0 42px rgba(var(--vybe-glow), 0.58)`;
                   }
                   // cinematic-3d (Depth Zoom)
-                  return '0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)';
+                  return `${textDepthShadow}, 0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)`;
                 })();
 
                 const isFloatingCard = lyricStyle === 'floating-depth';
@@ -1172,17 +1178,17 @@ export function LyricsEngine({
                     }`}
                   >
                     <span
-                      className={`block tracking-tight text-balance break-words leading-[1.18] ${
+                      className={`block max-w-[90%] mx-auto tracking-tight text-balance break-words leading-[1.18] transition-colors duration-300 ${
                         lyricStyle === 'minimal'
                           ? isCenter
-                            ? 'font-semibold text-white'
-                            : 'font-normal text-zinc-200 hover:text-white'
+                            ? 'font-medium text-white'
+                            : 'font-medium text-zinc-200 hover:text-white'
                           : lyricStyle === 'smooth-flow'
                             ? isCenter
                               ? 'font-display font-semibold text-white'
-                              : 'font-display font-medium text-zinc-200 hover:text-white'
+                              : 'font-display font-semibold text-zinc-200 hover:text-white'
                             : isCenter
-                              ? 'font-display font-extrabold text-white'
+                              ? 'font-display font-bold text-white'
                               : 'font-display font-bold text-zinc-100 hover:text-white'
                       }`}
                       style={{
@@ -1192,6 +1198,10 @@ export function LyricsEngine({
                           isCenter &&
                           (!line.words || line.words.length === 0)
                             ? 'rgb(var(--vybe-accent))'
+                            : undefined,
+                        WebkitTextStroke:
+                          isCenter && lyricStyle !== 'minimal'
+                            ? '0.35px currentColor'
                             : undefined,
                         textShadow,
                       }}
@@ -1222,18 +1232,14 @@ export function LyricsEngine({
   // ===========================================================================
   // SYNCHRONIZED SCROLLING LYRICS (Lyrics Only mode)
   // ===========================================================================
-  const scrollFontActiveClass =
+  // Constant typography dimensions prevent document-flow reflow when lines highlight;
+  // emphasis is driven strictly via GPU-composited scale, opacity, stroke, and text-local shadow.
+  const scrollFontClass =
     settings.lyricsFontSize === 'small'
-      ? 'text-lg sm:text-[21px]'
+      ? 'text-base sm:text-[18px]'
       : settings.lyricsFontSize === 'large'
-        ? 'text-2xl sm:text-[31px]'
-        : 'text-xl sm:text-[26px]';
-  const scrollFontInactiveClass =
-    settings.lyricsFontSize === 'small'
-      ? 'text-base sm:text-[17px]'
-      : settings.lyricsFontSize === 'large'
-        ? 'text-xl sm:text-[24px]'
-        : 'text-lg sm:text-[21px]';
+        ? 'text-xl sm:text-[26px]'
+        : 'text-lg sm:text-[22px]';
 
   const scrollDuration =
     settings.reducedMotion
@@ -1247,15 +1253,7 @@ export function LyricsEngine({
   return (
     <div
       data-lyrics-style={lyricStyle}
-      className="relative w-full h-full flex flex-col min-h-0 rounded-3xl"
-      style={{
-        background:
-          settings.lyricsBackdropContrast === 'high'
-            ? 'radial-gradient(ellipse at center, rgba(4,6,10,0.48) 0%, transparent 88%)'
-            : settings.lyricsBackdropContrast === 'medium'
-              ? 'radial-gradient(ellipse at center, rgba(4,6,10,0.24) 0%, transparent 88%)'
-              : undefined,
-      }}
+      className="relative w-full h-full flex flex-col min-h-0"
     >
       {syncPickMode && (
         <div className="mx-4 mt-1 px-3 py-1.5 rounded-xl bg-white/15 text-xs text-white flex items-center justify-between gap-2">
@@ -1274,7 +1272,7 @@ export function LyricsEngine({
         ref={containerRef}
         onWheel={() => setManualScrolling(true)}
         onTouchMove={() => setManualScrolling(true)}
-        className="flex-1 overflow-y-auto vybe-scroll px-3 sm:px-6 py-[18vh] space-y-5"
+        className="flex-1 overflow-y-auto vybe-scroll px-2 sm:px-5 py-[18vh] space-y-5"
         style={{
           maskImage:
             'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
@@ -1298,10 +1296,10 @@ export function LyricsEngine({
 
           const activeShadow =
             lyricStyle === 'minimal'
-              ? 'none'
+              ? textDepthShadow
               : lyricStyle === 'karaoke-glow'
-                ? '0 0 24px rgba(var(--vybe-accent), 0.78), 0 0 42px rgba(var(--vybe-glow), 0.65)'
-                : '0 0 26px rgba(255, 255, 255, 0.42), 0 0 38px rgba(var(--vybe-glow), 0.55)';
+                ? `${textDepthShadow}, 0 0 24px rgba(var(--vybe-accent), 0.78), 0 0 42px rgba(var(--vybe-glow), 0.65)`
+                : `${textDepthShadow}, 0 0 24px rgba(255, 255, 255, 0.38), 0 0 36px rgba(var(--vybe-glow), 0.52)`;
 
           const isFloatingCard = lyricStyle === 'floating-depth';
 
@@ -1329,9 +1327,9 @@ export function LyricsEngine({
                     : inactiveOpacity,
                 scale: isActive
                   ? lyricStyle === 'minimal'
-                    ? 1
-                    : 1.02
-                  : 0.985,
+                    ? 1.04
+                    : 1.07
+                  : 0.94,
                 x:
                   lyricStyle === 'cinematic-reveal' && isActive
                     ? 6
@@ -1353,31 +1351,25 @@ export function LyricsEngine({
               } ${isSyncSelected ? 'ring-1 ring-white/40 px-2 bg-white/10' : ''}`}
             >
               <span
-                className={`block leading-snug tracking-tight transition-all duration-300 break-words ${
-                  lyricStyle === 'minimal' ? '' : 'font-display'
-                } ${
-                  isActive
-                    ? `${scrollFontActiveClass} ${
-                        lyricStyle === 'minimal' ? 'font-semibold' : 'font-bold'
-                      } text-white`
-                    : `${scrollFontInactiveClass} ${
-                        lyricStyle === 'minimal'
-                          ? 'font-normal'
-                          : 'font-semibold'
-                      } text-white/80 hover:text-white`
-                }`}
-                style={
-                  isActive
-                    ? {
-                        color:
-                          lyricStyle === 'karaoke-glow' &&
-                          (!line.words || line.words.length === 0)
-                            ? 'rgb(var(--vybe-accent))'
-                            : undefined,
-                        textShadow: activeShadow,
-                      }
-                    : undefined
-                }
+                className={`block w-[92%] leading-[1.38] tracking-tight transition-colors duration-300 break-words ${scrollFontClass} ${
+                  lyricStyle === 'minimal'
+                    ? 'font-medium'
+                    : 'font-display font-semibold'
+                } ${isActive ? 'text-white' : 'text-white/85 hover:text-white'}`}
+                style={{
+                  color:
+                    isActive &&
+                    lyricStyle === 'karaoke-glow' &&
+                    (!line.words || line.words.length === 0)
+                      ? 'rgb(var(--vybe-accent))'
+                      : undefined,
+                  WebkitTextStroke: isActive
+                    ? lyricStyle === 'minimal'
+                      ? '0.2px currentColor'
+                      : '0.35px currentColor'
+                    : undefined,
+                  textShadow: isActive ? activeShadow : textDepthShadow,
+                }}
               >
                 {renderLineText(line, isActive)}
               </span>

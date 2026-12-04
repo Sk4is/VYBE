@@ -25,16 +25,13 @@ import { QueuePanel } from './components/QueuePanel';
 import { TopBar } from './components/TopBar';
 import { VisualModesStage } from './components/VisualModesStage';
 import { AuthorizedHtml5VideoBackground } from './components/FullscreenVideoStage';
-import { YouTubePlayerController } from './components/YouTubePlayerController';
 import { AlbumDetailsView } from './components/views/AlbumDetailsView';
 import { ArtistProfileView } from './components/views/ArtistProfileView';
 import { LibraryView } from './components/views/LibraryView';
-import { MusicBrainzAlbumView } from './components/views/MusicBrainzAlbumView';
 import { PlaylistView } from './components/views/PlaylistView';
 import { SearchView } from './components/views/SearchView';
 import { SettingsView } from './components/views/SettingsView';
-import { YouTubeChannelView } from './components/views/YouTubeChannelView';
-import { YouTubePlaylistView } from './components/views/YouTubePlaylistView';
+import { SpotifyHomeView } from './components/views/SpotifyHomeView';
 import { VybeProvider, useVybe } from './context/VybeContext';
 import { LAYOUT_PRESETS } from './data/layoutPresets';
 import { LayoutModuleId } from './types/music';
@@ -188,7 +185,7 @@ function ModularHomeStage() {
 function VybeShell() {
   const {
     activeView,
-    currentTrack,
+    homeSurfaceMode,
     settings,
     isUiHidden,
     isEditingLayout,
@@ -207,11 +204,7 @@ function VybeShell() {
   const isNormalMode = settings.visualMode === 'normal';
   const isHomeNormal = isNormalMode && activeView === 'home';
   const isCanvasLyrics = settings.visualMode === 'canvas-lyrics';
-  const hasYouTubeVideo =
-    currentTrack.sourceType === 'youtube' && Boolean(currentTrack.youtubeVideoId);
-  const isVisibleYouTubeVideo = hasYouTubeVideo && !settings.videoWindow.hidden;
-
-  const isModularHome = isHomeNormal;
+  const isModularHome = isHomeNormal && homeSurfaceMode === 'stage';
 
   // Exit layout edit mode if navigating away from modular home stage
   useEffect(() => {
@@ -269,8 +262,6 @@ function VybeShell() {
     switch (activeView) {
       case 'album':
         return <AlbumDetailsView />;
-      case 'mb-album':
-        return <MusicBrainzAlbumView />;
       case 'artist':
         return <ArtistProfileView />;
       case 'search':
@@ -279,33 +270,27 @@ function VybeShell() {
         return <LibraryView />;
       case 'playlist':
         return <PlaylistView />;
-      case 'yt-playlist':
-        return <YouTubePlaylistView />;
-      case 'yt-channel':
-        return <YouTubeChannelView />;
       case 'settings':
         return <SettingsView />;
       case 'home':
       default:
-        return <ModularHomeStage />;
+        return homeSurfaceMode === 'feed' ? (
+          <SpotifyHomeView />
+        ) : (
+          <ModularHomeStage />
+        );
     }
   };
 
   const showOuterQueueLayer =
-    !isModularHome &&
-    isCanvasLyrics &&
-    activeView === 'home' &&
-    !isVisibleYouTubeVideo;
-
-  const isVideoInteractiveStage =
-    activeView === 'home' &&
-    isVisibleYouTubeVideo &&
-    !isNormalMode;
+    !isModularHome && isCanvasLyrics && activeView === 'home';
 
   const stageTransitionKey = !isNormalMode
     ? 'mode-visual-stage'
     : activeView === 'home'
-      ? 'home-modular'
+      ? homeSurfaceMode === 'feed'
+        ? 'home-feed'
+        : 'home-modular'
       : `view-${activeView}`;
 
   const playbackFadeClass = `transition-opacity duration-500 ease-out ${
@@ -331,11 +316,11 @@ function VybeShell() {
         {/* Center Stage Layer (fixed inset-0 z-20) — smoothly crossfades without unmounting background, video, or playback bar */}
         <main
           className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out ${
-            isVideoInteractiveStage || isModularHome ? 'pointer-events-none' : ''
+            isModularHome ? 'pointer-events-none' : ''
           } ${
             !isHomeNormal && isNormalMode && isUiHidden
               ? 'opacity-0 pointer-events-none'
-              : isVideoInteractiveStage || isModularHome
+              : isModularHome
                 ? 'opacity-100'
                 : 'opacity-100 pointer-events-auto'
           }`}
@@ -343,9 +328,7 @@ function VybeShell() {
           {settings.reducedMotion ? (
             <div
               className={`w-full h-full flex items-center justify-center ${
-                isVideoInteractiveStage || isModularHome
-                  ? 'pointer-events-none'
-                  : 'pointer-events-auto'
+                isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
             >
               {renderMainStage()}
@@ -359,9 +342,7 @@ function VybeShell() {
                 exit={{ opacity: 0 }}
                 transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
                 className={`absolute inset-0 w-full h-full flex items-center justify-center ${
-                  isVideoInteractiveStage || isModularHome
-                    ? 'pointer-events-none'
-                    : 'pointer-events-auto'
+                  isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
                 }`}
               >
                 {renderMainStage()}
@@ -415,11 +396,8 @@ function VybeShell() {
         </DraggablePanel>
       </LayoutEditorStage>
 
-      {/* Compliant Official YouTube IFrame Player (persistent & visible when YouTube track is active) */}
-      <YouTubePlayerController />
-
-      {/* Dismissible Playback Notice for non-YouTube sources (e.g. Spotify DRM / Free account limits) */}
-      {playbackError && currentTrack.sourceType !== 'youtube' && (
+      {/* Dismissible Playback Notice (e.g. Spotify DRM / Free account limits) */}
+      {playbackError && (
         <div
           role="alert"
           className="fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-md w-[90vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex items-center gap-2.5 text-xs text-amber-100 shadow-xl"

@@ -8,33 +8,23 @@ import React, {
   useState,
 } from 'react';
 import {
-  DEFAULT_PLAYLISTS,
-  DEMO_ALBUMS,
-  DEMO_ARTISTS,
-  DEMO_TRACKS,
-} from '../data/catalog';
-import {
   applyPaletteToCssVars,
   buildDeterministicFallbackPalette,
+  DEFAULT_OBSIDIAN_PALETTE,
   extractPaletteFromArtwork,
   lerpRgb,
 } from '../services/colorEngine';
 import { fetchLyricsForTrack } from '../services/lyricsService';
 import {
-  fetchArtistReleases,
-  resolveTrackMetadata,
-} from '../services/metadataService';
-import { localDemoProvider } from '../services/musicProvider';
-import { resolvePlayableTrack } from '../services/musicSearchService';
-import { fetchSpotifyStatus } from '../services/spotifyProvider';
+  fetchSpotifyArtistProfile,
+  fetchSpotifyHome,
+  fetchSpotifyStatus,
+  SpotifyServiceError,
+} from '../services/spotifyProvider';
 import {
   SpotifySdkStatus,
   SpotifyWebPlaybackController,
 } from '../services/spotifyWebPlayback';
-import {
-  discoverYouTubeMusic,
-  getYouTubeStatus,
-} from '../services/youtubeService';
 import {
   createDefaultClockConfig,
   DEFAULT_LAYOUT_GEOMETRIES,
@@ -49,16 +39,18 @@ import {
   AudioBandLevels,
   BackgroundMode,
   ClockConfig,
+  HomeSurfaceMode,
   LayoutModuleId,
   LayoutPresetId,
   LyricsCandidate,
   LyricsState,
-  MusicBrainzReleaseGroup,
   MusicSourceFilter,
   PanelGeometry,
   Playlist,
   RepeatMode,
   RGBTuple,
+  SpotifyAlbumSummary,
+  SpotifyHomeFeed,
   SpotifyStatusInfo,
   ThemePalette,
   Track,
@@ -81,7 +73,26 @@ const STORAGE_KEYS = {
   lyricsOverrides: 'vybe_lyrics_overrides_v1',
   metadataOverrides: 'vybe_metadata_overrides_v1',
   ambientDefaultMigration: 'vybe_ambient_default_v3',
+  layoutCenterMigration: 'vybe_layout_center_migration_v1',
+  spotifyOnlyMigration: 'vybe_spotify_only_migration_v1',
 } as const;
+
+const LEGACY_DEMO_TRACK_PREFIXES = [
+  'trk-sol-',
+  'trk-tid-',
+  'trk-ver-',
+  'trk-mos-',
+  'trk-ecl-',
+  'trk-chr-',
+];
+const LEGACY_DEMO_ALBUM_IDS = new Set([
+  'album-solstice',
+  'album-tidal',
+  'album-vermilion',
+  'album-moss',
+  'album-eclipse',
+  'album-chrome',
+]);
 
 const prefersReducedMotionOS = () =>
   typeof window !== 'undefined' &&
@@ -117,7 +128,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   layoutsByPreset: {},
   clockByPreset: {},
   videoWindow: DEFAULT_VIDEO_WINDOW,
-  activeMusicSource: 'all',
+  activeMusicSource: 'spotify',
   orbitProgressRing: true,
   showClock: true,
   clockFormat: '12h',
@@ -189,8 +200,9 @@ function clampVideoWindow(
     ).toFixed(2)
   );
 
-  // Respect TopBar (~62px) and bottom PlaybackBar (~118px + footer)
-  const totalHeightPx = merged.minimized ? 44 : heightPx + (merged.showSongInfo ? 72 : 36);
+  const totalHeightPx = merged.minimized
+    ? 44
+    : heightPx + (merged.showSongInfo ? 72 : 36);
   const winHeightPct = (totalHeightPx / vh) * 100;
   const minYPct = Math.max(7.5, (64 / vh) * 100);
   const maxYPct = Math.max(minYPct, Math.min(82, 86 - winHeightPct));
@@ -245,6 +257,7 @@ function readNormalizedSettings(): VybeSettings {
     if (!raw) return DEFAULT_SETTINGS;
     const parsed = JSON.parse(raw) as Partial<VybeSettings> & {
       visibilityMode?: string;
+      activeMusicSource?: string;
     };
     let visibilityMode: VisibilityMode = DEFAULT_SETTINGS.visibilityMode;
     if (
@@ -258,7 +271,6 @@ function readNormalizedSettings(): VybeSettings {
       visibilityMode = 'auto-3s';
     }
 
-    // Preserve Ambient Canvas as default; migrate away from forced v2 video override once
     let backgroundMode: BackgroundMode =
       parsed.backgroundMode === 'video' ? 'video' : 'visualizer';
     try {
@@ -273,7 +285,7 @@ function readNormalizedSettings(): VybeSettings {
         localStorage.setItem(STORAGE_KEYS.ambientDefaultMigration, '1');
       }
     } catch {
-      // Ignore storage access errors
+      // Ignore storage errors
     }
 
     const validLyricsStyle =
@@ -314,11 +326,11 @@ function readNormalizedSettings(): VybeSettings {
         : DEFAULT_SETTINGS.layoutPreset;
 
     const validMusicSource: MusicSourceFilter =
-      parsed.activeMusicSource === 'youtube' ||
-      parsed.activeMusicSource === 'spotify' ||
-      parsed.activeMusicSource === 'local-demo'
-        ? parsed.activeMusicSource
-        : 'all';
+      parsed.activeMusicSource === 'local'
+        ? 'local'
+        : parsed.activeMusicSource === 'all'
+          ? 'all'
+          : 'spotify';
 
     const layoutsByPreset: VybeSettings['layoutsByPreset'] = {};
     if (parsed.layoutsByPreset && typeof parsed.layoutsByPreset === 'object') {
@@ -359,6 +371,40 @@ function readNormalizedSettings(): VybeSettings {
       }
     }
 
+    try {
+      const didCenterMigration = localStorage.getItem(
+        STORAGE_KEYS.layoutCenterMigration
+      );
+      if (!didCenterMigration) {
+        const cmLayout = layoutsByPreset['cinematic-minimal'];
+        if (cmLayout?.carousel) {
+          const { xPct, wPct = 68 } = cmLayout.carousel;
+          if (Math.abs(xPct - 58.5) < 0.35 && Math.abs(wPct - 68) < 1) {
+            delete cmLayout.carousel;
+          }
+        }
+        const legLayout = layoutsByPreset.legacy;
+        if (legLayout?.carousel) {
+          const { xPct, wPct = 66 } = legLayout.carousel;
+          if (Math.abs(xPct - 58.5) < 0.35 && Math.abs(wPct - 66) < 1) {
+            delete legLayout.carousel;
+          }
+        }
+        for (const presetKey of Object.keys(clockByPreset) as LayoutPresetId[]) {
+          const cfg = clockByPreset[presetKey];
+          if (cfg && cfg.backdropContrast === 24) {
+            clockByPreset[presetKey] = {
+              ...cfg,
+              backdropContrast: 0,
+            };
+          }
+        }
+        localStorage.setItem(STORAGE_KEYS.layoutCenterMigration, '1');
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -393,12 +439,49 @@ function readStorage<T>(key: string, fallback: T): T {
   }
 }
 
-export interface YouTubePlayerBridge {
-  play: () => void;
-  pause: () => void;
-  seekTo: (seconds: number) => void;
-  setVolume: (vol0to100: number) => void;
-  setMuted: (muted: boolean) => void;
+function isLegacyDemoOrYouTubeId(id: string): boolean {
+  if (!id) return false;
+  if (id.startsWith('yt-')) return true;
+  return LEGACY_DEMO_TRACK_PREFIXES.some((p) => id.startsWith(p));
+}
+
+function runOneTimeSpotifyMigration() {
+  try {
+    if (localStorage.getItem(STORAGE_KEYS.spotifyOnlyMigration)) return;
+    const rawTrackMap = readStorage<Record<string, Track & { sourceType?: string }>>(
+      STORAGE_KEYS.trackCache,
+      {}
+    );
+    const cleanedMap: Record<string, Track> = {};
+    for (const [id, tr] of Object.entries(rawTrackMap)) {
+      if (tr && tr.sourceType === 'spotify') {
+        cleanedMap[id] = tr as Track;
+      }
+    }
+    localStorage.setItem(STORAGE_KEYS.trackCache, JSON.stringify(cleanedMap));
+
+    const favs = readStorage<string[]>(STORAGE_KEYS.favorites, []).filter(
+      (id) => !isLegacyDemoOrYouTubeId(id)
+    );
+    localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(favs));
+
+    const savedAlbs = readStorage<string[]>(STORAGE_KEYS.savedAlbums, []).filter(
+      (id) => !LEGACY_DEMO_ALBUM_IDS.has(id)
+    );
+    localStorage.setItem(STORAGE_KEYS.savedAlbums, JSON.stringify(savedAlbs));
+
+    const rawPlaylists = readStorage<Playlist[]>(STORAGE_KEYS.playlists, []);
+    const cleanedPlaylists = rawPlaylists
+      .filter((pl) => pl.id !== 'pl-late-night' && pl.id !== 'pl-daylight')
+      .map((pl) => ({
+        ...pl,
+        trackIds: (pl.trackIds || []).filter((id) => !isLegacyDemoOrYouTubeId(id)),
+      }));
+    localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(cleanedPlaylists));
+    localStorage.setItem(STORAGE_KEYS.spotifyOnlyMigration, '1');
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 export interface CarouselEntry {
@@ -406,9 +489,8 @@ export interface CarouselEntry {
   title: string;
   subtitle: string;
   artwork: string;
-  kind: 'album' | 'mb-release' | 'track-fallback';
-  albumId?: string;
-  mbRelease?: MusicBrainzReleaseGroup;
+  kind: 'spotify-album' | 'track-fallback';
+  spotifyAlbum?: SpotifyAlbumSummary;
   track?: Track;
   isCurrentRelease?: boolean;
 }
@@ -419,34 +501,31 @@ interface HistoryEntry {
   artistId: string | null;
   artistName: string | null;
   playlistId: string | null;
-  youtubePlaylistId: string | null;
-  youtubeChannelId: string | null;
-  mbReleaseId: string | null;
 }
 
 interface VybeContextValue {
-  // Catalog & Discovery
+  // Catalog & Spotify Discovery
   tracks: Track[];
   albums: Album[];
   artists: Artist[];
   localAudioTracks: Track[];
   carouselEntries: CarouselEntry[];
   artistReleasesLoading: boolean;
-  youtubeConfigured: boolean;
-  youtubeNotice: string | null;
-  discoveredYouTubeTracks: Track[];
+  homeFeed: SpotifyHomeFeed | null;
+  homeFeedLoading: boolean;
+  homeFeedError: string | null;
+  refreshHomeFeed: (force?: boolean) => Promise<void>;
+  homeSurfaceMode: HomeSurfaceMode;
+  setHomeSurfaceMode: (mode: HomeSurfaceMode) => void;
   spotifyStatus: SpotifyStatusInfo | null;
   spotifySdkStatus: SpotifySdkStatus;
   spotifySdkReady: boolean;
   refreshSpotifyStatus: () => Promise<void>;
-  resolvingTrackId: string | null;
   registerTracks: (newTracks: Track[], overwrite?: boolean) => void;
   getTrackById: (id: string) => Track | undefined;
-  getAlbumById: (id: string) => Album | undefined;
-  getArtistById: (id: string) => Artist | undefined;
 
   // Playback state
-  currentTrack: Track;
+  currentTrack: Track | null;
   currentAlbum: Album | null;
   queue: string[];
   isPlaying: boolean;
@@ -460,20 +539,10 @@ interface VybeContextValue {
   playbackError: string | null;
   clearPlaybackError: () => void;
 
-  // YouTube bridge hooks
-  registerYouTubeBridge: (bridge: YouTubePlayerBridge | null) => void;
-  syncYouTubePlaybackState: (patch: {
-    isPlaying?: boolean;
-    currentTime?: number;
-    duration?: number;
-    ended?: boolean;
-    error?: string | null;
-  }) => void;
-
   // Playback actions
   togglePlay: () => void;
   playTrack: (trackId: string, newQueue?: string[], trackObj?: Track) => void;
-  playAlbum: (albumId: string, startIndex?: number) => void;
+  playTrackList: (tracks: Track[], startIndex?: number, shuffleOrder?: boolean) => void;
   playPlaylist: (playlistId: string, startIndex?: number) => void;
   nextTrack: () => void;
   prevTrack: () => void;
@@ -485,8 +554,6 @@ interface VybeContextValue {
   addToQueue: (trackId: string, trackObj?: Track) => void;
   removeFromQueue: (index: number) => void;
   moveQueueItem: (fromIndex: number, toIndex: number) => void;
-  resetQueueToAlbum: (albumId: string) => void;
-  replaceCurrentTrackMedia: (replacement: Track) => void;
 
   // Lyrics, Manual Selection, Offset & Metadata Overrides
   lyricsState: LyricsState;
@@ -548,9 +615,6 @@ interface VybeContextValue {
   selectedArtistId: string | null;
   selectedArtistName: string | null;
   selectedPlaylistId: string | null;
-  selectedYouTubePlaylistId: string | null;
-  selectedYouTubeChannelId: string | null;
-  selectedMbReleaseId: string | null;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   canGoBack: boolean;
@@ -562,9 +626,6 @@ interface VybeContextValue {
       artistId?: string;
       artistName?: string;
       playlistId?: string;
-      youtubePlaylistId?: string;
-      youtubeChannelId?: string;
-      mbReleaseId?: string;
     }
   ) => void;
 
@@ -614,20 +675,22 @@ interface VybeContextValue {
 const VybeContext = createContext<VybeContextValue | null>(null);
 
 export function VybeProvider({ children }: { children: React.ReactNode }) {
+  useMemo(() => {
+    runOneTimeSpotifyMigration();
+    return true;
+  }, []);
+
   const [settings, setSettings] = useState<VybeSettings>(() =>
     readNormalizedSettings()
   );
   const [favorites, setFavorites] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.favorites, ['trk-sol-1', 'trk-tid-1'])
+    readStorage<string[]>(STORAGE_KEYS.favorites, [])
   );
   const [savedAlbums, setSavedAlbums] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.savedAlbums, [
-      'album-solstice',
-      'album-tidal',
-    ])
+    readStorage<string[]>(STORAGE_KEYS.savedAlbums, [])
   );
   const [playlists, setPlaylists] = useState<Playlist[]>(() =>
-    readStorage<Playlist[]>(STORAGE_KEYS.playlists, DEFAULT_PLAYLISTS)
+    readStorage<Playlist[]>(STORAGE_KEYS.playlists, [])
   );
   const [savedTrackMap, setSavedTrackMap] = useState<Record<string, Track>>(
     () => readStorage<Record<string, Track>>(STORAGE_KEYS.trackCache, {})
@@ -649,36 +712,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     )
   );
 
-  // YouTube Discovery, Spotify Readiness & Artist Releases state
-  const [youtubeConfigured, setYoutubeConfigured] = useState<boolean>(false);
-  const [youtubeNotice, setYoutubeNotice] = useState<string | null>(null);
-  const [discoveredYouTubeTracks, setDiscoveredYouTubeTracks] = useState<
-    Track[]
-  >([]);
+  // Spotify status, SDK, Home Feed & active artist releases
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusInfo | null>(
     null
   );
   const [spotifySdkStatus, setSpotifySdkStatus] =
     useState<SpotifySdkStatus>('idle');
   const spotifySdkReady = spotifySdkStatus === 'ready';
-  const [resolvingTrackId, setResolvingTrackId] = useState<string | null>(null);
-  const [artistReleases, setArtistReleases] = useState<
-    MusicBrainzReleaseGroup[]
-  >([]);
+
+  const [homeFeed, setHomeFeed] = useState<SpotifyHomeFeed | null>(null);
+  const [homeFeedLoading, setHomeFeedLoading] = useState<boolean>(false);
+  const [homeFeedError, setHomeFeedError] = useState<string | null>(null);
+  const [homeSurfaceMode, setHomeSurfaceMode] = useState<HomeSurfaceMode>('stage');
+
+  const [artistReleases, setArtistReleases] = useState<SpotifyAlbumSummary[]>(
+    []
+  );
   const [artistReleasesLoading, setArtistReleasesLoading] =
     useState<boolean>(false);
 
-  // Playback state
-  const [queue, setQueue] = useState<string[]>(() => [
-    ...DEMO_ALBUMS[0].trackIds,
-    ...DEMO_ALBUMS[1].trackIds.slice(0, 2),
-  ]);
-  const [currentTrackId, setCurrentTrackId] = useState<string>(
-    DEMO_TRACKS[0].id
-  );
+  // Playback state (null initially — never auto-plays fake demo songs)
+  const [queue, setQueue] = useState<string[]>([]);
+  const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
-  const [duration, setDuration] = useState<number>(DEMO_TRACKS[0].duration);
+  const [duration, setDuration] = useState<number>(0);
   const [shuffle, setShuffle] = useState<boolean>(false);
   const [repeat, setRepeat] = useState<RepeatMode>('all');
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -691,7 +749,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     status: 'idle',
     synced: false,
     instrumental: false,
-    lines: DEMO_TRACKS[0].lyrics,
+    lines: null,
     plainLyrics: null,
   });
 
@@ -703,15 +761,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     null
   );
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
-    null
-  );
-  const [selectedYouTubePlaylistId, setSelectedYouTubePlaylistId] = useState<
-    string | null
-  >(null);
-  const [selectedYouTubeChannelId, setSelectedYouTubeChannelId] = useState<
-    string | null
-  >(null);
-  const [selectedMbReleaseId, setSelectedMbReleaseId] = useState<string | null>(
     null
   );
   const [searchQuery, setSearchQuery] = useState<string>('');
@@ -730,13 +779,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   // Palette state
   const [activePalette, setActivePalette] = useState<ThemePalette>(
-    DEMO_ALBUMS[0].fallbackPalette
+    DEFAULT_OBSIDIAN_PALETTE
   );
-  const currentPaletteRef = useRef<ThemePalette>(DEMO_ALBUMS[0].fallbackPalette);
+  const currentPaletteRef = useRef<ThemePalette>(DEFAULT_OBSIDIAN_PALETTE);
   const paletteAnimRef = useRef<number | null>(null);
   const paletteRequestIdRef = useRef<number>(0);
 
-  // Persistent Audio + Optional Authorized Video + Web Audio AnalyserNode refs
+  // Local media + Web Audio AnalyserNode refs
   const audioRef = useRef<HTMLAudioElement | null>(null);
   const localVideoElRef = useRef<HTMLVideoElement | null>(null);
   const audioCtxRef = useRef<AudioContext | null>(null);
@@ -757,11 +806,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [localAudioTracks, setLocalAudioTracks] = useState<Track[]>([]);
   const [audioAnalyserAvailable, setAudioAnalyserAvailable] =
     useState<boolean>(false);
-  const loadedDemoTrackIdRef = useRef<string | null>(null);
-  const shouldAutoPlayDemoRef = useRef<boolean>(false);
+  const loadedLocalTrackIdRef = useRef<string | null>(null);
+  const shouldAutoPlayLocalRef = useRef<boolean>(false);
 
-  // YouTube Player Bridge + Spotify Web Playback + Preview Audio refs
-  const ytBridgeRef = useRef<YouTubePlayerBridge | null>(null);
+  // Spotify Web Playback + 30s Preview Audio refs
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const spotifySdkRef = useRef<SpotifyWebPlaybackController | null>(null);
   const spotifyActiveModeRef = useRef<'none' | 'sdk' | 'preview'>('none');
@@ -783,21 +831,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   volumeRef.current = settings.volume;
   isMutedRef.current = isMuted;
 
-  const demoTracks = useMemo(() => localDemoProvider.getTracks(), []);
-  const albums = useMemo(() => localDemoProvider.getAlbums(), []);
-  const artists = useMemo(() => localDemoProvider.getArtists(), []);
+  const albums = useMemo<Album[]>(() => [], []);
+  const artists = useMemo<Artist[]>(() => [], []);
 
-  // Combined normalized track lookup (Demo + local audio + discovered/cached YouTube + user overrides)
   const allTracksMap = useMemo(() => {
     const map = new Map<string, Track>();
-    for (const t of demoTracks) map.set(t.id, t);
     for (const t of localAudioTracks) map.set(t.id, t);
-    for (const t of discoveredYouTubeTracks) map.set(t.id, t);
     for (const t of Object.values(savedTrackMap)) {
       map.set(t.id, t);
     }
 
-    // Apply user metadata overrides consistently across Queue, PlaybackBar, Search & Lyrics
     for (const [id, ov] of Object.entries(metadataOverrides)) {
       const existing = map.get(id);
       if (existing) {
@@ -813,13 +856,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
 
     return map;
-  }, [
-    demoTracks,
-    localAudioTracks,
-    savedTrackMap,
-    discoveredYouTubeTracks,
-    metadataOverrides,
-  ]);
+  }, [localAudioTracks, savedTrackMap, metadataOverrides]);
 
   const tracks = useMemo(
     () => Array.from(allTracksMap.values()),
@@ -833,7 +870,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const next = { ...prev };
         let changed = false;
         for (const t of newTracks) {
-          if (t.sourceType !== 'youtube' && t.sourceType !== 'spotify') continue;
+          if (t.sourceType !== 'spotify') continue;
           const existing = next[t.id];
           if (!existing || overwrite) {
             next[t.id] = existing && !overwrite ? existing : t;
@@ -850,29 +887,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     (id: string) => allTracksMap.get(id),
     [allTracksMap]
   );
-  const getAlbumById = useCallback(
-    (id: string) => albums.find((a) => a.id === id),
-    [albums]
-  );
-  const getArtistById = useCallback(
-    (id: string) => artists.find((a) => a.id === id),
-    [artists]
-  );
 
   const currentTrack = useMemo(
-    () => getTrackById(currentTrackId) ?? demoTracks[0],
-    [currentTrackId, getTrackById, demoTracks]
+    () => (currentTrackId ? getTrackById(currentTrackId) ?? null : null),
+    [currentTrackId, getTrackById]
   );
 
-  const currentAlbum = useMemo(
-    () =>
-      currentTrack.sourceType === 'demo'
-        ? getAlbumById(currentTrack.albumId) ?? albums[0]
-        : null,
-    [currentTrack, getAlbumById, albums]
-  );
+  const currentAlbum: Album | null = useMemo(() => {
+    if (!currentTrack) return null;
+    return {
+      id: currentTrack.albumId || currentTrack.id,
+      title: currentTrack.albumTitle || currentTrack.title,
+      artistId: currentTrack.artistId,
+      artistName: currentTrack.artistName,
+      year: currentTrack.releaseDate
+        ? Number(currentTrack.releaseDate.slice(0, 4)) || new Date().getFullYear()
+        : new Date().getFullYear(),
+      genre: currentTrack.genre || 'Spotify',
+      artwork: currentTrack.officialArtwork || currentTrack.artwork || '',
+      description: '',
+      fallbackPalette: activePalette,
+      trackIds: [currentTrack.id],
+    };
+  }, [currentTrack, activePalette]);
 
   const activeLyricsVersionKey = useMemo(() => {
+    if (!currentTrack) return 'auto';
     const ov = lyricsOverrides[currentTrack.id];
     if (ov?.selectedCandidateId) {
       return `cand-${ov.selectedCandidateId}`;
@@ -882,13 +922,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
     return 'auto';
   }, [
-    currentTrack.id,
+    currentTrack,
     lyricsOverrides,
     lyricsState.matchedArtist,
     lyricsState.matchedTrack,
   ]);
 
   const lyricsOffset = useMemo(() => {
+    if (!currentTrack) return 0;
     const ov = lyricsOverrides[currentTrack.id];
     if (!ov) return 0;
     const versionVal = ov.offsetsByVersion?.[activeLyricsVersionKey];
@@ -898,50 +939,70 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     return typeof ov.offsetSec === 'number' && Number.isFinite(ov.offsetSec)
       ? ov.offsetSec
       : 0;
-  }, [currentTrack.id, lyricsOverrides, activeLyricsVersionKey]);
+  }, [currentTrack, lyricsOverrides, activeLyricsVersionKey]);
+
+  const refreshHomeFeed = useCallback(
+    async (force = false) => {
+      setHomeFeedLoading(true);
+      setHomeFeedError(null);
+      try {
+        const feed = await fetchSpotifyHome(force);
+        setHomeFeed(feed);
+        if (feed.recentlyPlayed.length > 0 || feed.topTracks.length > 0) {
+          registerTracks([...feed.recentlyPlayed, ...feed.topTracks]);
+        }
+        // Sync saved album IDs from Spotify user library when available
+        if (feed.savedAlbums.length > 0) {
+          setSavedAlbums((prev) => {
+            const merged = new Set(prev);
+            for (const alb of feed.savedAlbums) {
+              merged.add(alb.id);
+            }
+            return Array.from(merged);
+          });
+        }
+      } catch (err) {
+        if (err instanceof SpotifyServiceError && err.status === 401) {
+          setHomeFeed(null);
+          setHomeFeedError(null);
+          return;
+        }
+        setHomeFeedError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load Spotify home discovery right now.'
+        );
+      } finally {
+        setHomeFeedLoading(false);
+      }
+    },
+    [registerTracks]
+  );
 
   const refreshSpotifyStatus = useCallback(async () => {
     const st = await fetchSpotifyStatus();
     setSpotifyStatus(st);
-  }, []);
+    if (st.authenticated) {
+      await refreshHomeFeed(false);
+    } else {
+      setHomeFeed(null);
+      setHomeFeedError(null);
+      setArtistReleases([]);
+    }
+  }, [refreshHomeFeed]);
 
-  // Check YouTube & Spotify server status & load initial music discovery once
+  // Initial Spotify status & home feed load
   useEffect(() => {
     const controller = new AbortController();
     fetchSpotifyStatus(controller.signal).then((st) => {
-      if (!controller.signal.aborted) setSpotifyStatus(st);
-    });
-
-    getYouTubeStatus(controller.signal).then(async ({ configured }) => {
       if (controller.signal.aborted) return;
-      setYoutubeConfigured(configured);
-      if (!configured) {
-        setYoutubeNotice(
-          'YouTube API key not detected on server. Local demo playback is active; configure YOUTUBE_API_KEY in AI Studio Secrets for YouTube search & playback.'
-        );
-        return;
-      }
-
-      try {
-        const ytTracks = await discoverYouTubeMusic(controller.signal);
-        if (controller.signal.aborted) return;
-        if (ytTracks.length > 0) {
-          setDiscoveredYouTubeTracks(ytTracks);
-          registerTracks(ytTracks);
-          setYoutubeNotice(null);
-        }
-      } catch (err) {
-        if (controller.signal.aborted) return;
-        const msg =
-          err instanceof Error
-            ? err.message
-            : 'Unable to load YouTube music discovery.';
-        setYoutubeNotice(msg);
+      setSpotifyStatus(st);
+      if (st.authenticated) {
+        void refreshHomeFeed(false);
       }
     });
-
     return () => controller.abort();
-  }, [registerTracks]);
+  }, [refreshHomeFeed]);
 
   // Persist localStorage
   useEffect(() => {
@@ -1006,7 +1067,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const keepIds = new Set<string>([
         ...favorites,
         ...queue,
-        currentTrackId,
+        ...(currentTrackId ? [currentTrackId] : []),
         ...playlists.flatMap((p) => p.trackIds),
       ]);
       const pruned: Record<string, Track> = {};
@@ -1020,89 +1081,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [savedTrackMap, favorites, queue, currentTrackId, playlists]);
 
-  // Enrich YouTube track via MusicBrainz & Cover Art Archive on selection
+  // Load Spotify artist discography for the 3D Carousel when playing a Spotify track
   useEffect(() => {
-    if (currentTrack.sourceType !== 'youtube') return;
     if (
-      currentTrack.metadataStatus === 'verified' ||
-      currentTrack.metadataStatus === 'unmatched'
+      !currentTrack ||
+      currentTrack.sourceType !== 'spotify' ||
+      !spotifyStatus?.authenticated
     ) {
-      return;
-    }
-
-    const controller = new AbortController();
-    resolveTrackMetadata(currentTrack, controller.signal)
-      .then((resolved) => {
-        if (controller.signal.aborted) return;
-        const hasManualOverride = Boolean(metadataOverrides[currentTrack.id]);
-
-        const finalTitle = hasManualOverride
-          ? currentTrack.title
-          : resolved.normalizedTitle || currentTrack.title;
-        const finalArtist = hasManualOverride
-          ? currentTrack.artistName
-          : resolved.resolvedArtist || currentTrack.artistName;
-        const finalAlbum = hasManualOverride
-          ? currentTrack.albumTitle
-          : resolved.albumTitle || currentTrack.albumTitle;
-        const finalArtwork =
-          resolved.officialArtwork ||
-          currentTrack.youtubeArtwork ||
-          currentTrack.artwork;
-
-        const updated: Track = {
-          ...currentTrack,
-          title: finalTitle,
-          artistName: finalArtist,
-          featuredArtists:
-            resolved.featuredArtists.length > 0
-              ? resolved.featuredArtists
-              : currentTrack.featuredArtists,
-          albumTitle: finalAlbum,
-          releaseType: resolved.releaseType || currentTrack.releaseType,
-          releaseDate: resolved.releaseDate || currentTrack.releaseDate,
-          musicBrainz: resolved.musicBrainz,
-          officialArtwork: resolved.officialArtwork,
-          artwork: finalArtwork,
-          metadataStatus: hasManualOverride
-            ? 'manual'
-            : resolved.musicBrainz.confidence === 'low'
-              ? 'unmatched'
-              : 'verified',
-        };
-
-        registerTracks([updated], true);
-      })
-      .catch(() => {
-        if (controller.signal.aborted) return;
-        registerTracks(
-          [{ ...currentTrack, metadataStatus: 'unmatched' }],
-          true
-        );
-      });
-
-    return () => controller.abort();
-  }, [currentTrack, metadataOverrides, registerTracks]);
-
-  // Artist-Based Discography Retrieval for the 3D Carousel
-  useEffect(() => {
-    if (currentTrack.sourceType === 'demo') {
       setArtistReleases([]);
       setArtistReleasesLoading(false);
-      const cIdx = albums.findIndex((a) => a.id === currentTrack.albumId);
-      if (cIdx !== -1) setCarouselIndex(cIdx);
       return;
     }
 
-    // Wait briefly until MusicBrainz metadata resolution finishes if pending
-    if (currentTrack.metadataStatus === 'pending') {
-      setArtistReleasesLoading(true);
-      return;
-    }
-
+    const artistId = currentTrack.artistId;
     const artistName = currentTrack.artistName;
-    const mbArtistId = currentTrack.musicBrainz?.artistId;
-    if (!artistName) {
+    if (!artistId && !artistName) {
       setArtistReleases([]);
       setArtistReleasesLoading(false);
       return;
@@ -1111,18 +1104,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     setArtistReleasesLoading(true);
 
-    fetchArtistReleases(artistName, mbArtistId, controller.signal)
-      .then((res) => {
+    fetchSpotifyArtistProfile(
+      { id: artistId || undefined, name: artistName || undefined },
+      controller.signal
+    )
+      .then((profile) => {
         if (controller.signal.aborted) return;
-        const releases = res.releases || [];
-        setArtistReleases(releases);
+        const combined = [...profile.albums, ...profile.singlesAndEps];
+        setArtistReleases(combined);
 
-        if (releases.length > 0) {
-          const rgId = currentTrack.musicBrainz?.releaseGroupId;
-          const normAlbum = currentTrack.albumTitle.toLowerCase();
-          const matchIdx = releases.findIndex(
+        if (combined.length > 0) {
+          const normAlbum = (currentTrack.albumTitle || '').toLowerCase();
+          const matchIdx = combined.findIndex(
             (r) =>
-              (rgId && r.id === rgId) ||
+              (currentTrack.albumId && r.id === currentTrack.albumId) ||
               (normAlbum && r.title.toLowerCase() === normAlbum)
           );
           setCarouselIndex(matchIdx !== -1 ? matchIdx : 0);
@@ -1140,143 +1135,208 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     return () => controller.abort();
   }, [
-    currentTrack.id,
-    currentTrack.sourceType,
-    currentTrack.metadataStatus,
-    currentTrack.artistName,
-    currentTrack.musicBrainz?.artistId,
-    currentTrack.musicBrainz?.releaseGroupId,
-    currentTrack.albumTitle,
-    currentTrack.albumId,
-    albums,
+    currentTrack?.id,
+    currentTrack?.sourceType,
+    currentTrack?.artistId,
+    currentTrack?.artistName,
+    currentTrack?.albumId,
+    currentTrack?.albumTitle,
+    spotifyStatus?.authenticated,
   ]);
 
-  // Build Carousel Entries: strictly artist releases for current track (no unrelated artists)
+  // Build Carousel Entries: active artist releases when playing, else Spotify Home albums
   const carouselEntries: CarouselEntry[] = useMemo(() => {
-    if (currentTrack.sourceType === 'demo') {
-      return albums.map((a) => ({
-        id: a.id,
-        title: a.title,
-        subtitle: a.artistName,
-        artwork: a.artwork,
-        kind: 'album',
-        albumId: a.id,
-        isCurrentRelease: a.id === currentTrack.albumId,
-      }));
+    if (currentTrack?.sourceType === 'spotify') {
+      if (artistReleases.length > 0) {
+        const normAlbum = (currentTrack.albumTitle || '').toLowerCase();
+        return artistReleases.map((alb) => {
+          const isCurrent = Boolean(
+            (currentTrack.albumId && alb.id === currentTrack.albumId) ||
+              (normAlbum && alb.title.toLowerCase() === normAlbum)
+          );
+          return {
+            id: alb.id,
+            title: alb.title,
+            subtitle: `${alb.artistName} · ${alb.primaryType}`,
+            artwork:
+              alb.artwork ||
+              (isCurrent
+                ? currentTrack.officialArtwork || currentTrack.artwork
+                : ''),
+            kind: 'spotify-album',
+            spotifyAlbum: alb,
+            isCurrentRelease: isCurrent,
+          };
+        });
+      }
+      return [
+        {
+          id: currentTrack.albumId || currentTrack.id,
+          title: currentTrack.albumTitle || currentTrack.title,
+          subtitle: currentTrack.artistName,
+          artwork: currentTrack.artwork,
+          kind: 'track-fallback',
+          track: currentTrack,
+          isCurrentRelease: true,
+        },
+      ];
     }
 
-    if (artistReleases.length > 0) {
-      const rgId = currentTrack.musicBrainz?.releaseGroupId;
-      const normAlbum = currentTrack.albumTitle.toLowerCase();
-
-      return artistReleases.map((rel) => {
-        const isCurrent = Boolean(
-          (rgId && rel.id === rgId) ||
-            (normAlbum && rel.title.toLowerCase() === normAlbum)
-        );
-        return {
-          id: rel.id,
-          title: rel.title,
-          subtitle: `${rel.artistName} · ${rel.primaryType}`,
-          artwork:
-            rel.artwork ||
-            (isCurrent
-              ? currentTrack.officialArtwork || currentTrack.artwork
-              : ''),
-          kind: 'mb-release',
-          mbRelease: rel,
-          isCurrentRelease: isCurrent,
-        };
-      });
+    if (currentTrack?.sourceType === 'local') {
+      return [
+        {
+          id: currentTrack.id,
+          title: currentTrack.title,
+          subtitle: currentTrack.artistName,
+          artwork: currentTrack.artwork,
+          kind: 'track-fallback',
+          track: currentTrack,
+          isCurrentRelease: true,
+        },
+      ];
     }
 
-    // Verified fallback for current track only (never random unrelated artists)
-    return [
-      {
-        id: currentTrack.id,
-        title: currentTrack.albumTitle || currentTrack.title,
-        subtitle: currentTrack.artistName,
-        artwork: currentTrack.artwork,
-        kind: 'track-fallback',
-        track: currentTrack,
-        isCurrentRelease: true,
-      },
-    ];
-  }, [currentTrack, albums, artistReleases]);
+    // Idle state: build dynamic discovery carousel from user's Spotify Home feed
+    if (homeFeed) {
+      const seen = new Set<string>();
+      const entries: CarouselEntry[] = [];
+      const addAlbum = (alb: SpotifyAlbumSummary) => {
+        if (!alb.id || seen.has(alb.id)) return;
+        seen.add(alb.id);
+        entries.push({
+          id: alb.id,
+          title: alb.title,
+          subtitle: `${alb.artistName} · ${alb.primaryType}`,
+          artwork: alb.artwork,
+          kind: 'spotify-album',
+          spotifyAlbum: alb,
+          isCurrentRelease: false,
+        });
+      };
 
-  // Smooth ~2200ms palette transition derived from the active song's resolved artwork
+      for (const alb of homeFeed.savedAlbums) addAlbum(alb);
+      for (const alb of homeFeed.newReleases) addAlbum(alb);
+      for (const tr of homeFeed.recentlyPlayed) {
+        if (tr.albumId && !seen.has(tr.albumId) && tr.artwork) {
+          seen.add(tr.albumId);
+          entries.push({
+            id: tr.albumId,
+            title: tr.albumTitle || tr.title,
+            subtitle: tr.artistName,
+            artwork: tr.artwork,
+            kind: 'spotify-album',
+            spotifyAlbum: {
+              id: tr.albumId,
+              spotifyId: tr.albumId.replace(/^sp-alb-/, ''),
+              title: tr.albumTitle || tr.title,
+              artistId: tr.artistId,
+              artistName: tr.artistName,
+              artists: tr.artists || [
+                {
+                  id: tr.artistId,
+                  spotifyId: tr.artistId.replace(/^sp-art-/, ''),
+                  name: tr.artistName,
+                },
+              ],
+              primaryType: 'Album',
+              releaseDate: tr.releaseDate || '',
+              artwork: tr.artwork,
+              totalTracks: 0,
+              externalUrl: null,
+            },
+            track: tr,
+            isCurrentRelease: false,
+          });
+        }
+      }
+      return entries.slice(0, 14);
+    }
+
+    return [];
+  }, [currentTrack, artistReleases, homeFeed]);
+
+  // Smooth ~2000ms palette transition derived from the active song's artwork (or calm obsidian when idle)
   useEffect(() => {
     let cancelled = false;
     const requestId = ++paletteRequestIdRef.current;
 
-    const artworkCandidates = [
-      currentTrack.officialArtwork || '',
-      currentTrack.artwork || '',
-      currentAlbum?.artwork || '',
-      currentTrack.youtubeArtwork || '',
-    ].filter(Boolean);
+    const applyTargetPalette = (targetPalette: ThemePalette) => {
+      if (cancelled || paletteRequestIdRef.current !== requestId) return;
+      setActivePalette(targetPalette);
 
-    const fallback =
-      currentAlbum?.fallbackPalette ??
-      buildDeterministicFallbackPalette(
-        `${currentTrack.id}:${currentTrack.title}:${currentTrack.artistName}`
-      );
+      if (paletteAnimRef.current !== null) {
+        cancelAnimationFrame(paletteAnimRef.current);
+        paletteAnimRef.current = null;
+      }
 
-    extractPaletteFromArtwork(artworkCandidates, fallback).then(
-      (targetPalette) => {
+      const startPalette = currentPaletteRef.current;
+      const startDeep: RGBTuple = startPalette.deep ?? [10, 12, 18];
+      const targetDeep: RGBTuple = targetPalette.deep ?? [10, 12, 18];
+
+      if (settings.reducedMotion) {
+        currentPaletteRef.current = targetPalette;
+        applyPaletteToCssVars(targetPalette);
+        return;
+      }
+
+      const durationMs = 1800;
+      const startTime = performance.now();
+
+      const step = (now: number) => {
         if (cancelled || paletteRequestIdRef.current !== requestId) return;
-        setActivePalette(targetPalette);
+        const rawT = Math.min(1, (now - startTime) / durationMs);
+        const t =
+          rawT < 0.5
+            ? 4 * rawT * rawT * rawT
+            : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
 
+        const interpolated: ThemePalette = {
+          primary: lerpRgb(startPalette.primary, targetPalette.primary, t),
+          secondary: lerpRgb(
+            startPalette.secondary,
+            targetPalette.secondary,
+            t
+          ),
+          accent: lerpRgb(startPalette.accent, targetPalette.accent, t),
+          glow: lerpRgb(startPalette.glow, targetPalette.glow, t),
+          deep: lerpRgb(startDeep, targetDeep, t),
+        };
+
+        currentPaletteRef.current = interpolated;
+        applyPaletteToCssVars(interpolated);
+
+        if (rawT < 1) {
+          paletteAnimRef.current = requestAnimationFrame(step);
+        } else {
+          paletteAnimRef.current = null;
+        }
+      };
+
+      paletteAnimRef.current = requestAnimationFrame(step);
+    };
+
+    if (!currentTrack) {
+      applyTargetPalette(DEFAULT_OBSIDIAN_PALETTE);
+      return () => {
+        cancelled = true;
         if (paletteAnimRef.current !== null) {
           cancelAnimationFrame(paletteAnimRef.current);
           paletteAnimRef.current = null;
         }
+      };
+    }
 
-        const startPalette = currentPaletteRef.current;
-        const startDeep: RGBTuple = startPalette.deep ?? [16, 20, 28];
-        const targetDeep: RGBTuple = targetPalette.deep ?? [16, 20, 28];
+    const artworkCandidates = [
+      currentTrack.officialArtwork || '',
+      currentTrack.artwork || '',
+    ].filter(Boolean);
 
-        if (settings.reducedMotion) {
-          currentPaletteRef.current = targetPalette;
-          applyPaletteToCssVars(targetPalette);
-          return;
-        }
+    const fallback = buildDeterministicFallbackPalette(
+      `${currentTrack.id}:${currentTrack.title}:${currentTrack.artistName}`
+    );
 
-        const durationMs = 2000;
-        const startTime = performance.now();
-
-        const step = (now: number) => {
-          if (cancelled || paletteRequestIdRef.current !== requestId) return;
-          const rawT = Math.min(1, (now - startTime) / durationMs);
-          const t =
-            rawT < 0.5
-              ? 4 * rawT * rawT * rawT
-              : 1 - Math.pow(-2 * rawT + 2, 3) / 2;
-
-          const interpolated: ThemePalette = {
-            primary: lerpRgb(startPalette.primary, targetPalette.primary, t),
-            secondary: lerpRgb(
-              startPalette.secondary,
-              targetPalette.secondary,
-              t
-            ),
-            accent: lerpRgb(startPalette.accent, targetPalette.accent, t),
-            glow: lerpRgb(startPalette.glow, targetPalette.glow, t),
-            deep: lerpRgb(startDeep, targetDeep, t),
-          };
-
-          currentPaletteRef.current = interpolated;
-          applyPaletteToCssVars(interpolated);
-
-          if (rawT < 1) {
-            paletteAnimRef.current = requestAnimationFrame(step);
-          } else {
-            paletteAnimRef.current = null;
-          }
-        };
-
-        paletteAnimRef.current = requestAnimationFrame(step);
-      }
+    extractPaletteFromArtwork(artworkCandidates, fallback).then(
+      applyTargetPalette
     );
 
     return () => {
@@ -1287,13 +1347,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
   }, [
-    currentTrack.id,
-    currentTrack.title,
-    currentTrack.artistName,
-    currentTrack.artwork,
-    currentTrack.officialArtwork,
-    currentTrack.youtubeArtwork,
-    currentAlbum,
+    currentTrack?.id,
+    currentTrack?.title,
+    currentTrack?.artistName,
+    currentTrack?.artwork,
+    currentTrack?.officialArtwork,
     settings.reducedMotion,
   ]);
 
@@ -1301,10 +1359,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     applyPaletteToCssVars(currentPaletteRef.current);
   }, []);
 
-  // Track last verified lyrics match per track ID so enrichment NEVER downgrades working synced lyrics
+  // Lyrics automatic fetch + manual override lookup
   const verifiedSyncedTrackRef = useRef<string | null>(null);
 
   useEffect(() => {
+    if (!currentTrack) {
+      setLyricsState({
+        status: 'idle',
+        synced: false,
+        instrumental: false,
+        lines: null,
+        plainLyrics: null,
+      });
+      return;
+    }
+
     const manualOv = lyricsOverrides[currentTrack.id];
     if (
       manualOv &&
@@ -1326,7 +1395,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    // Do NOT overwrite already-working synchronized lyrics when metadata finishes enriching
     if (
       verifiedSyncedTrackRef.current === currentTrack.id &&
       lyricsState.status === 'loaded' &&
@@ -1338,7 +1406,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const controller = new AbortController();
     setLyricsState((prev) =>
-      prev.status === 'loaded' && verifiedSyncedTrackRef.current === currentTrack.id
+      prev.status === 'loaded' &&
+      verifiedSyncedTrackRef.current === currentTrack.id
         ? prev
         : {
             status: 'loading',
@@ -1377,15 +1446,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     return () => controller.abort();
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [
-    currentTrack.id,
-    currentTrack.title,
-    currentTrack.artistName,
-    currentTrack.albumTitle,
+    currentTrack?.id,
+    currentTrack?.title,
+    currentTrack?.artistName,
+    currentTrack?.albumTitle,
     lyricsOverrides,
     metadataOverrides,
   ]);
 
-  // Create persistent HTML5 audio element for local demo audio & separate CORS-free audio element for 30s Spotify previews
+  // Persistent HTML5 audio for local files + separate preview element for 30s Spotify previews
   useEffect(() => {
     const audio = new Audio();
     audio.preload = 'auto';
@@ -1415,7 +1484,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const ensureAudioAnalyser = useCallback(() => {
-    const isLocalVideo = Boolean(currentTrack.videoUrl);
+    const isLocalVideo = Boolean(currentTrack?.videoUrl);
     const audio = audioRef.current;
     const videoEl = localVideoElRef.current;
     if (!audio && !videoEl) return;
@@ -1485,7 +1554,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     } catch {
       setAudioAnalyserAvailable(false);
     }
-  }, [currentTrack.videoUrl]);
+  }, [currentTrack?.videoUrl]);
 
   const registerLocalVideoElement = useCallback(
     (el: HTMLVideoElement | null) => {
@@ -1500,7 +1569,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from accessible audio/video
+  // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from local audio/video
   const readAudioBands = useCallback((): AudioBandLevels => {
     const emptyBands: AudioBandLevels = {
       bass: 0,
@@ -1512,7 +1581,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       live: false,
     };
 
-    if (currentTrack.sourceType !== 'demo') {
+    if (!currentTrack || currentTrack.sourceType !== 'local') {
       return emptyBands;
     }
 
@@ -1579,7 +1648,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const trebleMean = trebleSum / Math.max(1, trebleEnd - midEnd);
     const trebleRaw = trebleMean * 0.6 + treblePeak * 0.4;
 
-    // True time-domain RMS loudness
     let sqSum = 0;
     for (let i = 0; i < timeBuffer.length; i++) {
       const centered = (timeBuffer[i] - 128) / 128;
@@ -1587,7 +1655,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
     const rmsRaw = Math.min(1, Math.sqrt(sqSum / timeBuffer.length) * 2.4);
 
-    // Adaptive normalization & transient onset detection
     const tr = audioTrackerRef.current;
     tr.peakBass = Math.max(bassRaw, tr.peakBass * 0.995, 0.16);
     tr.peakMid = Math.max(midRaw, tr.peakMid * 0.995, 0.12);
@@ -1613,7 +1680,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       tr.transient *= 0.85;
     }
 
-    // 24 log-spaced normalized spectrum bins (30 Hz .. 8500 Hz)
     const minHz = 30;
     const maxHz = Math.min(8500, sampleRate * 0.45);
     const ratio = maxHz / minHz;
@@ -1642,8 +1708,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       live: true,
     };
   }, [
-    currentTrack.sourceType,
-    currentTrack.videoUrl,
+    currentTrack?.sourceType,
+    currentTrack?.videoUrl,
     settings.borderAudioReactive,
     settings.borderSensitivity,
   ]);
@@ -1654,8 +1720,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   repeatRef.current = repeat;
   const spotifyStatusRef = useRef(spotifyStatus);
   spotifyStatusRef.current = spotifyStatus;
-  const youtubeConfiguredRef = useRef(youtubeConfigured);
-  youtubeConfiguredRef.current = youtubeConfigured;
   const nextTrackFnRef = useRef<() => void>(() => {});
 
   const ensureSpotifySdkController = useCallback(() => {
@@ -1666,7 +1730,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       },
       onState: (st) => {
         const active = currentTrackRef.current;
-        if (active.sourceType !== 'spotify') return;
+        if (!active || active.sourceType !== 'spotify') return;
         if (spotifyActiveModeRef.current !== 'sdk') return;
 
         const prev = spLastStateRef.current;
@@ -1709,7 +1773,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     return ctrl;
   }, []);
 
-  // Tear down Spotify Web Playback device cleanly when disconnected
   useEffect(() => {
     if (spotifyStatus && !spotifyStatus.authenticated) {
       if (spotifySdkRef.current) {
@@ -1733,7 +1796,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         endedTrackId: null,
       };
 
-      // 1. Direct Spotify Web Playback SDK (authenticated Premium + browser DRM support)
+      if (target.isPlayable === false) {
+        setIsPlaying(false);
+        setPlaybackError(
+          `"${target.title}" is currently unplayable in your Spotify market.`
+        );
+        return;
+      }
+
+      // 1. Direct Spotify Web Playback SDK (authenticated Premium + Google Chrome / DRM)
       if (
         spAuth?.authenticated &&
         spAuth.product === 'premium' &&
@@ -1743,10 +1814,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const ready = await sdk.init(
           isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current))
         );
-        if (currentTrackRef.current.id !== target.id) return;
+        if (currentTrackRef.current?.id !== target.id) return;
         if (ready) {
           const played = await sdk.playUri(target.spotifyUri);
-          if (currentTrackRef.current.id !== target.id) return;
+          if (currentTrackRef.current?.id !== target.id) return;
           if (played) {
             spotifyActiveModeRef.current = 'sdk';
             setIsPlaying(true);
@@ -1767,7 +1838,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         pAudio.load();
         try {
           await pAudio.play();
-          if (currentTrackRef.current.id !== target.id) {
+          if (currentTrackRef.current?.id !== target.id) {
             pAudio.pause();
             return;
           }
@@ -1779,52 +1850,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // 3. Lazy YouTube playback fallback preserving Spotify metadata & official artwork
-      if (youtubeConfiguredRef.current) {
-        setResolvingTrackId(target.id);
-        try {
-          const res = await resolvePlayableTrack({
-            title: target.title,
-            artistName: target.artistName,
-            albumTitle: target.albumTitle,
-            duration: target.duration,
-            artwork: target.officialArtwork || target.artwork,
-            recordingId: target.recordingId || target.musicBrainz?.recordingId,
-            releaseGroupId: target.musicBrainz?.releaseGroupId,
-            releaseType: target.releaseType,
-            releaseDate: target.releaseDate,
-            featuredArtists: target.featuredArtists,
-          });
-          if (currentTrackRef.current.id !== target.id) return;
-          if (res.ok && res.track) {
-            const merged: Track = {
-              ...res.track,
-              title: target.title || res.track.title,
-              artistName: target.artistName || res.track.artistName,
-              albumTitle: target.albumTitle || res.track.albumTitle,
-              officialArtwork:
-                target.officialArtwork || target.artwork || res.track.officialArtwork,
-              artwork: target.officialArtwork || target.artwork || res.track.artwork,
-              spotifyId: target.spotifyId,
-              spotifyUri: target.spotifyUri,
-              externalUrl: target.externalUrl,
-              metadataStatus: 'verified',
-              sourceLabel: 'Spotify (via YouTube)',
-            };
-            registerTracks([merged], true);
-            setQueue((prev) =>
-              prev.map((id) => (id === target.id ? merged.id : id))
-            );
-            verifiedSyncedTrackRef.current = null;
-            setPlaybackError(null);
-            setCurrentTrackId(merged.id);
-            return;
-          }
-        } finally {
-          setResolvingTrackId((cur) => (cur === target.id ? null : cur));
-        }
-      }
-
       setIsPlaying(false);
       if (!spAuth?.authenticated) {
         setPlaybackError(
@@ -1832,25 +1857,42 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         );
       } else if (spAuth.product !== 'premium') {
         setPlaybackError(
-          'Full Spotify Web Playback requires Spotify Premium, and no 30s preview or YouTube fallback was available for this track.'
+          'Full Spotify Web Playback requires Spotify Premium, and Spotify did not provide a 30-second preview for this track.'
         );
       } else {
         setPlaybackError(
           spotifySdkRef.current?.getLastMessage() ||
-            'Spotify Web Playback could not start in this browser context.'
+            'Spotify Web Playback requires a DRM-enabled browser (such as Google Chrome).'
         );
       }
     },
-    [ensureSpotifySdkController, registerTracks]
+    [ensureSpotifySdkController]
   );
 
-  // Switch between Demo Audio, Authorized Local Video, YouTube IFrame, and Spotify cleanly
+  // Switch cleanly between Spotify SDK / preview and explicit local audio/video files
   const prevSourceSwitchIdRef = useRef<string | null>(null);
   useEffect(() => {
     const audio = audioRef.current;
     const previewAudio = previewAudioRef.current;
     const videoEl = localVideoElRef.current;
     if (!audio) return;
+
+    if (!currentTrack) {
+      if (!audio.paused) audio.pause();
+      if (previewAudio && !previewAudio.paused) previewAudio.pause();
+      if (videoEl && !videoEl.paused) videoEl.pause();
+      if (spotifyActiveModeRef.current === 'sdk') {
+        void spotifySdkRef.current?.pause();
+      }
+      spotifyActiveModeRef.current = 'none';
+      loadedSpotifyTrackIdRef.current = null;
+      loadedLocalTrackIdRef.current = null;
+      prevSourceSwitchIdRef.current = null;
+      setIsPlaying(false);
+      setCurrentTime(0);
+      setDuration(0);
+      return;
+    }
 
     const isSameTrack = prevSourceSwitchIdRef.current === currentTrack.id;
     prevSourceSwitchIdRef.current = currentTrack.id;
@@ -1866,20 +1908,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       spotifyActiveModeRef.current = 'none';
     }
 
-    if (currentTrack.sourceType === 'youtube') {
-      if (!audio.paused) audio.pause();
-      if (videoEl && !videoEl.paused) videoEl.pause();
-      if (!isSameTrack) {
-        setCurrentTime(0);
-        setDuration(currentTrack.duration || 180);
-      }
-      return;
-    }
-
     if (currentTrack.sourceType === 'spotify') {
       if (!audio.paused) audio.pause();
       if (videoEl && !videoEl.paused) videoEl.pause();
-      ytBridgeRef.current?.pause();
       if (!isSameTrack) {
         setCurrentTime(0);
         setDuration(currentTrack.duration || 180);
@@ -1895,18 +1926,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    ytBridgeRef.current?.pause();
-
     if (currentTrack.videoUrl) {
       if (!audio.paused) audio.pause();
-      if (loadedDemoTrackIdRef.current !== currentTrack.id) {
-        loadedDemoTrackIdRef.current = currentTrack.id;
+      if (loadedLocalTrackIdRef.current !== currentTrack.id) {
+        loadedLocalTrackIdRef.current = currentTrack.id;
         setCurrentTime(0);
-        setDuration(currentTrack.duration);
+        setDuration(currentTrack.duration || 0);
         if (videoEl) {
           videoEl.src = currentTrack.videoUrl;
           videoEl.load();
-          if (shouldAutoPlayDemoRef.current) {
+          if (shouldAutoPlayLocalRef.current) {
             ensureAudioAnalyser();
             videoEl
               .play()
@@ -1922,16 +1951,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       videoEl.pause();
     }
 
-    if (loadedDemoTrackIdRef.current !== currentTrack.id) {
-      loadedDemoTrackIdRef.current = currentTrack.id;
-      const url = localDemoProvider.resolveAudioUrl(currentTrack);
+    if (loadedLocalTrackIdRef.current !== currentTrack.id) {
+      loadedLocalTrackIdRef.current = currentTrack.id;
+      const url = currentTrack.audioUrl || null;
       setCurrentTime(0);
-      setDuration(currentTrack.duration);
+      setDuration(currentTrack.duration || 0);
 
       if (url) {
         audio.src = url;
         audio.load();
-        if (shouldAutoPlayDemoRef.current) {
+        if (shouldAutoPlayLocalRef.current) {
           ensureAudioAnalyser();
           audio
             .play()
@@ -1942,7 +1971,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentTrack, ensureAudioAnalyser, startSpotifyPlayback]);
 
-  // Sync volume & mute to audio, Spotify preview/SDK, authorized HTML5 video, and persistent YouTube IFrame
+  // Sync volume & mute to audio, Spotify preview/SDK, and local HTML5 video
   useEffect(() => {
     const safeVol = Math.max(0, Math.min(1, settings.volume));
     const effectiveVol = isMuted ? 0 : safeVol;
@@ -1963,105 +1992,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (spotifySdkRef.current && spotifySdkStatus === 'ready') {
       void spotifySdkRef.current.setVolume(effectiveVol);
     }
-    if (ytBridgeRef.current) {
-      try {
-        ytBridgeRef.current.setVolume(Math.round(safeVol * 100));
-        ytBridgeRef.current.setMuted(isMuted);
-      } catch {
-        // Ignore transient YouTube bridge state during initial buffering
-      }
-    }
   }, [settings.volume, isMuted, spotifySdkStatus]);
 
-  const resolveAndActivateYouTubeTrack = useCallback(
-    async (
-      target: Track,
-      options?: {
-        queueSnapshot?: string[];
-        direction?: 1 | -1;
-        visitedIds?: Set<string>;
-      }
-    ) => {
-      setResolvingTrackId(target.id);
-      try {
-        const res = await resolvePlayableTrack({
-          title: target.title,
-          artistName: target.artistName,
-          albumTitle: target.albumTitle,
-          duration: target.duration,
-          artwork: target.officialArtwork || target.artwork,
-          recordingId: target.recordingId || target.musicBrainz?.recordingId,
-          releaseGroupId: target.musicBrainz?.releaseGroupId,
-          releaseType: target.releaseType,
-          releaseDate: target.releaseDate,
-          featuredArtists: target.featuredArtists,
-        });
-
-        if (res.ok && res.track) {
-          const resolved = res.track;
-          registerTracks([resolved], true);
-          setQueue((prev) =>
-            prev.map((id) => (id === target.id ? resolved.id : id))
-          );
-          verifiedSyncedTrackRef.current = null;
-          setPlaybackError(null);
-          setCurrentTrackId(resolved.id);
-          return;
-        }
-
-        // If advancing queue automatically and this single track wasn't found (non-quota), try next playable item
-        if (
-          res.status === 'not_found' &&
-          options?.direction &&
-          options.queueSnapshot &&
-          options.queueSnapshot.length > 1
-        ) {
-          const visited = options.visitedIds ?? new Set<string>([target.id]);
-          visited.add(target.id);
-          const idx = options.queueSnapshot.indexOf(target.id);
-          if (idx !== -1 && visited.size < options.queueSnapshot.length) {
-            const len = options.queueSnapshot.length;
-            const nextCandidateId =
-              options.queueSnapshot[(idx + options.direction + len) % len];
-            if (nextCandidateId && !visited.has(nextCandidateId)) {
-              const candidateTrack = getTrackById(nextCandidateId);
-              if (
-                candidateTrack &&
-                candidateTrack.sourceType === 'youtube' &&
-                !candidateTrack.youtubeVideoId
-              ) {
-                await resolveAndActivateYouTubeTrack(candidateTrack, {
-                  queueSnapshot: options.queueSnapshot,
-                  direction: options.direction,
-                  visitedIds: visited,
-                });
-                return;
-              }
-              if (candidateTrack) {
-                verifiedSyncedTrackRef.current = null;
-                setPlaybackError(null);
-                shouldAutoPlayDemoRef.current = true;
-                setCurrentTrackId(nextCandidateId);
-                return;
-              }
-            }
-          }
-        }
-
-        setIsPlaying(false);
-        setPlaybackError(
-          res.message ||
-            `No embeddable YouTube playback found for "${target.title}".`
-        );
-      } finally {
-        setResolvingTrackId((cur) => (cur === target.id ? null : cur));
-      }
-    },
-    [registerTracks, getTrackById]
-  );
-
   const nextTrack = useCallback(() => {
-    if (queue.length === 0) return;
+    if (!currentTrack || queue.length === 0) return;
     const currentIdx = queue.indexOf(currentTrack.id);
 
     let nextId: string;
@@ -2071,7 +2005,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     } else if (currentIdx === -1 || currentIdx === queue.length - 1) {
       if (repeat === 'off' && currentIdx === queue.length - 1) {
         setIsPlaying(false);
-        if (currentTrack.sourceType === 'demo') {
+        if (currentTrack.sourceType === 'local') {
           const mediaEl = currentTrack.videoUrl
             ? localVideoElRef.current
             : audioRef.current;
@@ -2086,8 +2020,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             previewAudioRef.current.pause();
             previewAudioRef.current.currentTime = 0;
           }
-        } else {
-          ytBridgeRef.current?.pause();
         }
         setCurrentTime(0);
         return;
@@ -2098,51 +2030,30 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
 
     const nextTarget = getTrackById(nextId);
-    if (
-      nextTarget &&
-      nextTarget.sourceType === 'youtube' &&
-      !nextTarget.youtubeVideoId
-    ) {
-      void resolveAndActivateYouTubeTrack(nextTarget, {
-        queueSnapshot: queue,
-        direction: 1,
-      });
-      return;
-    }
-
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
-    shouldAutoPlayDemoRef.current = true;
+    shouldAutoPlayLocalRef.current = nextTarget?.sourceType === 'local';
     shouldAutoPlaySpotifyRef.current = nextTarget?.sourceType === 'spotify';
     setCurrentTrackId(nextId);
-  }, [
-    queue,
-    currentTrack.id,
-    currentTrack.sourceType,
-    currentTrack.videoUrl,
-    shuffle,
-    repeat,
-    getTrackById,
-    resolveAndActivateYouTubeTrack,
-  ]);
+  }, [currentTrack, queue, shuffle, repeat, getTrackById]);
   nextTrackFnRef.current = nextTrack;
 
-  // Bind HTML5 audio & authorized HTML5 video events
+  // Bind HTML5 audio & local HTML5 video events
   useEffect(() => {
-    const isLocalVideo = Boolean(currentTrack.videoUrl);
+    const isLocalVideo = Boolean(currentTrack?.videoUrl);
     const mediaEl: HTMLMediaElement | null = isLocalVideo
       ? localVideoElRef.current
       : audioRef.current;
     if (!mediaEl) return;
 
     const handleTimeUpdate = () => {
-      if (currentTrack.sourceType === 'demo') {
+      if (currentTrack?.sourceType === 'local') {
         setCurrentTime(mediaEl.currentTime);
       }
     };
     const handleLoadedMetadata = () => {
       if (
-        currentTrack.sourceType === 'demo' &&
+        currentTrack?.sourceType === 'local' &&
         Number.isFinite(mediaEl.duration) &&
         mediaEl.duration > 0
       ) {
@@ -2150,7 +2061,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const handleEnded = () => {
-      if (currentTrack.sourceType !== 'demo') return;
+      if (currentTrack?.sourceType !== 'local') return;
       if (repeat === 'one') {
         mediaEl.currentTime = 0;
         mediaEl
@@ -2162,10 +2073,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const handlePlay = () => {
-      if (currentTrack.sourceType === 'demo') setIsPlaying(true);
+      if (currentTrack?.sourceType === 'local') setIsPlaying(true);
     };
     const handlePause = () => {
-      if (currentTrack.sourceType === 'demo') setIsPlaying(false);
+      if (currentTrack?.sourceType === 'local') setIsPlaying(false);
     };
 
     mediaEl.addEventListener('timeupdate', handleTimeUpdate);
@@ -2181,16 +2092,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       mediaEl.removeEventListener('play', handlePlay);
       mediaEl.removeEventListener('pause', handlePause);
     };
-  }, [currentTrack.sourceType, currentTrack.videoUrl, repeat, nextTrack]);
+  }, [currentTrack?.sourceType, currentTrack?.videoUrl, repeat, nextTrack]);
 
-  // Bind HTML5 Spotify preview audio events separately (CORS-safe, independent of Web Audio node)
+  // Bind HTML5 Spotify preview audio events separately
   useEffect(() => {
     const pAudio = previewAudioRef.current;
     if (!pAudio) return;
 
     const onTimeUpdate = () => {
       if (
-        currentTrack.sourceType === 'spotify' &&
+        currentTrack?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview'
       ) {
         setCurrentTime(pAudio.currentTime);
@@ -2198,7 +2109,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onLoadedMetadata = () => {
       if (
-        currentTrack.sourceType === 'spotify' &&
+        currentTrack?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview' &&
         Number.isFinite(pAudio.duration) &&
         pAudio.duration > 0
@@ -2208,7 +2119,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onEnded = () => {
       if (
-        currentTrack.sourceType !== 'spotify' ||
+        currentTrack?.sourceType !== 'spotify' ||
         spotifyActiveModeRef.current !== 'preview'
       ) {
         return;
@@ -2225,7 +2136,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onPlay = () => {
       if (
-        currentTrack.sourceType === 'spotify' &&
+        currentTrack?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview'
       ) {
         setIsPlaying(true);
@@ -2233,7 +2144,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onPause = () => {
       if (
-        currentTrack.sourceType === 'spotify' &&
+        currentTrack?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview'
       ) {
         setIsPlaying(false);
@@ -2253,61 +2164,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       pAudio.removeEventListener('play', onPlay);
       pAudio.removeEventListener('pause', onPause);
     };
-  }, [currentTrack.sourceType, repeat, nextTrack]);
-
-  // Stable YouTube bridge registration (never recreated on volume/mute changes)
-  const registerYouTubeBridge = useCallback(
-    (bridge: YouTubePlayerBridge | null) => {
-      ytBridgeRef.current = bridge;
-      if (bridge) {
-        try {
-          bridge.setVolume(Math.round(volumeRef.current * 100));
-          bridge.setMuted(isMutedRef.current);
-        } catch {
-          // Ignore transient initial setup errors
-        }
-      }
-    },
-    []
-  );
-
-  const syncYouTubePlaybackState = useCallback(
-    (patch: {
-      isPlaying?: boolean;
-      currentTime?: number;
-      duration?: number;
-      ended?: boolean;
-      error?: string | null;
-    }) => {
-      if (currentTrack.sourceType !== 'youtube') return;
-      if (patch.isPlaying !== undefined) setIsPlaying(patch.isPlaying);
-      if (patch.currentTime !== undefined) setCurrentTime(patch.currentTime);
-      if (patch.duration !== undefined && patch.duration > 0) {
-        setDuration(patch.duration);
-      }
-      if (patch.error !== undefined) setPlaybackError(patch.error);
-      if (patch.ended) {
-        if (repeat === 'one') {
-          ytBridgeRef.current?.seekTo(0);
-          ytBridgeRef.current?.play();
-        } else {
-          nextTrack();
-        }
-      }
-    },
-    [currentTrack.sourceType, repeat, nextTrack]
-  );
+  }, [currentTrack?.sourceType, repeat, nextTrack]);
 
   const togglePlay = useCallback(() => {
+    if (!currentTrack) return;
     setPlaybackError(null);
-    if (currentTrack.sourceType === 'youtube') {
-      if (isPlaying) {
-        ytBridgeRef.current?.pause();
-      } else {
-        ytBridgeRef.current?.play();
-      }
-      return;
-    }
 
     if (currentTrack.sourceType === 'spotify') {
       if (spotifyActiveModeRef.current === 'sdk') {
@@ -2344,22 +2205,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (!mediaEl) return;
     if (mediaEl.paused) {
       ensureAudioAnalyser();
-      shouldAutoPlayDemoRef.current = true;
+      shouldAutoPlayLocalRef.current = true;
       mediaEl
         .play()
         .then(() => setIsPlaying(true))
         .catch(() => setIsPlaying(false));
     } else {
-      shouldAutoPlayDemoRef.current = false;
+      shouldAutoPlayLocalRef.current = false;
       mediaEl.pause();
       setIsPlaying(false);
     }
-  }, [
-    currentTrack,
-    isPlaying,
-    ensureAudioAnalyser,
-    startSpotifyPlayback,
-  ]);
+  }, [currentTrack, isPlaying, ensureAudioAnalyser, startSpotifyPlayback]);
 
   const playTrack = useCallback(
     (trackId: string, newQueue?: string[], trackObj?: Track) => {
@@ -2370,7 +2226,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (!target) return;
 
       setPlaybackError(null);
-      if (trackId !== currentTrack.id) {
+      if (trackId !== currentTrack?.id) {
         verifiedSyncedTrackRef.current = null;
       }
 
@@ -2380,15 +2236,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setQueue((prev) => [trackId, ...prev]);
       }
 
-      if (target.sourceType === 'youtube' && !target.youtubeVideoId) {
-        void resolveAndActivateYouTubeTrack(target);
-        return;
-      }
-
       if (target.sourceType === 'spotify') {
         shouldAutoPlaySpotifyRef.current = true;
         loadedSpotifyTrackIdRef.current = null;
-        if (trackId === currentTrack.id) {
+        if (trackId === currentTrack?.id) {
           loadedSpotifyTrackIdRef.current = target.id;
           void startSpotifyPlayback(target);
           return;
@@ -2397,27 +2248,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (target.sourceType === 'demo') {
-        ensureAudioAnalyser();
-        const mediaEl: HTMLMediaElement | null = target.videoUrl
-          ? localVideoElRef.current
-          : audioRef.current;
-        if (trackId === currentTrack.id && mediaEl) {
-          mediaEl.currentTime = 0;
-          shouldAutoPlayDemoRef.current = true;
-          mediaEl
-            .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => setIsPlaying(false));
-          return;
-        }
-        shouldAutoPlayDemoRef.current = true;
-      } else if (trackId === currentTrack.id) {
-        ytBridgeRef.current?.seekTo(0);
-        ytBridgeRef.current?.play();
+      ensureAudioAnalyser();
+      const mediaEl: HTMLMediaElement | null = target.videoUrl
+        ? localVideoElRef.current
+        : audioRef.current;
+      if (trackId === currentTrack?.id && mediaEl) {
+        mediaEl.currentTime = 0;
+        shouldAutoPlayLocalRef.current = true;
+        mediaEl
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
         return;
       }
-
+      shouldAutoPlayLocalRef.current = true;
       setCurrentTrackId(trackId);
     },
     [
@@ -2425,23 +2269,37 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       getTrackById,
       queue,
       ensureAudioAnalyser,
-      currentTrack.id,
-      resolveAndActivateYouTubeTrack,
+      currentTrack?.id,
       startSpotifyPlayback,
     ]
   );
 
-  const playAlbum = useCallback(
-    (albumId: string, startIndex = 0) => {
-      const album = getAlbumById(albumId);
-      if (!album || album.trackIds.length === 0) return;
-      const safeIdx = Math.max(
-        0,
-        Math.min(startIndex, album.trackIds.length - 1)
-      );
-      playTrack(album.trackIds[safeIdx], [...album.trackIds]);
+  const playTrackList = useCallback(
+    (trackList: Track[], startIndex = 0, shuffleOrder = false) => {
+      const playable = trackList.filter((t) => t.isPlayable !== false);
+      const list = playable.length > 0 ? playable : trackList;
+      if (list.length === 0) return;
+
+      registerTracks(list);
+      let orderedIds = list.map((t) => t.id);
+      if (shuffleOrder) {
+        setShuffle(true);
+        const copy = [...orderedIds];
+        for (let i = copy.length - 1; i > 0; i--) {
+          const j = Math.floor(Math.random() * (i + 1));
+          [copy[i], copy[j]] = [copy[j], copy[i]];
+        }
+        orderedIds = copy;
+        const firstTrack = list.find((t) => t.id === orderedIds[0]) || list[0];
+        playTrack(firstTrack.id, orderedIds, firstTrack);
+        return;
+      }
+
+      const safeIdx = Math.max(0, Math.min(startIndex, list.length - 1));
+      const target = list[safeIdx];
+      playTrack(target.id, orderedIds, target);
     },
-    [getAlbumById, playTrack]
+    [registerTracks, playTrack]
   );
 
   const playPlaylist = useCallback(
@@ -2458,10 +2316,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const prevTrack = useCallback(() => {
+    if (!currentTrack) return;
     if (currentTime > 3) {
-      if (currentTrack.sourceType === 'youtube') {
-        ytBridgeRef.current?.seekTo(0);
-      } else if (currentTrack.sourceType === 'spotify') {
+      if (currentTrack.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(0);
         } else if (previewAudioRef.current) {
@@ -2482,40 +2339,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const prevIdx = currentIdx <= 0 ? queue.length - 1 : currentIdx - 1;
     const prevId = queue[prevIdx];
     const prevTarget = getTrackById(prevId);
-    if (
-      prevTarget &&
-      prevTarget.sourceType === 'youtube' &&
-      !prevTarget.youtubeVideoId
-    ) {
-      void resolveAndActivateYouTubeTrack(prevTarget, {
-        queueSnapshot: queue,
-        direction: -1,
-      });
-      return;
-    }
 
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
-    shouldAutoPlayDemoRef.current = true;
+    shouldAutoPlayLocalRef.current = prevTarget?.sourceType === 'local';
     shouldAutoPlaySpotifyRef.current = prevTarget?.sourceType === 'spotify';
     setCurrentTrackId(prevId);
-  }, [
-    currentTime,
-    currentTrack.sourceType,
-    currentTrack.videoUrl,
-    currentTrack.id,
-    queue,
-    getTrackById,
-    resolveAndActivateYouTubeTrack,
-  ]);
+  }, [currentTrack, currentTime, queue, getTrackById]);
 
   const seek = useCallback(
     (seconds: number) => {
+      if (!currentTrack) return;
       const clamped = Math.max(0, Math.min(seconds, duration || 1));
       setCurrentTime(clamped);
-      if (currentTrack.sourceType === 'youtube') {
-        ytBridgeRef.current?.seekTo(clamped);
-      } else if (currentTrack.sourceType === 'spotify') {
+      if (currentTrack.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(clamped);
         } else if (previewAudioRef.current) {
@@ -2528,7 +2365,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (mediaEl) mediaEl.currentTime = clamped;
       }
     },
-    [currentTrack.sourceType, currentTrack.videoUrl, duration]
+    [currentTrack, duration]
   );
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
@@ -2584,48 +2421,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  const resetQueueToAlbum = useCallback(
-    (albumId: string) => {
-      const album = getAlbumById(albumId);
-      if (!album) return;
-      setQueue([...album.trackIds]);
-    },
-    [getAlbumById]
-  );
-
-  const replaceCurrentTrackMedia = useCallback(
-    (replacement: Track) => {
-      const merged: Track = {
-        ...replacement,
-        title: currentTrack.title || replacement.title,
-        artistName: currentTrack.artistName || replacement.artistName,
-        albumTitle: currentTrack.albumTitle || replacement.albumTitle,
-        officialArtwork:
-          currentTrack.officialArtwork ?? replacement.officialArtwork,
-        artwork:
-          currentTrack.officialArtwork ||
-          replacement.artwork ||
-          currentTrack.artwork,
-        musicBrainz: currentTrack.musicBrainz ?? replacement.musicBrainz,
-        metadataStatus:
-          currentTrack.metadataStatus === 'verified' ||
-          currentTrack.metadataStatus === 'manual'
-            ? currentTrack.metadataStatus
-            : replacement.metadataStatus,
-      };
-      registerTracks([merged], true);
-      setPlaybackError(null);
-      setQueue((prev) =>
-        prev.map((id) => (id === currentTrack.id ? merged.id : id))
-      );
-      setCurrentTrackId(merged.id);
-    },
-    [currentTrack, registerTracks]
-  );
-
-  // Lyrics Offset & Manual Overrides (persisted per YouTube video ID and lyrics version)
+  // Lyrics Offset & Manual Overrides
   const setLyricsOffset = useCallback(
     (offsetSec: number) => {
+      if (!currentTrack) return;
       const clamped = Math.max(-120, Math.min(180, Number(offsetSec.toFixed(2))));
       setLyricsOverrides((prev) => {
         const existing = prev[currentTrack.id];
@@ -2642,11 +2441,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         };
       });
     },
-    [currentTrack.id, activeLyricsVersionKey]
+    [currentTrack, activeLyricsVersionKey]
   );
 
   const adjustLyricsOffset = useCallback(
     (deltaSec: number) => {
+      if (!currentTrack) return;
       const next = Math.max(
         -120,
         Math.min(180, Number((lyricsOffset + deltaSec).toFixed(2)))
@@ -2666,11 +2466,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         };
       });
     },
-    [currentTrack.id, lyricsOffset, activeLyricsVersionKey]
+    [currentTrack, lyricsOffset, activeLyricsVersionKey]
   );
 
   const selectManualLyricsCandidate = useCallback(
     (candidate: LyricsCandidate) => {
+      if (!currentTrack) return;
       const verKey = `cand-${candidate.id}`;
       setLyricsOverrides((prev) => {
         const existing = prev[currentTrack.id];
@@ -2690,10 +2491,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         };
       });
     },
-    [currentTrack.id]
+    [currentTrack]
   );
 
   const clearManualLyricsSelection = useCallback(() => {
+    if (!currentTrack) return;
     verifiedSyncedTrackRef.current = null;
     setLyricsOverrides((prev) => {
       const existing = prev[currentTrack.id];
@@ -2705,7 +2507,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         },
       };
     });
-  }, [currentTrack.id]);
+  }, [currentTrack]);
 
   const updateTrackMetadataOverride = useCallback(
     (trackId: string, override: TrackMetadataOverride) => {
@@ -2714,7 +2516,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         ...prev,
         [trackId]: override,
       }));
-      // Reset manual lyrics selection so automatic lookup re-runs with corrected metadata
       setLyricsOverrides((prev) => {
         const existing = prev[trackId];
         if (!existing) return prev;
@@ -2880,9 +2681,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         artistId?: string;
         artistName?: string;
         playlistId?: string;
-        youtubePlaylistId?: string;
-        youtubeChannelId?: string;
-        mbReleaseId?: string;
       }
     ) => {
       setHistory((prev) => [
@@ -2893,9 +2691,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           artistId: selectedArtistId,
           artistName: selectedArtistName,
           playlistId: selectedPlaylistId,
-          youtubePlaylistId: selectedYouTubePlaylistId,
-          youtubeChannelId: selectedYouTubeChannelId,
-          mbReleaseId: selectedMbReleaseId,
         },
       ]);
       setActiveView(view);
@@ -2903,9 +2698,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedArtistId(params?.artistId ?? null);
       setSelectedArtistName(params?.artistName ?? null);
       setSelectedPlaylistId(params?.playlistId ?? null);
-      setSelectedYouTubePlaylistId(params?.youtubePlaylistId ?? null);
-      setSelectedYouTubeChannelId(params?.youtubeChannelId ?? null);
-      setSelectedMbReleaseId(params?.mbReleaseId ?? null);
 
       if (view !== 'home' && settings.visualMode !== 'normal') {
         setSettings((prev) => ({ ...prev, visualMode: 'normal' }));
@@ -2917,9 +2709,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       selectedArtistId,
       selectedArtistName,
       selectedPlaylistId,
-      selectedYouTubePlaylistId,
-      selectedYouTubeChannelId,
-      selectedMbReleaseId,
       settings.visualMode,
     ]
   );
@@ -2932,9 +2721,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setSelectedArtistId(null);
         setSelectedArtistName(null);
         setSelectedPlaylistId(null);
-        setSelectedYouTubePlaylistId(null);
-        setSelectedYouTubeChannelId(null);
-        setSelectedMbReleaseId(null);
         return prev;
       }
       const last = prev[prev.length - 1];
@@ -2943,9 +2729,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedArtistId(last.artistId);
       setSelectedArtistName(last.artistName);
       setSelectedPlaylistId(last.playlistId);
-      setSelectedYouTubePlaylistId(last.youtubePlaylistId);
-      setSelectedYouTubeChannelId(last.youtubeChannelId);
-      setSelectedMbReleaseId(last.mbReleaseId);
       return prev.slice(0, -1);
     });
   }, []);
@@ -2954,7 +2737,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const updateSettings = useCallback((patch: Partial<VybeSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
-      // Keep per-preset clockConfig synchronized when legacy top-level clock fields change
       if (
         patch.showClock !== undefined ||
         patch.clockFormat !== undefined ||
@@ -3003,7 +2785,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setLayoutPreset = useCallback((preset: LayoutPresetId) => {
-    // Switching presets must NEVER interrupt playback, reload tracks, or clear queue/lyrics
     setSelectedLayoutModule(null);
     setSettings((prev) => {
       const presetClock =
@@ -3159,7 +2940,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
-  // Floating Video Window customization & safe hide/restore (pauses YouTube when hidden)
   const updateVideoWindow = useCallback((patch: Partial<VideoWindowState>) => {
     setSettings((prev) => ({
       ...prev,
@@ -3180,46 +2960,34 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const toggleVideoWindowHidden = useCallback(
-    (explicitHidden?: boolean) => {
-      setSettings((prev) => {
-        const nextHidden =
-          explicitHidden !== undefined
-            ? explicitHidden
-            : !prev.videoWindow.hidden;
-        if (nextHidden && currentTrack.sourceType === 'youtube') {
-          ytBridgeRef.current?.pause();
-        }
-        return {
-          ...prev,
-          videoWindow: {
-            ...prev.videoWindow,
-            hidden: nextHidden,
-            minimized: nextHidden ? prev.videoWindow.minimized : false,
-          },
-        };
-      });
-    },
-    [currentTrack.sourceType]
-  );
-
-  const toggleVideoWindowMinimized = useCallback(
-    (explicitMin?: boolean) => {
-      setSettings((prev) => ({
+  const toggleVideoWindowHidden = useCallback((explicitHidden?: boolean) => {
+    setSettings((prev) => {
+      const nextHidden =
+        explicitHidden !== undefined
+          ? explicitHidden
+          : !prev.videoWindow.hidden;
+      return {
         ...prev,
-        videoWindow: clampVideoWindow({
+        videoWindow: {
           ...prev.videoWindow,
-          minimized:
-            explicitMin !== undefined
-              ? explicitMin
-              : !prev.videoWindow.minimized,
-        }),
-      }));
-    },
-    []
-  );
+          hidden: nextHidden,
+          minimized: nextHidden ? prev.videoWindow.minimized : false,
+        },
+      };
+    });
+  }, []);
 
-  // Configurable 3s / 5s Auto-hide timer (always paused while Edit Layout or menus are active)
+  const toggleVideoWindowMinimized = useCallback((explicitMin?: boolean) => {
+    setSettings((prev) => ({
+      ...prev,
+      videoWindow: clampVideoWindow({
+        ...prev.videoWindow,
+        minimized:
+          explicitMin !== undefined ? explicitMin : !prev.videoWindow.minimized,
+      }),
+    }));
+  }, []);
+
   const autoHideDelayMs =
     settings.visibilityMode === 'auto-3s'
       ? 3000
@@ -3308,7 +3076,56 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
 
-  // Keep DEFAULT_LAYOUT_GEOMETRIES referenced so module defaults always stay aligned
+  const loadLocalMediaFile = useCallback(
+    (file: File) => {
+      const url = URL.createObjectURL(file);
+      const isVideoFile =
+        file.type.startsWith('video/') ||
+        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(file.name);
+      const cleanName = file.name.replace(/\.[^.]+$/, '');
+      const parts = cleanName.split(/\s+[-–—]\s+/);
+      const artistName =
+        parts.length >= 2
+          ? parts[0].trim()
+          : isVideoFile
+            ? 'Local Video'
+            : 'Local Audio';
+      const title =
+        parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
+      const trackId = `local-${Date.now()}`;
+      const localTrack: Track = {
+        id: trackId,
+        sourceType: 'local',
+        mediaKind: isVideoFile ? 'video' : 'audio',
+        audioUrl: isVideoFile ? undefined : url,
+        videoUrl: isVideoFile ? url : undefined,
+        title: title || (isVideoFile ? 'Local Video' : 'Local Audio Track'),
+        artistId: 'art-local',
+        artistName: artistName || 'Local File',
+        albumId: 'local-session',
+        albumTitle: isVideoFile ? 'Authorized HTML5 Video' : 'Local Audio Session',
+        trackNumber: 1,
+        duration: 180,
+        artwork: '',
+        genre: isVideoFile ? 'HTML5 Video' : 'Local File',
+        sourceLabel: isVideoFile
+          ? 'Local HTML5 Video'
+          : 'Local Audio File',
+        lyrics: null,
+      };
+      setLocalAudioTracks((prev) => [localTrack, ...prev]);
+      ensureAudioAnalyser();
+      shouldAutoPlayLocalRef.current = true;
+      setPlaybackError(null);
+      if (isVideoFile) {
+        setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
+      }
+      setQueue((prev) => [trackId, ...prev]);
+      setCurrentTrackId(trackId);
+    },
+    [ensureAudioAnalyser]
+  );
+
   void DEFAULT_LAYOUT_GEOMETRIES;
 
   const value: VybeContextValue = {
@@ -3318,18 +3135,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     localAudioTracks,
     carouselEntries,
     artistReleasesLoading,
-    youtubeConfigured,
-    youtubeNotice,
-    discoveredYouTubeTracks,
+    homeFeed,
+    homeFeedLoading,
+    homeFeedError,
+    refreshHomeFeed,
+    homeSurfaceMode,
+    setHomeSurfaceMode,
     spotifyStatus,
     spotifySdkStatus,
     spotifySdkReady,
     refreshSpotifyStatus,
-    resolvingTrackId,
     registerTracks,
     getTrackById,
-    getAlbumById,
-    getArtistById,
     currentTrack,
     currentAlbum,
     queue,
@@ -3343,11 +3160,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setIsQueueOpen,
     playbackError,
     clearPlaybackError,
-    registerYouTubeBridge,
-    syncYouTubePlaybackState,
     togglePlay,
     playTrack,
-    playAlbum,
+    playTrackList,
     playPlaylist,
     nextTrack,
     prevTrack,
@@ -3359,8 +3174,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     addToQueue,
     removeFromQueue,
     moveQueueItem,
-    resetQueueToAlbum,
-    replaceCurrentTrackMedia,
     lyricsState,
     lyricsOffset,
     setLyricsOffset,
@@ -3370,98 +3183,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     updateTrackMetadataOverride,
     readAudioBands,
     audioAnalyserAvailable,
-    playLocalMediaFile: (file: File) => {
-      const url = URL.createObjectURL(file);
-      const isVideoFile =
-        file.type.startsWith('video/') ||
-        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(file.name);
-      const cleanName = file.name.replace(/\.[^.]+$/, '');
-      const parts = cleanName.split(/\s+[-–—]\s+/);
-      const artistName =
-        parts.length >= 2
-          ? parts[0].trim()
-          : isVideoFile
-            ? 'Local Video'
-            : 'Local Audio';
-      const title =
-        parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
-      const trackId = `local-${Date.now()}`;
-      const localTrack: Track = {
-        id: trackId,
-        sourceType: 'demo',
-        mediaKind: isVideoFile ? 'video' : 'audio',
-        audioUrl: isVideoFile ? undefined : url,
-        videoUrl: isVideoFile ? url : undefined,
-        title: title || (isVideoFile ? 'Local Video' : 'Local Audio Track'),
-        artistId: 'art-local',
-        artistName: artistName || 'Local File',
-        albumId: DEMO_ALBUMS[0].id,
-        albumTitle: isVideoFile ? 'Authorized HTML5 Video' : 'Local Audio Session',
-        trackNumber: 1,
-        duration: 180,
-        artwork: DEMO_ALBUMS[0].artwork,
-        genre: isVideoFile ? 'HTML5 Video' : 'Local File',
-        sourceLabel: isVideoFile
-          ? 'Authorized HTML5 Video (Fullscreen + Web Audio Analyser)'
-          : 'Authorized Local File (Web Audio Analyser)',
-        lyrics: null,
-      };
-      setLocalAudioTracks((prev) => [localTrack, ...prev]);
-      ensureAudioAnalyser();
-      shouldAutoPlayDemoRef.current = true;
-      setPlaybackError(null);
-      if (isVideoFile) {
-        setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
-      }
-      setQueue((prev) => [trackId, ...prev]);
-      setCurrentTrackId(trackId);
-    },
-    playLocalAudioFile: (file: File) => {
-      const url = URL.createObjectURL(file);
-      const isVideoFile =
-        file.type.startsWith('video/') ||
-        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(file.name);
-      const cleanName = file.name.replace(/\.[^.]+$/, '');
-      const parts = cleanName.split(/\s+[-–—]\s+/);
-      const artistName =
-        parts.length >= 2
-          ? parts[0].trim()
-          : isVideoFile
-            ? 'Local Video'
-            : 'Local Audio';
-      const title =
-        parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
-      const trackId = `local-${Date.now()}`;
-      const localTrack: Track = {
-        id: trackId,
-        sourceType: 'demo',
-        mediaKind: isVideoFile ? 'video' : 'audio',
-        audioUrl: isVideoFile ? undefined : url,
-        videoUrl: isVideoFile ? url : undefined,
-        title: title || (isVideoFile ? 'Local Video' : 'Local Audio Track'),
-        artistId: 'art-local',
-        artistName: artistName || 'Local File',
-        albumId: DEMO_ALBUMS[0].id,
-        albumTitle: isVideoFile ? 'Authorized HTML5 Video' : 'Local Audio Session',
-        trackNumber: 1,
-        duration: 180,
-        artwork: DEMO_ALBUMS[0].artwork,
-        genre: isVideoFile ? 'HTML5 Video' : 'Local File',
-        sourceLabel: isVideoFile
-          ? 'Authorized HTML5 Video (Fullscreen + Web Audio Analyser)'
-          : 'Authorized Local File (Web Audio Analyser)',
-        lyrics: null,
-      };
-      setLocalAudioTracks((prev) => [localTrack, ...prev]);
-      ensureAudioAnalyser();
-      shouldAutoPlayDemoRef.current = true;
-      setPlaybackError(null);
-      if (isVideoFile) {
-        setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
-      }
-      setQueue((prev) => [trackId, ...prev]);
-      setCurrentTrackId(trackId);
-    },
+    playLocalMediaFile: loadLocalMediaFile,
+    playLocalAudioFile: loadLocalMediaFile,
     registerLocalVideoElement,
     carouselIndex,
     setCarouselIndex,
@@ -3483,9 +3206,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     selectedArtistId,
     selectedArtistName,
     selectedPlaylistId,
-    selectedYouTubePlaylistId,
-    selectedYouTubeChannelId,
-    selectedMbReleaseId,
     searchQuery,
     setSearchQuery,
     canGoBack: history.length > 0 || activeView !== 'home',

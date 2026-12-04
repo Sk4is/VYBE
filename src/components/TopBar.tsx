@@ -5,6 +5,8 @@ import { useVybe } from '../context/VybeContext';
 export function TopBar() {
   const {
     activeView,
+    homeSurfaceMode,
+    setHomeSurfaceMode,
     canGoBack,
     goBack,
     navigateTo,
@@ -20,7 +22,9 @@ export function TopBar() {
   const isVideoBgNormal = false;
 
   const canEditHomeLayout =
-    activeView === 'home' && settings.visualMode === 'normal';
+    activeView === 'home' &&
+    homeSurfaceMode === 'stage' &&
+    settings.visualMode === 'normal';
 
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -86,14 +90,32 @@ export function TopBar() {
         >
           <button
             type="button"
-            onClick={() => navigateTo('home')}
+            onClick={() => {
+              setHomeSurfaceMode('stage');
+              navigateTo('home');
+            }}
             className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
-              activeView === 'home'
+              activeView === 'home' && homeSurfaceMode === 'stage'
                 ? 'text-white border-white/75'
                 : 'text-zinc-300/75 border-transparent hover:text-white'
             }`}
           >
-            Explore
+            Stage
+          </button>
+          <button
+            type="button"
+            onClick={() => {
+              if (isEditingLayout) setIsEditingLayout(false);
+              setHomeSurfaceMode('feed');
+              navigateTo('home');
+            }}
+            className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
+              activeView === 'home' && homeSurfaceMode === 'feed'
+                ? 'text-white border-white/75'
+                : 'text-zinc-300/75 border-transparent hover:text-white'
+            }`}
+          >
+            For You
           </button>
           <button
             type="button"

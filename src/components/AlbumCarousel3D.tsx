@@ -1,7 +1,8 @@
-import { ChevronLeft, ChevronRight, Disc3, Loader2 } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Disc3, Loader2, Search, Sparkles } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useCallback, useEffect, useRef } from 'react';
+import { useCallback, useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { startSpotifyAuthPopup } from '../services/spotifyProvider';
 import { ArtworkImage } from './ArtworkImage';
 
 function getCircularOffset(index: number, active: number, total: number): number {
@@ -23,6 +24,10 @@ export function AlbumCarousel3D({
     setCarouselIndex,
     artistReleasesLoading,
     currentTrack,
+    spotifyStatus,
+    refreshSpotifyStatus,
+    homeFeedLoading,
+    setHomeSurfaceMode,
     navigateTo,
     togglePlay,
     settings,
@@ -31,6 +36,25 @@ export function AlbumCarousel3D({
   const total = carouselEntries.length;
   const safeIndex = total > 0 ? carouselIndex % total : 0;
   const wheelLockRef = useRef<number>(0);
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const [stageWidth, setStageWidth] = useState<number>(860);
+
+  useEffect(() => {
+    const el = stageRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        if (entry.contentRect.width > 0) {
+          setStageWidth(entry.contentRect.width);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [total, artistReleasesLoading]);
+
+  const spacingScale =
+    stageWidth > 0 ? Math.min(1, Math.max(0.58, stageWidth / 860)) : 1;
 
   const stepCarousel = useCallback(
     (delta: number) => {
@@ -77,22 +101,105 @@ export function AlbumCarousel3D({
         <div className="w-[186px] h-[186px] xl:w-[200px] xl:h-[200px] rounded-xl vybe-glass-subtle flex flex-col items-center justify-center gap-2.5">
           <Loader2 className="w-6 h-6 text-zinc-200 animate-spin" />
           <span className="text-[11px] text-zinc-300 px-3 text-center">
-            Loading {currentTrack.artistName} releases...
+            Loading {currentTrack?.artistName || 'Spotify'} releases...
           </span>
         </div>
       </section>
     );
   }
 
-  if (total === 0) return null;
+  if (total === 0) {
+    return (
+      <section
+        aria-label="Spotify Stage Prompt"
+        className={`relative flex flex-col items-center justify-center w-full ${
+          embedded ? 'h-full' : 'py-6'
+        }`}
+      >
+        <div className="w-[270px] sm:w-[310px] rounded-3xl vybe-glass-floating p-5 text-center space-y-3">
+          {!spotifyStatus?.authenticated ? (
+            <>
+              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
+                <Sparkles className="w-5 h-5 text-emerald-300" />
+              </div>
+              <div className="space-y-1">
+                <p className="font-display text-sm font-semibold text-white">
+                  Connect Spotify
+                </p>
+                <p className="text-[11px] text-zinc-300/85 leading-relaxed">
+                  Sign in with Spotify to unlock your album stage, search, and
+                  playback.
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    void startSpotifyAuthPopup().then(() =>
+                      refreshSpotifyStatus()
+                    );
+                  }}
+                  className="px-4 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors"
+                >
+                  Connect
+                </button>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('settings')}
+                  className="px-3.5 py-1.5 rounded-full vybe-glass-subtle hover:bg-white/15 text-zinc-200 text-xs font-medium transition-colors"
+                >
+                  Settings
+                </button>
+              </div>
+            </>
+          ) : homeFeedLoading ? (
+            <div className="flex flex-col items-center gap-2 py-4">
+              <Loader2 className="w-5 h-5 text-zinc-200 animate-spin" />
+              <p className="text-xs text-zinc-300">Loading Spotify albums...</p>
+            </div>
+          ) : (
+            <>
+              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-white/10">
+                <Disc3 className="w-5 h-5 text-zinc-200" />
+              </div>
+              <div className="space-y-1">
+                <p className="font-display text-sm font-semibold text-white">
+                  Explore Spotify
+                </p>
+                <p className="text-[11px] text-zinc-300/85 leading-relaxed">
+                  Search any artist or album, or open your For You discovery
+                  feed.
+                </p>
+              </div>
+              <div className="flex items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => navigateTo('search')}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                >
+                  <Search className="w-3.5 h-3.5" />
+                  <span>Search</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setHomeSurfaceMode('feed')}
+                  className="px-3.5 py-1.5 rounded-full vybe-glass-subtle hover:bg-white/15 text-zinc-200 text-xs font-medium transition-colors"
+                >
+                  For You
+                </button>
+              </div>
+            </>
+          )}
+        </div>
+      </section>
+    );
+  }
 
   const selected = carouselEntries[safeIndex] ?? carouselEntries[0];
 
   const handleActivateCenter = () => {
-    if (selected.kind === 'mb-release' && selected.mbRelease) {
-      navigateTo('mb-album', { mbReleaseId: selected.mbRelease.id });
-    } else if (selected.kind === 'album' && selected.albumId) {
-      navigateTo('album', { albumId: selected.albumId });
+    if (selected.kind === 'spotify-album' && selected.spotifyAlbum) {
+      navigateTo('album', { albumId: selected.spotifyAlbum.id });
     } else if (selected.kind === 'track-fallback') {
       togglePlay();
     }
@@ -108,7 +215,8 @@ export function AlbumCarousel3D({
     >
       {/* Compact Curved CoverFlow 3D Perspective Stage */}
       <div
-        className="relative w-full max-w-4xl h-[218px] sm:h-[238px] xl:h-[256px] flex items-center justify-center"
+        ref={stageRef}
+        className="relative w-full max-w-4xl h-[196px] sm:h-[214px] xl:h-[232px] flex items-center justify-center"
         style={{
           perspective: '1320px',
           transformStyle: 'preserve-3d',
@@ -133,10 +241,9 @@ export function AlbumCarousel3D({
           if (!visible) return null;
 
           const sign = offset === 0 ? 0 : offset > 0 ? 1 : -1;
+          const baseOffsetX = absOffset === 1 ? 162 : absOffset === 2 ? 286 : 382;
           const translateX =
-            offset === 0
-              ? 0
-              : sign * (absOffset === 1 ? 162 : absOffset === 2 ? 286 : 382);
+            offset === 0 ? 0 : sign * Math.round(baseOffsetX * spacingScale);
           const translateY = absOffset * absOffset * 3.8;
           const translateZ = isCenter
             ? 34
@@ -208,7 +315,7 @@ export function AlbumCarousel3D({
                 zIndex,
                 transformStyle: 'preserve-3d',
               }}
-              className="absolute cursor-pointer group"
+              className="absolute cursor-pointer group rounded-2xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
               role="button"
               tabIndex={isCenter ? 0 : -1}
               aria-label={
@@ -227,9 +334,9 @@ export function AlbumCarousel3D({
                 }
               }}
             >
-              {/* Compact 176-206px Square Cover with Top-Edge Specular Glaze */}
+              {/* Exact Square Cover with Clipped Rounded Frame */}
               <div
-                className={`relative w-[176px] h-[176px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl overflow-hidden transition-shadow duration-500 ${
+                className={`relative aspect-square w-[176px] h-[176px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl overflow-hidden isolate transition-shadow duration-500 ${
                   entry.isCurrentRelease
                     ? 'ring-2 ring-white/60'
                     : isCenter
@@ -238,20 +345,20 @@ export function AlbumCarousel3D({
                 }`}
                 style={{
                   boxShadow: isCenter
-                    ? '0 26px 58px -12px rgba(0, 0, 0, 0.85), 0 0 46px -8px rgba(var(--vybe-glow), 0.42), inset 0 1px 0 rgba(255, 255, 255, 0.35)'
-                    : '0 18px 38px -10px rgba(0, 0, 0, 0.76)',
+                    ? '0 22px 48px -12px rgba(0, 0, 0, 0.8), 0 0 40px -10px rgba(var(--vybe-glow), 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35)'
+                    : '0 16px 34px -10px rgba(0, 0, 0, 0.72)',
                 }}
               >
                 <ArtworkImage
                   src={entry.artwork}
                   alt={`${entry.title} artwork`}
                   fallbackLabel={entry.title}
-                  className="w-full h-full object-cover"
+                  className="w-full h-full object-cover object-center"
                 />
 
-                {/* Soft top-glass edge sheen */}
+                {/* Soft top-glass edge sheen clipped strictly to cover */}
                 <div
-                  className="absolute inset-0 pointer-events-none"
+                  className="absolute inset-0 rounded-2xl pointer-events-none"
                   style={{
                     background:
                       'linear-gradient(155deg, rgba(255,255,255,0.18) 0%, transparent 32%, rgba(0,0,0,0.22) 100%)',
@@ -268,8 +375,8 @@ export function AlbumCarousel3D({
                   />
                 )}
 
-                <div className="absolute inset-0 bg-gradient-to-tr from-black/25 via-transparent to-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
-                  {isCenter && entry.kind === 'mb-release' && (
+                <div className="absolute inset-0 rounded-2xl bg-gradient-to-tr from-black/25 via-transparent to-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+                  {isCenter && entry.kind === 'spotify-album' && (
                     <div className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] font-medium text-white border border-white/20 flex items-center gap-1.5">
                       <Disc3 className="w-3.5 h-3.5" />
                       <span>Tracklist</span>
@@ -277,28 +384,6 @@ export function AlbumCarousel3D({
                   )}
                 </div>
               </div>
-
-              {/* Sculpted Mirror Reflection */}
-              {absOffset <= 2 && entry.artwork && (
-                <div
-                  className="hidden sm:block w-full h-11 mt-1.5 rounded-2xl overflow-hidden pointer-events-none opacity-30"
-                  style={{
-                    transform: 'scaleY(-1)',
-                    maskImage:
-                      'linear-gradient(to bottom, rgba(0,0,0,0.68) 0%, transparent 92%)',
-                    WebkitMaskImage:
-                      'linear-gradient(to bottom, rgba(0,0,0,0.68) 0%, transparent 92%)',
-                  }}
-                  aria-hidden="true"
-                >
-                  <img
-                    src={entry.artwork}
-                    alt=""
-                    referrerPolicy="no-referrer"
-                    className="w-full h-[194px] xl:h-[206px] object-cover blur-[1.5px]"
-                  />
-                </div>
-              )}
             </motion.div>
           );
         })}
@@ -310,7 +395,7 @@ export function AlbumCarousel3D({
               type="button"
               onClick={() => stepCarousel(-1)}
               aria-label="Previous cover in carousel"
-              className="absolute left-2 sm:left-6 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-70 hover:opacity-100"
+              className="absolute left-1 sm:left-3 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-75 hover:opacity-100"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -318,7 +403,7 @@ export function AlbumCarousel3D({
               type="button"
               onClick={() => stepCarousel(1)}
               aria-label="Next cover in carousel"
-              className="absolute right-2 sm:right-6 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-70 hover:opacity-100"
+              className="absolute right-1 sm:right-3 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-75 hover:opacity-100"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -327,7 +412,7 @@ export function AlbumCarousel3D({
       </div>
 
       {/* Minimal Caption & Pagination Dots */}
-      <div className="mt-1 flex flex-col items-center gap-2 z-20 max-w-md px-4">
+      <div className="mt-2 flex flex-col items-center gap-2 z-20 max-w-md px-4">
         <button
           type="button"
           onClick={handleActivateCenter}

@@ -101,11 +101,13 @@ export function LargeClock({
         ? paletteColor
         : 'rgb(var(--vybe-accent))';
 
-  // Layered typography effects: glow, shadow depth, 3D extrusion
+  // Layered typography effects: glow, shadow depth, 3D extrusion (strictly text-local)
   const shadows: string[] = [];
-  if (cfg.shadowDepth > 0) {
-    const sAlpha = (cfg.shadowDepth / 100) * 0.65;
-    shadows.push(`0 10px ${18 + cfg.shadowDepth * 0.3}px rgba(0, 0, 0, ${sAlpha.toFixed(2)})`);
+  if (cfg.shadowDepth > 0 || (!cfg.glassPanel && cfg.backdropContrast > 0)) {
+    const contrastBoost = !cfg.glassPanel ? (cfg.backdropContrast / 100) * 0.45 : 0;
+    const sAlpha = Math.min(0.85, (cfg.shadowDepth / 100) * 0.65 + contrastBoost);
+    const sBlur = 18 + cfg.shadowDepth * 0.3 + (!cfg.glassPanel ? cfg.backdropContrast * 0.18 : 0);
+    shadows.push(`0 10px ${Math.round(sBlur)}px rgba(0, 0, 0, ${sAlpha.toFixed(2)})`);
   }
   if (cfg.extrusion > 0) {
     const steps = Math.max(2, Math.round((cfg.extrusion / 100) * 5));
@@ -164,7 +166,6 @@ export function LargeClock({
   const glassAlpha = cfg.glassPanel
     ? Math.max(0.03, ((100 - cfg.glassTransparency) / 100) * 0.24)
     : 0;
-  const backdropAlpha = (cfg.backdropContrast / 100) * 0.38;
 
   const fontClass = getClockFontClass(cfg.fontStyle);
 
@@ -222,17 +223,16 @@ export function LargeClock({
         className={`relative inline-flex flex-col items-center justify-center transition-all duration-500 ${
           cfg.glassPanel ? 'rounded-3xl px-6 py-3 backdrop-blur-xl' : 'px-3 py-1'
         }`}
-        style={{
-          background: cfg.glassPanel
-            ? `linear-gradient(150deg, rgba(255,255,255,${(glassAlpha * 0.75).toFixed(3)}) 0%, rgba(12,15,24,${glassAlpha.toFixed(3)}) 100%)`
-            : backdropAlpha > 0.02
-              ? `radial-gradient(ellipse at center, rgba(4, 6, 12, ${backdropAlpha.toFixed(2)}) 0%, transparent 74%)`
-              : undefined,
-          boxShadow: cfg.glassPanel
-            ? '0 20px 50px -15px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.22)'
-            : undefined,
-          border: cfg.glassPanel ? '1px solid rgba(255,255,255,0.14)' : undefined,
-        }}
+        style={
+          cfg.glassPanel
+            ? {
+                background: `linear-gradient(150deg, rgba(255,255,255,${(glassAlpha * 0.75).toFixed(3)}) 0%, rgba(12,15,24,${glassAlpha.toFixed(3)}) 100%)`,
+                boxShadow:
+                  '0 20px 50px -15px rgba(0,0,0,0.6), inset 0 1px 0 rgba(255,255,255,0.22)',
+                border: '1px solid rgba(255,255,255,0.14)',
+              }
+            : undefined
+        }
       >
         {cfg.showDate && (
           <span

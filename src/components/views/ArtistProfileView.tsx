@@ -1,63 +1,60 @@
 import {
   AlertTriangle,
   ArrowLeft,
+  Check,
   Disc3,
-  ExternalLink,
-  Film,
   Heart,
   ListPlus,
   Loader2,
   Pause,
   Play,
-  Users,
+  Shuffle,
+  Sparkles,
+  UserPlus,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
-import {
-  fetchArtistMusicVideos,
-  fetchArtistProfile,
-} from '../../services/metadataService';
 import { formatTime } from '../../services/musicProvider';
-import { resolvePlayableTrack } from '../../services/musicSearchService';
-import { ArtistCollaboration, ArtistProfileData, Track } from '../../types/music';
+import {
+  fetchSpotifyArtistAlbums,
+  fetchSpotifyArtistProfile,
+  setSpotifyArtistFollowing,
+  SpotifyServiceError,
+  startSpotifyAuthPopup,
+} from '../../services/spotifyProvider';
+import {
+  SpotifyAlbumSummary,
+  SpotifyArtistAlbumGroup,
+  SpotifyArtistProfileData,
+  Track,
+} from '../../types/music';
 import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
 
-function formatViewCount(views?: number | null): string | null {
-  if (!views || !Number.isFinite(views) || views <= 0) return null;
-  if (views >= 1_000_000_000) {
-    return `${(views / 1_000_000_000).toFixed(1).replace(/\.0$/, '')}B YouTube views`;
+function formatFollowers(count: number | null): string | null {
+  if (count === null || !Number.isFinite(count) || count <= 0) return null;
+  if (count >= 1_000_000) {
+    return `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M followers`;
   }
-  if (views >= 1_000_000) {
-    return `${(views / 1_000_000).toFixed(1).replace(/\.0$/, '')}M YouTube views`;
+  if (count >= 1_000) {
+    return `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K followers`;
   }
-  if (views >= 1_000) {
-    return `${(views / 1_000).toFixed(1).replace(/\.0$/, '')}K YouTube views`;
-  }
-  return `${views.toLocaleString()} YouTube views`;
+  return `${count.toLocaleString()} followers`;
 }
 
-function toSafeImageSrc(url?: string | null): string {
-  if (!url) return '';
-  if (url.startsWith('https://')) {
-    return `/api/thumbnail?url=${encodeURIComponent(url)}`;
-  }
-  return url;
-}
+type DiscographyTab = 'album' | 'single' | 'compilation' | 'appears_on';
 
 export function ArtistProfileView() {
   const {
     selectedArtistId,
     selectedArtistName,
-    artists,
-    albums,
-    tracks,
-    getArtistById,
+    spotifyStatus,
+    refreshSpotifyStatus,
     registerTracks,
     currentTrack,
     isPlaying,
-    playTrack,
+    playTrackList,
     togglePlay,
     addToQueue,
     isFavoriteTrack,
@@ -65,36 +62,39 @@ export function ArtistProfileView() {
     navigateTo,
     goBack,
     settings,
-    youtubeConfigured,
-    resolvingTrackId,
   } = useVybe();
 
-  const demoArtist = selectedArtistId ? getArtistById(selectedArtistId) : undefined;
-  const resolvedArtistName =
+  const targetArtistId =
+    selectedArtistId?.trim() ||
+    (!selectedArtistName && currentTrack?.artistId.startsWith('sp-art-')
+      ? currentTrack.artistId
+      : '');
+  const targetArtistName =
     selectedArtistName?.trim() ||
-    demoArtist?.name ||
-    currentTrack.artistName ||
-    artists[0].name;
+    (!targetArtistId ? currentTrack?.artistName || '' : '');
 
-  const isLocalDemoOnly = Boolean(
-    demoArtist &&
-      (!selectedArtistName ||
-        selectedArtistName.trim().toLowerCase() === demoArtist.name.toLowerCase())
-  );
+  const spAuthenticated = Boolean(spotifyStatus?.authenticated);
 
-  const [loading, setLoading] = useState(!isLocalDemoOnly);
-  const [error, setError] = useState<string | null>(null);
-  const [profile, setProfile] = useState<ArtistProfileData | null>(null);
-  const [matchingCollabId, setMatchingCollabId] = useState<string | null>(null);
-  const [collabError, setCollabError] = useState<{
+  const [loading, setLoading] = useState(Boolean(spAuthenticated && (targetArtistId || targetArtistName)));
+  const [error, setError] = useState<{
     message: string;
-    searchUrl: string;
+    needsReconnect: boolean;
   } | null>(null);
-  const [loadingMusicVideos, setLoadingMusicVideos] = useState(false);
-  const [musicVideosError, setMusicVideosError] = useState<string | null>(null);
+  const [profile, setProfile] = useState<SpotifyArtistProfileData | null>(null);
+  const [activeTab, setActiveTab] = useState<DiscographyTab>('album');
+  const [extraAlbums, setExtraAlbums] = useState<
+    Partial<Record<SpotifyArtistAlbumGroup, SpotifyAlbumSummary[]>>
+  >({});
+  const [hasMoreByGroup, setHasMoreByGroup] = useState<
+    Partial<Record<SpotifyArtistAlbumGroup, number | null>>
+  >({});
+  const [loadingMoreGroup, setLoadingMoreGroup] = useState(false);
+  const [followBusy, setFollowBusy] = useState(false);
+  const [followNotice, setFollowNotice] = useState<string | null>(null);
+  const [retryCounter, setRetryCounter] = useState(0);
 
   useEffect(() => {
-    if (isLocalDemoOnly) {
+    if (!spAuthenticated || (!targetArtistId && !targetArtistName)) {
       setLoading(false);
       setError(null);
       setProfile(null);
@@ -104,28 +104,56 @@ export function ArtistProfileView() {
     const controller = new AbortController();
     setLoading(true);
     setError(null);
-    setCollabError(null);
-    setMusicVideosError(null);
+    setFollowNotice(null);
+    setExtraAlbums({});
+    setHasMoreByGroup({});
 
-    const mbArtistId =
-      selectedArtistId && !demoArtist ? selectedArtistId : undefined;
-
-    fetchArtistProfile(resolvedArtistName, mbArtistId, controller.signal)
+    fetchSpotifyArtistProfile(
+      {
+        id: targetArtistId || undefined,
+        name: targetArtistName || undefined,
+      },
+      controller.signal
+    )
       .then((data) => {
         if (controller.signal.aborted) return;
-        const toRegister = [...data.popularTracks, ...data.musicVideos];
-        if (toRegister.length > 0) {
-          registerTracks(toRegister);
+        if (data.popularTracks.length > 0) {
+          registerTracks(data.popularTracks);
         }
         setProfile(data);
+        setHasMoreByGroup({
+          album: data.hasMorePrimary ? data.albums.length : null,
+          single: data.hasMorePrimary ? data.singlesAndEps.length : null,
+          compilation: data.hasMoreSecondary ? data.compilations.length : null,
+          appears_on: data.hasMoreSecondary ? data.appearsOn.length : null,
+        });
+        // Pick first non-empty discography tab cleanly
+        if (data.albums.length > 0) setActiveTab('album');
+        else if (data.singlesAndEps.length > 0) setActiveTab('single');
+        else if (data.compilations.length > 0) setActiveTab('compilation');
+        else if (data.appearsOn.length > 0) setActiveTab('appears_on');
+        else setActiveTab('album');
       })
       .catch((err) => {
         if (controller.signal.aborted) return;
-        setError(
-          err instanceof Error
-            ? err.message
-            : 'Unable to load artist profile right now.'
-        );
+        if (err instanceof SpotifyServiceError) {
+          if (err.code === 'SPOTIFY_UNAUTHENTICATED') {
+            void refreshSpotifyStatus();
+          }
+          setError({
+            message: err.message,
+            needsReconnect:
+              err.needsScopeReconnect || err.code === 'SPOTIFY_UNAUTHENTICATED',
+          });
+        } else {
+          setError({
+            message:
+              err instanceof Error
+                ? err.message
+                : 'Unable to load artist profile right now.',
+            needsReconnect: false,
+          });
+        }
       })
       .finally(() => {
         if (!controller.signal.aborted) setLoading(false);
@@ -133,264 +161,151 @@ export function ArtistProfileView() {
 
     return () => controller.abort();
   }, [
-    isLocalDemoOnly,
-    resolvedArtistName,
-    selectedArtistId,
-    demoArtist,
+    spAuthenticated,
+    targetArtistId,
+    targetArtistName,
     registerTracks,
+    refreshSpotifyStatus,
+    retryCounter,
   ]);
 
-  const handleLoadMusicVideos = async () => {
-    if (!profile || loadingMusicVideos) return;
-    setLoadingMusicVideos(true);
-    setMusicVideosError(null);
-    try {
-      const mvs = await fetchArtistMusicVideos(profile.name);
-      if (mvs.length > 0) {
-        registerTracks(mvs);
-        setProfile((prev) => (prev ? { ...prev, musicVideos: mvs } : prev));
-      } else {
-        setMusicVideosError(`No official music videos found for ${profile.name}.`);
-      }
-    } catch (err) {
-      setMusicVideosError(
-        err instanceof Error
-          ? err.message
-          : 'Unable to load music videos right now.'
+  const handleConnectSpotify = async () => {
+    await startSpotifyAuthPopup();
+    await refreshSpotifyStatus();
+  };
+
+  const handleToggleFollow = async () => {
+    if (!profile || followBusy) return;
+    if (!profile.followSupported) {
+      setFollowNotice(
+        'Reconnect Spotify in Settings to grant follow permissions.'
       );
-    } finally {
-      setLoadingMusicVideos(false);
+      return;
     }
-  };
-
-  const handlePlayCollaboration = async (collab: ArtistCollaboration) => {
-    setMatchingCollabId(collab.id);
-    setCollabError(null);
-
+    const nextFollow = !profile.isFollowing;
+    setFollowBusy(true);
+    setFollowNotice(null);
     try {
-      const res = await resolvePlayableTrack({
-        title: collab.title,
-        artistName: collab.artistCredit,
-        duration: collab.duration,
-        recordingId: collab.recordingId,
-        releaseDate: collab.releaseDate,
-        featuredArtists: collab.partnerArtists,
-      });
-
-      if (!res.ok || !res.track) {
-        setCollabError({
-          message:
-            res.message ||
-            `No embeddable YouTube playback found for "${collab.title}".`,
-          searchUrl: res.externalSearchUrl,
-        });
-        return;
+      const res = await setSpotifyArtistFollowing(profile.id, nextFollow);
+      setProfile((prev) =>
+        prev ? { ...prev, isFollowing: res.isFollowing } : prev
+      );
+    } catch (err) {
+      if (err instanceof SpotifyServiceError && err.needsScopeReconnect) {
+        setFollowNotice(
+          'Reconnect Spotify to grant artist follow permissions.'
+        );
+      } else {
+        setFollowNotice('Unable to update follow status right now.');
       }
-
-      const enriched: Track = {
-        ...res.track,
-        musicBrainz: {
-          recordingId: collab.recordingId,
-          artistId: profile?.artistId || undefined,
-          confidence: 'high',
-        },
-        metadataStatus: 'verified',
-      };
-
-      registerTracks([enriched], true);
-      playTrack(enriched.id, undefined, enriched);
     } finally {
-      setMatchingCollabId(null);
+      setFollowBusy(false);
     }
   };
 
-  if (isLocalDemoOnly && demoArtist) {
-    const artistAlbums = albums.filter((a) => a.artistId === demoArtist.id);
-    const artistTracks = tracks.filter((t) => t.artistId === demoArtist.id);
+  const discographyGroups = useMemo(() => {
+    if (!profile) return [];
+    const mergeUnique = (
+      base: SpotifyAlbumSummary[],
+      extra?: SpotifyAlbumSummary[]
+    ) => {
+      if (!extra || extra.length === 0) return base;
+      const seen = new Set(base.map((b) => b.id));
+      return [...base, ...extra.filter((e) => !seen.has(e.id))];
+    };
+    return [
+      {
+        id: 'album' as const,
+        label: 'Albums',
+        items: mergeUnique(profile.albums, extraAlbums.album),
+      },
+      {
+        id: 'single' as const,
+        label: 'Singles & EPs',
+        items: mergeUnique(profile.singlesAndEps, extraAlbums.single),
+      },
+      {
+        id: 'compilation' as const,
+        label: 'Compilations',
+        items: mergeUnique(profile.compilations, extraAlbums.compilation),
+      },
+      {
+        id: 'appears_on' as const,
+        label: 'Appears On',
+        items: mergeUnique(profile.appearsOn, extraAlbums.appears_on),
+      },
+    ];
+  }, [profile, extraAlbums]);
+
+  const currentTabData =
+    discographyGroups.find((g) => g.id === activeTab) || discographyGroups[0];
+  const nextGroupOffset = hasMoreByGroup[activeTab] ?? null;
+
+  const handleLoadMoreGroup = async () => {
+    if (!profile || nextGroupOffset === null || loadingMoreGroup) return;
+    setLoadingMoreGroup(true);
+    try {
+      const res = await fetchSpotifyArtistAlbums(
+        profile.id,
+        activeTab,
+        nextGroupOffset
+      );
+      setExtraAlbums((prev) => ({
+        ...prev,
+        [activeTab]: [...(prev[activeTab] || []), ...res.items],
+      }));
+      setHasMoreByGroup((prev) => ({
+        ...prev,
+        [activeTab]: res.hasMore ? res.nextOffset : null,
+      }));
+    } catch {
+      // Non-fatal pagination error
+    } finally {
+      setLoadingMoreGroup(false);
+    }
+  };
+
+  const renderTrackArtists = (track: Track) => {
+    const list =
+      track.artists && track.artists.length > 0
+        ? track.artists
+        : [
+            {
+              id: track.artistId,
+              spotifyId: track.artistId.replace(/^sp-art-/, ''),
+              name: track.artistName,
+            },
+          ];
 
     return (
-      <motion.div
-        initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
-        animate={{ opacity: 1, y: 0 }}
-        transition={{ duration: 0.35 }}
-        className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
-      >
-        <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-8">
-          <div className="flex items-center justify-between">
+      <span className="truncate">
+        {list.map((a, idx) => (
+          <span key={`${a.id}-${idx}`}>
+            {idx > 0 && ', '}
             <button
               type="button"
-              onClick={goBack}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15 transition-colors"
+              onClick={(e) => {
+                e.stopPropagation();
+                navigateTo('artist', {
+                  artistId: a.id || undefined,
+                  artistName: a.name,
+                });
+              }}
+              className="hover:text-white hover:underline underline-offset-2 text-left"
             >
-              <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
+              {a.name}
             </button>
-          </div>
-
-          <div className="flex flex-col md:flex-row gap-6 items-start md:items-center">
-            <div className="w-36 h-36 sm:w-44 sm:h-44 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 shadow-2xl">
-              <ArtworkImage
-                src={demoArtist.artwork}
-                alt={`${demoArtist.name} artwork`}
-                className="w-full h-full object-cover"
-              />
-            </div>
-
-            <div className="flex-1 min-w-0">
-              <p className="text-xs font-medium text-zinc-400">
-                Demonstration Artist Profile
-              </p>
-              <h1 className="font-display text-3xl sm:text-4xl font-semibold text-white mt-1 tracking-tight">
-                {demoArtist.name}
-              </h1>
-              <div className="mt-2 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-400">
-                <span>{demoArtist.origin}</span>
-                <span aria-hidden="true">·</span>
-                <span>{demoArtist.activeYears}</span>
-                <span aria-hidden="true">·</span>
-                <span>{demoArtist.genres.join(', ')}</span>
-              </div>
-
-              <p className="mt-3 text-sm text-zinc-200 leading-relaxed max-w-2xl">
-                {demoArtist.bio}
-              </p>
-
-              {artistTracks.length > 0 && (
-                <div className="mt-5">
-                  <button
-                    type="button"
-                    onClick={() =>
-                      playTrack(
-                        artistTracks[0].id,
-                        artistTracks.map((t) => t.id)
-                      )
-                    }
-                    className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white transition-transform active:scale-95"
-                    style={{
-                      backgroundColor: 'rgb(var(--vybe-primary))',
-                    }}
-                  >
-                    <Play className="w-4 h-4 fill-white" />
-                    <span>Play Artist Mix</span>
-                  </button>
-                </div>
-              )}
-            </div>
-          </div>
-
-          <div>
-            <h2 className="font-display text-lg font-semibold text-white mb-3">
-              Popular Tracks
-            </h2>
-            <div className="space-y-1">
-              {artistTracks.map((track, idx) => {
-                const isActive = currentTrack.id === track.id;
-                const liked = isFavoriteTrack(track.id);
-
-                return (
-                  <div
-                    key={track.id}
-                    onClick={() =>
-                      isActive
-                        ? togglePlay()
-                        : playTrack(
-                            track.id,
-                            artistTracks.map((t) => t.id)
-                          )
-                    }
-                    className={`group flex items-center justify-between gap-4 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
-                      isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'
-                    }`}
-                  >
-                    <div className="flex items-center gap-3 min-w-0">
-                      <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400">
-                        {isActive && isPlaying ? (
-                          <Pause className="w-3.5 h-3.5 text-white mx-auto" />
-                        ) : (
-                          idx + 1
-                        )}
-                      </span>
-                      <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0">
-                        <ArtworkImage
-                          src={track.artwork}
-                          alt={track.title}
-                          className="w-full h-full object-cover"
-                        />
-                      </div>
-                      <div className="min-w-0">
-                        <p className="text-sm font-medium text-white truncate">
-                          {track.title}
-                        </p>
-                        <p className="text-xs text-zinc-400 truncate">
-                          {track.albumTitle}
-                        </p>
-                      </div>
-                    </div>
-
-                    <div
-                      className="flex items-center gap-2 shrink-0"
-                      onClick={(e) => e.stopPropagation()}
-                    >
-                      <button
-                        type="button"
-                        onClick={() => toggleFavoriteTrack(track.id)}
-                        aria-label="Toggle favorite"
-                        className={`p-1.5 rounded-lg ${
-                          liked ? 'text-rose-400' : 'text-zinc-400 hover:text-white'
-                        }`}
-                      >
-                        <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
-                      </button>
-                      <AddToPlaylistButton trackId={track.id} compact />
-                      <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right">
-                        {formatTime(track.duration)}
-                      </span>
-                    </div>
-                  </div>
-                );
-              })}
-            </div>
-          </div>
-
-          <div>
-            <h2 className="font-display text-lg font-semibold text-white mb-4">
-              Albums
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-5">
-              {artistAlbums.map((album) => (
-                <button
-                  key={album.id}
-                  type="button"
-                  onClick={() => navigateTo('album', { albumId: album.id })}
-                  className="group text-left p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
-                >
-                  <div className="aspect-square rounded-xl overflow-hidden mb-3">
-                    <ArtworkImage
-                      src={album.artwork}
-                      alt={album.title}
-                      className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                    />
-                  </div>
-                  <p className="font-display text-sm font-semibold text-white truncate">
-                    {album.title}
-                  </p>
-                  <p className="text-xs text-zinc-400 mt-0.5">
-                    {album.year} · {album.trackIds.length} tracks
-                  </p>
-                </button>
-              ))}
-            </div>
-          </div>
-        </div>
-      </motion.div>
+          </span>
+        ))}
+      </span>
     );
-  }
+  };
 
   return (
     <motion.div
-      initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
+      initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.35 }}
+      transition={{ duration: 0.3 }}
       className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
       <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-8">
@@ -403,157 +318,220 @@ export function ArtistProfileView() {
             <ArrowLeft className="w-4 h-4" />
             <span>Back</span>
           </button>
-
-          {profile?.imageSource && (
-            <span className="text-[11px] text-zinc-400">
-              Metadata: MusicBrainz{profile.bioSource ? ` & ${profile.bioSource}` : ''}
-            </span>
-          )}
         </div>
 
-        {loading ? (
+        {!spAuthenticated ? (
+          <div className="py-14 flex flex-col items-center text-center space-y-4">
+            <div className="w-14 h-14 rounded-2xl flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
+              <Sparkles className="w-6 h-6 text-emerald-300" />
+            </div>
+            <div className="space-y-1.5">
+              <h2 className="font-display text-xl font-semibold text-white">
+                Connect Spotify to View Artists
+              </h2>
+              <p className="text-sm text-zinc-300 max-w-md">
+                Sign in with your Spotify account to explore full artist
+                profiles, top tracks, and discographies.
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => void handleConnectSpotify()}
+              className="px-6 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold transition-colors"
+            >
+              Connect Spotify
+            </button>
+          </div>
+        ) : !targetArtistId && !targetArtistName ? (
+          <div className="py-14 flex flex-col items-center text-center space-y-3 text-zinc-300">
+            <Disc3 className="w-8 h-8 text-zinc-400" />
+            <p className="text-sm">
+              Select an artist from Search, an album, or the currently playing
+              song to view their profile.
+            </p>
+            <button
+              type="button"
+              onClick={() => navigateTo('search')}
+              className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white transition-colors"
+            >
+              Search Spotify
+            </button>
+          </div>
+        ) : loading ? (
           <div className="py-20 flex flex-col items-center gap-3 text-zinc-300">
             <Loader2 className="w-6 h-6 animate-spin" />
-            <p className="text-sm">Loading profile for {resolvedArtistName}...</p>
+            <p className="text-sm">
+              Loading {targetArtistName || 'artist'} from Spotify...
+            </p>
           </div>
         ) : error || !profile ? (
           <div className="py-14 flex flex-col items-center gap-3 text-center text-zinc-300">
             <AlertTriangle className="w-6 h-6 text-amber-300" />
-            <p className="text-sm">
-              {error || `Unable to load verified artist profile for ${resolvedArtistName}.`}
+            <p className="text-sm max-w-md">
+              {error?.message ||
+                `Unable to load Spotify profile for ${targetArtistName || 'this artist'}.`}
             </p>
+            <div className="flex items-center gap-2">
+              {error?.needsReconnect && (
+                <button
+                  type="button"
+                  onClick={() => void handleConnectSpotify()}
+                  className="px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-semibold"
+                >
+                  Reconnect Spotify
+                </button>
+              )}
+              <button
+                type="button"
+                onClick={() => setRetryCounter((c) => c + 1)}
+                className="px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white"
+              >
+                Retry
+              </button>
+            </div>
           </div>
         ) : (
           <>
             {/* Artist Hero */}
             <div className="flex flex-col md:flex-row gap-6 items-start md:items-center border-b border-white/10 pb-7">
               <div
-                className="w-36 h-36 sm:w-44 sm:h-44 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25"
+                className="w-36 h-36 sm:w-44 sm:h-44 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 bg-zinc-900"
                 style={{
                   boxShadow:
                     '0 22px 54px -12px rgba(0,0,0,0.75), 0 0 44px -10px rgba(var(--vybe-glow), 0.36)',
                 }}
               >
                 <ArtworkImage
-                  src={toSafeImageSrc(profile.image)}
-                  alt={`${profile.name}`}
+                  src={profile.artwork}
+                  alt={profile.name}
                   fallbackLabel={profile.name}
                   className="w-full h-full object-cover"
                 />
               </div>
 
               <div className="flex-1 min-w-0">
-                <p className="text-xs font-medium text-zinc-400">
-                  Artist Profile
-                  {profile.disambiguation ? ` · ${profile.disambiguation}` : ''}
-                </p>
+                <p className="text-xs font-medium text-zinc-400">Artist</p>
                 <h1 className="font-display text-3xl sm:text-4xl font-semibold text-white mt-1 tracking-tight text-balance">
                   {profile.name}
                 </h1>
 
-                {(profile.origin ||
-                  profile.activeYears ||
-                  profile.genres.length > 0) && (
-                  <div className="mt-2.5 flex flex-wrap items-center gap-2 text-xs sm:text-sm text-zinc-300">
-                    {profile.origin && <span>{profile.origin}</span>}
-                    {profile.origin && profile.activeYears && (
-                      <span aria-hidden="true" className="text-zinc-500">
-                        ·
-                      </span>
-                    )}
-                    {profile.activeYears && (
-                      <span className="tabular-nums">{profile.activeYears}</span>
-                    )}
-                    {profile.genres.length > 0 && (
-                      <>
-                        {(profile.origin || profile.activeYears) && (
-                          <span aria-hidden="true" className="text-zinc-500">
-                            ·
-                          </span>
-                        )}
-                        <span className="text-zinc-300/90">
-                          {profile.genres.join(', ')}
-                        </span>
-                      </>
-                    )}
-                  </div>
-                )}
-
-                {profile.bio && (
-                  <p className="mt-3 text-sm text-zinc-200/95 leading-relaxed max-w-2xl">
-                    {profile.bio}
+                {formatFollowers(profile.followers) && (
+                  <p className="mt-1.5 text-sm text-zinc-300 tabular-nums">
+                    {formatFollowers(profile.followers)}
                   </p>
                 )}
 
-                {profile.popularTracks.length > 0 && (
-                  <div className="mt-5 flex flex-wrap items-center gap-3">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        playTrack(
-                          profile.popularTracks[0].id,
-                          profile.popularTracks.map((t) => t.id),
-                          profile.popularTracks[0]
-                        )
-                      }
-                      className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white transition-transform active:scale-95"
-                      style={{
-                        backgroundColor: 'rgb(var(--vybe-primary))',
-                        boxShadow: '0 8px 24px -4px rgba(var(--vybe-glow), 0.45)',
-                      }}
-                    >
-                      <Play className="w-4 h-4 fill-white" />
-                      <span>Play Popular Tracks</span>
-                    </button>
+                {profile.genres.length > 0 && (
+                  <div className="mt-3 flex flex-wrap gap-1.5">
+                    {profile.genres.slice(0, 5).map((genre) => (
+                      <span
+                        key={genre}
+                        className="px-2.5 py-1 rounded-full bg-white/[0.07] border border-white/10 text-[11px] text-zinc-200 capitalize"
+                      >
+                        {genre}
+                      </span>
+                    ))}
                   </div>
+                )}
+
+                <div className="mt-5 flex flex-wrap items-center gap-2.5">
+                  {profile.popularTracks.length > 0 && (
+                    <>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playTrackList(profile.popularTracks, 0, false)
+                        }
+                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white transition-transform active:scale-95"
+                        style={{
+                          backgroundColor: 'rgb(var(--vybe-primary))',
+                          boxShadow:
+                            '0 8px 24px -4px rgba(var(--vybe-glow), 0.45)',
+                        }}
+                      >
+                        <Play className="w-4 h-4 fill-white" />
+                        <span>Play Popular</span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() =>
+                          playTrackList(profile.popularTracks, 0, true)
+                        }
+                        className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 transition-colors"
+                      >
+                        <Shuffle className="w-4 h-4" />
+                        <span>Shuffle</span>
+                      </button>
+                    </>
+                  )}
+
+                  <button
+                    type="button"
+                    onClick={() => void handleToggleFollow()}
+                    disabled={followBusy}
+                    title={
+                      profile.followSupported
+                        ? profile.isFollowing
+                          ? 'Unfollow artist on Spotify'
+                          : 'Follow artist on Spotify'
+                        : 'Reconnect Spotify in Settings to follow artists'
+                    }
+                    className={`flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium transition-colors disabled:opacity-60 ${
+                      profile.isFollowing
+                        ? 'bg-white/20 text-white border border-white/25'
+                        : 'vybe-glass-subtle text-zinc-200 hover:bg-white/15'
+                    }`}
+                  >
+                    {profile.isFollowing ? (
+                      <>
+                        <Check className="w-4 h-4 text-emerald-300" />
+                        <span>Following</span>
+                      </>
+                    ) : (
+                      <>
+                        <UserPlus className="w-4 h-4" />
+                        <span>Follow</span>
+                      </>
+                    )}
+                  </button>
+                </div>
+
+                {followNotice && (
+                  <p className="mt-2 text-xs text-amber-200">{followNotice}</p>
                 )}
               </div>
             </div>
 
             {/* Popular Tracks */}
             {profile.popularTracks.length > 0 && (
-              <section>
-                <div className="flex flex-wrap items-baseline justify-between gap-2 mb-3">
-                  <h2 className="font-display text-lg font-semibold text-white">
-                    Popular Tracks
-                  </h2>
-                  <span className="text-xs text-zinc-400">
-                    {profile.popularityBasis === 'youtube-views'
-                      ? 'Ranked by YouTube video views'
-                      : profile.popularityBasis === 'musicbrainz-recordings'
-                        ? 'MusicBrainz catalog · Resolves playback on click'
-                        : 'Discography recordings'}
-                  </span>
-                </div>
-
+              <section className="space-y-3">
+                <h2 className="font-display text-lg font-semibold text-white">
+                  Popular
+                </h2>
                 <div className="space-y-1">
                   {profile.popularTracks.map((track, idx) => {
-                    const isActive = currentTrack.id === track.id;
-                    const isResolving = resolvingTrackId === track.id;
+                    const isActive = currentTrack?.id === track.id;
                     const liked = isFavoriteTrack(track.id);
-                    const viewsLabel = formatViewCount(track.youtubeViewCount);
+                    const playable = track.isPlayable !== false;
 
                     return (
                       <div
                         key={track.id}
-                        onClick={() =>
-                          isActive
-                            ? togglePlay()
-                            : playTrack(
-                                track.id,
-                                profile.popularTracks.map((t) => t.id),
-                                track
-                              )
-                        }
-                        className={`group flex items-center justify-between gap-4 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
-                          isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'
-                        }`}
+                        onClick={() => {
+                          if (!playable) return;
+                          if (isActive) togglePlay();
+                          else playTrackList(profile.popularTracks, idx);
+                        }}
+                        className={`group flex items-center justify-between gap-4 px-3 py-2.5 rounded-xl transition-colors ${
+                          playable
+                            ? 'cursor-pointer'
+                            : 'opacity-50 cursor-not-allowed'
+                        } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
                       >
-                        <div className="flex items-center gap-3 min-w-0">
+                        <div className="flex items-center gap-3 min-w-0 flex-1">
                           <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                            {isResolving ? (
-                              <Loader2 className="w-3.5 h-3.5 text-white animate-spin mx-auto" />
-                            ) : isActive && isPlaying ? (
+                            {isActive && isPlaying ? (
                               <Pause className="w-3.5 h-3.5 text-white mx-auto" />
                             ) : (
                               idx + 1
@@ -566,16 +544,38 @@ export function ArtistProfileView() {
                               className="w-full h-full object-cover"
                             />
                           </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-white truncate">
-                              {track.title}
-                            </p>
-                            <p className="text-xs text-zinc-400 truncate">
-                              {track.featuredArtists && track.featuredArtists.length > 0
-                                ? `${track.artistName} ft. ${track.featuredArtists.join(', ')}`
-                                : track.artistName}
-                              {viewsLabel ? ` · ${viewsLabel}` : ''}
-                            </p>
+                          <div className="min-w-0 flex-1">
+                            <div className="flex items-center gap-1.5">
+                              <p className="text-sm font-medium text-white truncate">
+                                {track.title}
+                              </p>
+                              {track.explicit && (
+                                <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                                  E
+                                </span>
+                              )}
+                            </div>
+                            <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
+                              {renderTrackArtists(track)}
+                              {track.albumTitle &&
+                                track.albumId.startsWith('sp-alb-') && (
+                                  <>
+                                    <span>·</span>
+                                    <button
+                                      type="button"
+                                      onClick={(e) => {
+                                        e.stopPropagation();
+                                        navigateTo('album', {
+                                          albumId: track.albumId,
+                                        });
+                                      }}
+                                      className="hover:text-white hover:underline underline-offset-2 truncate"
+                                    >
+                                      {track.albumTitle}
+                                    </button>
+                                  </>
+                                )}
+                            </div>
                           </div>
                         </div>
 
@@ -588,10 +588,14 @@ export function ArtistProfileView() {
                             onClick={() => toggleFavoriteTrack(track.id, track)}
                             aria-label="Toggle favorite"
                             className={`p-1.5 rounded-lg ${
-                              liked ? 'text-rose-400' : 'text-zinc-400 hover:text-white'
+                              liked
+                                ? 'text-rose-400'
+                                : 'text-zinc-400 hover:text-white'
                             }`}
                           >
-                            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+                            <Heart
+                              className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                            />
                           </button>
                           <button
                             type="button"
@@ -618,353 +622,99 @@ export function ArtistProfileView() {
               </section>
             )}
 
-            {/* Studio Albums */}
-            {profile.albums.length > 0 && (
-              <section>
-                <div className="flex items-baseline justify-between gap-2 mb-4">
-                  <h2 className="font-display text-lg font-semibold text-white">
-                    Albums
-                  </h2>
-                  <span className="text-xs text-zinc-400">
-                    Click an album for verified tracklist
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {profile.albums.map((alb) => (
-                    <button
-                      key={alb.id}
-                      type="button"
-                      onClick={() => navigateTo('mb-album', { mbReleaseId: alb.id })}
-                      className="group text-left p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden mb-3 bg-zinc-900">
-                        <ArtworkImage
-                          src={toSafeImageSrc(alb.artwork)}
-                          alt={alb.title}
-                          fallbackLabel={alb.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="font-display text-sm font-semibold text-white truncate">
-                        {alb.title}
-                      </p>
-                      <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                        {alb.releaseDate ? alb.releaseDate.slice(0, 4) : 'Album'}
-                        {alb.releaseDate ? ` · ${alb.releaseDate}` : ''}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
+            {/* Discography Tabs */}
+            <section className="space-y-4">
+              <div className="flex flex-wrap items-center justify-between gap-3">
+                <h2 className="font-display text-lg font-semibold text-white">
+                  Discography
+                </h2>
 
-            {/* EPs */}
-            {profile.eps.length > 0 && (
-              <section>
-                <div className="flex items-baseline justify-between gap-2 mb-4">
-                  <h2 className="font-display text-lg font-semibold text-white">
-                    EPs
-                  </h2>
-                  <span className="text-xs text-zinc-400">
-                    Click an EP for verified tracklist
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {profile.eps.map((rel) => (
-                    <button
-                      key={rel.id}
-                      type="button"
-                      onClick={() => navigateTo('mb-album', { mbReleaseId: rel.id })}
-                      className="group text-left p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden mb-3 bg-zinc-900">
-                        <ArtworkImage
-                          src={toSafeImageSrc(rel.artwork)}
-                          alt={rel.title}
-                          fallbackLabel={rel.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="font-display text-sm font-semibold text-white truncate">
-                        {rel.title}
-                      </p>
-                      <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                        EP{rel.releaseDate ? ` · ${rel.releaseDate}` : ''}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Singles */}
-            {profile.singles.length > 0 && (
-              <section>
-                <div className="flex items-baseline justify-between gap-2 mb-4">
-                  <h2 className="font-display text-lg font-semibold text-white">
-                    Singles
-                  </h2>
-                  <span className="text-xs text-zinc-400">
-                    Click a single for verified tracklist
-                  </span>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {profile.singles.map((rel) => (
-                    <button
-                      key={rel.id}
-                      type="button"
-                      onClick={() => navigateTo('mb-album', { mbReleaseId: rel.id })}
-                      className="group text-left p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden mb-3 bg-zinc-900">
-                        <ArtworkImage
-                          src={toSafeImageSrc(rel.artwork)}
-                          alt={rel.title}
-                          fallbackLabel={rel.title}
-                          className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                        />
-                      </div>
-                      <p className="font-display text-sm font-semibold text-white truncate">
-                        {rel.title}
-                      </p>
-                      <p className="text-xs text-zinc-400 mt-0.5 tabular-nums">
-                        Single{rel.releaseDate ? ` · ${rel.releaseDate}` : ''}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
-            )}
-
-            {/* Verified Collaborations */}
-            {profile.collaborations.length > 0 && (
-              <section>
-                <div className="flex items-center gap-2 mb-3">
-                  <Users className="w-4 h-4 text-zinc-300" />
-                  <h2 className="font-display text-lg font-semibold text-white">
-                    Collaborations &amp; Featured Appearances
-                  </h2>
-                </div>
-
-                {collabError && (
-                  <div className="mb-3 rounded-2xl p-3 bg-amber-500/15 border border-amber-400/25 flex flex-wrap items-center justify-between gap-2 text-xs text-amber-100">
-                    <div className="flex items-center gap-2 min-w-0">
-                      <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-                      <span>{collabError.message}</span>
-                    </div>
-                    <a
-                      href={collabError.searchUrl}
-                      target="_blank"
-                      rel="noopener noreferrer"
-                      className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white font-medium transition-colors shrink-0"
-                    >
-                      <ExternalLink className="w-3.5 h-3.5" />
-                      <span>Search on YouTube</span>
-                    </a>
-                  </div>
-                )}
-
-                <div className="grid grid-cols-1 md:grid-cols-2 gap-2.5">
-                  {profile.collaborations.map((collab) => {
-                    const isMatching = matchingCollabId === collab.id;
+                <div
+                  role="tablist"
+                  aria-label="Discography categories"
+                  className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-white/[0.05] border border-white/10"
+                >
+                  {discographyGroups.map((grp) => {
+                    const active = activeTab === grp.id;
                     return (
-                      <div
-                        key={collab.id}
-                        className="flex items-center justify-between gap-3 p-3 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
+                      <button
+                        key={grp.id}
+                        type="button"
+                        role="tab"
+                        aria-selected={active}
+                        onClick={() => setActiveTab(grp.id)}
+                        className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'bg-white text-zinc-950'
+                            : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                        }`}
                       >
-                        <button
-                          type="button"
-                          onClick={() => handlePlayCollaboration(collab)}
-                          disabled={matchingCollabId !== null}
-                          className="flex items-center gap-3 min-w-0 flex-1 text-left disabled:opacity-60"
-                        >
-                          <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0">
-                            {isMatching ? (
-                              <Loader2 className="w-4 h-4 text-white animate-spin" />
-                            ) : (
-                              <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-sm font-medium text-white truncate">
-                              {collab.title}
-                            </p>
-                            <p className="text-xs text-zinc-400 truncate">
-                              {collab.artistCredit}
-                              {collab.releaseDate
-                                ? ` · ${collab.releaseDate.slice(0, 4)}`
-                                : ''}
-                            </p>
-                          </div>
-                        </button>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          {collab.partnerArtists.slice(0, 1).map((partner) => (
-                            <button
-                              key={partner}
-                              type="button"
-                              onClick={() =>
-                                navigateTo('artist', { artistName: partner })
-                              }
-                              className="px-2.5 py-1 rounded-lg text-[11px] font-medium text-zinc-200 bg-white/10 hover:bg-white/20 transition-colors max-w-[120px] truncate"
-                              title={`Open ${partner} profile`}
-                            >
-                              {partner}
-                            </button>
-                          ))}
-                          {collab.duration > 0 && (
-                            <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right">
-                              {formatTime(collab.duration)}
-                            </span>
-                          )}
-                        </div>
-                      </div>
+                        {grp.label}
+                        {grp.items.length > 0 ? ` (${grp.items.length})` : ''}
+                      </button>
                     );
                   })}
                 </div>
-              </section>
-            )}
+              </div>
 
-            {/* Official & Publisher Music Videos (only populated from cache or explicit user request) */}
-            {(profile.musicVideos.length > 0 || youtubeConfigured) && (
-              <section>
-                <div className="flex flex-wrap items-center justify-between gap-2 mb-4">
-                  <div className="flex items-center gap-2">
-                    <Film className="w-4 h-4 text-zinc-300" />
-                    <h2 className="font-display text-lg font-semibold text-white">
-                      Music Videos
-                    </h2>
-                  </div>
-                  {profile.musicVideos.length > 0 ? (
-                    <span className="text-xs text-zinc-400">
-                      Artist &amp; official publisher channels
-                    </span>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={handleLoadMusicVideos}
-                      disabled={loadingMusicVideos}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 disabled:opacity-50 transition-colors"
-                    >
-                      {loadingMusicVideos ? (
-                        <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                      ) : (
-                        <Film className="w-3.5 h-3.5" />
-                      )}
-                      <span>
-                        {loadingMusicVideos ? 'Loading Videos...' : 'Load Music Videos'}
-                      </span>
-                    </button>
-                  )}
+              {!currentTabData || currentTabData.items.length === 0 ? (
+                <div className="py-10 text-center text-xs text-zinc-400 vybe-glass-subtle rounded-2xl">
+                  No releases found in {currentTabData?.label || 'this category'}.
                 </div>
-
-                {musicVideosError && (
-                  <p className="text-xs text-amber-200 mb-3">{musicVideosError}</p>
-                )}
-
-                {profile.musicVideos.length > 0 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                    {profile.musicVideos.map((mv) => {
-                      const isActive = currentTrack.id === mv.id;
-                      const liked = isFavoriteTrack(mv.id);
-                      const viewsLabel = formatViewCount(mv.youtubeViewCount);
-
-                      return (
-                        <div
-                          key={mv.id}
-                          className={`group rounded-2xl p-3 vybe-glass-subtle transition-colors ${
-                            isActive ? 'bg-white/15 ring-1 ring-white/25' : 'hover:bg-white/10'
-                          }`}
-                        >
-                          <button
-                            type="button"
-                            onClick={() =>
-                              isActive
-                                ? togglePlay()
-                                : playTrack(
-                                    mv.id,
-                                    profile.musicVideos.map((v) => v.id),
-                                    mv
-                                  )
-                            }
-                            className="w-full text-left"
-                          >
-                            <div className="relative aspect-video rounded-xl overflow-hidden bg-zinc-900 mb-3">
-                              <ArtworkImage
-                                src={mv.artwork}
-                                alt={mv.title}
-                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                              />
-                              <div className="absolute inset-0 bg-black/25 group-hover:bg-black/10 transition-colors flex items-center justify-center">
-                                <div className="w-10 h-10 rounded-full bg-black/60 backdrop-blur-md border border-white/25 flex items-center justify-center">
-                                  {isActive && isPlaying ? (
-                                    <Pause className="w-4 h-4 text-white" />
-                                  ) : (
-                                    <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                                  )}
-                                </div>
-                              </div>
-                              <span className="absolute bottom-2 right-2 px-1.5 py-0.5 rounded bg-black/75 text-[10px] font-mono-tabular text-zinc-100">
-                                {formatTime(mv.duration)}
-                              </span>
-                            </div>
-
-                            <p className="font-display text-sm font-semibold text-white truncate">
-                              {mv.title}
-                            </p>
-                            <p className="text-xs text-zinc-400 truncate mt-0.5">
-                              {mv.originalChannel || mv.artistName}
-                              {viewsLabel ? ` · ${viewsLabel}` : ''}
-                            </p>
-                          </button>
-
-                          <div className="mt-2.5 pt-2 border-t border-white/10 flex items-center justify-end gap-1">
-                            <button
-                              type="button"
-                              onClick={() => toggleFavoriteTrack(mv.id, mv)}
-                              aria-label="Toggle favorite"
-                              className={`p-1.5 rounded-lg ${
-                                liked ? 'text-rose-400' : 'text-zinc-400 hover:text-white'
-                              }`}
-                            >
-                              <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => addToQueue(mv.id, mv)}
-                              aria-label={`Add ${mv.title} to queue`}
-                              title="Add to queue"
-                              className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
-                            >
-                              <ListPlus className="w-4 h-4" />
-                            </button>
-                            <AddToPlaylistButton
-                              trackId={mv.id}
-                              trackObj={mv}
-                              compact
+              ) : (
+                <>
+                  <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
+                    {currentTabData.items.map((alb) => (
+                      <button
+                        key={alb.id}
+                        type="button"
+                        onClick={() =>
+                          navigateTo('album', { albumId: alb.id })
+                        }
+                        className="group text-left p-3 rounded-2xl vybe-glass-subtle hover:bg-white/12 transition-colors"
+                      >
+                        <div className="aspect-square rounded-xl overflow-hidden mb-3 bg-zinc-900 flex items-center justify-center">
+                          {alb.artwork ? (
+                            <ArtworkImage
+                              src={alb.artwork}
+                              alt={alb.title}
+                              fallbackLabel={alb.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                             />
-                          </div>
+                          ) : (
+                            <Disc3 className="w-7 h-7 text-zinc-500" />
+                          )}
                         </div>
-                      );
-                    })}
+                        <p className="font-display text-sm font-semibold text-white truncate">
+                          {alb.title}
+                        </p>
+                        <p className="text-xs text-zinc-400 mt-0.5 tabular-nums truncate">
+                          {alb.releaseDate ? alb.releaseDate.slice(0, 4) : ''}
+                          {alb.releaseDate ? ' · ' : ''}
+                          {alb.primaryType}
+                          {alb.totalTracks > 0
+                            ? ` · ${alb.totalTracks} tracks`
+                            : ''}
+                        </p>
+                      </button>
+                    ))}
                   </div>
-                )}
-              </section>
-            )}
 
-            {profile.popularTracks.length === 0 &&
-              profile.musicVideos.length === 0 &&
-              profile.albums.length === 0 &&
-              profile.eps.length === 0 &&
-              profile.singles.length === 0 &&
-              profile.collaborations.length === 0 && (
-                <div className="py-12 flex flex-col items-center gap-2 text-center text-zinc-400">
-                  <Disc3 className="w-7 h-7 opacity-60" />
-                  <p className="text-sm">
-                    No verified discography or YouTube tracks found for {profile.name}.
-                  </p>
-                </div>
+                  {nextGroupOffset !== null && (
+                    <div className="flex justify-center pt-2">
+                      <button
+                        type="button"
+                        onClick={() => void handleLoadMoreGroup()}
+                        disabled={loadingMoreGroup}
+                        className="px-4 py-2 rounded-xl text-xs font-medium text-white vybe-glass-subtle hover:bg-white/15 disabled:opacity-50 transition-colors"
+                      >
+                        {loadingMoreGroup ? 'Loading...' : 'Load More Releases'}
+                      </button>
+                    </div>
+                  )}
+                </>
               )}
+            </section>
           </>
         )}
       </div>
