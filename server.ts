@@ -988,7 +988,7 @@ async function createServer() {
             if (!response.ok || !(response.headers.get('content-type') || '').includes('text/html')) return null;
             const html = (await response.text()).slice(0, 250_000)
               .replaceAll('\\\\/', '/').replaceAll('&amp;', '&');
-            const links = [...html.matchAll(/https:\/\/canvaz[.]scdn[.]co\/[^\\s"'<>]+?[.]mp4/g)]
+            const links = [...html.matchAll(/https:\/\/canvaz[.]scdn[.]co\/[^\s"'<>]+?[.]mp4/g)]
               .map(match => match[0]);
             const unique = [...new Set(links)];
             // Reject ambiguous pages rather than attach another track's video.
