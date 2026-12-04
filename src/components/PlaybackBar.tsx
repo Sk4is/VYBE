@@ -243,6 +243,7 @@ export function PlaybackControlsCapsule({
   const { t } = useTranslation();
 
   const [connectOpen, setConnectOpen] = useState(false);
+  const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
 
   const cfg = configOverride ?? activePlaybackBarConfig;
   const rgb = resolveBarRgb(cfg, activePalette);
@@ -782,6 +783,7 @@ export function PlaybackControlsCapsule({
               type="button"
               onClick={() => {
                 const next = !connectOpen;
+                setMobileVolumeOpen(false);
                 setConnectOpen(next);
                 if (next) void refreshSpotifyDevices();
               }}
@@ -904,6 +906,65 @@ export function PlaybackControlsCapsule({
           <ListMusic className="w-3.5 h-3.5" />
         </button>
 
+        {/* Mobile Volume Popover (< sm) */}
+        <div className="relative flex sm:hidden items-center">
+          <button
+            type="button"
+            onClick={() => {
+              setConnectOpen(false);
+              setMobileVolumeOpen((v) => !v);
+            }}
+            aria-label={t('player.volume')}
+            aria-expanded={mobileVolumeOpen}
+            className={`p-1.5 rounded-full transition-colors shrink-0 ${
+              mobileVolumeOpen
+                ? 'bg-white/20 text-white'
+                : 'text-zinc-200/85 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            {isMuted || activeVol === 0 ? (
+              <VolumeX className="w-3.5 h-3.5" />
+            ) : (
+              <Volume2 className="w-3.5 h-3.5" />
+            )}
+          </button>
+
+          {mobileVolumeOpen && (
+            <div
+              role="dialog"
+              aria-label={t('player.volume')}
+              className="absolute bottom-full right-0 mb-3 w-52 rounded-2xl vybe-glass-floating border border-white/15 px-3 py-2.5 shadow-2xl z-50 flex items-center gap-2.5"
+            >
+              <button
+                type="button"
+                onClick={toggleMute}
+                aria-label={isMuted ? t('player.unmute') : t('player.mute')}
+                className="p-1.5 rounded-full text-zinc-200 hover:text-white hover:bg-white/10 shrink-0"
+              >
+                {isMuted || activeVol === 0 ? (
+                  <VolumeX className="w-3.5 h-3.5" />
+                ) : (
+                  <Volume2 className="w-3.5 h-3.5" />
+                )}
+              </button>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={activeVol}
+                onChange={(e) => setVolume(Number(e.target.value))}
+                aria-label={t('player.volume')}
+                className="flex-1 accent-white"
+              />
+              <span className="text-[11px] font-mono-tabular text-zinc-200 w-8 text-right shrink-0">
+                {Math.round(activeVol * 100)}%
+              </span>
+            </div>
+          )}
+        </div>
+
+        {/* Desktop Inline Mute + Volume Slider (>= sm) */}
         <div className="hidden sm:flex items-center gap-1.5 pl-0.5">
           <button
             type="button"

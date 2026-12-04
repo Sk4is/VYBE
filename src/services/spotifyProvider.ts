@@ -785,3 +785,23 @@ export async function playSpotifyOnDevice(
   return await res.json();
 }
 
+export async function setSpotifyConnectVolume(
+  volumePercent: number,
+  deviceId?: string | null
+): Promise<{ ok: boolean; volumePercent: number }> {
+  const clamped = Math.max(0, Math.min(100, Math.round(volumePercent)));
+  const res = await fetch('/api/spotify/player/volume', {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({
+      volumePercent: clamped,
+      ...(deviceId ? { deviceId } : {}),
+    }),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
+}
+

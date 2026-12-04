@@ -3993,6 +3993,55 @@ async function createServer() {
     }
   });
 
+  // Set Volume on Active Spotify Connect Device
+  app.put('/api/spotify/player/volume', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      volumePercent?: unknown;
+      deviceId?: unknown;
+    };
+
+    if (
+      typeof body.volumePercent !== 'number' ||
+      !Number.isFinite(body.volumePercent)
+    ) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'volumePercent (0..100) is required.',
+      });
+      return;
+    }
+
+    const volumePercent = Math.max(
+      0,
+      Math.min(100, Math.round(body.volumePercent))
+    );
+    const deviceId =
+      typeof body.deviceId === 'string' &&
+      /^[A-Za-z0-9_-]{8,80}$/.test(body.deviceId.trim())
+        ? body.deviceId.trim()
+        : undefined;
+
+    try {
+      const url = new URL('https://api.spotify.com/v1/me/player/volume');
+      url.searchParams.set('volume_percent', String(volumePercent));
+      if (deviceId) url.searchParams.set('device_id', deviceId);
+      await fetchSpotifyWithAuth<void>(req, url.toString(), {
+        method: 'PUT',
+        allowEmpty: true,
+      });
+      res.json({ ok: true, volumePercent });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Vite dev middleware or static production build
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

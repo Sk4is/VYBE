@@ -24,6 +24,7 @@ import {
   fetchSpotifyRecentlyPlayed,
   fetchSpotifyStatus,
   playSpotifyOnDevice,
+  setSpotifyConnectVolume,
   SpotifyServiceError,
   transferSpotifyPlayback,
 } from '../services/spotifyProvider';
@@ -44,6 +45,11 @@ import {
   resolveCurrentQueueIndex,
   shouldTriggerSdkTrackEnd,
 } from '../utils/queueLogic';
+import {
+  clampVolume01,
+  toPerceptualGain,
+  toSpotifyConnectVolumePercent,
+} from '../utils/volumeCurve';
 import {
   createDefaultClockConfig,
   createDefaultPlaybackBarConfig,
@@ -1258,6 +1264,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const isMutedRef = useRef<boolean>(isMuted);
   volumeRef.current = effectiveSettings.volume;
   isMutedRef.current = isMuted;
+  const connectVolumeSyncTimerRef = useRef<number | null>(null);
+  const lastSyncedConnectVolRef = useRef<{
+    deviceId: string | null;
+    percent: number;
+  } | null>(null);
   const spotifyCompatibilityRef = useRef<SpotifyPlaybackCompatibility>(
     spotifyCompatibility
   );
@@ -2123,13 +2134,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   // Persistent HTML5 audio for local files + separate preview element for 30s Spotify previews
   useEffect(() => {
+    const initialGain = toPerceptualGain(
+      isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
+    );
     const audio = new Audio();
     audio.preload = 'auto';
     audio.crossOrigin = 'anonymous';
+    audio.volume = initialGain;
+    audio.muted = isMutedRef.current;
     audioRef.current = audio;
 
     const previewAudio = new Audio();
     previewAudio.preload = 'auto';
+    previewAudio.volume = initialGain;
+    previewAudio.muted = isMutedRef.current;
     previewAudioRef.current = previewAudio;
 
     return () => {
@@ -2227,9 +2245,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     (el: HTMLVideoElement | null) => {
       localVideoElRef.current = el;
       if (el) {
-        el.volume = isMutedRef.current
-          ? 0
-          : Math.max(0, Math.min(1, volumeRef.current));
+        el.volume = toPerceptualGain(
+          isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
+        );
         el.muted = isMutedRef.current;
       }
     },
@@ -3176,6 +3194,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setCurrentTime(0);
         setIsPlaying(true);
         setPlaybackError(null);
+        const deviceMeta = spotifyDevicesRef.current.find(
+          (d) => (targetDevice ? d.id === targetDevice : d.isActive)
+        );
+        if (!deviceMeta || deviceMeta.supportsVolume !== false) {
+          const connectPct = toSpotifyConnectVolumePercent(
+            isMutedRef.current ? 0 : volumeRef.current
+          );
+          lastSyncedConnectVolRef.current = {
+            deviceId: targetDevice,
+            percent: connectPct,
+          };
+          void setSpotifyConnectVolume(connectPct, targetDevice).catch(() => {});
+        }
         return true;
       } catch (err) {
         pendingSpotifyTargetRef.current = null;
@@ -3257,9 +3288,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         isIssuingSpotifyPlayRef.current = true;
         try {
           const sdk = ensureSpotifySdkController();
-          const ready = await sdk.init(
-            isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current))
+          const initialGain = toPerceptualGain(
+            isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
           );
+          const ready = await sdk.init(initialGain);
           if (
             playRequestSeqRef.current !== reqSeq ||
             currentTrackRef.current?.id !== target.id
@@ -3267,6 +3299,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             return;
           }
           if (ready) {
+            const latestGain = toPerceptualGain(
+              isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
+            );
+            void sdk.setVolume(latestGain);
             const played = await sdk.playUri(target.spotifyUri);
             sdkPlayStatus = sdk.getLastPlayHttpStatus();
             if (
@@ -3277,6 +3313,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             }
             if (played) {
               spotifyActiveModeRef.current = 'sdk';
+              void sdk.setVolume(
+                toPerceptualGain(
+                  isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
+                )
+              );
               spLastStateRef.current = {
                 trackId: target.id,
                 pos: 0,
@@ -3335,6 +3376,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             };
             setIsPlaying(true);
             setPlaybackError(null);
+            const deviceMeta = spotifyDevicesRef.current.find(
+              (d) => d.id === availableDevice
+            );
+            if (!deviceMeta || deviceMeta.supportsVolume !== false) {
+              const connectPct = toSpotifyConnectVolumePercent(
+                isMutedRef.current ? 0 : volumeRef.current
+              );
+              lastSyncedConnectVolRef.current = {
+                deviceId: availableDevice,
+                percent: connectPct,
+              };
+              void setSpotifyConnectVolume(connectPct, availableDevice).catch(() => {});
+            }
             return;
           } catch {
             // Fall back cleanly to 30s preview or compatibility message
@@ -3346,9 +3400,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (target.previewUrl && pAudio) {
         spotifyActiveModeRef.current = 'preview';
         pAudio.src = target.previewUrl;
-        pAudio.volume = isMutedRef.current
-          ? 0
-          : Math.max(0, Math.min(1, volumeRef.current));
+        pAudio.volume = toPerceptualGain(
+          isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
+        );
         pAudio.muted = isMutedRef.current;
         pAudio.load();
         try {
@@ -3517,28 +3571,86 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [currentTrack, ensureAudioAnalyser, startSpotifyPlayback]);
 
-  // Sync volume & mute to audio, Spotify preview/SDK, and local HTML5 video
+  const prevEffectiveSettingsVolRef = useRef<number>(effectiveSettings.volume);
+
+  // Sync perceptual volume & mute to audio, Spotify preview/SDK, Spotify Connect, and local HTML5 video
   useEffect(() => {
-    const safeVol = Math.max(0, Math.min(1, effectiveSettings.volume));
-    const effectiveVol = isMuted ? 0 : safeVol;
+    const safeLinearVol = clampVolume01(effectiveSettings.volume);
+    const prevLinearVol = clampVolume01(prevEffectiveSettingsVolRef.current);
+    prevEffectiveSettingsVolRef.current = safeLinearVol;
+    if (prevLinearVol <= 0 && safeLinearVol > 0 && isMuted) {
+      setIsMuted(false);
+    }
+    const effectiveLinearVol = isMuted ? 0 : safeLinearVol;
+    const perceptualGain = toPerceptualGain(effectiveLinearVol);
+
     const audio = audioRef.current;
     if (audio) {
-      audio.volume = effectiveVol;
+      audio.volume = perceptualGain;
+      audio.muted = isMuted || effectiveLinearVol === 0;
     }
     const previewAudio = previewAudioRef.current;
     if (previewAudio) {
-      previewAudio.volume = effectiveVol;
-      previewAudio.muted = isMuted;
+      previewAudio.volume = perceptualGain;
+      previewAudio.muted = isMuted || effectiveLinearVol === 0;
     }
     const videoEl = localVideoElRef.current;
     if (videoEl) {
-      videoEl.volume = effectiveVol;
-      videoEl.muted = isMuted;
+      videoEl.volume = perceptualGain;
+      videoEl.muted = isMuted || effectiveLinearVol === 0;
     }
-    if (spotifySdkRef.current && spotifySdkStatus === 'ready') {
-      void spotifySdkRef.current.setVolume(effectiveVol);
+    if (spotifySdkRef.current) {
+      void spotifySdkRef.current.setVolume(perceptualGain);
     }
-  }, [effectiveSettings.volume, isMuted, spotifySdkStatus]);
+
+    // Debounced sync to external Spotify Connect device only when Connect playback is active
+    if (connectVolumeSyncTimerRef.current !== null) {
+      window.clearTimeout(connectVolumeSyncTimerRef.current);
+      connectVolumeSyncTimerRef.current = null;
+    }
+    const spAuth = spotifyStatusRef.current;
+    if (
+      spotifyActiveModeRef.current === 'connect' &&
+      spAuth?.authenticated &&
+      spAuth.product === 'premium'
+    ) {
+      const targetDevice =
+        selectedConnectDeviceIdRef.current ??
+        spotifyDevicesRef.current.find((d) => d.isActive && !d.isRestricted)?.id ??
+        null;
+      const deviceMeta = spotifyDevicesRef.current.find((d) =>
+        targetDevice ? d.id === targetDevice : d.isActive
+      );
+      if (!deviceMeta || deviceMeta.supportsVolume !== false) {
+        const connectPct = toSpotifyConnectVolumePercent(effectiveLinearVol);
+        const last = lastSyncedConnectVolRef.current;
+        if (
+          !last ||
+          last.deviceId !== targetDevice ||
+          last.percent !== connectPct
+        ) {
+          connectVolumeSyncTimerRef.current = window.setTimeout(() => {
+            connectVolumeSyncTimerRef.current = null;
+            if (spotifyActiveModeRef.current !== 'connect') return;
+            lastSyncedConnectVolRef.current = {
+              deviceId: targetDevice,
+              percent: connectPct,
+            };
+            void setSpotifyConnectVolume(connectPct, targetDevice).catch(
+              () => {}
+            );
+          }, 180);
+        }
+      }
+    }
+
+    return () => {
+      if (connectVolumeSyncTimerRef.current !== null) {
+        window.clearTimeout(connectVolumeSyncTimerRef.current);
+        connectVolumeSyncTimerRef.current = null;
+      }
+    };
+  }, [effectiveSettings.volume, isMuted, spotifySdkStatus, selectedConnectDeviceId]);
 
   const nextTrack = useCallback(() => {
     const activeQueue = queueRef.current;

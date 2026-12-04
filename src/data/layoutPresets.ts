@@ -246,7 +246,7 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
   },
   'orbit-player': {
     clock: { xPct: 12, yPct: 17, wPct: 20, hPct: 14, visible: true },
-    orbit: { xPct: 50, yPct: 47, wPct: 68, hPct: 64, visible: true },
+    orbit: { xPct: 50, yPct: 47.5, wPct: 54, hPct: 63, visible: true },
     queue: { xPct: 88, yPct: 48, wPct: 20, hPct: 52, visible: true },
     progress: { xPct: 50, yPct: 85.5, wPct: 50, hPct: 4.5, visible: true },
     controls: { xPct: 50, yPct: 92.5, wPct: 64, hPct: 8.5, visible: true },

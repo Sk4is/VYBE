@@ -323,6 +323,7 @@ export class SpotifyWebPlaybackController {
   private lastEmittedPosSec = -1;
   private lastEmittedUri: string | undefined = undefined;
   private lastPlayHttpStatus: number | null = null;
+  private desiredVolume = 0.53;
   private onState: (state: SpotifyWebPlayerState) => void;
   private onStatus: (
     status: SpotifySdkStatus,
@@ -373,9 +374,16 @@ export class SpotifyWebPlaybackController {
     }
   }
 
-  async init(initialVolume = 0.75): Promise<boolean> {
+  async init(initialVolume = 0.53): Promise<boolean> {
     this.destroyed = false;
-    if (this.status === 'ready' && this.deviceId) return true;
+    this.desiredVolume = Math.max(
+      0,
+      Math.min(1, Number.isFinite(initialVolume) ? initialVolume : 0.53)
+    );
+    if (this.status === 'ready' && this.deviceId) {
+      void this.player?.setVolume(this.desiredVolume).catch(() => {});
+      return true;
+    }
     // Prevent repeated initialization loops once browser DRM/account incompatibility is confirmed
     if (this.status === 'initializing' || this.status === 'unsupported') {
       return false;
@@ -402,7 +410,7 @@ export class SpotifyWebPlaybackController {
     try {
       const player = new window.Spotify.Player({
         name: 'VYBE Music Player',
-        volume: Math.max(0, Math.min(1, initialVolume)),
+        volume: this.desiredVolume,
         getOAuthToken: async (cb) => {
           const token = await fetchShortLivedToken();
           if (token) cb(token);
@@ -431,6 +439,7 @@ export class SpotifyWebPlaybackController {
           window.clearTimeout(timer);
           if (this.deviceId) {
             this.setStatus('ready', null, null);
+            void player.setVolume(this.desiredVolume).catch(() => {});
             this.startPolling();
             if (!settled) {
               settled = true;
@@ -687,6 +696,12 @@ export class SpotifyWebPlaybackController {
         );
         this.lastPlayHttpStatus = res.status;
         if (res.ok || res.status === 204) {
+          void this.player?.setVolume(this.desiredVolume).catch(() => {});
+          window.setTimeout(() => {
+            if (!this.destroyed && this.status === 'ready') {
+              void this.player?.setVolume(this.desiredVolume).catch(() => {});
+            }
+          }, 180);
           return true;
         }
         // Retry once on transient dormant-device 404 or Spotify 5xx
@@ -730,9 +745,19 @@ export class SpotifyWebPlaybackController {
     }
   }
 
+  getDesiredVolume(): number {
+    return this.desiredVolume;
+  }
+
   async setVolume(volume0to1: number): Promise<void> {
+    const safe = Math.max(
+      0,
+      Math.min(1, Number.isFinite(volume0to1) ? volume0to1 : 0)
+    );
+    this.desiredVolume = safe;
+    if (!this.player || this.status !== 'ready') return;
     try {
-      await this.player?.setVolume(Math.max(0, Math.min(1, volume0to1)));
+      await this.player.setVolume(safe);
     } catch {
       // Ignore
     }

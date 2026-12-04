@@ -401,8 +401,24 @@ export function OrbitPlayer() {
   const centerArtwork =
     centerTrack?.officialArtwork || centerTrack?.artwork || '';
   const centerTitle = centerTrack?.title || t('player.readyToPlay');
-  const radiusPx = Math.max(122, Math.min(176, fieldSizePx * 0.39));
   const [r, g, b] = activePalette.glow;
+
+  // Compute matched orbital dimensions so top/bottom radial labels stay cleanly inside the field
+  // without colliding with contextLabel above, central metadata below, or adjacent ring covers.
+  const isCompactField = fieldSizePx < 385;
+  const nodeSizePx = fieldSizePx < 330 ? 44 : isCompactField ? 46 : 52;
+  const centerRingPx = Math.round(
+    Math.max(144, Math.min(200, fieldSizePx * 0.44))
+  );
+  const centerArtPx = Math.round(centerRingPx * 0.79);
+  const minSafeRadius = centerRingPx / 2 + nodeSizePx / 2 + 16;
+  const maxSafeRadiusForLabels = fieldSizePx / 2 - nodeSizePx / 2 - 38;
+  const radiusPx = Math.round(
+    Math.max(
+      minSafeRadius,
+      Math.min(158, fieldSizePx * 0.35, maxSafeRadiusForLabels)
+    )
+  );
 
   const hoveredNode = hoveredTrackId
     ? surroundingNodes.find((n) => n.track.id === hoveredTrackId) ?? null
@@ -415,12 +431,12 @@ export function OrbitPlayer() {
       aria-label={t('orbit.emptyTitle')}
       tabIndex={0}
       onKeyDown={handleWheelKeyDown}
-      className="w-full h-full flex flex-col items-center justify-center relative select-none px-4 overflow-visible focus:outline-none"
+      className="w-full h-full flex flex-col items-center justify-center relative select-none px-4 py-2 overflow-visible focus:outline-none"
     >
-      {/* Context Micro-Label */}
+      {/* Context Micro-Label (dedicated vertical clearance above orbital labels) */}
       <p
-        className="text-[10px] uppercase tracking-[0.2em] text-zinc-300/75 mb-1 truncate max-w-[320px]"
-        style={{ textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}
+        className="text-[10px] uppercase tracking-[0.2em] text-zinc-300/80 mb-3 sm:mb-3.5 truncate max-w-[min(86vw,380px)] text-center shrink-0"
+        style={{ textShadow: '0 2px 8px rgba(0,0,0,0.85)' }}
       >
         {hoveredNode
           ? `${t('queue.upNext')} · ${hoveredNode.track.title}`
@@ -430,22 +446,22 @@ export function OrbitPlayer() {
       {/* Orbital Field Container */}
       <div
         ref={fieldRef}
-        className="relative w-[min(360px,80vw,48vh)] h-[min(360px,80vw,48vh)] sm:w-[min(440px,46vw,54vh)] sm:h-[min(440px,46vw,54vh)] flex items-center justify-center shrink-0 overflow-visible"
+        className="relative w-[min(320px,78vw,44vh)] h-[min(320px,78vw,44vh)] sm:w-[min(430px,46vw,52vh)] sm:h-[min(430px,46vw,52vh)] flex items-center justify-center shrink-0 overflow-visible"
       >
         {/* Subtle orbital halo rings */}
         <div
           aria-hidden="true"
-          className="absolute inset-4 rounded-full border border-white/[0.09] pointer-events-none"
+          className="absolute inset-5 rounded-full border border-white/[0.09] pointer-events-none"
         />
         <div
           aria-hidden="true"
-          className="absolute inset-16 rounded-full border border-white/[0.05] pointer-events-none"
+          className="absolute inset-14 rounded-full border border-white/[0.05] pointer-events-none"
         />
 
         {/* Ambient radial glow synced to activePalette */}
         <div
           aria-hidden="true"
-          className="absolute w-64 h-64 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
+          className="absolute w-56 sm:w-64 h-56 sm:h-64 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
           style={{
             background: `radial-gradient(circle, rgba(${r}, ${g}, ${b}, 0.44) 0%, rgba(var(--vybe-primary), 0.16) 58%, transparent 80%)`,
           }}
@@ -464,21 +480,21 @@ export function OrbitPlayer() {
           const isHovered = hoveredTrackId === node.track.id;
           const isKeyboardFocused = focusedRingIndex === i;
 
-          // Position readable labels radially outward so adjacent tracks never overlap covers or each other
+          // Position readable labels radially outward with dedicated vertical clearance
           let labelPlacementClass =
-            'left-full ml-2.5 top-1/2 -translate-y-1/2 text-left items-start';
+            'left-full ml-2.5 top-1/2 -translate-y-1/2 text-left items-start max-w-[106px] md:max-w-[126px] lg:max-w-[144px]';
           if (cosA > 0.28) {
             labelPlacementClass =
-              'left-full ml-2.5 top-1/2 -translate-y-1/2 text-left items-start';
+              'left-full ml-2.5 top-1/2 -translate-y-1/2 text-left items-start max-w-[106px] md:max-w-[126px] lg:max-w-[144px]';
           } else if (cosA < -0.28) {
             labelPlacementClass =
-              'right-full mr-2.5 top-1/2 -translate-y-1/2 text-right items-end';
+              'right-full mr-2.5 top-1/2 -translate-y-1/2 text-right items-end max-w-[106px] md:max-w-[126px] lg:max-w-[144px]';
           } else if (sinA < 0) {
             labelPlacementClass =
-              'bottom-full mb-2 left-1/2 -translate-x-1/2 text-center items-center';
+              'bottom-full mb-1.5 left-1/2 -translate-x-1/2 text-center items-center max-w-[132px] md:max-w-[152px] lg:max-w-[168px]';
           } else {
             labelPlacementClass =
-              'top-full mt-2 left-1/2 -translate-x-1/2 text-center items-center';
+              'top-full mt-1.5 left-1/2 -translate-x-1/2 text-center items-center max-w-[132px] md:max-w-[152px] lg:max-w-[168px]';
           }
 
           return (
@@ -510,7 +526,7 @@ export function OrbitPlayer() {
                 onMouseLeave={() => setHoveredTrackId(null)}
                 onFocus={() => setFocusedRingIndex(i)}
                 aria-label={`Play ${node.track.title} by ${node.track.artistName}`}
-                className={`group relative w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden cursor-pointer transition-all duration-200 ${
+                className={`group relative rounded-full overflow-hidden cursor-pointer transition-all duration-200 ${
                   isHovered
                     ? 'ring-2 ring-white shadow-2xl'
                     : isKeyboardFocused
@@ -518,6 +534,8 @@ export function OrbitPlayer() {
                       : 'ring-1 ring-white/30 shadow-lg hover:ring-white/80'
                 }`}
                 style={{
+                  width: nodeSizePx,
+                  height: nodeSizePx,
                   boxShadow: isHovered
                     ? `0 12px 28px rgba(0,0,0,0.8), 0 0 22px rgba(${r}, ${g}, ${b}, 0.65)`
                     : '0 8px 20px rgba(0,0,0,0.65)',
@@ -543,7 +561,7 @@ export function OrbitPlayer() {
                   setFocusedRingIndex(i);
                 }}
                 onMouseLeave={() => setHoveredTrackId(null)}
-                className={`hidden sm:flex flex-col absolute pointer-events-auto max-w-[122px] lg:max-w-[144px] px-1.5 py-0.5 rounded-lg transition-colors duration-200 cursor-pointer ${
+                className={`hidden sm:flex flex-col absolute pointer-events-auto w-max min-w-0 px-1.5 py-0.5 rounded-lg transition-colors duration-200 cursor-pointer ${
                   isHovered ? 'bg-black/45 backdrop-blur-sm' : 'bg-transparent'
                 } ${labelPlacementClass}`}
                 style={{
@@ -552,13 +570,13 @@ export function OrbitPlayer() {
                 }}
               >
                 <span
-                  className={`text-[11px] font-semibold leading-tight truncate max-w-full ${
+                  className={`block w-full text-[11px] font-semibold leading-tight truncate ${
                     isHovered ? 'text-white' : 'text-zinc-100/90'
                   }`}
                 >
                   {node.track.title}
                 </span>
-                <span className="text-[9.5px] text-zinc-300/75 leading-tight truncate max-w-full">
+                <span className="block w-full text-[9.5px] text-zinc-300/75 leading-tight truncate">
                   {node.track.artistName}
                 </span>
               </button>
@@ -567,7 +585,10 @@ export function OrbitPlayer() {
         })}
 
         {/* Central Circular Artwork + Optional Progress Ring */}
-        <div className="relative w-44 h-44 sm:w-52 sm:h-52 flex items-center justify-center z-30">
+        <div
+          className="relative flex items-center justify-center z-30"
+          style={{ width: centerRingPx, height: centerRingPx }}
+        >
           {settings.orbitProgressRing && (
             <svg
               viewBox="0 0 200 200"
@@ -625,8 +646,10 @@ export function OrbitPlayer() {
                   ? `${t('common.play')} ${centerTrack.title}`
                   : t('player.searchSpotifyCta')
             }
-            className="group relative w-36 h-36 sm:w-42 sm:h-42 rounded-full overflow-hidden ring-2 ring-white/35 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center cursor-pointer"
+            className="group relative rounded-full overflow-hidden ring-2 ring-white/35 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center cursor-pointer"
             style={{
+              width: centerArtPx,
+              height: centerArtPx,
               boxShadow: `0 24px 55px -10px rgba(0,0,0,0.88), 0 0 46px -8px rgba(${r}, ${g}, ${b}, 0.6)`,
             }}
           >
@@ -679,8 +702,8 @@ export function OrbitPlayer() {
       </div>
 
       {/* Central Track Metadata & Playback State */}
-      <div className="mt-2 text-center max-w-md px-3">
-        <div className="flex items-center justify-center gap-2">
+      <div className="mt-3 sm:mt-3.5 text-center w-[min(88vw,28rem)] max-w-md px-3 shrink-0">
+        <div className="flex items-center justify-center gap-2 min-w-0">
           <span
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
               isPlaying && currentTrack
@@ -694,7 +717,7 @@ export function OrbitPlayer() {
             {centerTitle}
           </p>
         </div>
-        <div className="flex items-center justify-center gap-1.5 text-xs text-zinc-200/85 truncate mt-0.5">
+        <div className="flex items-center justify-center gap-1.5 text-xs text-zinc-200/85 min-w-0 mt-0.5">
           {centerTrack ? (
             <button
               type="button"
@@ -704,7 +727,7 @@ export function OrbitPlayer() {
                   artistName: centerTrack.artistName,
                 })
               }
-              className="hover:text-white hover:underline underline-offset-2 truncate"
+              className="hover:text-white hover:underline underline-offset-2 truncate min-w-0"
             >
               {centerTrack.artistName}
             </button>
@@ -712,14 +735,14 @@ export function OrbitPlayer() {
             <button
               type="button"
               onClick={() => navigateTo('search')}
-              className="hover:text-white hover:underline underline-offset-2 truncate"
+              className="hover:text-white hover:underline underline-offset-2 truncate min-w-0"
             >
               {t('orbit.emptyBody')}
             </button>
           )}
           {centerTrack?.albumTitle && (
             <>
-              <span className="text-zinc-500">·</span>
+              <span className="text-zinc-500 shrink-0">·</span>
               <button
                 type="button"
                 onClick={() => {
@@ -727,7 +750,7 @@ export function OrbitPlayer() {
                     navigateTo('album', { albumId: centerTrack.albumId });
                   }
                 }}
-                className="inline-flex items-center gap-1 text-zinc-300/80 hover:text-white truncate transition-colors"
+                className="inline-flex items-center gap-1 text-zinc-300/80 hover:text-white truncate min-w-0 transition-colors"
               >
                 <Disc3 className="w-3 h-3 shrink-0" />
                 <span className="truncate">{centerTrack.albumTitle}</span>
