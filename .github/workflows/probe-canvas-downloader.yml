@@ -46,7 +46,7 @@ jobs:
           title_match = re.search(r'<title[^>]*>(.*?)</title>', body, re.I | re.S)
           print('Page title:', re.sub(r'\\s+', ' ', title_match.group(1)).strip()[:140] if title_match else 'not found')
           print('HTML video references:', len(re.findall(r'\\.mp4|canvasUrl|canvas_url|videoUrl', body, re.I)))
-          urls = re.findall(r'https://canvaz\\.scdn\\.co/[^\\s"\\x27<>]+?\\.mp4', body)
+          urls = re.findall(r'https://canvaz[.]scdn[.]co/[^\\s"\\x27<>]+?[.]mp4', body)
           print('Canvas MP4 links in HTML:', len(urls))
           if not urls:
               print('NO_MP4_IN_HTML')
