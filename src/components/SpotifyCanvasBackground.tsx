@@ -14,11 +14,13 @@ export function SpotifyCanvasBackground() {
   const [canvas, setCanvas] = useState<{ id: string; url: string } | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [playingUrl, setPlayingUrl] = useState<string | null>(null);
 
   useEffect(() => {
     setCanvas(null);
     setReadyUrl(null);
     setFailedUrl(null);
+    setPlayingUrl(null);
     if (!trackId || settings.backgroundMode !== 'video') return;
     const controller = new AbortController();
     lookupAuthorizedCanvas({
@@ -37,7 +39,7 @@ export function SpotifyCanvasBackground() {
   const visible = Boolean(trackId && currentTrack?.sourceType === 'spotify' &&
     activeView === 'home' && settings.backgroundMode === 'video');
   const videoUrl = canvas?.id === trackId ? canvas.url : null;
-  const showVideo = Boolean(videoUrl && readyUrl === videoUrl && failedUrl !== videoUrl);
+  const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
   const artwork = currentTrack?.artwork || currentTrack?.officialArtwork || null;
 
   return (
@@ -72,7 +74,10 @@ export function SpotifyCanvasBackground() {
           playsInline
           preload="auto"
           onCanPlay={() => setReadyUrl(videoUrl)}
-          onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); }}
+          onPlaying={() => setPlayingUrl(videoUrl)}
+          onStalled={() => setPlayingUrl(null)}
+          onPause={() => setPlayingUrl(null)}
+          onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
           className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
