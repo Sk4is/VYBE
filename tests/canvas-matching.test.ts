@@ -172,3 +172,20 @@ test('aborted Canvas lookup never returns a cached video', async () => {
   }, controller.signal);
   assert.equal(result, null);
 });
+
+import { canvasBelongsToCurrentTrack } from '../src/services/authorizedCanvasProvider';
+
+test('late Canvas response for previous song is rejected after a rapid track change', () => {
+  const sober = '4jJmDzh97ZHvZErGJHmQ6D';
+  const girls = '6hxWB5a6jxTmi9etW4Iw62';
+  assert.equal(canvasBelongsToCurrentTrack(sober, girls), false);
+  assert.equal(canvasBelongsToCurrentTrack(girls, girls), true);
+  assert.equal(canvasBelongsToCurrentTrack(girls, null), false);
+});
+
+test('Canvas response identity normalizes Spotify URI and localized URL', () => {
+  const girls = '6hxWB5a6jxTmi9etW4Iw62';
+  assert.equal(canvasBelongsToCurrentTrack('spotify:track:' + girls,
+    'https://open.spotify.com/intl-es/track/' + girls + '?si=test'), true);
+  assert.equal(canvasBelongsToCurrentTrack('sp-track-' + girls, girls), false);
+});
