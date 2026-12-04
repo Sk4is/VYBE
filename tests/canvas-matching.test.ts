@@ -50,3 +50,15 @@ test('rejects unsafe video URL schemes and invalid URLs', () => {
   assert.equal(safeCanvasVideoUrl('not-a-url'), null);
   assert.equal(safeCanvasVideoUrl('https://cdn.example.com/clip.mp4'), 'https://cdn.example.com/clip.mp4');
 });
+
+import { parseAppleMusicVideoMatches } from '../src/services/appleMusicVideoDiscovery';
+
+test('Apple Music discovery accepts only the requested ISRC and never exposes preview URLs', () => {
+  const result = parseAppleMusicVideoMatches({ data: [
+    { id: '123', attributes: { name: 'Song', artistName: 'Artist', isrc: 'USAAA1234567', url: 'https://music.apple.com/test', previews: [{ url: 'https://video.example/clip.m4v' }] } },
+    { id: '456', attributes: { name: 'Other', artistName: 'Artist', isrc: 'USBBB1234567', previews: [] } },
+  ] }, 'USAAA1234567');
+  assert.equal(result.length, 1);
+  assert.equal(result[0].hasPreview, true);
+  assert.equal('videoUrl' in result[0], false);
+});
