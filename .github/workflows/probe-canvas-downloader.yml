@@ -38,6 +38,14 @@ jobs:
               print('LOOKUP_FAILED:', type(error).__name__, str(error)[:250])
               raise SystemExit(1)
           body = html.unescape(body).replace('\\/', '/')
+          print('HTML diagnostics: video tag=', bool(re.search(r'<video\\b', body, re.I)),
+                'source tag=', bool(re.search(r'<source\\b', body, re.I)),
+                'cdn domain=', 'canvaz.scdn.co' in body,
+                'known video id=', expected_video_id in body,
+                'captcha=', bool(re.search(r'captcha|cloudflare|verify you are human', body, re.I)))
+          title_match = re.search(r'<title[^>]*>(.*?)</title>', body, re.I | re.S)
+          print('Page title:', re.sub(r'\\s+', ' ', title_match.group(1)).strip()[:140] if title_match else 'not found')
+          print('HTML video references:', len(re.findall(r'\\.mp4|canvasUrl|canvas_url|videoUrl', body, re.I)))
           urls = re.findall(r'https://canvaz\\.scdn\\.co/[^\\s"\\x27<>]+?\\.mp4', body)
           print('Canvas MP4 links in HTML:', len(urls))
           if not urls:
