@@ -968,6 +968,36 @@ async function createServer() {
         }
       } catch { /* Unavailable provider: preserve animated artwork fallback */ }
     }
+    // Optional Canvas Downloader HTML lookup. Explicit opt-in is required because
+    // technical accessibility does not establish permission for automated reuse.
+    // The browser never contacts the third-party site or receives credentials.
+    if (trackId && process.env.VYBE_CANVAS_DOWNLOADER_ENABLED === 'true' &&
+        process.env.VYBE_CANVAS_DOWNLOADER_PERMISSION_CONFIRMED === 'true' &&
+        !candidates.length) {
+      try {
+        const cacheKey = `canvas-downloader:${trackId}`;
+        const discovered = await cachedFetch<string | null>(
+          cacheKey, 60 * 60 * 1000, async () => {
+            const page = new URL('https://www.canvasdownloader.com/canvas');
+            page.searchParams.set('link', `https://open.spotify.com/track/${trackId}`);
+            const response = await fetch(page, {
+              headers: { Accept: 'text/html', 'User-Agent': 'VYBE/1.0 (Canvas lookup)' },
+              signal: AbortSignal.timeout(6000),
+              redirect: 'error',
+            });
+            if (!response.ok || !(response.headers.get('content-type') || '').includes('text/html')) return null;
+            const html = (await response.text()).slice(0, 250_000)
+              .replaceAll('\\\\/', '/').replaceAll('&amp;', '&');
+            const links = [...html.matchAll(/https:\/\/canvaz[.]scdn[.]co\/[^\\s"'<>]+?[.]mp4/g)]
+              .map(match => match[0]);
+            const unique = [...new Set(links)];
+            // Reject ambiguous pages rather than attach another track's video.
+            return unique.length === 1 ? unique[0] : null;
+          }
+        );
+        if (discovered) candidates.push({ videoUrl: discovered, trackId });
+      } catch { /* Network failure: fall back to actual album artwork */ }
+    }
     res.setHeader('Cache-Control', 'private, max-age=60');
     res.json({ candidates: candidates.slice(0, 20) });
   });
