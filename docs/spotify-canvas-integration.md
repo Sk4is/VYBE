@@ -68,3 +68,16 @@ The tests cover exact ID, ISRC, normalized title/artist, wrong artist, wrong alb
 Spotify's public Web API does not expose Canvas URLs. This branch does **not** call Spotify private endpoints, scrape videos, or request `sp_dc` cookies. Name matching identifies a song but cannot create a video source. Not every track has an original Canvas or an available licensed music-video file.
 
 **Do not merge until the latest CI is green and browser acceptance checks are completed.**
+
+## External licensed video provider (server-side)
+
+The VYBE server now supports an optional partner endpoint via environment variables:
+
+- `VYBE_LICENSED_VIDEO_LOOKUP_URL`: HTTPS URL of a licensed video catalogue adapter.
+- `VYBE_LICENSED_VIDEO_API_TOKEN`: optional server-only bearer token.
+
+The endpoint must accept query parameters `trackId`, `isrc`, `title`, `artist`, and `album`, and respond with `{"candidates":[{"videoUrl":"https://cdn.example/authorized-loop.mp4","trackId":"...","isrc":"...","title":"...","artist":"..."}]}`.
+
+Only configure a partner after confirming its contract explicitly permits muted, looping, UI-free background playback. Do not configure YouTube embeds, Apple Music promotional previews, Spotify private endpoints, or a provider that only licenses audio. Provider secrets must never use `VITE_` variables. Without a configured provider, the animated artwork remains the default. A successful build does not verify video rights or actual coverage.
+
+**Status:** partner adapter implemented, but no licensed video partner credentials or actual matching video have been supplied or verified.
