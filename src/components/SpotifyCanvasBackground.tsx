@@ -78,7 +78,7 @@ export function SpotifyCanvasBackground() {
           onStalled={() => setPlayingUrl(null)}
           onPause={() => setPlayingUrl(null)}
           onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
-          className={`absolute inset-0 w-full h-full object-cover transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}
+          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}
         />
       )}
       <div className="absolute inset-0" style={{
