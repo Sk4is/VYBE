@@ -326,26 +326,71 @@ export interface SpotifyPlaylistDetailData {
 
 export type LayoutPresetId =
   | 'cinematic-minimal'
+  | 'aether'
+  | 'nocturne'
   | 'orbit-player'
   | 'floating-studio'
-  | 'music-hub'
-  | 'artist-studio'
-  | 'legacy';
+  | 'music-hub';
 
 export type LayoutModuleId =
   | 'clock'
   | 'queue'
   | 'carousel'
+  | 'aetherStage'
+  | 'nocturneStage'
   | 'orbit'
   | 'controls'
   | 'progress'
   | 'lyrics'
   | 'nowPlaying'
   | 'sourceSelector'
-  | 'searchPanel'
-  | 'artistInfo'
-  | 'artistTracks'
-  | 'artistReleases';
+  | 'searchPanel';
+
+export type PlaybackBarPresetId =
+  | 'floating-pill'
+  | 'minimal-line'
+  | 'cinematic-dock'
+  | 'glass-console';
+
+export type PlaybackBarProgressStyle =
+  | 'line'
+  | 'glow'
+  | 'segmented'
+  | 'integrated';
+
+export type PlaybackBarButtonStyle = 'soft' | 'outlined' | 'solid';
+
+export type PlaybackBarSpacing = 'compact' | 'balanced' | 'spacious';
+
+export type PlaybackBarArtworkSize = 'sm' | 'md' | 'lg';
+
+export type PlaybackBarInfoAlign = 'left' | 'center';
+
+export type PlaybackBarTypography = 'modern' | 'editorial' | 'mono';
+
+export type PlaybackBarDensity = 'compact' | 'expanded';
+
+export type PlaybackBarAccentSource = 'song' | 'artwork' | 'custom';
+
+export interface PlaybackBarConfig {
+  preset: PlaybackBarPresetId;
+  transparency: number; // 0..100 (higher = more transparent)
+  glassIntensity: number; // 0..100 (blur + glass sheen)
+  cornerRadius: number; // 0..40 or 999 for full pill
+  widthPct: number; // 48..94
+  heightPx: number; // 44..78
+  spacing: PlaybackBarSpacing;
+  artworkSize: PlaybackBarArtworkSize;
+  infoAlign: PlaybackBarInfoAlign;
+  typography: PlaybackBarTypography;
+  accentSource: PlaybackBarAccentSource;
+  customAccentColor: string;
+  progressStyle: PlaybackBarProgressStyle;
+  buttonStyle: PlaybackBarButtonStyle;
+  shadowIntensity: number; // 0..100
+  glowIntensity: number; // 0..100
+  density: PlaybackBarDensity;
+}
 
 export interface PanelGeometry {
   xPct: number;
@@ -428,6 +473,7 @@ export interface VybeSettings {
     Record<LayoutPresetId, Partial<Record<LayoutModuleId, PanelGeometry>>>
   >;
   clockByPreset: Partial<Record<LayoutPresetId, ClockConfig>>;
+  playbackBarByPreset: Partial<Record<LayoutPresetId, PlaybackBarConfig>>;
   videoWindow: VideoWindowState;
   activeMusicSource: MusicSourceFilter;
   leftPanelMode: LeftPanelMode;

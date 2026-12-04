@@ -1,11 +1,14 @@
 import { Disc3, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { fetchSpotifyAlbum } from '../services/spotifyProvider';
 import { ArtworkImage } from './ArtworkImage';
 
 export function OrbitPlayer() {
   const {
     currentTrack,
+    activePalette,
     isPlaying,
     togglePlay,
     currentTime,
@@ -16,11 +19,92 @@ export function OrbitPlayer() {
     setCarouselIndex,
     navigateTo,
     settings,
+    artistReleasesLoading,
   } = useVybe();
 
   const total = carouselEntries.length;
-  const safeIndex = total > 0 ? carouselIndex % total : 0;
-  const orbitNodes = carouselEntries.slice(0, 10);
+  const safeIndex =
+    total > 0 ? ((carouselIndex % total) + total) % total : 0;
+
+  // Build a centered circular window of up to 10 entries so the active release is ALWAYS visible
+  const orbitWindow = useMemo(() => {
+    if (total === 0) return [];
+    const maxNodes = Math.min(10, total);
+    if (total <= 10) {
+      return carouselEntries.map((entry, origIndex) => ({
+        entry,
+        origIndex,
+      }));
+    }
+    const start = safeIndex - Math.floor(maxNodes / 2);
+    const items: Array<{
+      entry: (typeof carouselEntries)[number];
+      origIndex: number;
+    }> = [];
+    for (let i = 0; i < maxNodes; i++) {
+      const origIndex = (((start + i) % total) + total) % total;
+      items.push({ entry: carouselEntries[origIndex], origIndex });
+    }
+    return items;
+  }, [carouselEntries, safeIndex, total]);
+
+  const focusedItem = carouselEntries[safeIndex] ?? null;
+
+  // Fallback Spotify album artwork lookup with AbortController + monotonic request guard
+  const [fallbackArtwork, setFallbackArtwork] = useState<string>('');
+  const artworkReqIdRef = useRef<number>(0);
+
+  useEffect(() => {
+    const directArt =
+      currentTrack?.officialArtwork || currentTrack?.artwork || '';
+    if (directArt || !currentTrack?.albumId?.startsWith('sp-alb-')) {
+      setFallbackArtwork('');
+      return;
+    }
+
+    const reqId = ++artworkReqIdRef.current;
+    const controller = new AbortController();
+    fetchSpotifyAlbum(currentTrack.albumId, controller.signal)
+      .then((alb) => {
+        if (controller.signal.aborted || artworkReqIdRef.current !== reqId) {
+          return;
+        }
+        if (alb.artwork) {
+          setFallbackArtwork(alb.artwork);
+        }
+      })
+      .catch(() => {
+        // Ignore fallback failure
+      });
+
+    return () => controller.abort();
+  }, [
+    currentTrack?.id,
+    currentTrack?.artwork,
+    currentTrack?.officialArtwork,
+    currentTrack?.albumId,
+  ]);
+
+  // Measure orbital field width to scale radius cleanly across screen sizes without clipping
+  const fieldRef = useRef<HTMLDivElement | null>(null);
+  const [fieldSizePx, setFieldSizePx] = useState<number>(380);
+
+  useEffect(() => {
+    const el = fieldRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      const rect = entries[0]?.contentRect;
+      if (rect) {
+        const minSide = Math.min(rect.width, rect.height);
+        if (minSide > 180) {
+          setFieldSizePx(minSide);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
   const progress =
     duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
 
@@ -36,20 +120,39 @@ export function OrbitPlayer() {
     const cy = rect.top + rect.height / 2;
     const dx = e.clientX - cx;
     const dy = e.clientY - cy;
-    // Angle starting from top (-PI/2) clockwise
     let angle = Math.atan2(dy, dx) + Math.PI / 2;
     if (angle < 0) angle += Math.PI * 2;
     const ratio = angle / (Math.PI * 2);
     seek(ratio * duration);
   };
 
+  const centerArtwork =
+    currentTrack?.officialArtwork ||
+    currentTrack?.artwork ||
+    fallbackArtwork ||
+    focusedItem?.artwork ||
+    '';
+
+  const centerTitle = currentTrack?.title || focusedItem?.title || 'Ready to Play';
+  const radiusPx = Math.max(114, Math.min(162, fieldSizePx * 0.4));
+  const [r, g, b] = activePalette.glow;
+
+  const openAlbumView = (albumId?: string) => {
+    if (albumId && albumId.startsWith('sp-alb-')) {
+      navigateTo('album', { albumId });
+    }
+  };
+
   return (
     <section
       aria-label="Orbit Player radial stage"
-      className="w-full h-full flex flex-col items-center justify-center relative select-none"
+      className="w-full h-full flex flex-col items-center justify-center relative select-none px-2"
     >
       {/* Orbital Field Container */}
-      <div className="relative w-[340px] h-[340px] sm:w-[410px] sm:h-[410px] flex items-center justify-center">
+      <div
+        ref={fieldRef}
+        className="relative w-[min(340px,82vw,46vh)] h-[min(340px,82vw,46vh)] sm:w-[min(410px,46vw,52vh)] sm:h-[min(410px,46vw,52vh)] flex items-center justify-center shrink-0"
+      >
         {/* Subtle orbital halo rings */}
         <div
           aria-hidden="true"
@@ -60,27 +163,30 @@ export function OrbitPlayer() {
           className="absolute inset-14 rounded-full border border-white/[0.06] pointer-events-none"
         />
 
-        {/* Ambient radial glow */}
+        {/* Ambient radial glow synced to activePalette */}
         <div
           aria-hidden="true"
-          className="absolute w-56 h-56 rounded-full blur-3xl pointer-events-none"
+          className="absolute w-56 h-56 rounded-full blur-3xl pointer-events-none transition-colors duration-700"
           style={{
-            background:
-              'radial-gradient(circle, rgba(var(--vybe-glow), 0.42) 0%, rgba(var(--vybe-primary), 0.14) 55%, transparent 78%)',
+            background: `radial-gradient(circle, rgba(${r}, ${g}, ${b}, 0.42) 0%, rgba(var(--vybe-primary), 0.16) 55%, transparent 78%)`,
           }}
         />
 
         {/* Interactive Radial Release Nodes */}
-        {orbitNodes.map((entry, idx) => {
-          const count = orbitNodes.length;
-          // Rotate whole ring so selected carouselIndex glides smoothly to top (-90deg)
+        {orbitWindow.map(({ entry, origIndex }) => {
+          const count = orbitWindow.length;
           const stepRad = (Math.PI * 2) / Math.max(1, count);
-          const relOffset = idx - safeIndex;
+          const focusedPos = orbitWindow.findIndex(
+            (n) => n.origIndex === safeIndex
+          );
+          const windowPos = orbitWindow.findIndex(
+            (n) => n.origIndex === origIndex
+          );
+          const relOffset = windowPos - (focusedPos === -1 ? 0 : focusedPos);
           const angle = -Math.PI / 2 + relOffset * stepRad;
-          const radiusPx = 158;
           const x = Math.cos(angle) * radiusPx;
           const y = Math.sin(angle) * radiusPx;
-          const isFocused = idx === safeIndex;
+          const isFocused = origIndex === safeIndex;
 
           return (
             <motion.button
@@ -101,7 +207,7 @@ export function OrbitPlayer() {
               }
               onClick={() => {
                 if (!isFocused) {
-                  setCarouselIndex(idx);
+                  setCarouselIndex(origIndex);
                 } else if (
                   entry.kind === 'spotify-album' &&
                   entry.spotifyAlbum
@@ -119,14 +225,16 @@ export function OrbitPlayer() {
                   ? `Open ${entry.title}`
                   : `Rotate ${entry.title} to focus`
               }
-              className={`absolute w-12 h-12 sm:w-14 sm:h-14 rounded-full overflow-hidden shadow-xl cursor-pointer transition-shadow ${
+              className={`absolute w-11 h-11 sm:w-13 sm:h-13 rounded-full overflow-hidden shadow-xl cursor-pointer transition-shadow ${
                 isFocused
-                  ? 'ring-2 ring-white/85 z-20'
-                  : 'ring-1 ring-white/25 z-10'
+                  ? 'ring-2 ring-white/90 z-20'
+                  : entry.isCurrentRelease
+                    ? 'ring-2 ring-amber-300/70 z-15'
+                    : 'ring-1 ring-white/25 z-10'
               }`}
               style={{
                 boxShadow: isFocused
-                  ? '0 10px 26px rgba(0,0,0,0.75), 0 0 22px rgba(var(--vybe-glow), 0.5)'
+                  ? `0 10px 26px rgba(0,0,0,0.75), 0 0 22px rgba(${r}, ${g}, ${b}, 0.55)`
                   : '0 8px 18px rgba(0,0,0,0.6)',
               }}
             >
@@ -141,7 +249,7 @@ export function OrbitPlayer() {
         })}
 
         {/* Central Circular Artwork + Optional Progress Ring */}
-        <div className="relative w-48 h-48 flex items-center justify-center z-30">
+        <div className="relative w-44 h-44 sm:w-48 sm:h-48 flex items-center justify-center z-30">
           {settings.orbitProgressRing && (
             <svg
               viewBox="0 0 200 200"
@@ -172,7 +280,7 @@ export function OrbitPlayer() {
                 strokeDasharray={circumference}
                 strokeDashoffset={dashOffset}
                 style={{
-                  filter: 'drop-shadow(0 0 8px rgba(var(--vybe-glow), 0.75))',
+                  filter: `drop-shadow(0 0 8px rgba(${r}, ${g}, ${b}, 0.78))`,
                   transition: 'stroke-dashoffset 120ms linear',
                 }}
               />
@@ -184,9 +292,9 @@ export function OrbitPlayer() {
             onClick={() => {
               if (currentTrack) {
                 togglePlay();
-              } else if (orbitNodes[safeIndex]?.spotifyAlbum) {
+              } else if (focusedItem?.spotifyAlbum) {
                 navigateTo('album', {
-                  albumId: orbitNodes[safeIndex].spotifyAlbum.id,
+                  albumId: focusedItem.spotifyAlbum.id,
                 });
               } else {
                 navigateTo('search');
@@ -199,18 +307,15 @@ export function OrbitPlayer() {
                   : 'Play track'
                 : 'Search Spotify'
             }
-            className="group relative w-40 h-40 rounded-full overflow-hidden ring-2 ring-white/30 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center"
+            className="group relative w-36 h-36 sm:w-40 sm:h-40 rounded-full overflow-hidden ring-2 ring-white/30 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center"
             style={{
-              boxShadow:
-                '0 22px 50px -10px rgba(0,0,0,0.85), 0 0 40px -10px rgba(var(--vybe-glow), 0.5)',
+              boxShadow: `0 22px 50px -10px rgba(0,0,0,0.85), 0 0 40px -10px rgba(${r}, ${g}, ${b}, 0.55)`,
             }}
           >
-            {currentTrack || orbitNodes[safeIndex]?.artwork ? (
+            {centerArtwork ? (
               <ArtworkImage
-                src={
-                  currentTrack?.artwork || orbitNodes[safeIndex]?.artwork || ''
-                }
-                alt={currentTrack?.title || orbitNodes[safeIndex]?.title || 'VYBE'}
+                src={centerArtwork}
+                alt={centerTitle}
                 className={`w-full h-full object-cover ${
                   isPlaying && !settings.reducedMotion
                     ? 'animate-[spin_28s_linear_infinite]'
@@ -218,7 +323,11 @@ export function OrbitPlayer() {
                 }`}
               />
             ) : (
-              <Disc3 className="w-10 h-10 text-zinc-400" />
+              <Disc3
+                className={`w-10 h-10 text-zinc-400 ${
+                  artistReleasesLoading ? 'animate-spin' : ''
+                }`}
+              />
             )}
             <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
               <div className="w-11 h-11 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center border border-white/25">
@@ -234,9 +343,9 @@ export function OrbitPlayer() {
       </div>
 
       {/* Compact Orbit Track & Focused Release Caption */}
-      <div className="mt-1 text-center max-w-sm px-3">
+      <div className="mt-1.5 text-center max-w-sm px-3">
         <p className="font-display text-base sm:text-lg font-semibold text-white truncate drop-shadow-[0_2px_8px_rgba(0,0,0,0.75)]">
-          {currentTrack?.title || orbitNodes[safeIndex]?.title || 'Ready to Play'}
+          {centerTitle}
         </p>
         <div className="flex items-center justify-center gap-1.5 text-xs text-zinc-300/85 truncate mt-0.5">
           {currentTrack ? (
@@ -258,16 +367,26 @@ export function OrbitPlayer() {
               onClick={() => navigateTo('search')}
               className="hover:text-white hover:underline underline-offset-2 truncate"
             >
-              {orbitNodes[safeIndex]?.subtitle || 'Search Spotify to begin'}
+              {focusedItem?.subtitle || 'Search Spotify to begin'}
             </button>
           )}
-          {currentTrack && orbitNodes[safeIndex] && (
+          {currentTrack && (currentTrack.albumTitle || focusedItem?.title) && (
             <>
               <span>·</span>
-              <span className="inline-flex items-center gap-1 text-zinc-400 truncate">
+              <button
+                type="button"
+                onClick={() =>
+                  openAlbumView(
+                    focusedItem?.spotifyAlbum?.id || currentTrack.albumId
+                  )
+                }
+                className="inline-flex items-center gap-1 text-zinc-400 hover:text-white truncate transition-colors"
+              >
                 <Disc3 className="w-3 h-3 shrink-0" />
-                <span className="truncate">{orbitNodes[safeIndex].title}</span>
-              </span>
+                <span className="truncate">
+                  {focusedItem?.title || currentTrack.albumTitle}
+                </span>
+              </button>
             </>
           )}
         </div>

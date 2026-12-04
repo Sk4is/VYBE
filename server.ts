@@ -3353,6 +3353,41 @@ async function createServer() {
     }
   });
 
+  // Read-only current Spotify playback state for external/SDK synchronization
+  app.get('/api/spotify/player/state', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const data = await fetchSpotifyWithAuth<
+        | {
+            is_playing?: boolean;
+            progress_ms?: number | null;
+            currently_playing_type?: string;
+            item?: SpotifyApiTrack | null;
+          }
+        | undefined
+      >(req, 'https://api.spotify.com/v1/me/player', {
+        allowEmpty: false,
+      });
+      if (
+        !data ||
+        !data.item ||
+        !data.item.id ||
+        data.currently_playing_type === 'episode'
+      ) {
+        res.json({ isPlaying: false, progressSec: 0, track: null });
+        return;
+      }
+      res.json({
+        isPlaying: Boolean(data.is_playing),
+        progressSec:
+          typeof data.progress_ms === 'number' ? data.progress_ms / 1000 : 0,
+        track: mapSpotifyTrack(data.item),
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Add Track to Active Spotify Connect / Web Playback Device Queue
   app.post('/api/spotify/player/queue', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');

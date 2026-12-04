@@ -1,0 +1,193 @@
+import { ChevronLeft, ChevronRight, Disc3, Pause, Play } from 'lucide-react';
+import { motion } from 'motion/react';
+import { useVybe } from '../context/VybeContext';
+import { ArtworkImage } from './ArtworkImage';
+
+export function AetherStage() {
+  const {
+    currentTrack,
+    activePalette,
+    isPlaying,
+    togglePlay,
+    carouselEntries,
+    carouselIndex,
+    setCarouselIndex,
+    navigateTo,
+    settings,
+  } = useVybe();
+
+  const total = carouselEntries.length;
+  const safeIndex =
+    total > 0 ? ((carouselIndex % total) + total) % total : 0;
+  const focusedEntry = carouselEntries[safeIndex] ?? null;
+
+  const artwork =
+    currentTrack?.officialArtwork ||
+    currentTrack?.artwork ||
+    focusedEntry?.artwork ||
+    '';
+
+  const title = currentTrack?.title || focusedEntry?.title || 'Ready to Play';
+  const artistName = currentTrack?.artistName || focusedEntry?.subtitle || '';
+  const albumTitle = currentTrack?.albumTitle || '';
+  const [r, g, b] = activePalette.glow;
+  const [pr, pg, pb] = activePalette.primary;
+
+  const handleArtworkAction = () => {
+    if (currentTrack) {
+      togglePlay();
+    } else if (focusedEntry?.spotifyAlbum) {
+      navigateTo('album', { albumId: focusedEntry.spotifyAlbum.id });
+    } else {
+      navigateTo('search');
+    }
+  };
+
+  return (
+    <section
+      aria-label="Aether minimalist stage"
+      className="w-full h-full flex flex-col items-center justify-center relative select-none px-4"
+    >
+      {/* Luminous gallery mist halo behind artwork */}
+      <div
+        aria-hidden="true"
+        className="absolute w-[min(360px,70vw)] h-[min(360px,70vw)] rounded-full blur-[72px] pointer-events-none transition-colors duration-1000"
+        style={{
+          background: `radial-gradient(circle, rgba(${r}, ${g}, ${b}, 0.28) 0%, rgba(${pr}, ${pg}, ${pb}, 0.12) 55%, transparent 78%)`,
+        }}
+      />
+
+      {/* Centered gallery artwork frame with subtle side release steppers when browsing */}
+      <div className="relative flex items-center justify-center gap-4 sm:gap-7 z-10">
+        {!currentTrack && total > 1 && (
+          <button
+            type="button"
+            onClick={() => setCarouselIndex((safeIndex - 1 + total) % total)}
+            aria-label="Previous release"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <ChevronLeft className="w-4 h-4" />
+          </button>
+        )}
+
+        <motion.button
+          key={currentTrack?.id || focusedEntry?.id || 'aether-idle'}
+          type="button"
+          onClick={handleArtworkAction}
+          initial={settings.reducedMotion ? false : { opacity: 0.72, scale: 0.985 }}
+          animate={{ opacity: 1, scale: 1 }}
+          transition={{ duration: 0.45, ease: [0.22, 1, 0.36, 1] }}
+          aria-label={
+            currentTrack
+              ? isPlaying
+                ? `Pause ${title}`
+                : `Play ${title}`
+              : focusedEntry
+                ? `Open ${title}`
+                : 'Search Spotify'
+          }
+          className="group relative w-[min(264px,58vw,34vh)] h-[min(264px,58vw,34vh)] sm:w-[min(308px,32vw,37vh)] sm:h-[min(308px,32vw,37vh)] rounded-2xl overflow-hidden ring-1 ring-white/20 bg-white/[0.03] shadow-2xl transition-transform duration-500 hover:scale-[1.015]"
+          style={{
+            boxShadow: `0 30px 70px -18px rgba(0,0,0,0.78), 0 0 54px -16px rgba(${r}, ${g}, ${b}, 0.36)`,
+          }}
+        >
+          {artwork ? (
+            <ArtworkImage
+              src={artwork}
+              alt={title}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <div className="w-full h-full flex items-center justify-center text-zinc-400/80">
+              <Disc3 className="w-10 h-10 opacity-70" />
+            </div>
+          )}
+
+          {/* Subtle frosted hover play/pause veil */}
+          <div className="absolute inset-0 bg-black/25 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+            <div className="w-12 h-12 rounded-full bg-white/15 backdrop-blur-md border border-white/25 flex items-center justify-center">
+              {currentTrack && isPlaying ? (
+                <Pause className="w-5 h-5 text-white fill-white" />
+              ) : (
+                <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+              )}
+            </div>
+          </div>
+        </motion.button>
+
+        {!currentTrack && total > 1 && (
+          <button
+            type="button"
+            onClick={() => setCarouselIndex((safeIndex + 1) % total)}
+            aria-label="Next release"
+            className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors"
+          >
+            <ChevronRight className="w-4 h-4" />
+          </button>
+        )}
+      </div>
+
+      {/* Whisper-light unboxed gallery typography */}
+      <div className="mt-5 text-center max-w-md px-4 space-y-1 relative z-10">
+        <button
+          type="button"
+          onClick={() => {
+            if (currentTrack?.albumId?.startsWith('sp-alb-')) {
+              navigateTo('album', { albumId: currentTrack.albumId });
+            } else if (focusedEntry?.spotifyAlbum) {
+              navigateTo('album', { albumId: focusedEntry.spotifyAlbum.id });
+            } else if (!currentTrack) {
+              navigateTo('search');
+            }
+          }}
+          className="block mx-auto font-display text-xl sm:text-2xl font-light tracking-[0.02em] text-white/95 hover:text-white truncate max-w-full drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)] transition-opacity"
+        >
+          {title}
+        </button>
+
+        <div className="flex items-center justify-center gap-2 text-xs sm:text-[13px] font-light tracking-wide text-zinc-200/75 truncate">
+          {currentTrack ? (
+            <>
+              <button
+                type="button"
+                onClick={() =>
+                  navigateTo('artist', {
+                    artistId: currentTrack.artistId || undefined,
+                    artistName: currentTrack.artistName,
+                  })
+                }
+                className="hover:text-white transition-colors truncate"
+              >
+                {artistName}
+              </button>
+              {albumTitle && albumTitle !== title && (
+                <>
+                  <span className="text-white/30">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (currentTrack.albumId?.startsWith('sp-alb-')) {
+                        navigateTo('album', { albumId: currentTrack.albumId });
+                      }
+                    }}
+                    className="text-zinc-300/65 hover:text-white transition-colors truncate"
+                  >
+                    {albumTitle}
+                  </button>
+                </>
+              )}
+            </>
+          ) : (
+            <button
+              type="button"
+              onClick={() => navigateTo('search')}
+              className="hover:text-white transition-colors truncate"
+            >
+              {artistName || 'Search Spotify to begin'}
+            </button>
+          )}
+        </div>
+      </div>
+    </section>
+  );
+}

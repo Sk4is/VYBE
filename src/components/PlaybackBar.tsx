@@ -17,7 +17,7 @@ import {
 } from 'lucide-react';
 import { useVybe } from '../context/VybeContext';
 import { formatTime } from '../services/musicProvider';
-import { VisualMode } from '../types/music';
+import { PlaybackBarConfig, RGBTuple, ThemePalette, VisualMode } from '../types/music';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -27,18 +27,78 @@ const VISUAL_MODES: { id: VisualMode; label: string }[] = [
   { id: 'lyrics-only', label: 'Lyrics' },
 ];
 
+function hexToRgbTuple(hex: string): RGBTuple {
+  const clean = hex.replace('#', '');
+  if (clean.length !== 6) return [245, 178, 102];
+  const r = parseInt(clean.slice(0, 2), 16);
+  const g = parseInt(clean.slice(2, 4), 16);
+  const b = parseInt(clean.slice(4, 6), 16);
+  if ([r, g, b].some((n) => Number.isNaN(n))) return [245, 178, 102];
+  return [r, g, b];
+}
+
+function resolveBarRgb(
+  cfg: PlaybackBarConfig,
+  activePalette: ThemePalette
+): { primary: string; accent: string; glow: string } {
+  if (cfg.accentSource === 'custom') {
+    const [r, g, b] = hexToRgbTuple(cfg.customAccentColor);
+    const rgb = `${r}, ${g}, ${b}`;
+    return { primary: rgb, accent: rgb, glow: rgb };
+  }
+  if (cfg.accentSource === 'artwork') {
+    return {
+      primary: activePalette.primary.join(', '),
+      accent: activePalette.accent.join(', '),
+      glow: activePalette.glow.join(', '),
+    };
+  }
+  return {
+    primary: 'var(--vybe-primary)',
+    accent: 'var(--vybe-accent)',
+    glow: 'var(--vybe-glow)',
+  };
+}
+
 export function PlaybackProgressBar({
   embedded = false,
+  configOverride,
+  previewMode = false,
 }: {
   embedded?: boolean;
+  configOverride?: PlaybackBarConfig;
+  previewMode?: boolean;
 }) {
-  const { currentTrack, currentTime, duration, seek } = useVybe();
-  const safeDuration = currentTrack && duration > 0 ? duration : 0;
-  const safeTime = currentTrack ? currentTime : 0;
+  const {
+    currentTrack,
+    currentTime,
+    duration,
+    seek,
+    activePlaybackBarConfig,
+    activePalette,
+  } = useVybe();
+
+  const cfg = configOverride ?? activePlaybackBarConfig;
+  const rgb = resolveBarRgb(cfg, activePalette);
+
+  const safeDuration =
+    currentTrack && duration > 0 ? duration : previewMode ? 214 : 0;
+  const safeTime = currentTrack ? currentTime : previewMode ? 82 : 0;
   const progressPct =
     safeDuration > 0
       ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100))
       : 0;
+
+  const glowAlpha = Math.max(0, Math.min(0.95, cfg.glowIntensity / 100));
+  const segmentsCount = 28;
+  const activeSegments = Math.round((progressPct / 100) * segmentsCount);
+
+  const timeFontClass =
+    cfg.typography === 'editorial'
+      ? 'font-clock-serif text-xs'
+      : cfg.typography === 'mono'
+        ? 'font-clock-mono text-[10px]'
+        : 'font-mono-tabular text-[11px]';
 
   return (
     <div
@@ -46,25 +106,66 @@ export function PlaybackProgressBar({
       className={
         embedded
           ? 'w-full h-full flex items-center gap-3 px-3 rounded-full'
-          : 'w-full max-w-[780px] flex items-center gap-3 px-2'
+          : 'w-full max-w-[820px] flex items-center gap-3 px-2'
       }
     >
-      <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+      <span
+        className={`${timeFontClass} text-zinc-200/80 w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
+      >
         {formatTime(safeTime)}
       </span>
 
       <div className="relative flex-1 h-4 flex items-center group">
-        <div className="w-full h-[3px] rounded-full bg-white/20 overflow-hidden backdrop-blur-sm">
+        {cfg.progressStyle === 'segmented' ? (
+          <div className="w-full flex items-center gap-[3px]">
+            {Array.from({ length: segmentsCount }, (_, idx) => {
+              const filled = idx < activeSegments;
+              return (
+                <span
+                  key={idx}
+                  className="flex-1 h-[4px] rounded-full transition-colors duration-150"
+                  style={{
+                    backgroundColor: filled
+                      ? `rgb(${rgb.accent})`
+                      : 'rgba(255, 255, 255, 0.16)',
+                    boxShadow:
+                      filled && glowAlpha > 0.15
+                        ? `0 0 8px rgba(${rgb.glow}, ${glowAlpha * 0.65})`
+                        : undefined,
+                  }}
+                />
+              );
+            })}
+          </div>
+        ) : (
           <div
-            className="h-full rounded-full transition-[width] duration-75"
-            style={{
-              width: `${progressPct}%`,
-              background:
-                'linear-gradient(90deg, rgba(var(--vybe-primary), 0.95) 0%, rgba(var(--vybe-accent), 1) 100%)',
-              boxShadow: '0 0 12px rgba(var(--vybe-glow), 0.75)',
-            }}
-          />
-        </div>
+            className={`w-full rounded-full overflow-hidden backdrop-blur-sm ${
+              cfg.progressStyle === 'integrated'
+                ? 'h-[2px] bg-white/14'
+                : cfg.progressStyle === 'line'
+                  ? 'h-[2.5px] bg-white/18'
+                  : 'h-[4px] bg-white/20'
+            }`}
+          >
+            <div
+              className="h-full rounded-full transition-[width] duration-75"
+              style={{
+                width: `${progressPct}%`,
+                background:
+                  cfg.progressStyle === 'line'
+                    ? `rgb(${rgb.accent})`
+                    : `linear-gradient(90deg, rgba(${rgb.primary}, 0.95) 0%, rgba(${rgb.accent}, 1) 100%)`,
+                boxShadow:
+                  cfg.progressStyle === 'glow'
+                    ? `0 0 ${8 + Math.round(glowAlpha * 14)}px rgba(${rgb.glow}, ${0.35 + glowAlpha * 0.55})`
+                    : cfg.progressStyle === 'integrated'
+                      ? undefined
+                      : `0 0 8px rgba(${rgb.glow}, ${glowAlpha * 0.45})`,
+              }}
+            />
+          </div>
+        )}
+
         <input
           type="range"
           min={0}
@@ -78,7 +179,9 @@ export function PlaybackProgressBar({
         />
       </div>
 
-      <span className="text-[11px] font-mono-tabular text-zinc-200/80 w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)]">
+      <span
+        className={`${timeFontClass} text-zinc-200/80 w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
+      >
         {formatTime(safeDuration)}
       </span>
     </div>
@@ -87,11 +190,17 @@ export function PlaybackProgressBar({
 
 export function PlaybackControlsCapsule({
   embedded = false,
+  configOverride,
+  previewMode = false,
 }: {
   embedded?: boolean;
+  configOverride?: PlaybackBarConfig;
+  previewMode?: boolean;
 }) {
   const {
     currentTrack,
+    currentTime,
+    duration,
     queue,
     isPlaying,
     shuffle,
@@ -112,11 +221,24 @@ export function PlaybackControlsCapsule({
     setVisualMode,
     setBackgroundMode,
     navigateTo,
+    activePlaybackBarConfig,
+    activePalette,
   } = useVybe();
+
+  const cfg = configOverride ?? activePlaybackBarConfig;
+  const rgb = resolveBarRgb(cfg, activePalette);
 
   const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
   const activeVol = isMuted ? 0 : settings.volume;
   const canPlayOrControl = Boolean(currentTrack) || queue.length > 0;
+
+  const safeDuration =
+    currentTrack && duration > 0 ? duration : previewMode ? 214 : 0;
+  const safeTime = currentTrack ? currentTime : previewMode ? 82 : 0;
+  const progressPct =
+    safeDuration > 0
+      ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100))
+      : 0;
 
   const artistDisplay = currentTrack
     ? currentTrack.featuredArtists &&
@@ -125,7 +247,9 @@ export function PlaybackControlsCapsule({
       !currentTrack.artistName.toLowerCase().includes('feat.')
       ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
       : currentTrack.artistName
-    : '';
+    : previewMode
+      ? 'Artist Preview'
+      : '';
 
   const openArtist = () => {
     if (!currentTrack) return;
@@ -137,7 +261,7 @@ export function PlaybackControlsCapsule({
 
   const openAlbumOrDetails = () => {
     if (!currentTrack) {
-      navigateTo('search');
+      if (!previewMode) navigateTo('search');
       return;
     }
     if (currentTrack.albumId && currentTrack.albumId.startsWith('sp-alb-')) {
@@ -149,82 +273,266 @@ export function PlaybackControlsCapsule({
 
   const hasLocalVideo = Boolean(currentTrack?.videoUrl);
 
+  // Derived visual metrics from PlaybackBarConfig
+  const surfaceAlpha = Math.max(
+    0.05,
+    Math.min(0.95, 1 - cfg.transparency / 100)
+  );
+  const blurPx = Math.round((cfg.glassIntensity / 100) * 32);
+  const sheenAlpha = Math.max(0.03, (cfg.glassIntensity / 100) * 0.24);
+  const shadowAlpha = Math.max(0, (cfg.shadowIntensity / 100) * 0.72);
+  const glowAlpha = Math.max(0, (cfg.glowIntensity / 100) * 0.48);
+
+  const cornerRadiusCss =
+    cfg.cornerRadius >= 100 ? '9999px' : `${cfg.cornerRadius}px`;
+  const thumbRadiusCss =
+    cfg.cornerRadius >= 100
+      ? '9999px'
+      : cfg.cornerRadius >= 12
+        ? '10px'
+        : '4px';
+
+  const spacingClasses =
+    cfg.spacing === 'spacious'
+      ? 'px-5 gap-3 sm:gap-5'
+      : cfg.spacing === 'compact'
+        ? 'px-3 gap-1.5 sm:gap-2'
+        : 'px-4 gap-2 sm:gap-3.5';
+
+  const maxThumbForHeight = cfg.heightPx < 50 ? 'w-7 h-7' : null;
+  const thumbSizeClass =
+    maxThumbForHeight ??
+    (cfg.artworkSize === 'lg'
+      ? 'w-10 h-10 sm:w-11 sm:h-11'
+      : cfg.artworkSize === 'sm'
+        ? 'w-7 h-7 sm:w-8 sm:h-8'
+        : 'w-9 h-9');
+
+  const titleFontClass =
+    cfg.typography === 'editorial'
+      ? 'font-clock-serif text-sm sm:text-base font-normal tracking-wide'
+      : cfg.typography === 'mono'
+        ? 'font-clock-mono text-[11px] sm:text-xs font-medium tracking-tight'
+        : 'font-display text-xs sm:text-sm font-medium';
+
+  const subtitleFontClass =
+    cfg.typography === 'editorial'
+      ? 'text-[10px] uppercase tracking-[0.16em]'
+      : cfg.typography === 'mono'
+        ? 'font-clock-mono text-[10px]'
+        : 'text-[11px]';
+
+  const isMinimalLine = cfg.preset === 'minimal-line';
+  const isCinematicDock = cfg.preset === 'cinematic-dock';
+
+  const containerStyle: React.CSSProperties = {
+    borderRadius: cornerRadiusCss,
+    height: `${cfg.heightPx}px`,
+    ...(embedded && !previewMode
+      ? { width: '100%' }
+      : { width: `${cfg.widthPct}%`, maxWidth: '100%' }),
+    background: isMinimalLine
+      ? `rgba(10, 12, 18, ${Math.min(0.68, surfaceAlpha * 0.72)})`
+      : isCinematicDock
+        ? `linear-gradient(180deg, rgba(255,255,255,${(sheenAlpha * 0.45).toFixed(3)}) 0%, rgba(12, 14, 20, ${surfaceAlpha.toFixed(3)}) 24%, rgba(6, 7, 12, ${Math.min(0.97, surfaceAlpha + 0.08).toFixed(3)}) 100%)`
+        : `linear-gradient(180deg, rgba(255,255,255,${(sheenAlpha * 0.6).toFixed(3)}) 0%, rgba(16, 18, 26, ${surfaceAlpha.toFixed(3)}) 32%, rgba(8, 10, 16, ${Math.min(0.96, surfaceAlpha + 0.08).toFixed(3)}) 100%)`,
+    backdropFilter: blurPx > 0 ? `blur(${blurPx}px) saturate(145%)` : undefined,
+    WebkitBackdropFilter:
+      blurPx > 0 ? `blur(${blurPx}px) saturate(145%)` : undefined,
+    border: isMinimalLine
+      ? '1px solid rgba(255, 255, 255, 0.14)'
+      : isCinematicDock
+        ? '1px solid rgba(255, 255, 255, 0.12)'
+        : '1px solid rgba(255, 255, 255, 0.15)',
+    boxShadow: [
+      `inset 0 1px 0 rgba(255, 255, 255, ${sheenAlpha.toFixed(3)})`,
+      shadowAlpha > 0.02
+        ? `0 ${Math.round(10 + shadowAlpha * 20)}px ${Math.round(24 + shadowAlpha * 34)}px -10px rgba(0, 0, 0, ${shadowAlpha.toFixed(3)})`
+        : '',
+      glowAlpha > 0.02
+        ? `0 0 ${Math.round(18 + glowAlpha * 28)}px -10px rgba(${rgb.glow}, ${glowAlpha.toFixed(3)})`
+        : '',
+    ]
+      .filter(Boolean)
+      .join(', '),
+  };
+
+  const playBtnRadius =
+    cfg.cornerRadius >= 100
+      ? 'rounded-full'
+      : cfg.cornerRadius <= 6
+        ? 'rounded-md'
+        : 'rounded-xl';
+
+  const playButtonStyle: React.CSSProperties =
+    cfg.buttonStyle === 'outlined'
+      ? {
+          backgroundColor: 'transparent',
+          border: `1.5px solid rgb(${rgb.accent})`,
+          color: '#ffffff',
+          boxShadow:
+            glowAlpha > 0.05
+              ? `0 0 16px rgba(${rgb.glow}, ${(glowAlpha * 0.7).toFixed(2)})`
+              : undefined,
+        }
+      : cfg.buttonStyle === 'solid'
+        ? {
+            backgroundColor: `rgb(${rgb.accent})`,
+            color: '#090a0f',
+            boxShadow: `0 6px 20px rgba(${rgb.glow}, ${(0.25 + glowAlpha * 0.65).toFixed(2)})`,
+          }
+        : {
+            backgroundColor: `rgb(${rgb.primary})`,
+            color: '#ffffff',
+            boxShadow: `inset 0 1px 0 rgba(255,255,255,0.4), 0 6px 20px rgba(${rgb.glow}, ${(0.25 + glowAlpha * 0.7).toFixed(2)})`,
+          };
+
+  const transportWellClass =
+    cfg.buttonStyle === 'outlined'
+      ? 'border border-white/15 bg-black/15'
+      : cfg.buttonStyle === 'solid'
+        ? 'bg-white/[0.08] border border-white/12'
+        : 'vybe-transport-well';
+
+  const iconBtnStyleClass =
+    cfg.buttonStyle === 'outlined'
+      ? 'border border-transparent hover:border-white/25 hover:bg-white/[0.06]'
+      : cfg.buttonStyle === 'solid'
+        ? 'hover:bg-white/18'
+        : 'hover:bg-white/12';
+
+  const displayTitle =
+    currentTrack?.title || (previewMode ? 'Midnight Horizon' : 'Ready to Play');
+
   return (
     <div
       data-testid="playback-controls-capsule"
-      className={
-        embedded
-          ? 'w-full h-full vybe-glass-curved-bar rounded-full px-4 py-1.5 flex flex-nowrap items-center justify-between gap-2 md:gap-3.5 overflow-hidden'
-          : 'w-full max-w-[972px] h-[54px] vybe-glass-curved-bar rounded-full px-4 py-1.5 flex flex-nowrap items-center justify-between gap-2 md:gap-3.5 overflow-hidden'
-      }
+      data-bar-preset={cfg.preset}
+      style={containerStyle}
+      className={`relative flex flex-nowrap items-center justify-between overflow-hidden transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
+        cfg.density === 'expanded' ? 'py-2' : 'py-1'
+      }`}
     >
+      {/* Integrated hairline progress strip along top border when selected */}
+      {cfg.progressStyle === 'integrated' && (
+        <div
+          aria-hidden="true"
+          className="absolute top-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none"
+        >
+          <div
+            className="h-full transition-[width] duration-100"
+            style={{
+              width: `${progressPct}%`,
+              background: `linear-gradient(90deg, rgba(${rgb.primary}, 0.9), rgb(${rgb.accent}))`,
+              boxShadow:
+                glowAlpha > 0.05
+                  ? `0 0 10px rgba(${rgb.glow}, ${glowAlpha.toFixed(2)})`
+                  : undefined,
+            }}
+          />
+        </div>
+      )}
+
       {/* Left: Artwork, Track Info, Favorite & Playlist */}
-      <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial md:w-[245px]">
-        {currentTrack ? (
+      <div
+        className={`flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial ${
+          cfg.density === 'expanded' ? 'md:w-[270px]' : 'md:w-[240px]'
+        }`}
+      >
+        {currentTrack || previewMode ? (
           <>
             <button
               type="button"
               onClick={openAlbumOrDetails}
-              className="w-9 h-9 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 hover:scale-105 transition-transform shadow-md"
-              aria-label={`Open ${currentTrack.title}`}
+              style={{ borderRadius: thumbRadiusCss }}
+              className={`${thumbSizeClass} overflow-hidden shrink-0 ring-1 ring-white/25 hover:scale-105 transition-transform shadow-md bg-white/10 flex items-center justify-center`}
+              aria-label={`Open ${displayTitle}`}
             >
-              <ArtworkImage
-                src={currentTrack.artwork}
-                alt={`${currentTrack.albumTitle} artwork`}
-                className="w-full h-full object-cover"
-              />
+              {currentTrack?.artwork ? (
+                <ArtworkImage
+                  src={currentTrack.artwork}
+                  alt={`${currentTrack.albumTitle} artwork`}
+                  className="w-full h-full object-cover"
+                />
+              ) : (
+                <Disc3 className="w-4 h-4 text-zinc-300" />
+              )}
             </button>
 
-            <div className="min-w-0 flex-1">
+            <div
+              className={`min-w-0 flex-1 flex flex-col ${
+                cfg.infoAlign === 'center'
+                  ? 'items-center text-center'
+                  : 'items-start text-left'
+              }`}
+            >
               <button
                 type="button"
                 onClick={openAlbumOrDetails}
-                className="block text-xs sm:text-sm font-medium text-white truncate hover:underline underline-offset-2 text-left max-w-full"
+                className={`block ${titleFontClass} text-white truncate hover:underline underline-offset-2 max-w-full`}
               >
-                {currentTrack.title}
+                {displayTitle}
               </button>
               <button
                 type="button"
                 onClick={openArtist}
-                className="block text-[11px] text-zinc-300/80 truncate hover:text-white transition-colors text-left max-w-full"
+                className={`block ${subtitleFontClass} text-zinc-300/80 truncate hover:text-white transition-colors max-w-full`}
               >
                 {artistDisplay}
+                {cfg.density === 'expanded' && currentTrack?.albumTitle
+                  ? ` · ${currentTrack.albumTitle}`
+                  : ''}
               </button>
             </div>
 
-            <button
-              type="button"
-              onClick={() => toggleFavoriteTrack(currentTrack.id, currentTrack)}
-              aria-label={liked ? 'Remove from favorites' : 'Add to favorites'}
-              className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
-                liked
-                  ? 'text-rose-400 hover:bg-white/10'
-                  : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-              }`}
-            >
-              <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`} />
-            </button>
+            {currentTrack && (
+              <>
+                <button
+                  type="button"
+                  onClick={() =>
+                    toggleFavoriteTrack(currentTrack.id, currentTrack)
+                  }
+                  aria-label={
+                    liked ? 'Remove from favorites' : 'Add to favorites'
+                  }
+                  className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
+                    liked
+                      ? 'text-rose-400 hover:bg-white/10'
+                      : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Heart
+                    className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
+                  />
+                </button>
 
-            <AddToPlaylistButton
-              trackId={currentTrack.id}
-              trackObj={currentTrack}
-              compact
-            />
+                <AddToPlaylistButton
+                  trackId={currentTrack.id}
+                  trackObj={currentTrack}
+                  compact
+                />
+              </>
+            )}
           </>
         ) : (
           <button
             type="button"
             onClick={() => navigateTo('search')}
-            className="flex items-center gap-2.5 min-w-0 text-left group"
+            className={`flex items-center gap-2.5 min-w-0 group ${
+              cfg.infoAlign === 'center' ? 'text-center' : 'text-left'
+            }`}
           >
-            <div className="w-9 h-9 rounded-full bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-zinc-300 group-hover:text-white transition-colors">
+            <div
+              style={{ borderRadius: thumbRadiusCss }}
+              className={`${thumbSizeClass} bg-white/10 border border-white/15 flex items-center justify-center shrink-0 text-zinc-300 group-hover:text-white transition-colors`}
+            >
               <Disc3 className="w-4 h-4" />
             </div>
             <div className="min-w-0">
-              <p className="text-xs font-medium text-zinc-200 group-hover:text-white truncate">
+              <p className={`${titleFontClass} text-zinc-200 group-hover:text-white truncate`}>
                 Ready to Play
               </p>
-              <p className="text-[11px] text-zinc-400 truncate">
+              <p className={`${subtitleFontClass} text-zinc-400 truncate`}>
                 Search Spotify to begin
               </p>
             </div>
@@ -232,17 +540,27 @@ export function PlaybackControlsCapsule({
         )}
       </div>
 
-      {/* Center: Sculpted Transport Well with Depth Separation */}
-      <div className="vybe-transport-well rounded-full px-2.5 py-1 flex items-center gap-1.5 sm:gap-2.5 shrink-0">
+      {/* Center: Sculpted Transport Well */}
+      <div
+        className={`${transportWellClass} ${playBtnRadius} px-2.5 py-1 flex items-center shrink-0 ${
+          cfg.spacing === 'spacious'
+            ? 'gap-2 sm:gap-3'
+            : cfg.spacing === 'compact'
+              ? 'gap-1 sm:gap-1.5'
+              : 'gap-1.5 sm:gap-2.5'
+        }`}
+      >
         <button
           type="button"
           onClick={toggleShuffle}
           aria-label="Toggle shuffle"
           aria-pressed={shuffle}
           className={`p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
-            shuffle ? 'bg-white/14' : 'text-zinc-300/75 hover:text-white'
+            shuffle
+              ? 'bg-white/14'
+              : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
           }`}
-          style={shuffle ? { color: 'rgb(var(--vybe-accent))' } : undefined}
+          style={shuffle ? { color: `rgb(${rgb.accent})` } : undefined}
         >
           <Shuffle className="w-3.5 h-3.5" />
         </button>
@@ -250,9 +568,9 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={prevTrack}
-          disabled={!canPlayOrControl}
+          disabled={!canPlayOrControl && !previewMode}
           aria-label="Previous track"
-          className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none"
+          className={`p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipBack className="w-4 h-4 fill-current" />
         </button>
@@ -260,28 +578,26 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={togglePlay}
-          disabled={!canPlayOrControl}
+          disabled={!canPlayOrControl && !previewMode}
           aria-label={isPlaying ? 'Pause' : 'Play'}
-          className="w-9 h-9 rounded-full flex items-center justify-center text-white vybe-btn-depth active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none"
-          style={{
-            backgroundColor: 'rgb(var(--vybe-primary))',
-            boxShadow:
-              'inset 0 1px 0 rgba(255,255,255,0.45), 0 6px 20px rgba(var(--vybe-glow), 0.55)',
-          }}
+          className={`${
+            cfg.density === 'expanded' ? 'w-10 h-10' : 'w-8 h-8 sm:w-9 sm:h-9'
+          } ${playBtnRadius} flex items-center justify-center transition-transform active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none`}
+          style={playButtonStyle}
         >
           {isPlaying ? (
-            <Pause className="w-4 h-4 fill-white" />
+            <Pause className="w-4 h-4 fill-current" />
           ) : (
-            <Play className="w-4 h-4 fill-white ml-0.5" />
+            <Play className="w-4 h-4 fill-current ml-0.5" />
           )}
         </button>
 
         <button
           type="button"
           onClick={nextTrack}
-          disabled={!canPlayOrControl}
+          disabled={!canPlayOrControl && !previewMode}
           aria-label="Next track"
-          className="p-1.5 rounded-full text-zinc-100 hover:bg-white/12 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none"
+          className={`p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipForward className="w-4 h-4 fill-current" />
         </button>
@@ -293,11 +609,9 @@ export function PlaybackControlsCapsule({
           className={`p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
             repeat !== 'off'
               ? 'bg-white/14'
-              : 'text-zinc-300/75 hover:text-white'
+              : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
           }`}
-          style={
-            repeat !== 'off' ? { color: 'rgb(var(--vybe-accent))' } : undefined
-          }
+          style={repeat !== 'off' ? { color: `rgb(${rgb.accent})` } : undefined}
         >
           {repeat === 'one' ? (
             <Repeat1 className="w-3.5 h-3.5" />
@@ -308,11 +622,15 @@ export function PlaybackControlsCapsule({
       </div>
 
       {/* Right: Mode Selector, Lyrics, Local Video Bg, Queue, Volume */}
-      <div className="flex items-center gap-1.5 md:gap-2 shrink-0">
+      <div
+        className={`flex items-center shrink-0 ${
+          cfg.spacing === 'spacious' ? 'gap-2 md:gap-2.5' : 'gap-1.5 md:gap-2'
+        }`}
+      >
         <div
           role="group"
           aria-label="Visual mode selector"
-          className="flex items-center p-0.5 rounded-full bg-white/[0.07] border border-white/[0.08]"
+          className="hidden sm:flex items-center p-0.5 rounded-full bg-white/[0.07] border border-white/[0.08]"
         >
           {VISUAL_MODES.map((mode) => {
             const active = settings.visualMode === mode.id;
@@ -375,7 +693,7 @@ export function PlaybackControlsCapsule({
                 ? 'Switch to Ambient Canvas'
                 : 'Switch to Video Background'
           }
-          className={`relative p-1.5 rounded-full transition-colors shrink-0 ${
+          className={`relative p-1.5 rounded-full transition-colors shrink-0 hidden md:flex ${
             !hasLocalVideo
               ? 'opacity-30 cursor-not-allowed text-zinc-400'
               : settings.backgroundMode === 'video'

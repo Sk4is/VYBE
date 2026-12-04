@@ -127,7 +127,6 @@ export function LayoutEditorStage({
     const rects = getModuleRects();
     for (let i = 0; i < rects.length; i++) {
       const a = rects[i];
-      if (a.id === 'videoWindow') continue;
       const overlaps: string[] = [];
       for (let j = 0; j < rects.length; j++) {
         if (i === j) continue;

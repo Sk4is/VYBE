@@ -19,6 +19,7 @@ import {
   enqueueSpotifyPlaybackQueue,
   fetchSpotifyArtistProfile,
   fetchSpotifyHome,
+  fetchSpotifyPlayerState,
   fetchSpotifyStatus,
   SpotifyServiceError,
 } from '../services/spotifyProvider';
@@ -28,10 +29,12 @@ import {
 } from '../services/spotifyWebPlayback';
 import {
   createDefaultClockConfig,
+  createDefaultPlaybackBarConfig,
   DEFAULT_LAYOUT_GEOMETRIES,
   getModuleDefaultGeometry,
   LAYOUT_PRESETS,
   MODULE_CONSTRAINTS,
+  PLAYBACK_BAR_PRESETS,
 } from '../data/layoutPresets';
 import {
   Album,
@@ -48,6 +51,16 @@ import {
   LyricsState,
   MusicSourceFilter,
   PanelGeometry,
+  PlaybackBarAccentSource,
+  PlaybackBarArtworkSize,
+  PlaybackBarButtonStyle,
+  PlaybackBarConfig,
+  PlaybackBarDensity,
+  PlaybackBarInfoAlign,
+  PlaybackBarPresetId,
+  PlaybackBarProgressStyle,
+  PlaybackBarSpacing,
+  PlaybackBarTypography,
   Playlist,
   RepeatMode,
   RGBTuple,
@@ -129,6 +142,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   layoutPreset: 'cinematic-minimal',
   layoutsByPreset: {},
   clockByPreset: {},
+  playbackBarByPreset: {},
   videoWindow: DEFAULT_VIDEO_WINDOW,
   activeMusicSource: 'spotify',
   leftPanelMode: 'queue',
@@ -157,6 +171,102 @@ const DEFAULT_SETTINGS: VybeSettings = {
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
   LAYOUT_PRESETS.map((p) => p.id)
 );
+const VALID_BAR_PRESETS = new Set<PlaybackBarPresetId>(
+  PLAYBACK_BAR_PRESETS.map((b) => b.id)
+);
+
+function normalizePlaybackBarConfig(
+  preset: LayoutPresetId,
+  raw?: Partial<PlaybackBarConfig> | null
+): PlaybackBarConfig {
+  const base = createDefaultPlaybackBarConfig(preset);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const clampNum = (val: unknown, min: number, max: number, fb: number) => {
+    const n = typeof val === 'number' && Number.isFinite(val) ? val : fb;
+    return Math.round(Math.max(min, Math.min(max, n)));
+  };
+
+  const barPreset: PlaybackBarPresetId =
+    raw.preset && VALID_BAR_PRESETS.has(raw.preset) ? raw.preset : base.preset;
+  const spacing: PlaybackBarSpacing =
+    raw.spacing === 'compact' ||
+    raw.spacing === 'balanced' ||
+    raw.spacing === 'spacious'
+      ? raw.spacing
+      : base.spacing;
+  const artworkSize: PlaybackBarArtworkSize =
+    raw.artworkSize === 'sm' ||
+    raw.artworkSize === 'md' ||
+    raw.artworkSize === 'lg'
+      ? raw.artworkSize
+      : base.artworkSize;
+  const infoAlign: PlaybackBarInfoAlign =
+    raw.infoAlign === 'left' || raw.infoAlign === 'center'
+      ? raw.infoAlign
+      : base.infoAlign;
+  const typography: PlaybackBarTypography =
+    raw.typography === 'modern' ||
+    raw.typography === 'editorial' ||
+    raw.typography === 'mono'
+      ? raw.typography
+      : base.typography;
+  const accentSource: PlaybackBarAccentSource =
+    raw.accentSource === 'song' ||
+    raw.accentSource === 'artwork' ||
+    raw.accentSource === 'custom'
+      ? raw.accentSource
+      : base.accentSource;
+  const progressStyle: PlaybackBarProgressStyle =
+    raw.progressStyle === 'line' ||
+    raw.progressStyle === 'glow' ||
+    raw.progressStyle === 'segmented' ||
+    raw.progressStyle === 'integrated'
+      ? raw.progressStyle
+      : base.progressStyle;
+  const buttonStyle: PlaybackBarButtonStyle =
+    raw.buttonStyle === 'soft' ||
+    raw.buttonStyle === 'outlined' ||
+    raw.buttonStyle === 'solid'
+      ? raw.buttonStyle
+      : base.buttonStyle;
+  const density: PlaybackBarDensity =
+    raw.density === 'compact' || raw.density === 'expanded'
+      ? raw.density
+      : base.density;
+  const customAccentColor =
+    typeof raw.customAccentColor === 'string' &&
+    /^#[0-9a-fA-F]{6}$/.test(raw.customAccentColor.trim())
+      ? raw.customAccentColor.trim()
+      : base.customAccentColor;
+
+  const rawRadius =
+    typeof raw.cornerRadius === 'number' && Number.isFinite(raw.cornerRadius)
+      ? raw.cornerRadius >= 100
+        ? 999
+        : Math.max(0, Math.min(36, Math.round(raw.cornerRadius)))
+      : base.cornerRadius;
+
+  return {
+    preset: barPreset,
+    transparency: clampNum(raw.transparency, 0, 95, base.transparency),
+    glassIntensity: clampNum(raw.glassIntensity, 0, 100, base.glassIntensity),
+    cornerRadius: rawRadius,
+    widthPct: clampNum(raw.widthPct, 48, 94, base.widthPct),
+    heightPx: clampNum(raw.heightPx, 44, 78, base.heightPx),
+    spacing,
+    artworkSize,
+    infoAlign,
+    typography,
+    accentSource,
+    customAccentColor,
+    progressStyle,
+    buttonStyle,
+    shadowIntensity: clampNum(raw.shadowIntensity, 0, 100, base.shadowIntensity),
+    glowIntensity: clampNum(raw.glowIntensity, 0, 100, base.glowIntensity),
+    density,
+  };
+}
 
 function clampVideoWindow(
   raw?: Partial<VideoWindowState> | null
@@ -324,10 +434,14 @@ function readNormalizedSettings(): VybeSettings {
         ? parsed.lyricsBackdropContrast
         : DEFAULT_SETTINGS.lyricsBackdropContrast;
 
+    const rawLayoutPreset = parsed.layoutPreset as string | undefined;
     const validPreset: LayoutPresetId =
-      parsed.layoutPreset && VALID_LAYOUT_PRESETS.has(parsed.layoutPreset)
-        ? parsed.layoutPreset
-        : DEFAULT_SETTINGS.layoutPreset;
+      rawLayoutPreset === 'artist-studio' || rawLayoutPreset === 'legacy'
+        ? 'cinematic-minimal'
+        : rawLayoutPreset &&
+            VALID_LAYOUT_PRESETS.has(rawLayoutPreset as LayoutPresetId)
+          ? (rawLayoutPreset as LayoutPresetId)
+          : DEFAULT_SETTINGS.layoutPreset;
 
     const validMusicSource: MusicSourceFilter =
       parsed.activeMusicSource === 'local'
@@ -375,6 +489,22 @@ function readNormalizedSettings(): VybeSettings {
       }
     }
 
+    const playbackBarByPreset: VybeSettings['playbackBarByPreset'] = {};
+    if (
+      parsed.playbackBarByPreset &&
+      typeof parsed.playbackBarByPreset === 'object'
+    ) {
+      for (const [presetKey, barCfg] of Object.entries(
+        parsed.playbackBarByPreset
+      )) {
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !barCfg) {
+          continue;
+        }
+        playbackBarByPreset[presetKey as LayoutPresetId] =
+          normalizePlaybackBarConfig(presetKey as LayoutPresetId, barCfg);
+      }
+    }
+
     try {
       const didCenterMigration = localStorage.getItem(
         STORAGE_KEYS.layoutCenterMigration
@@ -385,13 +515,6 @@ function readNormalizedSettings(): VybeSettings {
           const { xPct, wPct = 68 } = cmLayout.carousel;
           if (Math.abs(xPct - 58.5) < 0.35 && Math.abs(wPct - 68) < 1) {
             delete cmLayout.carousel;
-          }
-        }
-        const legLayout = layoutsByPreset.legacy;
-        if (legLayout?.carousel) {
-          const { xPct, wPct = 66 } = legLayout.carousel;
-          if (Math.abs(xPct - 58.5) < 0.35 && Math.abs(wPct - 66) < 1) {
-            delete legLayout.carousel;
           }
         }
         for (const presetKey of Object.keys(clockByPreset) as LayoutPresetId[]) {
@@ -425,6 +548,7 @@ function readNormalizedSettings(): VybeSettings {
       layoutPreset: validPreset,
       layoutsByPreset,
       clockByPreset,
+      playbackBarByPreset,
       videoWindow: clampVideoWindow(parsed.videoWindow),
       activeMusicSource: validMusicSource,
       leftPanelMode: validLeftPanelMode,
@@ -685,7 +809,7 @@ interface VybeContextValue {
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
 
-  // Modular Interface Presets, Drag-and-Drop Editor & Clock Customization
+  // Modular Interface Presets, Live Previews, Drag-and-Drop Editor, Clock & Playback Bar Customization
   isEditingLayout: boolean;
   setIsEditingLayout: (editing: boolean) => void;
   selectedLayoutModule: LayoutModuleId | null;
@@ -695,6 +819,11 @@ interface VybeContextValue {
   preventLayoutOverlap: boolean;
   setPreventLayoutOverlap: (prevent: boolean) => void;
   setLayoutPreset: (preset: LayoutPresetId) => void;
+  previewLayoutPreset: LayoutPresetId | null;
+  effectiveLayoutPreset: LayoutPresetId;
+  setPreviewLayoutPreset: (preset: LayoutPresetId | null) => void;
+  applyPreviewLayoutPreset: () => void;
+  cancelPreviewLayoutPreset: () => void;
   getModuleGeometry: (moduleId: LayoutModuleId) => PanelGeometry;
   updateModuleGeometry: (
     moduleId: LayoutModuleId,
@@ -706,6 +835,9 @@ interface VybeContextValue {
   activeClockConfig: ClockConfig;
   updateClockConfig: (patch: Partial<ClockConfig>) => void;
   resetClockForPreset: () => void;
+  activePlaybackBarConfig: PlaybackBarConfig;
+  updatePlaybackBarConfig: (patch: Partial<PlaybackBarConfig>) => void;
+  resetPlaybackBarForPreset: () => void;
 
   // Floating Video Window
   updateVideoWindow: (patch: Partial<VideoWindowState>) => void;
@@ -828,6 +960,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [isEditingLayout, setIsEditingLayoutState] = useState<boolean>(false);
   const [selectedLayoutModule, setSelectedLayoutModule] =
     useState<LayoutModuleId | null>(null);
+  const [previewLayoutPreset, setPreviewLayoutPreset] =
+    useState<LayoutPresetId | null>(null);
   const [snapToGrid, setSnapToGrid] = useState<boolean>(false);
   const [preventLayoutOverlap, setPreventLayoutOverlap] =
     useState<boolean>(false);
@@ -937,6 +1071,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const allTracksMapRef = useRef(allTracksMap);
+  allTracksMapRef.current = allTracksMap;
 
   const getTrackById = useCallback(
     (id: string) => allTracksMap.get(id),
@@ -1136,13 +1273,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [savedTrackMap, favorites, queue, currentTrackId, playlists]);
 
-  // Load Spotify artist discography for the 3D Carousel when playing a Spotify track
+  // Load Spotify artist discography for the Carousel & Orbit Player with race-condition protection
+  const artistReleasesReqSeqRef = useRef<number>(0);
+  const lastArtistReleasesKeyRef = useRef<string>('');
+  const lastSyncedCarouselTrackIdRef = useRef<string | null>(null);
+
   useEffect(() => {
     if (
       !currentTrack ||
       currentTrack.sourceType !== 'spotify' ||
       !spotifyStatus?.authenticated
     ) {
+      lastArtistReleasesKeyRef.current = '';
       setArtistReleases([]);
       setArtistReleasesLoading(false);
       return;
@@ -1151,11 +1293,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const artistId = currentTrack.artistId;
     const artistName = currentTrack.artistName;
     if (!artistId && !artistName) {
+      lastArtistReleasesKeyRef.current = '';
       setArtistReleases([]);
       setArtistReleasesLoading(false);
       return;
     }
 
+    const nextArtistKey = `${artistId || ''}::${(artistName || '').toLowerCase()}`;
+    if (lastArtistReleasesKeyRef.current !== nextArtistKey) {
+      lastArtistReleasesKeyRef.current = nextArtistKey;
+      // Clear stale releases immediately when switching artists so Orbit/Carousel never display old artist artwork
+      setArtistReleases([]);
+      setCarouselIndex(0);
+    }
+
+    const reqSeq = ++artistReleasesReqSeqRef.current;
     const controller = new AbortController();
     setArtistReleasesLoading(true);
 
@@ -1164,7 +1316,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       controller.signal
     )
       .then((profile) => {
-        if (controller.signal.aborted) return;
+        if (
+          controller.signal.aborted ||
+          artistReleasesReqSeqRef.current !== reqSeq
+        ) {
+          return;
+        }
         const combined = [...profile.albums, ...profile.singlesAndEps];
         setArtistReleases(combined);
 
@@ -1181,11 +1338,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       })
       .catch(() => {
-        if (controller.signal.aborted) return;
+        if (
+          controller.signal.aborted ||
+          artistReleasesReqSeqRef.current !== reqSeq
+        ) {
+          return;
+        }
         setArtistReleases([]);
       })
       .finally(() => {
-        if (!controller.signal.aborted) setArtistReleasesLoading(false);
+        if (
+          !controller.signal.aborted &&
+          artistReleasesReqSeqRef.current === reqSeq
+        ) {
+          setArtistReleasesLoading(false);
+        }
       });
 
     return () => controller.abort();
@@ -1199,42 +1366,69 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     spotifyStatus?.authenticated,
   ]);
 
-  // Build Carousel Entries: active artist releases when playing, else Spotify Home albums
+  // Build Carousel Entries: always preserve current track's album + active artist releases (or Spotify Home albums when idle)
   const carouselEntries: CarouselEntry[] = useMemo(() => {
     if (currentTrack?.sourceType === 'spotify') {
-      if (artistReleases.length > 0) {
-        const normAlbum = (currentTrack.albumTitle || '').toLowerCase();
-        return artistReleases.map((alb) => {
-          const isCurrent = Boolean(
-            (currentTrack.albumId && alb.id === currentTrack.albumId) ||
-              (normAlbum && alb.title.toLowerCase() === normAlbum)
-          );
-          return {
-            id: alb.id,
-            title: alb.title,
-            subtitle: `${alb.artistName} · ${alb.primaryType}`,
-            artwork:
-              alb.artwork ||
-              (isCurrent
-                ? currentTrack.officialArtwork || currentTrack.artwork
-                : ''),
-            kind: 'spotify-album',
-            spotifyAlbum: alb,
-            isCurrentRelease: isCurrent,
-          };
-        });
-      }
-      return [
-        {
-          id: currentTrack.albumId || currentTrack.id,
+      const normAlbum = (currentTrack.albumTitle || '').toLowerCase();
+      const entries: CarouselEntry[] = artistReleases.map((alb) => {
+        const isCurrent = Boolean(
+          (currentTrack.albumId && alb.id === currentTrack.albumId) ||
+            (normAlbum && alb.title.toLowerCase() === normAlbum)
+        );
+        return {
+          id: alb.id,
+          title: alb.title,
+          subtitle: `${alb.artistName} · ${alb.primaryType}`,
+          artwork:
+            alb.artwork ||
+            (isCurrent
+              ? currentTrack.officialArtwork || currentTrack.artwork
+              : ''),
+          kind: 'spotify-album',
+          spotifyAlbum: alb,
+          isCurrentRelease: isCurrent,
+        };
+      });
+
+      const hasCurrentMatch = entries.some((e) => e.isCurrentRelease);
+      if (!hasCurrentMatch) {
+        const fallbackAlbumId = currentTrack.albumId || currentTrack.id;
+        const isSpAlbum = fallbackAlbumId.startsWith('sp-alb-');
+        entries.unshift({
+          id: fallbackAlbumId,
           title: currentTrack.albumTitle || currentTrack.title,
           subtitle: currentTrack.artistName,
-          artwork: currentTrack.artwork,
-          kind: 'track-fallback',
+          artwork: currentTrack.officialArtwork || currentTrack.artwork,
+          kind: isSpAlbum ? 'spotify-album' : 'track-fallback',
+          ...(isSpAlbum
+            ? {
+                spotifyAlbum: {
+                  id: fallbackAlbumId,
+                  spotifyId: fallbackAlbumId.replace(/^sp-alb-/, ''),
+                  title: currentTrack.albumTitle || currentTrack.title,
+                  artistId: currentTrack.artistId,
+                  artistName: currentTrack.artistName,
+                  artists: currentTrack.artists || [
+                    {
+                      id: currentTrack.artistId,
+                      spotifyId: currentTrack.artistId.replace(/^sp-art-/, ''),
+                      name: currentTrack.artistName,
+                    },
+                  ],
+                  primaryType: 'Album',
+                  releaseDate: currentTrack.releaseDate || '',
+                  artwork: currentTrack.officialArtwork || currentTrack.artwork,
+                  totalTracks: 0,
+                  externalUrl: currentTrack.externalUrl || null,
+                },
+              }
+            : {}),
           track: currentTrack,
           isCurrentRelease: true,
-        },
-      ];
+        });
+      }
+
+      return entries;
     }
 
     if (currentTrack?.sourceType === 'local') {
@@ -1309,6 +1503,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     return [];
   }, [currentTrack, artistReleases, homeFeed]);
+
+  // Keep carouselIndex anchored on the active track's release whenever the active track changes
+  useEffect(() => {
+    if (!currentTrack) {
+      lastSyncedCarouselTrackIdRef.current = null;
+      if (carouselEntries.length > 0 && carouselIndex >= carouselEntries.length) {
+        setCarouselIndex(0);
+      }
+      return;
+    }
+
+    const activeIdx = carouselEntries.findIndex((e) => e.isCurrentRelease);
+    if (lastSyncedCarouselTrackIdRef.current !== currentTrack.id) {
+      lastSyncedCarouselTrackIdRef.current = currentTrack.id;
+      setCarouselIndex(activeIdx !== -1 ? activeIdx : 0);
+      return;
+    }
+
+    if (carouselIndex >= carouselEntries.length) {
+      setCarouselIndex(activeIdx !== -1 ? activeIdx : 0);
+    }
+  }, [currentTrack?.id, carouselEntries, carouselIndex]);
 
   // Smooth ~2000ms palette transition derived from the active song's artwork (or calm obsidian when idle)
   useEffect(() => {
@@ -1776,6 +1992,49 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const spotifyStatusRef = useRef(spotifyStatus);
   spotifyStatusRef.current = spotifyStatus;
   const nextTrackFnRef = useRef<() => void>(() => {});
+  const isIssuingSpotifyPlayRef = useRef<boolean>(false);
+
+  const adoptExternalSpotifyTrack = useCallback(
+    (incoming: Track, nextPlaying: boolean, nextPosSec: number) => {
+      if (!incoming || !incoming.id) return;
+      registerTracks([incoming], true);
+      loadedSpotifyTrackIdRef.current = incoming.id;
+      shouldAutoPlaySpotifyRef.current = false;
+      verifiedSyncedTrackRef.current = null;
+
+      spLastStateRef.current = {
+        pos: nextPosSec,
+        dur: incoming.duration || 180,
+        wasPlaying: nextPlaying,
+        endedTrackId: null,
+      };
+
+      const existingQ = queueRef.current;
+      const existingIdx = existingQ.indexOf(incoming.id);
+      if (existingIdx !== -1) {
+        setQueueIndex(existingIdx);
+      } else if (existingQ.length === 0) {
+        setQueue([incoming.id]);
+        setQueueIndex(0);
+      } else {
+        const curCursor = queueIndexRef.current;
+        const insertAt =
+          curCursor >= 0 && curCursor < existingQ.length ? curCursor + 1 : 0;
+        const nextQ = [...existingQ];
+        nextQ.splice(insertAt, 0, incoming.id);
+        setQueue(nextQ);
+        setQueueIndex(insertAt);
+      }
+
+      setCurrentTrackId(incoming.id);
+      setIsPlaying(nextPlaying);
+      setCurrentTime(Math.max(0, nextPosSec));
+      if (incoming.duration > 0) {
+        setDuration(incoming.duration);
+      }
+    },
+    [registerTracks]
+  );
 
   const ensureSpotifySdkController = useCallback(() => {
     if (spotifySdkRef.current) return spotifySdkRef.current;
@@ -1785,6 +2044,60 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       },
       onState: (st) => {
         const active = currentTrackRef.current;
+
+        // Detect external or automatic Spotify SDK track transitions (e.g. Spotify Connect / phone / auto-advance)
+        if (
+          st.track &&
+          !isIssuingSpotifyPlayRef.current &&
+          spotifyActiveModeRef.current !== 'preview'
+        ) {
+          const incomingId = `sp-trk-${st.track.id}`;
+          if (!active || active.id !== incomingId) {
+            const cached = allTracksMapRef.current.get(incomingId);
+            const resolvedTrack: Track = cached
+              ? {
+                  ...cached,
+                  artwork: cached.artwork || st.track.artwork,
+                  officialArtwork:
+                    cached.officialArtwork || st.track.artwork || null,
+                  albumId: cached.albumId || st.track.albumId,
+                  albumTitle: cached.albumTitle || st.track.albumTitle,
+                  duration: cached.duration || st.track.durationSec || 180,
+                }
+              : {
+                  id: incomingId,
+                  sourceType: 'spotify',
+                  spotifyId: st.track.id,
+                  spotifyUri: st.track.uri,
+                  isPlayable: true,
+                  title: st.track.name,
+                  artistId: st.track.artistId,
+                  artistName: st.track.artistName,
+                  artists: st.track.artists,
+                  albumId: st.track.albumId,
+                  albumTitle: st.track.albumTitle,
+                  trackNumber: 1,
+                  duration:
+                    st.track.durationSec || Math.round(st.durationSec) || 180,
+                  artwork: st.track.artwork,
+                  officialArtwork: st.track.artwork || null,
+                  genre: 'Spotify',
+                  sourceLabel: 'Spotify',
+                  isOfficialHint: true,
+                  resolutionStatus: 'resolved',
+                  metadataStatus: 'verified',
+                  lyrics: null,
+                };
+            spotifyActiveModeRef.current = 'sdk';
+            adoptExternalSpotifyTrack(
+              resolvedTrack,
+              st.isPlaying,
+              st.positionSec
+            );
+            return;
+          }
+        }
+
         if (!active || active.sourceType !== 'spotify') return;
         if (spotifyActiveModeRef.current !== 'sdk') return;
 
@@ -1826,7 +2139,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
     spotifySdkRef.current = ctrl;
     return ctrl;
-  }, []);
+  }, [adoptExternalSpotifyTrack]);
 
   useEffect(() => {
     if (spotifyStatus && !spotifyStatus.authenticated) {
@@ -1838,6 +2151,65 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSpotifySdkStatus('idle');
     }
   }, [spotifyStatus]);
+
+  // Lightweight external Spotify playback synchronization (handles changes made in Spotify app/devices)
+  useEffect(() => {
+    if (!spotifyStatus?.authenticated) return;
+
+    let cancelled = false;
+    const syncExternalPlayback = async () => {
+      if (
+        cancelled ||
+        isIssuingSpotifyPlayRef.current ||
+        spotifyActiveModeRef.current === 'preview'
+      ) {
+        return;
+      }
+      if (
+        typeof document !== 'undefined' &&
+        document.visibilityState !== 'visible'
+      ) {
+        return;
+      }
+      const st = await fetchSpotifyPlayerState();
+      if (cancelled || !st?.track) return;
+      const active = currentTrackRef.current;
+
+      // Never override an active local audio/video file
+      if (active && active.sourceType === 'local') return;
+
+      if (!active) {
+        if (st.isPlaying) {
+          adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
+        }
+        return;
+      }
+
+      if (active.id !== st.track.id && st.isPlaying) {
+        adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
+      }
+    };
+
+    const initialTimer = window.setTimeout(() => {
+      void syncExternalPlayback();
+    }, 1200);
+
+    const onFocus = () => {
+      void syncExternalPlayback();
+    };
+    window.addEventListener('focus', onFocus);
+
+    const pollId = window.setInterval(() => {
+      void syncExternalPlayback();
+    }, 18_000);
+
+    return () => {
+      cancelled = true;
+      window.clearTimeout(initialTimer);
+      window.clearInterval(pollId);
+      window.removeEventListener('focus', onFocus);
+    };
+  }, [spotifyStatus?.authenticated, adoptExternalSpotifyTrack]);
 
   const startSpotifyPlayback = useCallback(
     async (target: Track) => {
@@ -1865,20 +2237,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         spAuth.product === 'premium' &&
         target.spotifyUri
       ) {
-        const sdk = ensureSpotifySdkController();
-        const ready = await sdk.init(
-          isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current))
-        );
-        if (currentTrackRef.current?.id !== target.id) return;
-        if (ready) {
-          const played = await sdk.playUri(target.spotifyUri);
+        isIssuingSpotifyPlayRef.current = true;
+        try {
+          const sdk = ensureSpotifySdkController();
+          const ready = await sdk.init(
+            isMutedRef.current ? 0 : Math.max(0, Math.min(1, volumeRef.current))
+          );
           if (currentTrackRef.current?.id !== target.id) return;
-          if (played) {
-            spotifyActiveModeRef.current = 'sdk';
-            setIsPlaying(true);
-            setPlaybackError(null);
-            return;
+          if (ready) {
+            const played = await sdk.playUri(target.spotifyUri);
+            if (currentTrackRef.current?.id !== target.id) return;
+            if (played) {
+              spotifyActiveModeRef.current = 'sdk';
+              setIsPlaying(true);
+              setPlaybackError(null);
+              return;
+            }
           }
+        } finally {
+          window.setTimeout(() => {
+            isIssuingSpotifyPlayRef.current = false;
+          }, 600);
         }
       }
 
@@ -3046,8 +3425,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
 
+  const effectiveLayoutPreset: LayoutPresetId =
+    previewLayoutPreset ?? settings.layoutPreset;
+
   const setLayoutPreset = useCallback((preset: LayoutPresetId) => {
     setSelectedLayoutModule(null);
+    setPreviewLayoutPreset(null);
     setSettings((prev) => {
       const presetClock =
         prev.clockByPreset[preset] ?? createDefaultClockConfig(preset);
@@ -3061,14 +3444,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const applyPreviewLayoutPreset = useCallback(() => {
+    if (!previewLayoutPreset) return;
+    setLayoutPreset(previewLayoutPreset);
+  }, [previewLayoutPreset, setLayoutPreset]);
+
+  const cancelPreviewLayoutPreset = useCallback(() => {
+    setPreviewLayoutPreset(null);
+  }, []);
+
   const getModuleGeometry = useCallback(
     (moduleId: LayoutModuleId): PanelGeometry => {
-      const preset = settings.layoutPreset;
+      const preset = effectiveLayoutPreset;
       const custom = settings.layoutsByPreset?.[preset]?.[moduleId];
       const base = custom ?? getModuleDefaultGeometry(preset, moduleId);
       return clampGeometry(moduleId, base);
     },
-    [settings.layoutPreset, settings.layoutsByPreset]
+    [effectiveLayoutPreset, settings.layoutsByPreset]
   );
 
   const updateModuleGeometry = useCallback(
@@ -3132,10 +3524,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const activeClockConfig: ClockConfig = useMemo(() => {
-    const preset = settings.layoutPreset;
+    const preset = effectiveLayoutPreset;
     const stored = settings.clockByPreset?.[preset];
     if (stored) {
       return stored;
+    }
+    if (previewLayoutPreset) {
+      return createDefaultClockConfig(preset);
     }
     return {
       ...createDefaultClockConfig(preset),
@@ -3144,7 +3539,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       opacity: settings.clockOpacity,
     };
   }, [
-    settings.layoutPreset,
+    effectiveLayoutPreset,
+    previewLayoutPreset,
     settings.clockByPreset,
     settings.showClock,
     settings.clockFormat,
@@ -3197,6 +3593,81 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         clockFormat: freshClock.format,
         clockOpacity: freshClock.opacity,
         clockByPreset: nextClocks,
+        layoutsByPreset: nextLayouts,
+      };
+    });
+  }, []);
+
+  const activePlaybackBarConfig: PlaybackBarConfig = useMemo(() => {
+    const preset = effectiveLayoutPreset;
+    const stored = settings.playbackBarByPreset?.[preset];
+    if (stored) {
+      return normalizePlaybackBarConfig(preset, stored);
+    }
+    return createDefaultPlaybackBarConfig(preset);
+  }, [effectiveLayoutPreset, settings.playbackBarByPreset]);
+
+  const updatePlaybackBarConfig = useCallback(
+    (patch: Partial<PlaybackBarConfig>) => {
+      setSettings((prev) => {
+        const preset = prev.layoutPreset;
+        const current = normalizePlaybackBarConfig(
+          preset,
+          prev.playbackBarByPreset?.[preset]
+        );
+        const nextBar = normalizePlaybackBarConfig(preset, {
+          ...current,
+          ...patch,
+        });
+
+        // Keep controls panel width/height in sync with customized bar size
+        const nextLayouts = { ...prev.layoutsByPreset };
+        if (patch.widthPct !== undefined || patch.heightPx !== undefined) {
+          const curControls =
+            nextLayouts[preset]?.controls ??
+            getModuleDefaultGeometry(preset, 'controls');
+          const nextControls = clampGeometry('controls', {
+            ...curControls,
+            wPct:
+              patch.widthPct !== undefined ? nextBar.widthPct : curControls.wPct,
+            hPct:
+              patch.heightPx !== undefined
+                ? Math.max(6.8, Math.min(13.5, (nextBar.heightPx + 14) / 8))
+                : curControls.hPct,
+          });
+          nextLayouts[preset] = {
+            ...(nextLayouts[preset] ?? {}),
+            controls: nextControls,
+          };
+        }
+
+        return {
+          ...prev,
+          playbackBarByPreset: {
+            ...prev.playbackBarByPreset,
+            [preset]: nextBar,
+          },
+          layoutsByPreset: nextLayouts,
+        };
+      });
+    },
+    []
+  );
+
+  const resetPlaybackBarForPreset = useCallback(() => {
+    setSettings((prev) => {
+      const preset = prev.layoutPreset;
+      const nextBars = { ...prev.playbackBarByPreset };
+      delete nextBars[preset];
+      const nextLayouts = { ...prev.layoutsByPreset };
+      if (nextLayouts[preset]) {
+        const modMap = { ...nextLayouts[preset] };
+        delete modMap.controls;
+        nextLayouts[preset] = modMap;
+      }
+      return {
+        ...prev,
+        playbackBarByPreset: nextBars,
         layoutsByPreset: nextLayouts,
       };
     });
@@ -3498,6 +3969,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     preventLayoutOverlap,
     setPreventLayoutOverlap,
     setLayoutPreset,
+    previewLayoutPreset,
+    effectiveLayoutPreset,
+    setPreviewLayoutPreset,
+    applyPreviewLayoutPreset,
+    cancelPreviewLayoutPreset,
     getModuleGeometry,
     updateModuleGeometry,
     resetSelectedModule,
@@ -3506,6 +3982,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     activeClockConfig,
     updateClockConfig,
     resetClockForPreset,
+    activePlaybackBarConfig,
+    updatePlaybackBarConfig,
+    resetPlaybackBarForPreset,
     updateVideoWindow,
     resetVideoWindow,
     toggleVideoWindowHidden,

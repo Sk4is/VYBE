@@ -5,14 +5,17 @@ import {
   LayoutModuleId,
   LayoutPresetId,
   PanelGeometry,
+  PlaybackBarConfig,
+  PlaybackBarPresetId,
 } from '../types/music';
 
 export interface LayoutPresetMeta {
   id: LayoutPresetId;
   name: string;
+  tagline: string;
   subtitle: string;
   recommended?: boolean;
-  legacy?: boolean;
+  defaultBarPreset: PlaybackBarPresetId;
   modules: LayoutModuleId[];
 }
 
@@ -20,23 +23,47 @@ export const LAYOUT_PRESETS: LayoutPresetMeta[] = [
   {
     id: 'cinematic-minimal',
     name: 'Cinematic Minimal',
+    tagline: 'Top-Center Clock · 3D Carousel · Floating Left Queue',
     subtitle:
-      'Large top-center clock, full-viewport centered 3D carousel, translucent left queue, and slim bottom capsule.',
+      'Large top-center clock, full-viewport centered 3D carousel, translucent left queue, and slim glass console bar.',
     recommended: true,
+    defaultBarPreset: 'glass-console',
     modules: ['clock', 'carousel', 'queue', 'progress', 'controls'],
+  },
+  {
+    id: 'aether',
+    name: 'Aether',
+    tagline: 'Luminous Minimalism · Centered Artwork · Floating Pill',
+    subtitle:
+      'Airy gallery-grade minimalism framing a centered square cover with whisper-light typography, compact left queue, and a slim Floating Pill bar.',
+    defaultBarPreset: 'floating-pill',
+    modules: ['clock', 'aetherStage', 'queue', 'progress', 'controls'],
+  },
+  {
+    id: 'nocturne',
+    name: 'Nocturne',
+    tagline: 'Architectural Cinema · Editorial Serif · Cinematic Dock',
+    subtitle:
+      'Dark architectural framing with hairline corner ticks, editorial serif clock, right-docked queue, and a wide low-profile Cinematic Dock bar.',
+    defaultBarPreset: 'cinematic-dock',
+    modules: ['clock', 'nocturneStage', 'queue', 'progress', 'controls'],
   },
   {
     id: 'orbit-player',
     name: 'Orbit Player',
+    tagline: 'Radial Artwork Wheel · Orbital Releases · Progress Ring',
     subtitle:
-      'Circular central artwork with optional progress ring surrounded by interactive radial releases and floating queue.',
+      'Circular central artwork with optional progress ring surrounded by live-synchronized radial releases and floating queue.',
+    defaultBarPreset: 'floating-pill',
     modules: ['clock', 'orbit', 'queue', 'progress', 'controls'],
   },
   {
     id: 'floating-studio',
     name: 'Floating Studio',
+    tagline: 'Multi-Panel Spatial Console · Live Lyrics · 3D Carousel',
     subtitle:
-      'Spatial multi-panel studio combining clock, carousel, independent queue, now playing card, and live lyrics.',
+      'Spatial multi-panel studio combining clock, carousel, independent queue, now playing card, and synchronized live lyrics.',
+    defaultBarPreset: 'glass-console',
     modules: [
       'clock',
       'queue',
@@ -50,8 +77,10 @@ export const LAYOUT_PRESETS: LayoutPresetMeta[] = [
   {
     id: 'music-hub',
     name: 'Music Hub',
+    tagline: 'Discovery Explorer · Source Selector · Minimal Line',
     subtitle:
-      'Music-first discovery console with floating source selector, album/track explorer, and compact playback bar.',
+      'Music-first discovery console with floating source selector, album/track explorer, and compact Minimal Line playback bar.',
+    defaultBarPreset: 'minimal-line',
     modules: [
       'sourceSelector',
       'searchPanel',
@@ -60,28 +89,6 @@ export const LAYOUT_PRESETS: LayoutPresetMeta[] = [
       'progress',
       'controls',
     ],
-  },
-  {
-    id: 'artist-studio',
-    name: 'Artist Studio',
-    subtitle:
-      'Translucent artist profile, popular tracks, official discography releases, now playing card, and queue.',
-    modules: [
-      'artistInfo',
-      'artistTracks',
-      'artistReleases',
-      'nowPlaying',
-      'queue',
-      'progress',
-      'controls',
-    ],
-  },
-  {
-    id: 'legacy',
-    name: 'VYBE Classic',
-    subtitle: 'Original VYBE spatial layout preserved as a classic fallback.',
-    legacy: true,
-    modules: ['clock', 'carousel', 'queue', 'progress', 'controls'],
   },
 ];
 
@@ -119,6 +126,22 @@ export const MODULE_CONSTRAINTS: Record<LayoutModuleId, ModuleConstraint> = {
     minH: 28,
     maxH: 60,
   },
+  aetherStage: {
+    label: 'Aether Centerpiece',
+    resizable: true,
+    minW: 32,
+    maxW: 68,
+    minH: 38,
+    maxH: 66,
+  },
+  nocturneStage: {
+    label: 'Nocturne Cinema Frame',
+    resizable: true,
+    minW: 34,
+    maxW: 72,
+    minH: 42,
+    maxH: 68,
+  },
   orbit: {
     label: 'Orbit Artwork Wheel',
     resizable: true,
@@ -131,16 +154,16 @@ export const MODULE_CONSTRAINTS: Record<LayoutModuleId, ModuleConstraint> = {
     label: 'Playback Controls',
     resizable: true,
     minW: 40,
-    maxW: 86,
-    minH: 7,
+    maxW: 94,
+    minH: 6,
     maxH: 15,
   },
   progress: {
     label: 'Progress Bar',
     resizable: true,
     minW: 28,
-    maxW: 78,
-    minH: 4,
+    maxW: 90,
+    minH: 3.5,
     maxH: 10,
   },
   lyrics: {
@@ -175,30 +198,6 @@ export const MODULE_CONSTRAINTS: Record<LayoutModuleId, ModuleConstraint> = {
     minH: 36,
     maxH: 74,
   },
-  artistInfo: {
-    label: 'Artist Profile',
-    resizable: true,
-    minW: 20,
-    maxW: 38,
-    minH: 24,
-    maxH: 52,
-  },
-  artistTracks: {
-    label: 'Popular Tracks',
-    resizable: true,
-    minW: 22,
-    maxW: 42,
-    minH: 26,
-    maxH: 60,
-  },
-  artistReleases: {
-    label: 'Albums & Releases',
-    resizable: true,
-    minW: 26,
-    maxW: 60,
-    minH: 24,
-    maxH: 48,
-  },
 };
 
 // Normalized positions: xPct & yPct represent the CENTER of each module in viewport % (0..100).
@@ -214,12 +213,26 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
     progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
     controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },
   },
+  aether: {
+    clock: { xPct: 50, yPct: 15.5, wPct: 28, hPct: 14, visible: true },
+    aetherStage: { xPct: 50, yPct: 51.5, wPct: 46, hPct: 50, visible: true },
+    queue: { xPct: 11.5, yPct: 50, wPct: 18.5, hPct: 48, visible: true },
+    progress: { xPct: 50, yPct: 85.5, wPct: 46, hPct: 4.2, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 58, hPct: 8.2, visible: true },
+  },
+  nocturne: {
+    clock: { xPct: 13.5, yPct: 16.5, wPct: 21, hPct: 15, visible: true },
+    nocturneStage: { xPct: 50, yPct: 47.5, wPct: 48, hPct: 58, visible: true },
+    queue: { xPct: 87.5, yPct: 48, wPct: 20, hPct: 54, visible: true },
+    progress: { xPct: 50, yPct: 85.0, wPct: 68, hPct: 4.2, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 78, hPct: 8.8, visible: true },
+  },
   'orbit-player': {
     clock: { xPct: 12, yPct: 17, wPct: 20, hPct: 14, visible: true },
     orbit: { xPct: 50, yPct: 47, wPct: 50, hPct: 64, visible: true },
     queue: { xPct: 88, yPct: 48, wPct: 20, hPct: 52, visible: true },
     progress: { xPct: 50, yPct: 85.5, wPct: 50, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 66, hPct: 8.5, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 64, hPct: 8.5, visible: true },
   },
   'floating-studio': {
     clock: { xPct: 13.5, yPct: 16, wPct: 22, hPct: 15, visible: true },
@@ -228,7 +241,7 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
     carousel: { xPct: 50, yPct: 46, wPct: 46, hPct: 44, visible: true },
     lyrics: { xPct: 86, yPct: 47, wPct: 24, hPct: 58, visible: true },
     progress: { xPct: 50, yPct: 85.5, wPct: 52, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 66, hPct: 8.5, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },
   },
   'music-hub': {
     sourceSelector: { xPct: 13, yPct: 32, wPct: 21, hPct: 38, visible: true },
@@ -238,23 +251,150 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
     progress: { xPct: 50, yPct: 85.5, wPct: 52, hPct: 4.5, visible: true },
     controls: { xPct: 50, yPct: 92.5, wPct: 66, hPct: 8.5, visible: true },
   },
-  'artist-studio': {
-    artistInfo: { xPct: 14.5, yPct: 28, wPct: 24, hPct: 34, visible: true },
-    nowPlaying: { xPct: 14.5, yPct: 60, wPct: 24, hPct: 22, visible: true },
-    artistTracks: { xPct: 49, yPct: 29, wPct: 40, hPct: 36, visible: true },
-    artistReleases: { xPct: 49, yPct: 64, wPct: 40, hPct: 30, visible: true },
-    queue: { xPct: 85, yPct: 46, wPct: 24, hPct: 64, visible: true },
-    progress: { xPct: 50, yPct: 85.5, wPct: 52, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 66, hPct: 8.5, visible: true },
-  },
-  legacy: {
-    clock: { xPct: 50, yPct: 17.5, wPct: 30, hPct: 16, visible: true },
-    carousel: { xPct: 50, yPct: 54, wPct: 54, hPct: 40, visible: true },
-    queue: { xPct: 11.5, yPct: 50, wPct: 19, hPct: 54, visible: true },
-    progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },
-  },
 };
+
+export interface PlaybackBarPresetMeta {
+  id: PlaybackBarPresetId;
+  name: string;
+  desc: string;
+  defaults: Omit<PlaybackBarConfig, 'preset'>;
+}
+
+export const PLAYBACK_BAR_PRESETS: PlaybackBarPresetMeta[] = [
+  {
+    id: 'floating-pill',
+    name: 'Floating Pill',
+    desc: 'Sleek weightless capsule with gentle glass halo and airy spacing.',
+    defaults: {
+      transparency: 42,
+      glassIntensity: 72,
+      cornerRadius: 999,
+      widthPct: 58,
+      heightPx: 50,
+      spacing: 'spacious',
+      artworkSize: 'sm',
+      infoAlign: 'left',
+      typography: 'modern',
+      accentSource: 'artwork',
+      customAccentColor: '#f5b266',
+      progressStyle: 'line',
+      buttonStyle: 'soft',
+      shadowIntensity: 48,
+      glowIntensity: 28,
+      density: 'compact',
+    },
+  },
+  {
+    id: 'minimal-line',
+    name: 'Minimal Line',
+    desc: 'Hairline borderless surface with crisp tabular controls and zero visual weight.',
+    defaults: {
+      transparency: 60,
+      glassIntensity: 38,
+      cornerRadius: 16,
+      widthPct: 66,
+      heightPx: 52,
+      spacing: 'balanced',
+      artworkSize: 'sm',
+      infoAlign: 'left',
+      typography: 'mono',
+      accentSource: 'song',
+      customAccentColor: '#f5b266',
+      progressStyle: 'segmented',
+      buttonStyle: 'outlined',
+      shadowIntensity: 28,
+      glowIntensity: 24,
+      density: 'compact',
+    },
+  },
+  {
+    id: 'cinematic-dock',
+    name: 'Cinematic Dock',
+    desc: 'Wide architectural console with structured corners, editorial text, and deep contrast.',
+    defaults: {
+      transparency: 22,
+      glassIntensity: 55,
+      cornerRadius: 14,
+      widthPct: 78,
+      heightPx: 62,
+      spacing: 'balanced',
+      artworkSize: 'lg',
+      infoAlign: 'left',
+      typography: 'editorial',
+      accentSource: 'song',
+      customAccentColor: '#f5b266',
+      progressStyle: 'integrated',
+      buttonStyle: 'outlined',
+      shadowIntensity: 75,
+      glowIntensity: 42,
+      density: 'expanded',
+    },
+  },
+  {
+    id: 'glass-console',
+    name: 'Glass Console',
+    desc: 'Sculpted translucent glass bar with luminous song glow and tactile transport depth.',
+    defaults: {
+      transparency: 34,
+      glassIntensity: 78,
+      cornerRadius: 999,
+      widthPct: 68,
+      heightPx: 54,
+      spacing: 'balanced',
+      artworkSize: 'md',
+      infoAlign: 'left',
+      typography: 'modern',
+      accentSource: 'song',
+      customAccentColor: '#f5b266',
+      progressStyle: 'glow',
+      buttonStyle: 'soft',
+      shadowIntensity: 62,
+      glowIntensity: 55,
+      density: 'compact',
+    },
+  },
+];
+
+export function createDefaultPlaybackBarConfig(
+  preset: LayoutPresetId = 'cinematic-minimal'
+): PlaybackBarConfig {
+  const layoutMeta = LAYOUT_PRESETS.find((p) => p.id === preset);
+  const targetBarId: PlaybackBarPresetId =
+    layoutMeta?.defaultBarPreset ?? 'glass-console';
+  const barMeta =
+    PLAYBACK_BAR_PRESETS.find((b) => b.id === targetBarId) ??
+    PLAYBACK_BAR_PRESETS[3];
+
+  const base: PlaybackBarConfig = {
+    preset: barMeta.id,
+    ...barMeta.defaults,
+  };
+
+  if (preset === 'orbit-player') {
+    return {
+      ...base,
+      widthPct: 64,
+      heightPx: 54,
+      artworkSize: 'md',
+      progressStyle: 'glow',
+      glowIntensity: 44,
+    };
+  }
+
+  if (preset === 'floating-studio') {
+    return {
+      ...base,
+      transparency: 30,
+      glassIntensity: 84,
+      cornerRadius: 24,
+      widthPct: 68,
+      heightPx: 58,
+      buttonStyle: 'solid',
+    };
+  }
+
+  return base;
+}
 
 export const CLOCK_FONT_STYLES: {
   id: ClockFontStyle;
@@ -303,6 +443,62 @@ export const CLOCK_SIZE_PRESET_PX: Record<ClockSizePreset, number> = {
 export function createDefaultClockConfig(
   preset: LayoutPresetId = 'cinematic-minimal'
 ): ClockConfig {
+  if (preset === 'aether') {
+    return {
+      visible: true,
+      format: '12h',
+      showSeconds: false,
+      showDate: true,
+      dateSize: 11,
+      fontStyle: 'cinematic-thin',
+      sizePreset: 'medium',
+      fontSizePx: 84,
+      letterSpacingEm: 0.08,
+      scaleX: 1,
+      scaleY: 1,
+      lineHeight: 0.88,
+      colorSource: 'artwork',
+      customColor: '#f5b266',
+      gradientText: false,
+      opacity: 76,
+      glassPanel: false,
+      glassTransparency: 20,
+      glowIntensity: 24,
+      shadowDepth: 25,
+      extrusion: 0,
+      reflectionIntensity: 0,
+      backdropContrast: 0,
+    };
+  }
+
+  if (preset === 'nocturne') {
+    return {
+      visible: true,
+      format: '24h',
+      showSeconds: false,
+      showDate: true,
+      dateSize: 11,
+      fontStyle: 'classic-elegant',
+      sizePreset: 'medium',
+      fontSizePx: 74,
+      letterSpacingEm: 0.03,
+      scaleX: 1,
+      scaleY: 1,
+      lineHeight: 0.88,
+      colorSource: 'song',
+      customColor: '#f5b266',
+      gradientText: false,
+      opacity: 88,
+      glassPanel: false,
+      glassTransparency: 22,
+      glowIntensity: 32,
+      shadowDepth: 65,
+      extrusion: 0,
+      reflectionIntensity: 0,
+      backdropContrast: 0,
+    };
+  }
+
   const isCompactCorner =
     preset === 'orbit-player' || preset === 'floating-studio';
   return {

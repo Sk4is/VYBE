@@ -5,11 +5,38 @@ export type SpotifySdkStatus =
   | 'unsupported'
   | 'error';
 
+export interface SpotifySdkTrackSnapshot {
+  id: string;
+  uri: string;
+  name: string;
+  artistId: string;
+  artistName: string;
+  artists: Array<{ id: string; spotifyId: string; name: string }>;
+  albumId: string;
+  albumTitle: string;
+  artwork: string;
+  durationSec: number;
+}
+
 export interface SpotifyWebPlayerState {
   isPlaying: boolean;
   positionSec: number;
   durationSec: number;
   uri?: string;
+  track?: SpotifySdkTrackSnapshot;
+}
+
+interface SpotifySdkRawTrack {
+  id?: string;
+  uri?: string;
+  name?: string;
+  duration_ms?: number;
+  artists?: Array<{ uri?: string; name?: string }>;
+  album?: {
+    uri?: string;
+    name?: string;
+    images?: Array<{ url?: string; width?: number; height?: number }>;
+  };
 }
 
 interface SpotifySdkPlayerInstance {
@@ -25,9 +52,56 @@ interface SpotifySdkPlayerInstance {
     position: number;
     duration: number;
     track_window?: {
-      current_track?: { uri?: string };
+      current_track?: SpotifySdkRawTrack;
     };
   } | null>;
+}
+
+function extractSpotifyIdFromUri(uri?: string): string {
+  if (!uri) return '';
+  const parts = uri.split(':');
+  return parts.length >= 3 ? parts[parts.length - 1] || '' : '';
+}
+
+function mapSdkTrackSnapshot(
+  raw?: SpotifySdkRawTrack,
+  fallbackDurationMs?: number
+): SpotifySdkTrackSnapshot | undefined {
+  if (!raw?.uri) return undefined;
+  const spotifyTrackId = raw.id || extractSpotifyIdFromUri(raw.uri);
+  if (!spotifyTrackId) return undefined;
+
+  const artists = (raw.artists || [])
+    .filter((a) => Boolean(a?.name))
+    .map((a) => {
+      const spArtistId = extractSpotifyIdFromUri(a.uri);
+      return {
+        id: spArtistId ? `sp-art-${spArtistId}` : '',
+        spotifyId: spArtistId,
+        name: a.name || 'Artist',
+      };
+    });
+
+  const rawAlbumId = extractSpotifyIdFromUri(raw.album?.uri);
+  const images = raw.album?.images || [];
+  const sortedImages = [...images].sort(
+    (a, b) => (b.width || 0) - (a.width || 0)
+  );
+  const artwork = sortedImages[0]?.url || images[0]?.url || '';
+  const durationMs = raw.duration_ms || fallbackDurationMs || 0;
+
+  return {
+    id: spotifyTrackId,
+    uri: raw.uri,
+    name: raw.name || 'Spotify Track',
+    artistId: artists[0]?.id || '',
+    artistName: artists[0]?.name || 'Artist',
+    artists,
+    albumId: rawAlbumId ? `sp-alb-${rawAlbumId}` : '',
+    albumTitle: raw.album?.name || 'Spotify Release',
+    artwork,
+    durationSec: durationMs > 0 ? Math.round(durationMs / 1000) : 0,
+  };
 }
 
 declare global {
@@ -224,14 +298,19 @@ export class SpotifyWebPlaybackController {
             paused?: boolean;
             position?: number;
             duration?: number;
-            track_window?: { current_track?: { uri?: string } };
+            track_window?: { current_track?: SpotifySdkRawTrack };
           } | null;
           if (!st) return;
+          const track = mapSdkTrackSnapshot(
+            st.track_window?.current_track,
+            st.duration
+          );
           this.onState({
             isPlaying: !st.paused,
             positionSec: (st.position || 0) / 1000,
             durationSec: (st.duration || 0) / 1000,
             uri: st.track_window?.current_track?.uri,
+            track,
           });
         });
 
@@ -257,11 +336,16 @@ export class SpotifyWebPlaybackController {
       try {
         const st = await this.player.getCurrentState();
         if (!st || st.paused) return;
+        const track = mapSdkTrackSnapshot(
+          st.track_window?.current_track,
+          st.duration
+        );
         this.onState({
           isPlaying: true,
           positionSec: (st.position || 0) / 1000,
           durationSec: (st.duration || 0) / 1000,
           uri: st.track_window?.current_track?.uri,
+          track,
         });
       } catch {
         // Ignore transient SDK state read errors

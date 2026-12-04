@@ -1,4 +1,4 @@
-import { ArrowLeft, EyeOff, Move, Search, Settings, X } from 'lucide-react';
+import { ArrowLeft, EyeOff, Move, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 
@@ -10,12 +10,11 @@ export function TopBar() {
     canGoBack,
     goBack,
     navigateTo,
-    searchQuery,
-    setSearchQuery,
     settings,
     activeClockConfig,
     isEditingLayout,
     setIsEditingLayout,
+    cancelPreviewLayoutPreset,
     hideControlsManually,
   } = useVybe();
 
@@ -53,21 +52,23 @@ export function TopBar() {
     ? `${displayHour}:${minutes}:${seconds}`
     : `${displayHour}:${minutes}`;
 
-  const handleSearchChange = (val: string) => {
-    setSearchQuery(val);
-    if (activeView !== 'search') {
-      navigateTo('search');
-    }
+  const handleReturnHomeStage = () => {
+    if (isEditingLayout) setIsEditingLayout(false);
+    cancelPreviewLayoutPreset();
+    setHomeSurfaceMode('stage');
+    navigateTo('home');
   };
 
   return (
     <header className="w-full px-5 sm:px-7 pt-3.5 pb-1 flex items-center justify-between gap-4 z-30">
-      {/* Left: Minimal Brand Wordmark + Back + Nav */}
-      <div className="flex items-center gap-5 shrink-0">
+      {/* Left: Interactive VYBE Wordmark + Back + Accessible Primary Navigation */}
+      <div className="flex items-center gap-4 sm:gap-6 min-w-0">
         <button
           type="button"
-          onClick={() => navigateTo('home')}
-          className="font-display text-base sm:text-lg font-semibold tracking-[0.2em] text-white/95 hover:text-white transition-opacity whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-md px-1"
+          onClick={handleReturnHomeStage}
+          aria-label="Return to VYBE Home Stage"
+          title="Return to Home Stage"
+          className="font-display text-base sm:text-lg font-semibold tracking-[0.2em] text-white/95 hover:text-white hover:opacity-100 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-md px-1 cursor-pointer"
         >
           VYBE
         </button>
@@ -80,17 +81,18 @@ export function TopBar() {
             aria-label="Go back"
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span>Back</span>
+            <span className="hidden sm:inline">Back</span>
           </button>
         )}
 
         <nav
           aria-label="Primary navigation"
-          className="hidden md:flex items-center gap-4 text-xs sm:text-sm font-medium"
+          className="flex items-center gap-3.5 sm:gap-5 text-xs sm:text-sm font-medium overflow-x-auto vybe-scroll"
         >
           <button
             type="button"
             onClick={() => {
+              cancelPreviewLayoutPreset();
               setHomeSurfaceMode('stage');
               navigateTo('home');
             }}
@@ -106,6 +108,7 @@ export function TopBar() {
             type="button"
             onClick={() => {
               if (isEditingLayout) setIsEditingLayout(false);
+              cancelPreviewLayoutPreset();
               setHomeSurfaceMode('feed');
               navigateTo('home');
             }}
@@ -119,7 +122,10 @@ export function TopBar() {
           </button>
           <button
             type="button"
-            onClick={() => navigateTo('search')}
+            onClick={() => {
+              cancelPreviewLayoutPreset();
+              navigateTo('search');
+            }}
             className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
               activeView === 'search'
                 ? 'text-white border-white/75'
@@ -130,7 +136,10 @@ export function TopBar() {
           </button>
           <button
             type="button"
-            onClick={() => navigateTo('library')}
+            onClick={() => {
+              cancelPreviewLayoutPreset();
+              navigateTo('library');
+            }}
             className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
               activeView === 'library' || activeView === 'playlist'
                 ? 'text-white border-white/75'
@@ -142,8 +151,8 @@ export function TopBar() {
         </nav>
       </div>
 
-      {/* Right: Optional Reserved Clock (Video Bg) + Search + Edit Layout + Immersive Hide + Settings */}
-      <div className="flex items-center gap-2.5 shrink-0">
+      {/* Right: Optional Reserved Clock + Edit Layout + Immersive Hide + Settings */}
+      <div className="flex items-center gap-2 sm:gap-2.5 shrink-0">
         {isVideoBgNormal && activeClockConfig.visible && (
           <time
             aria-label={`Current time ${compactTime}`}
@@ -156,36 +165,6 @@ export function TopBar() {
             {compactTime}
           </time>
         )}
-
-        <div className="relative w-40 sm:w-56">
-          <Search
-            className="w-3.5 h-3.5 text-zinc-300/80 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none"
-            aria-hidden="true"
-          />
-          <input
-            type="search"
-            value={searchQuery}
-            onChange={(e) => handleSearchChange(e.target.value)}
-            onFocus={() => {
-              if (activeView !== 'search' && searchQuery.trim().length > 0) {
-                navigateTo('search');
-              }
-            }}
-            placeholder="Search music..."
-            aria-label="Global music search"
-            className="w-full pl-8 pr-7 py-1.5 rounded-xl text-xs text-zinc-100 placeholder:text-zinc-400 vybe-glass-subtle focus:outline-none focus:ring-1 focus:ring-white/30 transition-all"
-          />
-          {searchQuery && (
-            <button
-              type="button"
-              onClick={() => setSearchQuery('')}
-              aria-label="Clear search"
-              className="absolute right-2 top-1/2 -translate-y-1/2 text-zinc-400 hover:text-white p-0.5"
-            >
-              <X className="w-3 h-3" />
-            </button>
-          )}
-        </div>
 
         {canEditHomeLayout && (
           <button
@@ -222,6 +201,7 @@ export function TopBar() {
           type="button"
           onClick={() => {
             if (isEditingLayout) setIsEditingLayout(false);
+            cancelPreviewLayoutPreset();
             navigateTo(activeView === 'settings' ? 'home' : 'settings');
           }}
           aria-label="Open settings"

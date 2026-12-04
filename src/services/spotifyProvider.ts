@@ -8,6 +8,7 @@ import {
   SpotifySearchFilter,
   SpotifySearchResponse,
   SpotifyStatusInfo,
+  Track,
 } from '../types/music';
 import {
   clearAllPersistentCache,
@@ -648,3 +649,26 @@ export async function enqueueSpotifyPlaybackQueue(
   }
   return await res.json();
 }
+
+export async function fetchSpotifyPlayerState(signal?: AbortSignal): Promise<{
+  isPlaying: boolean;
+  progressSec: number;
+  track: Track | null;
+} | null> {
+  try {
+    const res = await fetch('/api/spotify/player/state', {
+      signal,
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      isPlaying: boolean;
+      progressSec: number;
+      track: Track | null;
+    };
+  } catch {
+    return null;
+  }
+}
+

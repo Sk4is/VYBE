@@ -224,6 +224,16 @@ export function DraggablePanel({
     });
   };
 
+  const responsiveWidthStyle =
+    moduleId === 'controls'
+      ? `min(96vw, max(${wPct}%, 580px))`
+      : moduleId === 'progress'
+        ? `min(92vw, max(${wPct}%, 360px))`
+        : `${wPct}%`;
+
+  const responsiveMinHeightStyle =
+    moduleId === 'controls' ? 'max-content' : undefined;
+
   return (
     <div
       data-layout-module={moduleId}
@@ -235,8 +245,10 @@ export function DraggablePanel({
       style={{
         left: `${geom.xPct}%`,
         top: `${geom.yPct}%`,
-        width: `${wPct}%`,
-        height: `${hPct}%`,
+        width: responsiveWidthStyle,
+        height: moduleId === 'controls' ? undefined : `${hPct}%`,
+        minHeight:
+          moduleId === 'controls' ? responsiveMinHeightStyle : undefined,
         transform: 'translate(-50%, -50%)',
         zIndex: isEditingLayout
           ? dragging || resizing
@@ -262,7 +274,7 @@ export function DraggablePanel({
     >
       {/* Content container: during Edit Layout, child buttons ignore clicks so whole panel drags cleanly */}
       <div
-        className={`w-full h-full ${
+        className={`w-full h-full flex items-center justify-center ${
           isEditingLayout ? 'pointer-events-none select-none' : ''
         }`}
       >
