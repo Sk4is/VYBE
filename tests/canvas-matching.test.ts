@@ -127,3 +127,21 @@ test('Canvas lookup falls back when the upstream response is unavailable', async
     assert.equal(await lookupCanvasDownloader('4jJmDzh97ZHvZErGJHmQ6D'), null);
   } finally { globalThis.fetch = originalFetch; }
 });
+
+import { extractSpotifyTrackId } from '../src/services/authorizedCanvasProvider';
+
+test('Spotify track identity accepts IDs, URIs and localized public URLs', () => {
+  const id = '6hxWB5a6jxTmi9etW4Iw62';
+  assert.equal(extractSpotifyTrackId(id), id);
+  assert.equal(extractSpotifyTrackId('spotify:track:' + id), id);
+  assert.equal(extractSpotifyTrackId('https://open.spotify.com/intl-es/track/' + id + '?si=test'), id);
+  assert.equal(extractSpotifyTrackId('https://open.spotify.com/track/' + id), id);
+});
+
+test('Spotify track identity rejects internal IDs, album IDs and unrelated hosts', () => {
+  const id = '6hxWB5a6jxTmi9etW4Iw62';
+  assert.equal(extractSpotifyTrackId('sp-track-' + id), null);
+  assert.equal(extractSpotifyTrackId('spotify:album:' + id), null);
+  assert.equal(extractSpotifyTrackId('https://example.com/track/' + id), null);
+  assert.equal(extractSpotifyTrackId('https://open.spotify.com/album/' + id), null);
+});
