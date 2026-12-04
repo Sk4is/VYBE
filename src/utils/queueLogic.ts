@@ -258,27 +258,229 @@ export function computeNextQueueStep(params: {
   };
 }
 
+export function computeNextPlayableQueueStep(params: {
+  queue: string[];
+  queueIndex: number;
+  currentTrackId: string | null;
+  manualUpNextCount: number;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  isTrackPlayable?: (trackId: string) => boolean;
+  randomFn?: () => number;
+}): ComputeNextQueueStepResult {
+  const {
+    queue,
+    queueIndex,
+    currentTrackId,
+    manualUpNextCount,
+    shuffle,
+    repeat,
+    isTrackPlayable = () => true,
+    randomFn = Math.random,
+  } = params;
+
+  if (queue.length === 0) {
+    return { action: 'stop', nextIndex: -1, nextManualUpNextCount: 0 };
+  }
+
+  const currentIdx = resolveCurrentQueueIndex(queue, queueIndex, currentTrackId);
+
+  // 1. Respect manually queued "Play Next" tracks in exact order even when Shuffle is active,
+  // skipping any unplayable entry inside the manual block.
+  if (manualUpNextCount > 0 && currentIdx >= 0) {
+    let offset = 1;
+    let remainingManual = manualUpNextCount;
+    while (remainingManual > 0 && currentIdx + offset < queue.length) {
+      const candidateIdx = currentIdx + offset;
+      remainingManual = Math.max(0, remainingManual - 1);
+      if (isTrackPlayable(queue[candidateIdx])) {
+        return {
+          action: 'advance',
+          nextIndex: candidateIdx,
+          nextManualUpNextCount: remainingManual,
+        };
+      }
+      offset += 1;
+    }
+    // Fall through if all manually queued items were unplayable
+    const fallbackStartIdx = Math.min(
+      queue.length - 1,
+      currentIdx + Math.min(manualUpNextCount, queue.length - 1 - currentIdx)
+    );
+    return computeNextPlayableQueueStep({
+      queue,
+      queueIndex: fallbackStartIdx,
+      currentTrackId: queue[fallbackStartIdx] ?? null,
+      manualUpNextCount: 0,
+      shuffle,
+      repeat,
+      isTrackPlayable,
+      randomFn,
+    });
+  }
+
+  // 2. Shuffled next playable track (excluding currentIdx when another playable track exists)
+  if (shuffle && queue.length > 1) {
+    const otherPlayable = queue
+      .map((id, idx) => ({ id, idx }))
+      .filter((entry) => entry.idx !== currentIdx && isTrackPlayable(entry.id));
+
+    if (otherPlayable.length > 0) {
+      const chosen =
+        otherPlayable[Math.floor(randomFn() * otherPlayable.length)];
+      return {
+        action: 'advance',
+        nextIndex: chosen.idx,
+        nextManualUpNextCount: 0,
+      };
+    }
+
+    if (
+      currentIdx >= 0 &&
+      repeat !== 'off' &&
+      isTrackPlayable(queue[currentIdx])
+    ) {
+      return {
+        action: 'advance',
+        nextIndex: currentIdx,
+        nextManualUpNextCount: 0,
+      };
+    }
+
+    return {
+      action: 'stop',
+      nextIndex: currentIdx >= 0 ? currentIdx : -1,
+      nextManualUpNextCount: 0,
+    };
+  }
+
+  // 3. Linear progression / skip unplayable / repeat wrap / stop at queue end
+  if (currentIdx === -1) {
+    const firstPlayable = queue.findIndex((id) => isTrackPlayable(id));
+    if (firstPlayable === -1) {
+      return { action: 'stop', nextIndex: -1, nextManualUpNextCount: 0 };
+    }
+    return {
+      action: 'advance',
+      nextIndex: firstPlayable,
+      nextManualUpNextCount: 0,
+    };
+  }
+
+  for (let idx = currentIdx + 1; idx < queue.length; idx++) {
+    if (isTrackPlayable(queue[idx])) {
+      return {
+        action: 'advance',
+        nextIndex: idx,
+        nextManualUpNextCount: 0,
+      };
+    }
+  }
+
+  if (repeat === 'off') {
+    return {
+      action: 'stop',
+      nextIndex: currentIdx,
+      nextManualUpNextCount: 0,
+    };
+  }
+
+  for (let idx = 0; idx <= currentIdx; idx++) {
+    if (isTrackPlayable(queue[idx])) {
+      return {
+        action: 'advance',
+        nextIndex: idx,
+        nextManualUpNextCount: 0,
+      };
+    }
+  }
+
+  return {
+    action: 'stop',
+    nextIndex: currentIdx,
+    nextManualUpNextCount: 0,
+  };
+}
+
+export function computePrevPlayableQueueIndex(params: {
+  queue: string[];
+  queueIndex: number;
+  currentTrackId: string | null;
+  isTrackPlayable?: (trackId: string) => boolean;
+}): number {
+  const {
+    queue,
+    queueIndex,
+    currentTrackId,
+    isTrackPlayable = () => true,
+  } = params;
+  if (queue.length === 0) return -1;
+  const currentIdx = resolveCurrentQueueIndex(queue, queueIndex, currentTrackId);
+  const startIdx = currentIdx >= 0 ? currentIdx : 0;
+
+  for (let step = 1; step <= queue.length; step++) {
+    const candidateIdx = (startIdx - step + queue.length) % queue.length;
+    if (isTrackPlayable(queue[candidateIdx])) {
+      return candidateIdx;
+    }
+  }
+  return -1;
+}
+
+export function isNearEndPauseCandidate(params: {
+  posSec: number;
+  projectedPosSec?: number;
+  durSec: number;
+  hasStartedPlayback: boolean;
+  isPlaying: boolean;
+  userPausedRecently?: boolean;
+}): boolean {
+  const {
+    posSec,
+    projectedPosSec,
+    durSec,
+    hasStartedPlayback,
+    isPlaying,
+    userPausedRecently,
+  } = params;
+  if (!hasStartedPlayback || isPlaying || userPausedRecently) return false;
+  if (durSec <= 2) return false;
+  const effectivePos = Math.max(posSec, projectedPosSec ?? 0);
+  return effectivePos >= durSec - 2.6 && posSec >= durSec - 2.6;
+}
+
 export function shouldTriggerSdkTrackEnd(params: {
   activeTrackId: string;
   activeTrackUri?: string;
   endedCycleKey: string | null;
   cycleKey: string;
   prevPosSec: number;
+  projectedPosSec?: number;
+  maxObservedPosSec?: number;
   prevDurSec: number;
   prevWasPlaying: boolean;
+  hasStartedPlayback?: boolean;
+  nearEndLatchActive?: boolean;
+  userPausedRecently?: boolean;
   currPosSec: number;
   currDurSec: number;
   currIsPlaying: boolean;
   currUri?: string;
   previousTrackUris?: string[];
+  nextTrackUris?: string[];
 }): boolean {
   const {
     activeTrackUri,
     endedCycleKey,
     cycleKey,
     prevPosSec,
+    projectedPosSec,
+    maxObservedPosSec,
     prevDurSec,
     prevWasPlaying,
+    hasStartedPlayback = true,
+    nearEndLatchActive = false,
+    userPausedRecently = false,
     currPosSec,
     currDurSec,
     currIsPlaying,
@@ -287,22 +489,36 @@ export function shouldTriggerSdkTrackEnd(params: {
   } = params;
 
   if (endedCycleKey === cycleKey) return false;
-  if (!prevWasPlaying) return false;
+  if (!hasStartedPlayback) return false;
+
+  const effectiveWasPlaying = prevWasPlaying || nearEndLatchActive;
+  if (!effectiveWasPlaying) return false;
 
   const effectiveDur = Math.max(prevDurSec, currDurSec);
   if (effectiveDur <= 2) return false;
 
-  // Classic Spotify Web Playback SDK completion: paused with position reset to 0 after reaching near end
+  const bestPrevPos = Math.max(
+    prevPosSec,
+    projectedPosSec ?? 0,
+    maxObservedPosSec ?? 0
+  );
+
+  // Classic or tab-throttled Spotify Web Playback SDK completion:
+  // paused with position reset to 0 after playback reached near duration
   if (
     !currIsPlaying &&
     currPosSec < 1.5 &&
-    prevPosSec >= Math.max(0.5, effectiveDur - 3.5)
+    bestPrevPos >= Math.max(0.5, effectiveDur - 4.5)
   ) {
     return true;
   }
 
-  // Track paused right at its duration edge
-  if (!currIsPlaying && currPosSec >= effectiveDur - 0.35) {
+  // Track paused right at its duration edge (when SDK stops slightly before duration_ms)
+  if (
+    !currIsPlaying &&
+    !userPausedRecently &&
+    currPosSec >= effectiveDur - 0.85
+  ) {
     return true;
   }
 
@@ -313,6 +529,15 @@ export function shouldTriggerSdkTrackEnd(params: {
     activeTrackUri &&
     previousTrackUris?.includes(activeTrackUri) &&
     currUri !== activeTrackUri
+  ) {
+    return true;
+  }
+
+  // SDK cleared current track completely after reaching near end
+  if (
+    !currIsPlaying &&
+    !currUri &&
+    bestPrevPos >= Math.max(0.5, effectiveDur - 5)
   ) {
     return true;
   }

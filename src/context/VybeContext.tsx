@@ -35,8 +35,10 @@ import {
 } from '../services/spotifyWebPlayback';
 import {
   appendTrackToQueue,
-  computeNextQueueStep,
+  computeNextPlayableQueueStep,
+  computePrevPlayableQueueIndex,
   insertTrackPlayNext,
+  isNearEndPauseCandidate,
   moveQueueTrack,
   removeTrackFromQueueAt,
   resolveCurrentQueueIndex,
@@ -1218,15 +1220,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const shouldAutoPlaySpotifyRef = useRef<boolean>(false);
   const loadedSpotifyTrackIdRef = useRef<string | null>(null);
   const spLastStateRef = useRef<{
+    trackId: string | null;
     pos: number;
     dur: number;
     wasPlaying: boolean;
+    hasStartedPlayback: boolean;
+    maxPos: number;
+    lastPlayingWallMs: number;
+    nearEndPausedAtMs: number | null;
     endedTrackId: string | null;
   }>({
+    trackId: null,
     pos: 0,
     dur: 0,
     wasPlaying: false,
+    hasStartedPlayback: false,
+    maxPos: 0,
+    lastPlayingWallMs: 0,
+    nearEndPausedAtMs: null,
     endedTrackId: null,
+  });
+  const sdkNearEndTimerRef = useRef<number | null>(null);
+  const userPausedRef = useRef<{ trackId: string; atMs: number } | null>(null);
+  const issuingPlaySeqRef = useRef<number>(0);
+  const autoSkipBurstRef = useRef<{ count: number; windowStartMs: number }>({
+    count: 0,
+    windowStartMs: 0,
   });
   const manualUpNextCountRef = useRef<number>(0);
   const endedCycleKeyRef = useRef<string | null>(null);
@@ -1252,9 +1271,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const albums = useMemo<Album[]>(() => [], []);
   const artists = useMemo<Artist[]>(() => [], []);
+  const liveRegisteredTracksRef = useRef<Map<string, Track>>(new Map());
 
   const allTracksMap = useMemo(() => {
     const map = new Map<string, Track>();
+    for (const [id, tr] of liveRegisteredTracksRef.current.entries()) {
+      map.set(id, tr);
+    }
     for (const t of localAudioTracks) map.set(t.id, t);
     for (const t of Object.values(savedTrackMap)) {
       map.set(t.id, t);
@@ -1282,9 +1305,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [allTracksMap]
   );
 
+  const allTracksMapRef = useRef(allTracksMap);
+  allTracksMapRef.current = allTracksMap;
+
   const registerTracks = useCallback(
     (newTracks: Track[], overwrite = false) => {
       if (!newTracks || newTracks.length === 0) return;
+      for (const t of newTracks) {
+        if (t?.id && (overwrite || !liveRegisteredTracksRef.current.has(t.id))) {
+          liveRegisteredTracksRef.current.set(t.id, t);
+        }
+      }
       setSavedTrackMap((prev) => {
         const next = { ...prev };
         let changed = false;
@@ -1302,11 +1333,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const allTracksMapRef = useRef(allTracksMap);
-  allTracksMapRef.current = allTracksMap;
-
   const getTrackById = useCallback(
-    (id: string) => allTracksMap.get(id),
+    (id: string) =>
+      allTracksMap.get(id) ?? liveRegisteredTracksRef.current.get(id),
     [allTracksMap]
   );
 
@@ -2390,6 +2419,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const nextTrackFnRef = useRef<() => void>(() => {});
   const isIssuingSpotifyPlayRef = useRef<boolean>(false);
 
+  const clearSdkNearEndTimer = useCallback(() => {
+    if (sdkNearEndTimerRef.current !== null) {
+      window.clearTimeout(sdkNearEndTimerRef.current);
+      sdkNearEndTimerRef.current = null;
+    }
+  }, []);
+
   const adoptExternalSpotifyTrack = useCallback(
     (incoming: Track, nextPlaying: boolean, nextPosSec: number) => {
       if (!incoming || !incoming.id) return;
@@ -2401,6 +2437,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         pendingSpotifyTargetRef.current = null;
       }
 
+      clearSdkNearEndTimer();
       registerTracks([incoming], true);
       loadedSpotifyTrackIdRef.current = incoming.id;
       shouldAutoPlaySpotifyRef.current = false;
@@ -2408,9 +2445,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       endedCycleKeyRef.current = null;
 
       spLastStateRef.current = {
+        trackId: incoming.id,
         pos: nextPosSec,
         dur: incoming.duration || 180,
         wasPlaying: nextPlaying,
+        hasStartedPlayback: nextPlaying && nextPosSec > 0.25,
+        maxPos: nextPosSec,
+        lastPlayingWallMs: nextPlaying ? Date.now() : 0,
+        nearEndPausedAtMs: null,
         endedTrackId: null,
       };
 
@@ -2421,8 +2463,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         incoming.id
       );
       if (existingIdx !== -1) {
+        queueIndexRef.current = existingIdx;
         setQueueIndex(existingIdx);
       } else if (existingQ.length === 0) {
+        queueRef.current = [incoming.id];
+        queueIndexRef.current = 0;
         setQueue([incoming.id]);
         setQueueIndex(0);
       } else {
@@ -2431,6 +2476,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           curCursor >= 0 && curCursor < existingQ.length ? curCursor + 1 : 0;
         const nextQ = [...existingQ];
         nextQ.splice(insertAt, 0, incoming.id);
+        queueRef.current = nextQ;
+        queueIndexRef.current = insertAt;
         setQueue(nextQ);
         setQueueIndex(insertAt);
       }
@@ -2442,7 +2489,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setDuration(incoming.duration);
       }
     },
-    [registerTracks]
+    [clearSdkNearEndTimer, registerTracks]
   );
 
   const ensureSpotifySdkController = useCallback(() => {
@@ -2471,6 +2518,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       },
       onState: (st) => {
         const active = currentTrackRef.current;
+        const activeUri =
+          active?.spotifyUri ||
+          (active?.spotifyId ? `spotify:track:${active.spotifyId}` : '');
 
         // Ignore stale SDK events pointing to a previous track while a requested track switch is in flight
         const pending = pendingSpotifyTargetRef.current;
@@ -2484,15 +2534,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
-        // Detect external or automatic Spotify SDK track transitions (e.g. Spotify Connect / phone)
+        const isSdkNaturalFinishShift = Boolean(
+          active &&
+            active.sourceType === 'spotify' &&
+            spotifyActiveModeRef.current === 'sdk' &&
+            !st.isPlaying &&
+            st.positionSec < 1.5 &&
+            activeUri &&
+            st.previousTrackUris?.includes(activeUri)
+        );
+
+        // Detect external Spotify SDK track transitions (e.g. Spotify Connect / phone)
+        // without stealing natural track completion back into external adoption
         if (
           st.track &&
           !isIssuingSpotifyPlayRef.current &&
-          spotifyActiveModeRef.current !== 'preview'
+          spotifyActiveModeRef.current !== 'preview' &&
+          !isSdkNaturalFinishShift
         ) {
           const incomingId = `sp-trk-${st.track.id}`;
-          if (!active || active.id !== incomingId) {
-            const cached = allTracksMapRef.current.get(incomingId);
+          if ((!active || active.id !== incomingId) && (st.isPlaying || !active)) {
+            const cached =
+              allTracksMapRef.current.get(incomingId) ??
+              liveRegisteredTracksRef.current.get(incomingId);
             const resolvedTrack: Track = cached
               ? {
                   ...cached,
@@ -2540,10 +2604,46 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (!active || active.sourceType !== 'spotify') return;
         if (spotifyActiveModeRef.current !== 'sdk') return;
 
-        const prev = spLastStateRef.current;
-        const activeUri =
-          active.spotifyUri ||
-          (active.spotifyId ? `spotify:track:${active.spotifyId}` : '');
+        const prevRaw = spLastStateRef.current;
+        const prev =
+          prevRaw.trackId === active.id
+            ? prevRaw
+            : {
+                trackId: active.id,
+                pos: 0,
+                dur: active.duration || 180,
+                wasPlaying: false,
+                hasStartedPlayback: false,
+                maxPos: 0,
+                lastPlayingWallMs: 0,
+                nearEndPausedAtMs: null,
+                endedTrackId: null,
+              };
+
+        const now = Date.now();
+        const effectiveDur = st.durationSec || prev.dur || active.duration || 180;
+        const elapsedSincePlayMs =
+          prev.wasPlaying && prev.lastPlayingWallMs > 0
+            ? Math.max(0, Math.min(300_000, now - prev.lastPlayingWallMs))
+            : 0;
+        const projectedPos = prev.wasPlaying
+          ? prev.pos + elapsedSincePlayMs / 1000
+          : prev.pos;
+        const nearEndLatchActive =
+          prev.nearEndPausedAtMs !== null &&
+          now - prev.nearEndPausedAtMs < 6000;
+        const userPausedRecently = Boolean(
+          userPausedRef.current &&
+            userPausedRef.current.trackId === active.id &&
+            now - userPausedRef.current.atMs < 6000
+        );
+        const hasStartedPlayback =
+          prev.hasStartedPlayback ||
+          prev.maxPos > 0.25 ||
+          (st.isPlaying &&
+            (st.positionSec > 0.2 ||
+              (prev.wasPlaying && elapsedSincePlayMs > 450)));
+
         const sdkCycleKey = `${active.id}::sdk-end`;
         const shouldAdvance = shouldTriggerSdkTrackEnd({
           activeTrackId: active.id,
@@ -2551,21 +2651,44 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           endedCycleKey: endedCycleKeyRef.current,
           cycleKey: sdkCycleKey,
           prevPosSec: prev.pos,
+          projectedPosSec: projectedPos,
+          maxObservedPosSec: prev.maxPos,
           prevDurSec: prev.dur,
           prevWasPlaying: prev.wasPlaying,
+          hasStartedPlayback,
+          nearEndLatchActive,
+          userPausedRecently,
           currPosSec: st.positionSec,
-          currDurSec: st.durationSec || prev.dur,
+          currDurSec: effectiveDur,
           currIsPlaying: st.isPlaying,
           currUri: st.track?.uri,
           previousTrackUris: st.previousTrackUris,
+          nextTrackUris: st.nextTrackUris,
         });
 
         if (shouldAdvance) {
+          clearSdkNearEndTimer();
           endedCycleKeyRef.current = sdkCycleKey;
-          spLastStateRef.current.endedTrackId = active.id;
-          spLastStateRef.current.wasPlaying = false;
+          autoSkipBurstRef.current = { count: 0, windowStartMs: 0 };
+          spLastStateRef.current = {
+            ...prev,
+            wasPlaying: false,
+            nearEndPausedAtMs: null,
+            endedTrackId: active.id,
+          };
           if (repeatRef.current === 'one') {
             endedCycleKeyRef.current = null;
+            spLastStateRef.current = {
+              trackId: active.id,
+              pos: 0,
+              dur: effectiveDur,
+              wasPlaying: true,
+              hasStartedPlayback: false,
+              maxPos: 0,
+              lastPlayingWallMs: now,
+              nearEndPausedAtMs: null,
+              endedTrackId: null,
+            };
             void spotifySdkRef.current
               ?.seek(0)
               .then(() => spotifySdkRef.current?.resume());
@@ -2575,19 +2698,100 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
-        const effectiveDur = st.durationSec || prev.dur;
+        // Two-step SDK pause near end (e.g. paused at dur - 1.5s right before pos=0 reset):
+        // keep nearEndPausedAtMs latched so the pos=0 transition isn't dropped, and start a
+        // short confirmation timer in case Spotify never emits a separate pos=0 event.
         if (
-          st.isPlaying &&
-          effectiveDur > 4 &&
-          st.positionSec < effectiveDur - 3
+          isNearEndPauseCandidate({
+            posSec: st.positionSec,
+            projectedPosSec: projectedPos,
+            durSec: effectiveDur,
+            hasStartedPlayback,
+            isPlaying: st.isPlaying,
+            userPausedRecently,
+          })
         ) {
-          endedCycleKeyRef.current = null;
+          const latchedAt = prev.nearEndPausedAtMs ?? now;
+          spLastStateRef.current = {
+            ...prev,
+            trackId: active.id,
+            pos: Math.max(st.positionSec, prev.pos),
+            dur: effectiveDur,
+            wasPlaying: true,
+            hasStartedPlayback,
+            maxPos: Math.max(prev.maxPos, st.positionSec),
+            nearEndPausedAtMs: latchedAt,
+          };
+          if (sdkNearEndTimerRef.current === null) {
+            const latchedTrackId = active.id;
+            sdkNearEndTimerRef.current = window.setTimeout(() => {
+              sdkNearEndTimerRef.current = null;
+              const cur = currentTrackRef.current;
+              const cycle = `${latchedTrackId}::sdk-end`;
+              const uPaused = Boolean(
+                userPausedRef.current &&
+                  userPausedRef.current.trackId === latchedTrackId &&
+                  Date.now() - userPausedRef.current.atMs < 6000
+              );
+              if (
+                !cur ||
+                cur.id !== latchedTrackId ||
+                spotifyActiveModeRef.current !== 'sdk' ||
+                endedCycleKeyRef.current === cycle ||
+                uPaused ||
+                spLastStateRef.current.nearEndPausedAtMs === null
+              ) {
+                return;
+              }
+              endedCycleKeyRef.current = cycle;
+              autoSkipBurstRef.current = { count: 0, windowStartMs: 0 };
+              spLastStateRef.current.wasPlaying = false;
+              spLastStateRef.current.nearEndPausedAtMs = null;
+              spLastStateRef.current.endedTrackId = latchedTrackId;
+              if (repeatRef.current === 'one') {
+                endedCycleKeyRef.current = null;
+                spLastStateRef.current.pos = 0;
+                spLastStateRef.current.maxPos = 0;
+                spLastStateRef.current.hasStartedPlayback = false;
+                spLastStateRef.current.lastPlayingWallMs = Date.now();
+                void spotifySdkRef.current
+                  ?.seek(0)
+                  .then(() => spotifySdkRef.current?.resume());
+              } else {
+                nextTrackFnRef.current();
+              }
+            }, 680);
+          }
+          setCurrentTime(st.positionSec);
+          if (st.durationSec > 0) setDuration(st.durationSec);
+          return;
+        }
+
+        if (st.isPlaying) {
+          clearSdkNearEndTimer();
+          if (userPausedRef.current?.trackId === active.id) {
+            userPausedRef.current = null;
+          }
+          if (effectiveDur > 4 && st.positionSec < effectiveDur - 3) {
+            endedCycleKeyRef.current = null;
+          }
+          if (st.positionSec > 0.35) {
+            autoSkipBurstRef.current = { count: 0, windowStartMs: 0 };
+          }
         }
 
         spLastStateRef.current = {
+          trackId: active.id,
           pos: st.positionSec,
           dur: effectiveDur,
           wasPlaying: st.isPlaying,
+          hasStartedPlayback,
+          maxPos:
+            st.positionSec > 0.1
+              ? Math.max(prev.maxPos, st.positionSec)
+              : prev.maxPos,
+          lastPlayingWallMs: st.isPlaying ? now : prev.lastPlayingWallMs,
+          nearEndPausedAtMs: st.isPlaying ? null : prev.nearEndPausedAtMs,
           endedTrackId: st.isPlaying ? null : prev.endedTrackId,
         };
 
@@ -2600,10 +2804,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
     spotifySdkRef.current = ctrl;
     return ctrl;
-  }, [adoptExternalSpotifyTrack]);
+  }, [adoptExternalSpotifyTrack, clearSdkNearEndTimer]);
 
   useEffect(() => {
     if (spotifyStatus && !spotifyStatus.authenticated) {
+      clearSdkNearEndTimer();
       if (spotifySdkRef.current) {
         spotifySdkRef.current.destroy();
         spotifySdkRef.current = null;
@@ -2613,7 +2818,49 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       endedCycleKeyRef.current = null;
       setSpotifySdkStatus('idle');
     }
-  }, [spotifyStatus]);
+  }, [spotifyStatus, clearSdkNearEndTimer]);
+
+  // Spotify SDK smooth boundary watcher: keeps progress bar moving smoothly and triggers immediate
+  // SDK state poll right as a track reaches its duration (even if browser timers throttled).
+  useEffect(() => {
+    if (!spotifyStatus?.authenticated) return;
+    if (!currentTrack || currentTrack.sourceType !== 'spotify') return;
+    if (!isPlaying) return;
+
+    const timer = window.setInterval(() => {
+      if (
+        spotifyActiveModeRef.current !== 'sdk' ||
+        isIssuingSpotifyPlayRef.current
+      ) {
+        return;
+      }
+      const st = spLastStateRef.current;
+      if (!st.wasPlaying || st.trackId !== currentTrack.id) return;
+      const now = Date.now();
+      const elapsedSec =
+        st.lastPlayingWallMs > 0
+          ? Math.max(0, Math.min(300, (now - st.lastPlayingWallMs) / 1000))
+          : 0;
+      const cap =
+        st.dur > 0 ? st.dur : duration > 0 ? duration : currentTrack.duration || 180;
+      const projected = Math.min(cap, st.pos + elapsedSec);
+      if (elapsedSec > 0.25) {
+        setCurrentTime(projected);
+      }
+      if (cap > 2 && st.pos + elapsedSec >= cap - 0.1) {
+        void spotifySdkRef.current?.pollNow();
+      }
+    }, 500);
+
+    return () => window.clearInterval(timer);
+  }, [
+    spotifyStatus?.authenticated,
+    currentTrack?.id,
+    currentTrack?.sourceType,
+    currentTrack?.duration,
+    isPlaying,
+    duration,
+  ]);
 
   // Spotify Connect active playback timer & state polling (keeps progress bar, lyrics, and auto-next accurate in Connect mode)
   useEffect(() => {
@@ -2632,7 +2879,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const now = performance.now();
       const dt = Math.max(0, (now - lastTickMs) / 1000);
       lastTickMs = now;
-      if (dt > 0 && dt < 2 && isPlaying) {
+      if (dt > 0 && dt < 5 && isPlaying) {
         setCurrentTime((prev) => {
           const cap = duration > 0 ? duration : currentTrack.duration || 180;
           return Math.min(cap, prev + dt);
@@ -2658,23 +2905,43 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const active = currentTrackRef.current;
         if (!active || active.sourceType !== 'spotify') return;
 
+        const now = Date.now();
+        const prev =
+          spLastStateRef.current.trackId === active.id
+            ? spLastStateRef.current
+            : {
+                trackId: active.id,
+                pos: 0,
+                dur: active.duration || duration || 180,
+                wasPlaying: false,
+                hasStartedPlayback: false,
+                maxPos: 0,
+                lastPlayingWallMs: 0,
+                nearEndPausedAtMs: null,
+                endedTrackId: null,
+              };
+        const trackDur = st.track?.duration || prev.dur || duration || 180;
+        const projectedPos =
+          prev.wasPlaying && prev.lastPlayingWallMs > 0
+            ? prev.pos + Math.max(0, Math.min(300, (now - prev.lastPlayingWallMs) / 1000))
+            : prev.pos;
+        const userPausedRecently = Boolean(
+          userPausedRef.current &&
+            userPausedRef.current.trackId === active.id &&
+            now - userPausedRef.current.atMs < 6000
+        );
+        const connectCycleKey = `${active.id}::connect-end`;
+
+        // If Connect returned no active item after playing up to track end, treat as completed
         if (!st.track) {
-          return;
-        }
-
-        const prev = spLastStateRef.current;
-        if (st.track.id === active.id) {
-          const trackDur = st.track.duration || prev.dur || duration || 180;
-          const finishedOnConnect =
+          if (
+            prev.hasStartedPlayback &&
             prev.wasPlaying &&
-            trackDur > 4 &&
-            prev.pos > trackDur - 4 &&
-            !st.isPlaying &&
-            st.progressSec < 2 &&
-            endedCycleKeyRef.current !== `${active.id}::connect-end`;
-
-          if (finishedOnConnect) {
-            endedCycleKeyRef.current = `${active.id}::connect-end`;
+            Math.max(prev.pos, prev.maxPos, projectedPos) >=
+              Math.max(0.5, trackDur - 5) &&
+            endedCycleKeyRef.current !== connectCycleKey
+          ) {
+            endedCycleKeyRef.current = connectCycleKey;
             spLastStateRef.current.wasPlaying = false;
             if (repeatRef.current === 'one') {
               endedCycleKeyRef.current = null;
@@ -2682,7 +2949,66 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                 active.spotifyUri ||
                 (active.spotifyId ? `spotify:track:${active.spotifyId}` : '');
               if (uri) {
-                void playSpotifyOnDevice(uri, selectedConnectDeviceIdRef.current, 0);
+                void playSpotifyOnDevice(
+                  uri,
+                  selectedConnectDeviceIdRef.current,
+                  0
+                );
+              }
+            } else {
+              nextTrackFnRef.current();
+            }
+          }
+          return;
+        }
+
+        if (st.track.id === active.id) {
+          const hasStarted =
+            prev.hasStartedPlayback ||
+            prev.maxPos > 0.25 ||
+            (st.isPlaying && st.progressSec > 0.25);
+          const nearEndLatch =
+            prev.nearEndPausedAtMs !== null &&
+            now - prev.nearEndPausedAtMs < 8000;
+
+          const finishedOnConnect = shouldTriggerSdkTrackEnd({
+            activeTrackId: active.id,
+            activeTrackUri: active.spotifyUri,
+            endedCycleKey: endedCycleKeyRef.current,
+            cycleKey: connectCycleKey,
+            prevPosSec: prev.pos,
+            projectedPosSec: projectedPos,
+            maxObservedPosSec: prev.maxPos,
+            prevDurSec: prev.dur,
+            prevWasPlaying: prev.wasPlaying,
+            hasStartedPlayback: hasStarted,
+            nearEndLatchActive: nearEndLatch,
+            userPausedRecently,
+            currPosSec: st.progressSec,
+            currDurSec: trackDur,
+            currIsPlaying: st.isPlaying,
+            currUri: st.track.spotifyUri,
+          });
+
+          if (finishedOnConnect) {
+            endedCycleKeyRef.current = connectCycleKey;
+            spLastStateRef.current.wasPlaying = false;
+            spLastStateRef.current.nearEndPausedAtMs = null;
+            if (repeatRef.current === 'one') {
+              endedCycleKeyRef.current = null;
+              const uri =
+                active.spotifyUri ||
+                (active.spotifyId ? `spotify:track:${active.spotifyId}` : '');
+              if (uri) {
+                spLastStateRef.current.pos = 0;
+                spLastStateRef.current.maxPos = 0;
+                spLastStateRef.current.hasStartedPlayback = false;
+                spLastStateRef.current.lastPlayingWallMs = now;
+                void playSpotifyOnDevice(
+                  uri,
+                  selectedConnectDeviceIdRef.current,
+                  0
+                );
               }
             } else {
               nextTrackFnRef.current();
@@ -2690,14 +3016,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             return;
           }
 
+          const nearEndPause = isNearEndPauseCandidate({
+            posSec: st.progressSec,
+            projectedPosSec: projectedPos,
+            durSec: trackDur,
+            hasStartedPlayback: hasStarted,
+            isPlaying: st.isPlaying,
+            userPausedRecently,
+          });
+
           if (st.isPlaying && st.progressSec < trackDur - 4) {
             endedCycleKeyRef.current = null;
           }
 
           spLastStateRef.current = {
-            pos: st.progressSec,
+            trackId: active.id,
+            pos: nearEndPause ? Math.max(st.progressSec, prev.pos) : st.progressSec,
             dur: trackDur,
-            wasPlaying: st.isPlaying,
+            wasPlaying: st.isPlaying || nearEndPause,
+            hasStartedPlayback: hasStarted,
+            maxPos:
+              st.progressSec > 0.1
+                ? Math.max(prev.maxPos, st.progressSec)
+                : prev.maxPos,
+            lastPlayingWallMs: st.isPlaying ? now : prev.lastPlayingWallMs,
+            nearEndPausedAtMs: nearEndPause
+              ? prev.nearEndPausedAtMs ?? now
+              : st.isPlaying
+                ? null
+                : prev.nearEndPausedAtMs,
             endedTrackId: st.isPlaying ? null : prev.endedTrackId,
           };
           setIsPlaying(st.isPlaying);
@@ -2713,7 +3060,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const pollInterval = window.setInterval(() => {
       void pollConnectState();
-    }, 2500);
+    }, 2200);
 
     return () => {
       cancelled = true;
@@ -2802,6 +3149,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         spotifyDevicesRef.current.find((d) => d.isActive && !d.isRestricted)?.id ??
         spotifyDevicesRef.current.find((d) => !d.isRestricted)?.id ??
         null;
+      clearSdkNearEndTimer();
+      userPausedRef.current = null;
       pendingSpotifyTargetRef.current = {
         trackId: track.id,
         startedAt: Date.now(),
@@ -2812,9 +3161,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         spotifyActiveModeRef.current = 'connect';
         loadedSpotifyTrackIdRef.current = track.id;
         spLastStateRef.current = {
+          trackId: track.id,
           pos: 0,
           dur: track.duration || 180,
           wasPlaying: true,
+          hasStartedPlayback: false,
+          maxPos: 0,
+          lastPlayingWallMs: Date.now(),
+          nearEndPausedAtMs: null,
           endedTrackId: null,
         };
         setCurrentTrackId(track.id);
@@ -2833,14 +3187,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    []
+    [clearSdkNearEndTimer]
   );
 
   const startSpotifyPlayback = useCallback(
     async (target: Track) => {
       const reqSeq = ++playRequestSeqRef.current;
+      issuingPlaySeqRef.current = reqSeq;
       const spAuth = spotifyStatusRef.current;
       const pAudio = previewAudioRef.current;
+      clearSdkNearEndTimer();
+      userPausedRef.current = null;
       spotifyActiveModeRef.current = 'none';
       endedCycleKeyRef.current = null;
       pendingSpotifyTargetRef.current = {
@@ -2848,14 +3205,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         startedAt: Date.now(),
       };
       spLastStateRef.current = {
+        trackId: target.id,
         pos: 0,
         dur: target.duration || 180,
         wasPlaying: false,
+        hasStartedPlayback: false,
+        maxPos: 0,
+        lastPlayingWallMs: 0,
+        nearEndPausedAtMs: null,
         endedTrackId: null,
       };
 
       if (target.isPlayable === false) {
         pendingSpotifyTargetRef.current = null;
+        if (queueRef.current.length > 1 && autoSkipBurstRef.current.count < 5) {
+          const now = Date.now();
+          if (now - autoSkipBurstRef.current.windowStartMs > 8000) {
+            autoSkipBurstRef.current = { count: 1, windowStartMs: now };
+          } else {
+            autoSkipBurstRef.current.count += 1;
+          }
+          nextTrackFnRef.current();
+          return;
+        }
         setIsPlaying(false);
         setPlaybackError(
           `"${target.title}" is currently unplayable in your Spotify market.`
@@ -2872,6 +3244,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         !compat.drmSupported ||
         compat.sdkFailureCode === 'EME_UNSUPPORTED' ||
         sdkAlreadyUnsupported;
+
+      let sdkPlayStatus: number | null = null;
 
       // 1. Direct Spotify Web Playback SDK ONLY when browser DRM (EME/Widevine) is supported
       if (
@@ -2894,6 +3268,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           }
           if (ready) {
             const played = await sdk.playUri(target.spotifyUri);
+            sdkPlayStatus = sdk.getLastPlayHttpStatus();
             if (
               playRequestSeqRef.current !== reqSeq ||
               currentTrackRef.current?.id !== target.id
@@ -2902,7 +3277,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             }
             if (played) {
               spotifyActiveModeRef.current = 'sdk';
-              spLastStateRef.current.wasPlaying = true;
+              spLastStateRef.current = {
+                trackId: target.id,
+                pos: 0,
+                dur: target.duration || 180,
+                wasPlaying: true,
+                hasStartedPlayback: false,
+                maxPos: 0,
+                lastPlayingWallMs: Date.now(),
+                nearEndPausedAtMs: null,
+                endedTrackId: null,
+              };
               setIsPlaying(true);
               setPlaybackError(null);
               return;
@@ -2910,7 +3295,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           }
         } finally {
           window.setTimeout(() => {
-            if (playRequestSeqRef.current === reqSeq) {
+            if (issuingPlaySeqRef.current === reqSeq) {
               isIssuingSpotifyPlayRef.current = false;
             }
           }, 900);
@@ -2937,7 +3322,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               return;
             }
             spotifyActiveModeRef.current = 'connect';
-            spLastStateRef.current.wasPlaying = true;
+            spLastStateRef.current = {
+              trackId: target.id,
+              pos: 0,
+              dur: target.duration || 180,
+              wasPlaying: true,
+              hasStartedPlayback: false,
+              maxPos: 0,
+              lastPlayingWallMs: Date.now(),
+              nearEndPausedAtMs: null,
+              endedTrackId: null,
+            };
             setIsPlaying(true);
             setPlaybackError(null);
             return;
@@ -2976,6 +3371,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       if (playRequestSeqRef.current !== reqSeq) return;
       pendingSpotifyTargetRef.current = null;
+
+      // If Spotify reported track restriction (403) during queue progression, skip cleanly up to burst limit
+      if (
+        sdkPlayStatus === 403 &&
+        queueRef.current.length > 1 &&
+        autoSkipBurstRef.current.count < 3
+      ) {
+        const now = Date.now();
+        if (now - autoSkipBurstRef.current.windowStartMs > 8000) {
+          autoSkipBurstRef.current = { count: 1, windowStartMs: now };
+        } else {
+          autoSkipBurstRef.current.count += 1;
+        }
+        window.setTimeout(() => {
+          if (playRequestSeqRef.current === reqSeq) {
+            nextTrackFnRef.current();
+          }
+        }, 200);
+        return;
+      }
+
       setIsPlaying(false);
       if (!spAuth?.authenticated) {
         setPlaybackError(
@@ -2996,7 +3412,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [ensureSpotifySdkController, refreshSpotifyCompatibility]
+    [clearSdkNearEndTimer, ensureSpotifySdkController, refreshSpotifyCompatibility]
   );
 
   // Switch cleanly between Spotify SDK / preview and explicit local audio/video files
@@ -3126,29 +3542,39 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const nextTrack = useCallback(() => {
     const activeQueue = queueRef.current;
-    if (!currentTrack || activeQueue.length === 0) return;
+    const active = currentTrackRef.current;
+    if (!active || activeQueue.length === 0) return;
 
-    const step = computeNextQueueStep({
+    clearSdkNearEndTimer();
+    const isTrackPlayable = (trackId: string) => {
+      const tr =
+        allTracksMapRef.current.get(trackId) ??
+        liveRegisteredTracksRef.current.get(trackId);
+      return Boolean(tr && tr.isPlayable !== false);
+    };
+
+    const step = computeNextPlayableQueueStep({
       queue: activeQueue,
       queueIndex: queueIndexRef.current,
-      currentTrackId: currentTrack.id,
+      currentTrackId: active.id,
       manualUpNextCount: manualUpNextCountRef.current,
       shuffle,
       repeat,
+      isTrackPlayable,
     });
     manualUpNextCountRef.current = step.nextManualUpNextCount;
 
     if (step.action === 'stop' || step.nextIndex < 0) {
       setIsPlaying(false);
-      if (currentTrack.sourceType === 'local') {
-        const mediaEl = currentTrack.videoUrl
+      if (active.sourceType === 'local') {
+        const mediaEl = active.videoUrl
           ? localVideoElRef.current
           : audioRef.current;
         if (mediaEl) {
           mediaEl.pause();
           mediaEl.currentTime = 0;
         }
-      } else if (currentTrack.sourceType === 'spotify') {
+      } else if (active.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.pause();
         } else if (previewAudioRef.current) {
@@ -3163,26 +3589,63 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const nextIdx = step.nextIndex;
     const nextId = activeQueue[nextIdx];
     const nextTarget = getTrackById(nextId);
+    if (!nextTarget) return;
+
     verifiedSyncedTrackRef.current = null;
     endedCycleKeyRef.current = null;
+    userPausedRef.current = null;
     setPlaybackError(null);
+    queueIndexRef.current = nextIdx;
     setQueueIndex(nextIdx);
 
     if (
       spotifyActiveModeRef.current === 'connect' &&
-      nextTarget?.sourceType === 'spotify'
+      nextTarget.sourceType === 'spotify'
     ) {
       void playOnConnectDevice(nextTarget, selectedConnectDeviceIdRef.current);
       return;
     }
 
-    shouldAutoPlayLocalRef.current = nextTarget?.sourceType === 'local';
-    shouldAutoPlaySpotifyRef.current = nextTarget?.sourceType === 'spotify';
+    if (nextTarget.sourceType === 'spotify') {
+      loadedSpotifyTrackIdRef.current = null;
+      shouldAutoPlaySpotifyRef.current = true;
+      if (nextId === active.id) {
+        loadedSpotifyTrackIdRef.current = nextTarget.id;
+        shouldAutoPlaySpotifyRef.current = false;
+        void startSpotifyPlayback(nextTarget);
+        return;
+      }
+      setCurrentTrackId(nextId);
+      return;
+    }
+
+    loadedLocalTrackIdRef.current = null;
+    shouldAutoPlayLocalRef.current = true;
+    if (nextId === active.id) {
+      const mediaEl: HTMLMediaElement | null = nextTarget.videoUrl
+        ? localVideoElRef.current
+        : audioRef.current;
+      if (mediaEl) {
+        mediaEl.currentTime = 0;
+        mediaEl
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
+      }
+      return;
+    }
     setCurrentTrackId(nextId);
-  }, [currentTrack, shuffle, repeat, getTrackById, playOnConnectDevice]);
+  }, [
+    clearSdkNearEndTimer,
+    shuffle,
+    repeat,
+    getTrackById,
+    playOnConnectDevice,
+    startSpotifyPlayback,
+  ]);
   nextTrackFnRef.current = nextTrack;
 
-  // Bind HTML5 audio & local HTML5 video events
+  // Bind HTML5 audio & local HTML5 video events (stable deps using refs so ended events are never dropped mid-track)
   useEffect(() => {
     const isLocalVideo = Boolean(currentTrack?.videoUrl);
     const mediaEl: HTMLMediaElement | null = isLocalVideo
@@ -3191,13 +3654,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (!mediaEl) return;
 
     const handleTimeUpdate = () => {
-      if (currentTrack?.sourceType === 'local') {
+      if (currentTrackRef.current?.sourceType === 'local') {
         setCurrentTime(mediaEl.currentTime);
       }
     };
     const handleLoadedMetadata = () => {
       if (
-        currentTrack?.sourceType === 'local' &&
+        currentTrackRef.current?.sourceType === 'local' &&
         Number.isFinite(mediaEl.duration) &&
         mediaEl.duration > 0
       ) {
@@ -3205,22 +3668,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const handleEnded = () => {
-      if (currentTrack?.sourceType !== 'local') return;
-      if (repeat === 'one') {
+      if (currentTrackRef.current?.sourceType !== 'local') return;
+      if (repeatRef.current === 'one') {
         mediaEl.currentTime = 0;
         mediaEl
           .play()
           .then(() => setIsPlaying(true))
           .catch(() => setIsPlaying(false));
       } else {
-        nextTrack();
+        nextTrackFnRef.current();
       }
     };
     const handlePlay = () => {
-      if (currentTrack?.sourceType === 'local') setIsPlaying(true);
+      if (currentTrackRef.current?.sourceType === 'local') setIsPlaying(true);
     };
     const handlePause = () => {
-      if (currentTrack?.sourceType === 'local') setIsPlaying(false);
+      if (currentTrackRef.current?.sourceType === 'local') setIsPlaying(false);
     };
 
     mediaEl.addEventListener('timeupdate', handleTimeUpdate);
@@ -3236,7 +3699,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       mediaEl.removeEventListener('play', handlePlay);
       mediaEl.removeEventListener('pause', handlePause);
     };
-  }, [currentTrack?.sourceType, currentTrack?.videoUrl, repeat, nextTrack]);
+  }, [currentTrack?.sourceType, currentTrack?.videoUrl]);
 
   // Bind HTML5 Spotify preview audio events separately
   useEffect(() => {
@@ -3245,7 +3708,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const onTimeUpdate = () => {
       if (
-        currentTrack?.sourceType === 'spotify' &&
+        currentTrackRef.current?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview'
       ) {
         setCurrentTime(pAudio.currentTime);
@@ -3253,7 +3716,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onLoadedMetadata = () => {
       if (
-        currentTrack?.sourceType === 'spotify' &&
+        currentTrackRef.current?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview' &&
         Number.isFinite(pAudio.duration) &&
         pAudio.duration > 0
@@ -3263,24 +3726,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onEnded = () => {
       if (
-        currentTrack?.sourceType !== 'spotify' ||
+        currentTrackRef.current?.sourceType !== 'spotify' ||
         spotifyActiveModeRef.current !== 'preview'
       ) {
         return;
       }
-      if (repeat === 'one') {
+      if (repeatRef.current === 'one') {
         pAudio.currentTime = 0;
         pAudio
           .play()
           .then(() => setIsPlaying(true))
           .catch(() => setIsPlaying(false));
       } else {
-        nextTrack();
+        nextTrackFnRef.current();
       }
     };
     const onPlay = () => {
       if (
-        currentTrack?.sourceType === 'spotify' &&
+        currentTrackRef.current?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview'
       ) {
         setIsPlaying(true);
@@ -3288,7 +3751,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onPause = () => {
       if (
-        currentTrack?.sourceType === 'spotify' &&
+        currentTrackRef.current?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview'
       ) {
         setIsPlaying(false);
@@ -3308,7 +3771,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       pAudio.removeEventListener('play', onPlay);
       pAudio.removeEventListener('pause', onPause);
     };
-  }, [currentTrack?.sourceType, repeat, nextTrack]);
+  }, [currentTrack?.sourceType]);
 
   const togglePlay = useCallback(() => {
     if (!currentTrack) return;
@@ -3317,9 +3780,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (currentTrack.sourceType === 'spotify') {
       if (spotifyActiveModeRef.current === 'sdk') {
         if (isPlaying) {
+          userPausedRef.current = {
+            trackId: currentTrack.id,
+            atMs: Date.now(),
+          };
+          clearSdkNearEndTimer();
           void spotifySdkRef.current?.pause();
           setIsPlaying(false);
         } else {
+          userPausedRef.current = null;
           void spotifySdkRef.current?.resume();
           setIsPlaying(true);
         }
@@ -3328,11 +3797,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (spotifyActiveModeRef.current === 'preview' && previewAudioRef.current) {
         const pAudio = previewAudioRef.current;
         if (pAudio.paused) {
+          userPausedRef.current = null;
           pAudio
             .play()
             .then(() => setIsPlaying(true))
             .catch(() => setIsPlaying(false));
         } else {
+          userPausedRef.current = {
+            trackId: currentTrack.id,
+            atMs: Date.now(),
+          };
           pAudio.pause();
           setIsPlaying(false);
         }
@@ -3359,7 +3833,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       mediaEl.pause();
       setIsPlaying(false);
     }
-  }, [currentTrack, isPlaying, ensureAudioAnalyser, startSpotifyPlayback]);
+  }, [
+    currentTrack,
+    isPlaying,
+    clearSdkNearEndTimer,
+    ensureAudioAnalyser,
+    startSpotifyPlayback,
+  ]);
 
   const playTrack = useCallback(
     (
@@ -3374,6 +3854,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const target = trackObj ?? getTrackById(trackId);
       if (!target) return;
 
+      clearSdkNearEndTimer();
+      userPausedRef.current = null;
+      autoSkipBurstRef.current = { count: 0, windowStartMs: 0 };
       setPlaybackError(null);
       endedCycleKeyRef.current = null;
       if (trackId !== currentTrack?.id) {
@@ -3382,6 +3865,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       if (newQueue && newQueue.length > 0) {
         manualUpNextCountRef.current = 0;
+        queueRef.current = newQueue;
         setQueue(newQueue);
         const resolvedIdx =
           typeof explicitQueueIndex === 'number' &&
@@ -3390,15 +3874,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           newQueue[explicitQueueIndex] === trackId
             ? explicitQueueIndex
             : newQueue.indexOf(trackId);
-        setQueueIndex(resolvedIdx >= 0 ? resolvedIdx : 0);
+        const safeIdx = resolvedIdx >= 0 ? resolvedIdx : 0;
+        queueIndexRef.current = safeIdx;
+        setQueueIndex(safeIdx);
       } else {
         const currentQueue = queueRef.current;
         const existingIdx = currentQueue.indexOf(trackId);
         if (existingIdx === -1) {
           manualUpNextCountRef.current = 0;
-          setQueue((prev) => [trackId, ...prev]);
+          const nextQ = [trackId, ...currentQueue];
+          queueRef.current = nextQ;
+          queueIndexRef.current = 0;
+          setQueue(nextQ);
           setQueueIndex(0);
         } else {
+          queueIndexRef.current = existingIdx;
           setQueueIndex(existingIdx);
         }
       }
@@ -3412,6 +3902,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         loadedSpotifyTrackIdRef.current = null;
         if (trackId === currentTrack?.id) {
           loadedSpotifyTrackIdRef.current = target.id;
+          shouldAutoPlaySpotifyRef.current = false;
           void startSpotifyPlayback(target);
           return;
         }
@@ -3432,10 +3923,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           .catch(() => setIsPlaying(false));
         return;
       }
+      loadedLocalTrackIdRef.current = null;
       shouldAutoPlayLocalRef.current = true;
       setCurrentTrackId(trackId);
     },
     [
+      clearSdkNearEndTimer,
       registerTracks,
       getTrackById,
       ensureAudioAnalyser,
@@ -3453,6 +3946,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const target = getTrackById(trackId);
       if (!target) return;
       manualUpNextCountRef.current = 0;
+      queueIndexRef.current = index;
       setQueueIndex(index);
       playTrack(trackId, currentQueue, target, index);
     },
@@ -3502,16 +3996,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const prevTrack = useCallback(() => {
-    if (!currentTrack) return;
+    const active = currentTrackRef.current;
+    if (!active) return;
+    clearSdkNearEndTimer();
     if (currentTime > 3) {
-      if (currentTrack.sourceType === 'spotify') {
+      if (active.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(0);
         } else if (previewAudioRef.current) {
           previewAudioRef.current.currentTime = 0;
         }
       } else {
-        const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
+        const mediaEl: HTMLMediaElement | null = active.videoUrl
           ? localVideoElRef.current
           : audioRef.current;
         if (mediaEl) mediaEl.currentTime = 0;
@@ -3522,39 +4018,89 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const activeQueue = queueRef.current;
     if (activeQueue.length === 0) return;
-    const currentIdx = resolveCurrentQueueIndex(
-      activeQueue,
-      queueIndexRef.current,
-      currentTrack.id
-    );
-    const prevIdx = currentIdx <= 0 ? activeQueue.length - 1 : currentIdx - 1;
+    const isTrackPlayable = (trackId: string) => {
+      const tr =
+        allTracksMapRef.current.get(trackId) ??
+        liveRegisteredTracksRef.current.get(trackId);
+      return Boolean(tr && tr.isPlayable !== false);
+    };
+    const prevIdx = computePrevPlayableQueueIndex({
+      queue: activeQueue,
+      queueIndex: queueIndexRef.current,
+      currentTrackId: active.id,
+      isTrackPlayable,
+    });
+    if (prevIdx < 0) return;
     const prevId = activeQueue[prevIdx];
     const prevTarget = getTrackById(prevId);
+    if (!prevTarget) return;
 
     verifiedSyncedTrackRef.current = null;
     endedCycleKeyRef.current = null;
+    userPausedRef.current = null;
     setPlaybackError(null);
+    queueIndexRef.current = prevIdx;
     setQueueIndex(prevIdx);
 
     if (
       spotifyActiveModeRef.current === 'connect' &&
-      prevTarget?.sourceType === 'spotify'
+      prevTarget.sourceType === 'spotify'
     ) {
       void playOnConnectDevice(prevTarget, selectedConnectDeviceIdRef.current);
       return;
     }
 
-    shouldAutoPlayLocalRef.current = prevTarget?.sourceType === 'local';
-    shouldAutoPlaySpotifyRef.current = prevTarget?.sourceType === 'spotify';
+    if (prevTarget.sourceType === 'spotify') {
+      loadedSpotifyTrackIdRef.current = null;
+      shouldAutoPlaySpotifyRef.current = true;
+      if (prevId === active.id) {
+        loadedSpotifyTrackIdRef.current = prevTarget.id;
+        shouldAutoPlaySpotifyRef.current = false;
+        void startSpotifyPlayback(prevTarget);
+        return;
+      }
+      setCurrentTrackId(prevId);
+      return;
+    }
+
+    loadedLocalTrackIdRef.current = null;
+    shouldAutoPlayLocalRef.current = true;
+    if (prevId === active.id) {
+      const mediaEl: HTMLMediaElement | null = prevTarget.videoUrl
+        ? localVideoElRef.current
+        : audioRef.current;
+      if (mediaEl) {
+        mediaEl.currentTime = 0;
+        mediaEl
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
+      }
+      return;
+    }
     setCurrentTrackId(prevId);
-  }, [currentTrack, currentTime, getTrackById, playOnConnectDevice]);
+  }, [
+    clearSdkNearEndTimer,
+    currentTime,
+    getTrackById,
+    playOnConnectDevice,
+    startSpotifyPlayback,
+  ]);
 
   const seek = useCallback(
     (seconds: number) => {
       if (!currentTrack) return;
       const clamped = Math.max(0, Math.min(seconds, duration || 1));
+      clearSdkNearEndTimer();
       setCurrentTime(clamped);
       if (currentTrack.sourceType === 'spotify') {
+        if (spLastStateRef.current.trackId === currentTrack.id) {
+          spLastStateRef.current.pos = clamped;
+          spLastStateRef.current.maxPos = clamped;
+          spLastStateRef.current.nearEndPausedAtMs = null;
+          spLastStateRef.current.lastPlayingWallMs = Date.now();
+          endedCycleKeyRef.current = null;
+        }
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(clamped);
         } else if (previewAudioRef.current) {
@@ -3567,7 +4113,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (mediaEl) mediaEl.currentTime = clamped;
       }
     },
-    [currentTrack, duration]
+    [clearSdkNearEndTimer, currentTrack, duration]
   );
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
@@ -3663,6 +4209,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         toIndex,
         currentTrackId
       );
+      manualUpNextCountRef.current = nextState.manualUpNextCount;
       queueRef.current = nextState.queue;
       queueIndexRef.current = nextState.queueIndex;
       setQueue(nextState.queue);
@@ -3673,20 +4220,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const clearUpcomingQueue = useCallback(() => {
     manualUpNextCountRef.current = 0;
-    setQueue((prev) => {
-      if (prev.length === 0) return prev;
-      const activeIdx = resolveCurrentQueueIndex(
-        prev,
-        queueIndexRef.current,
-        currentTrackId
-      );
-      if (activeIdx < 0) {
-        setQueueIndex(-1);
-        return [];
-      }
-      setQueueIndex(activeIdx);
-      return prev.slice(0, activeIdx + 1);
-    });
+    const prev = queueRef.current;
+    if (prev.length === 0) return;
+    const activeIdx = resolveCurrentQueueIndex(
+      prev,
+      queueIndexRef.current,
+      currentTrackId
+    );
+    if (activeIdx < 0) {
+      queueRef.current = [];
+      queueIndexRef.current = -1;
+      setQueue([]);
+      setQueueIndex(-1);
+      return;
+    }
+    const trimmed = prev.slice(0, activeIdx + 1);
+    queueRef.current = trimmed;
+    queueIndexRef.current = activeIdx;
+    setQueue(trimmed);
+    setQueueIndex(activeIdx);
   }, [currentTrackId]);
 
   const enqueueOnSpotifyDevice = useCallback(async (track: Track) => {

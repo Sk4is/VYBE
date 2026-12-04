@@ -159,6 +159,7 @@ export interface Track {
   metadataStatus?: 'pending' | 'verified' | 'unmatched' | 'manual';
   genre: string;
   sourceLabel: string;
+  addedAt?: string;
   playedAt?: string;
   popularity?: number;
   lyrics: LyricLine[] | null;

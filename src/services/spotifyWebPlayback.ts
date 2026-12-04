@@ -34,6 +34,7 @@ export interface SpotifyWebPlayerState {
   uri?: string;
   track?: SpotifySdkTrackSnapshot;
   previousTrackUris?: string[];
+  nextTrackUris?: string[];
 }
 
 interface SpotifySdkRawTrack {
@@ -64,6 +65,7 @@ interface SpotifySdkPlayerInstance {
     track_window?: {
       current_track?: SpotifySdkRawTrack;
       previous_tracks?: SpotifySdkRawTrack[];
+      next_tracks?: SpotifySdkRawTrack[];
     };
   } | null>;
 }
@@ -317,6 +319,10 @@ export class SpotifyWebPlaybackController {
   private pollTimer: number | null = null;
   private destroyed = false;
   private lastPollWasPlaying = false;
+  private lastEmittedPaused = true;
+  private lastEmittedPosSec = -1;
+  private lastEmittedUri: string | undefined = undefined;
+  private lastPlayHttpStatus: number | null = null;
   private onState: (state: SpotifyWebPlayerState) => void;
   private onStatus: (
     status: SpotifySdkStatus,
@@ -528,10 +534,18 @@ export class SpotifyWebPlaybackController {
             track_window?: {
               current_track?: SpotifySdkRawTrack;
               previous_tracks?: SpotifySdkRawTrack[];
+              next_tracks?: SpotifySdkRawTrack[];
             };
           } | null;
           if (!st) return;
-          this.lastPollWasPlaying = !st.paused;
+          const isPlaying = !st.paused;
+          const positionSec = (st.position || 0) / 1000;
+          const durationSec = (st.duration || 0) / 1000;
+          const uri = st.track_window?.current_track?.uri;
+          this.lastPollWasPlaying = isPlaying;
+          this.lastEmittedPaused = Boolean(st.paused);
+          this.lastEmittedPosSec = positionSec;
+          this.lastEmittedUri = uri;
           const track = mapSdkTrackSnapshot(
             st.track_window?.current_track,
             st.duration
@@ -539,13 +553,17 @@ export class SpotifyWebPlaybackController {
           const previousTrackUris = (st.track_window?.previous_tracks || [])
             .map((t) => t?.uri)
             .filter((u): u is string => Boolean(u));
+          const nextTrackUris = (st.track_window?.next_tracks || [])
+            .map((t) => t?.uri)
+            .filter((u): u is string => Boolean(u));
           this.onState({
-            isPlaying: !st.paused,
-            positionSec: (st.position || 0) / 1000,
-            durationSec: (st.duration || 0) / 1000,
-            uri: st.track_window?.current_track?.uri,
+            isPlaying,
+            positionSec,
+            durationSec,
+            uri,
             track,
             previousTrackUris,
+            nextTrackUris,
           });
         });
 
@@ -568,57 +586,124 @@ export class SpotifyWebPlaybackController {
     }
   }
 
+  async pollNow(): Promise<void> {
+    if (this.destroyed || !this.player || this.status !== 'ready') return;
+    try {
+      const st = await this.player.getCurrentState();
+      if (this.destroyed) return;
+      if (!st) {
+        // If playback was active and SDK cleared player state cleanly, emit paused-empty once
+        if (this.lastPollWasPlaying) {
+          this.lastPollWasPlaying = false;
+          this.lastEmittedPaused = true;
+          this.lastEmittedPosSec = 0;
+          this.lastEmittedUri = undefined;
+          this.onState({
+            isPlaying: false,
+            positionSec: 0,
+            durationSec: 0,
+            uri: undefined,
+            track: undefined,
+            previousTrackUris: [],
+            nextTrackUris: [],
+          });
+        }
+        return;
+      }
+
+      const isPlaying = !st.paused;
+      const positionSec = (st.position || 0) / 1000;
+      const durationSec = (st.duration || 0) / 1000;
+      const uri = st.track_window?.current_track?.uri;
+      const pausedTransition = st.paused && this.lastPollWasPlaying;
+      const changedWhilePaused =
+        st.paused &&
+        (!this.lastEmittedPaused ||
+          uri !== this.lastEmittedUri ||
+          Math.abs(positionSec - this.lastEmittedPosSec) > 0.25);
+
+      if (st.paused && !pausedTransition && !changedWhilePaused) {
+        return;
+      }
+
+      this.lastPollWasPlaying = isPlaying;
+      this.lastEmittedPaused = Boolean(st.paused);
+      this.lastEmittedPosSec = positionSec;
+      this.lastEmittedUri = uri;
+
+      const track = mapSdkTrackSnapshot(
+        st.track_window?.current_track,
+        st.duration
+      );
+      const previousTrackUris = (st.track_window?.previous_tracks || [])
+        .map((t) => t?.uri)
+        .filter((u): u is string => Boolean(u));
+      const nextTrackUris = (st.track_window?.next_tracks || [])
+        .map((t) => t?.uri)
+        .filter((u): u is string => Boolean(u));
+
+      this.onState({
+        isPlaying,
+        positionSec,
+        durationSec,
+        uri,
+        track,
+        previousTrackUris,
+        nextTrackUris,
+      });
+    } catch {
+      // Ignore transient SDK state read errors
+    }
+  }
+
   private startPolling() {
     if (this.pollTimer !== null) return;
-    this.pollTimer = window.setInterval(async () => {
-      if (this.destroyed || !this.player || this.status !== 'ready') return;
-      try {
-        const st = await this.player.getCurrentState();
-        if (this.destroyed || !st) return;
-        const pausedTransition = st.paused && this.lastPollWasPlaying;
-        if (st.paused && !pausedTransition) return;
-        this.lastPollWasPlaying = !st.paused;
-        const track = mapSdkTrackSnapshot(
-          st.track_window?.current_track,
-          st.duration
-        );
-        const previousTrackUris = (st.track_window?.previous_tracks || [])
-          .map((t) => t?.uri)
-          .filter((u): u is string => Boolean(u));
-        this.onState({
-          isPlaying: !st.paused,
-          positionSec: (st.position || 0) / 1000,
-          durationSec: (st.duration || 0) / 1000,
-          uri: st.track_window?.current_track?.uri,
-          track,
-          previousTrackUris,
-        });
-      } catch {
-        // Ignore transient SDK state read errors
-      }
+    this.pollTimer = window.setInterval(() => {
+      void this.pollNow();
     }, 500);
+  }
+
+  getLastPlayHttpStatus(): number | null {
+    return this.lastPlayHttpStatus;
   }
 
   async playUri(spotifyUri: string): Promise<boolean> {
     if (!this.deviceId || this.status !== 'ready') return false;
-    const token = await fetchShortLivedToken();
-    if (!token) return false;
-    try {
-      const res = await fetch(
-        `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(this.deviceId)}`,
-        {
-          method: 'PUT',
-          headers: {
-            Authorization: `Bearer ${token}`,
-            'Content-Type': 'application/json',
-          },
-          body: JSON.stringify({ uris: [spotifyUri] }),
+    this.lastPlayHttpStatus = null;
+    for (let attempt = 0; attempt < 2; attempt++) {
+      const token = await fetchShortLivedToken();
+      if (!token) return false;
+      try {
+        const res = await fetch(
+          `https://api.spotify.com/v1/me/player/play?device_id=${encodeURIComponent(this.deviceId)}`,
+          {
+            method: 'PUT',
+            headers: {
+              Authorization: `Bearer ${token}`,
+              'Content-Type': 'application/json',
+            },
+            body: JSON.stringify({ uris: [spotifyUri] }),
+          }
+        );
+        this.lastPlayHttpStatus = res.status;
+        if (res.ok || res.status === 204) {
+          return true;
         }
-      );
-      return res.ok || res.status === 204;
-    } catch {
-      return false;
+        // Retry once on transient dormant-device 404 or Spotify 5xx
+        if ((res.status === 404 || res.status >= 500) && attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 320));
+          continue;
+        }
+        return false;
+      } catch {
+        if (attempt === 0) {
+          await new Promise((r) => window.setTimeout(r, 320));
+          continue;
+        }
+        return false;
+      }
     }
+    return false;
   }
 
   async pause(): Promise<void> {

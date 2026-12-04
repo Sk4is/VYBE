@@ -1965,7 +1965,8 @@ async function createServer() {
   function mapSpotifyTrack(
     t: SpotifyApiTrack,
     albumFallback?: SpotifyApiAlbum,
-    playedAt?: string
+    playedAt?: string,
+    addedAt?: string
   ) {
     const rawArtists = (t.artists || []).filter((a) => Boolean(a?.name));
     const artists = rawArtists.map((a) => ({
@@ -2008,6 +2009,7 @@ async function createServer() {
       resolutionStatus: 'resolved' as const,
       metadataStatus: 'verified' as const,
       lyrics: null,
+      ...(addedAt ? { addedAt } : {}),
       ...(playedAt ? { playedAt } : {}),
       ...(typeof t.popularity === 'number' ? { popularity: t.popularity } : {}),
     };
@@ -3252,7 +3254,7 @@ async function createServer() {
     try {
       const currentUserId = await ensureSessionUserId(req, sid, session);
       const payload = await cachedFetch(
-        `sp:playlist:v1:${id}:${market}`,
+        `sp:playlist:v2:${id}:${market}`,
         3 * 60 * 1000,
         async () => {
           const pl = await fetchSpotifyWithAuth<
@@ -3260,7 +3262,10 @@ async function createServer() {
               tracks?: {
                 total?: number;
                 next?: string | null;
-                items?: Array<{ track?: SpotifyApiTrack | null } | null>;
+                items?: Array<{
+                  added_at?: string | null;
+                  track?: SpotifyApiTrack | null;
+                } | null>;
               };
             }
           >(
@@ -3268,31 +3273,46 @@ async function createServer() {
             `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}?market=${market}`
           );
 
-          const rawItems: SpotifyApiTrack[] = (pl.tracks?.items || [])
-            .map((entry) => entry?.track)
-            .filter(
-              (t): t is SpotifyApiTrack =>
-                Boolean(t && t.id && t.name && t.type !== 'episode')
-            );
+          const rawEntries: Array<{
+            track: SpotifyApiTrack;
+            addedAt?: string;
+          }> = [];
+          for (const entry of pl.tracks?.items || []) {
+            const t = entry?.track;
+            if (t && t.id && t.name && t.type !== 'episode') {
+              rawEntries.push({
+                track: t,
+                addedAt: entry?.added_at || undefined,
+              });
+            }
+          }
 
           let nextUrl = pl.tracks?.next || null;
           let pageGuard = 0;
-          while (nextUrl && pageGuard < 5) {
+          while (nextUrl && pageGuard < 25) {
             pageGuard += 1;
             const page = await fetchSpotifyWithAuth<{
-              items?: Array<{ track?: SpotifyApiTrack | null } | null>;
+              items?: Array<{
+                added_at?: string | null;
+                track?: SpotifyApiTrack | null;
+              } | null>;
               next?: string | null;
             }>(req, nextUrl);
             for (const entry of page.items || []) {
               const t = entry?.track;
               if (t && t.id && t.name && t.type !== 'episode') {
-                rawItems.push(t);
+                rawEntries.push({
+                  track: t,
+                  addedAt: entry?.added_at || undefined,
+                });
               }
             }
             nextUrl = page.next || null;
           }
 
-          const tracks = rawItems.map((t) => mapSpotifyTrack(t));
+          const tracks = rawEntries.map(({ track: t, addedAt }) =>
+            mapSpotifyTrack(t, undefined, undefined, addedAt)
+          );
           const totalDurationSec = tracks.reduce((sum, t) => sum + t.duration, 0);
           return {
             id: `sp-pl-${pl.id || id}`,
@@ -3460,6 +3480,7 @@ async function createServer() {
         }
       );
       deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      deleteCachedByPrefix(`sp:playlist:v2:${id}`);
       if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
       res.json({ ok: true });
     } catch (err) {

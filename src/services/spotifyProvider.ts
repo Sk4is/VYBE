@@ -533,7 +533,7 @@ export async function fetchSpotifyPlaylist(
   playlistId: string,
   signal?: AbortSignal
 ): Promise<SpotifyPlaylistDetailData> {
-  const cacheKey = `sp:playlist:${playlistId}`;
+  const cacheKey = `sp:playlist:v2:${playlistId}`;
   const hit = await getPersistentCache<SpotifyPlaylistDetailData>(cacheKey);
   if (hit) return hit;
 
@@ -554,6 +554,8 @@ export async function fetchSpotifyPlaylist(
 async function invalidateSpotifyPlaylistCaches(playlistId?: string) {
   if (playlistId) {
     const cleanId = playlistId.replace(/^sp-pl-/, '');
+    await deletePersistentCacheByPrefix(`sp:playlist:v2:sp-pl-${cleanId}`);
+    await deletePersistentCacheByPrefix(`sp:playlist:v2:${cleanId}`);
     await deletePersistentCacheByPrefix(`sp:playlist:sp-pl-${cleanId}`);
     await deletePersistentCacheByPrefix(`sp:playlist:${cleanId}`);
   } else {
