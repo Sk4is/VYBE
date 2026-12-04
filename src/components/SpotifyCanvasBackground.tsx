@@ -36,6 +36,13 @@ export function SpotifyCanvasBackground() {
   }, [trackId, currentTrack?.title, currentTrack?.artistName, currentTrack?.albumTitle,
       currentTrack?.duration, settings.backgroundMode]);
 
+  // A slow or blocked media request must never leave the background waiting forever.
+  useEffect(() => {
+    if (!canvas?.url || readyUrl === canvas.url || failedUrl === canvas.url) return;
+    const timeout = window.setTimeout(() => setFailedUrl(canvas.url), 12000);
+    return () => window.clearTimeout(timeout);
+  }, [canvas?.url, readyUrl, failedUrl]);
+
   const visible = Boolean(trackId && currentTrack?.sourceType === 'spotify' &&
     activeView === 'home' && settings.backgroundMode === 'video');
   const videoUrl = canvas?.id === trackId ? canvas.url : null;
@@ -76,6 +83,7 @@ export function SpotifyCanvasBackground() {
           onCanPlay={() => setReadyUrl(videoUrl)}
           onPlaying={() => setPlayingUrl(videoUrl)}
           onStalled={() => setPlayingUrl(null)}
+          onWaiting={() => setPlayingUrl(null)
           onPause={() => setPlayingUrl(null)}
           onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
           className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}
