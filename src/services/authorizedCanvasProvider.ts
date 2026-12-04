@@ -25,9 +25,14 @@ const normalize = (value?: string) => (value ?? '')
   .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
-function score(candidate: CanvasCandidate, query: CanvasTrackQuery): number {
-  if (query.trackId && candidate.trackId === query.trackId) return 100;
-  if (query.isrc && candidate.isrc?.toUpperCase() === query.isrc.toUpperCase()) return 95;
+export function scoreCanvasCandidate(candidate: CanvasCandidate, query: CanvasTrackQuery): number {
+  // A track ID alone must not override contradictory song metadata.
+  if (query.trackId && candidate.trackId === query.trackId &&
+      (!candidate.title || normalize(candidate.title) === normalize(query.title)) &&
+      (!candidate.artist || normalize(candidate.artist) === normalize(query.artist))) return 100;
+  if (query.isrc && candidate.isrc?.toUpperCase() === query.isrc.toUpperCase() &&
+      (!candidate.title || normalize(candidate.title) === normalize(query.title)) &&
+      (!candidate.artist || normalize(candidate.artist) === normalize(query.artist))) return 95;
   if (!candidate.title || !candidate.artist) return -1;
   if (normalize(candidate.title) !== normalize(query.title)) return -1;
   if (normalize(candidate.artist) !== normalize(query.artist)) return -1;
@@ -85,7 +90,7 @@ export async function lookupAuthorizedCanvas(
     if (!Array.isArray(body.candidates)) return null;
     const matches = body.candidates
       .filter((c): c is CanvasCandidate => Boolean(c && typeof c === 'object'))
-      .map(c => ({ candidate: c, rank: score(c, { ...query, trackId }) }))
+      .map(c => ({ candidate: c, rank: scoreCanvasCandidate(c, { ...query, trackId }) }))
       .filter(x => x.rank >= 80 && safeVideoUrl(x.candidate.videoUrl))
       .sort((a, b) => b.rank - a.rank);
     if (!matches.length || (matches.length > 1 && matches[0].rank === matches[1].rank)) return null;
