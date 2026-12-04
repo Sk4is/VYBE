@@ -64,12 +64,13 @@ export async function lookupAuthorizedCanvas(
     normalize(query.artist), normalize(query.album)].join('|');
   if (cache.has(key)) return cache.get(key)!;
 
-  const endpoint = import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT as string | undefined;
+  const endpoint = (import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT || '/api/canvas/lookup') as string;
   if (!endpoint) return null;
   let url: URL;
   try {
-    url = new URL(endpoint);
-    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === 'localhost')) return null;
+    url = new URL(endpoint, window.location.origin);
+    if (url.origin !== window.location.origin &&
+        (url.protocol !== 'https:' || !import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT)) return null;
     if (trackId) url.searchParams.set('trackId', trackId);
     if (query.isrc) url.searchParams.set('isrc', query.isrc);
     url.searchParams.set('title', query.title);
