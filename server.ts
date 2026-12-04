@@ -758,6 +758,9 @@ const SPOTIFY_REQUIRED_SCOPES = [
   'user-library-modify',
   'playlist-read-private',
   'playlist-read-collaborative',
+  'playlist-modify-public',
+  'playlist-modify-private',
+  'ugc-image-upload',
   'user-follow-read',
   'user-follow-modify',
 ];
@@ -793,12 +796,21 @@ function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
     authenticated &&
     scopeSet.has('user-follow-read') &&
     scopeSet.has('user-follow-modify');
+  const canModifyPlaylists =
+    authenticated &&
+    (scopeSet.has('playlist-modify-public') ||
+      scopeSet.has('playlist-modify-private'));
+  const canUploadPlaylistImage =
+    authenticated && scopeSet.has('ugc-image-upload');
   const needsScopeReconnect =
     authenticated &&
     (!scopeSet.has('user-read-recently-played') ||
       !scopeSet.has('user-top-read') ||
       !scopeSet.has('user-library-read') ||
       !scopeSet.has('playlist-read-private') ||
+      !scopeSet.has('playlist-modify-public') ||
+      !scopeSet.has('playlist-modify-private') ||
+      !scopeSet.has('ugc-image-upload') ||
       !scopeSet.has('user-follow-read') ||
       !scopeSet.has('user-follow-modify'));
 
@@ -807,6 +819,7 @@ function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
     hasClientId: cfg.hasClientId,
     hasRedirectUri: cfg.hasRedirectUri,
     authenticated,
+    userId: authenticated ? session?.userId || null : null,
     displayName: authenticated ? session?.displayName || null : null,
     product: authenticated ? session?.product || null : null,
     expiresAt: authenticated ? session?.expiresAt || null : null,
@@ -814,6 +827,8 @@ function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
     canPersonalize,
     canModifyLibrary,
     canFollow,
+    canModifyPlaylists,
+    canUploadPlaylistImage,
     needsScopeReconnect,
     callbackPath: cfg.callbackPath,
     redirectOrigin: cfg.redirectOrigin,
@@ -1657,6 +1672,7 @@ async function createServer() {
     options: {
       method?: 'GET' | 'PUT' | 'DELETE' | 'POST';
       body?: string;
+      contentType?: string;
       timeoutMs?: number;
       allowEmpty?: boolean;
     } = {}
@@ -1679,7 +1695,9 @@ async function createServer() {
         method,
         headers: {
           Authorization: `Bearer ${bearer}`,
-          ...(options.body ? { 'Content-Type': 'application/json' } : {}),
+          ...(options.body
+            ? { 'Content-Type': options.contentType || 'application/json' }
+            : {}),
         },
         ...(options.body ? { body: options.body } : {}),
         signal: AbortSignal.timeout(timeoutMs),
@@ -1810,10 +1828,41 @@ async function createServer() {
     id?: string;
     name?: string;
     description?: string;
+    collaborative?: boolean;
+    public?: boolean | null;
+    snapshot_id?: string;
     images?: SpotifyApiImage[];
     owner?: { display_name?: string; id?: string };
     tracks?: { total?: number; next?: string | null };
     external_urls?: { spotify?: string };
+  }
+
+  async function ensureSessionUserId(
+    req: Request,
+    sid: string | null,
+    session: SpotifySession | null
+  ): Promise<string | null> {
+    if (!sid || !session) return null;
+    if (session.userId) return session.userId;
+    try {
+      const me = await fetchSpotifyWithAuth<{
+        id?: string;
+        display_name?: string;
+        product?: string;
+        country?: string;
+      }>(req, 'https://api.spotify.com/v1/me');
+      if (me?.id) {
+        session.userId = me.id;
+        if (me.display_name) session.displayName = me.display_name;
+        if (me.product) session.product = me.product;
+        if (me.country) session.country = me.country;
+        saveSpotifySessionStore();
+        return me.id;
+      }
+    } catch {
+      // Optional user id hydration
+    }
+    return null;
   }
 
   function pickBestSpotifyImage(images?: SpotifyApiImage[] | null): string {
@@ -1886,12 +1935,25 @@ async function createServer() {
     };
   }
 
-  function mapSpotifyPlaylistSummary(pl: SpotifyApiPlaylist) {
+  function mapSpotifyPlaylistSummary(
+    pl: SpotifyApiPlaylist,
+    currentUserId?: string | null
+  ) {
+    const ownerId = pl.owner?.id || undefined;
+    const collaborative = Boolean(pl.collaborative);
+    const canEdit = Boolean(
+      currentUserId && ((ownerId && ownerId === currentUserId) || collaborative)
+    );
     return {
       id: `sp-pl-${pl.id}`,
       spotifyId: pl.id || '',
       title: pl.name || 'Spotify Playlist',
       ownerName: pl.owner?.display_name || 'Spotify',
+      ownerId,
+      collaborative,
+      public: typeof pl.public === 'boolean' ? pl.public : null,
+      canEdit,
+      snapshotId: pl.snapshot_id || undefined,
       description: cleanHtmlEntities(pl.description || ''),
       artwork: pickBestSpotifyImage(pl.images),
       trackCount: pl.tracks?.total ?? 0,
@@ -2023,6 +2085,8 @@ async function createServer() {
         cacheKey,
         2 * 60 * 1000,
         async () => {
+          await ensureSessionUserId(req, sid, session);
+
           const [
             recentRes,
             playlistsRes,
@@ -2042,7 +2106,7 @@ async function createServer() {
             scopeSet.has('playlist-read-collaborative')
               ? fetchSpotifyWithAuth<{ items?: (SpotifyApiPlaylist | null)[] }>(
                   req,
-                  'https://api.spotify.com/v1/me/playlists?limit=12'
+                  'https://api.spotify.com/v1/me/playlists?limit=30'
                 ).catch(() => null)
               : Promise.resolve(null),
             scopeSet.has('user-top-read')
@@ -2085,7 +2149,7 @@ async function createServer() {
 
           const playlists = (playlistsRes?.items || [])
             .filter((pl): pl is SpotifyApiPlaylist => Boolean(pl && pl.id && pl.name))
-            .map(mapSpotifyPlaylistSummary);
+            .map((pl) => mapSpotifyPlaylistSummary(pl, session.userId));
 
           const topArtists = (topArtistsRes?.items || [])
             .filter((a): a is SpotifyApiArtist => Boolean(a && a.id && a.name))
@@ -2253,7 +2317,7 @@ async function createServer() {
         const scoredPlaylists = rawPlaylists
           .map((pl) => ({
             raw: pl,
-            mapped: mapSpotifyPlaylistSummary(pl),
+            mapped: mapSpotifyPlaylistSummary(pl, session.userId),
             score: scoreSearchEntity(
               q,
               pl.name || '',
@@ -2777,7 +2841,7 @@ async function createServer() {
   // Full Spotify Playlist Page (metadata + paginated tracks)
   app.get('/api/spotify/playlist', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { session } = getSpotifySessionFromReq(req);
+    const { sid, session } = getSpotifySessionFromReq(req);
     const id = stripSpotifyPrefix(String(req.query.id || ''), 'sp-pl-');
     if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
       res.status(400).json({ error: 'INVALID_ID', message: 'Invalid Spotify playlist ID.' });
@@ -2788,6 +2852,7 @@ async function createServer() {
         ? session.country
         : 'US';
     try {
+      const currentUserId = await ensureSessionUserId(req, sid, session);
       const payload = await cachedFetch(
         `sp:playlist:v1:${id}:${market}`,
         3 * 60 * 1000,
@@ -2802,7 +2867,7 @@ async function createServer() {
             }
           >(
             req,
-            `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}?market=${market}&limit=50`
+            `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}?market=${market}`
           );
 
           const rawItems: SpotifyApiTrack[] = (pl.tracks?.items || [])
@@ -2814,7 +2879,7 @@ async function createServer() {
 
           let nextUrl = pl.tracks?.next || null;
           let pageGuard = 0;
-          while (nextUrl && pageGuard < 2) {
+          while (nextUrl && pageGuard < 5) {
             pageGuard += 1;
             const page = await fetchSpotifyWithAuth<{
               items?: Array<{ track?: SpotifyApiTrack | null } | null>;
@@ -2836,6 +2901,10 @@ async function createServer() {
             spotifyId: pl.id || id,
             title: pl.name || 'Spotify Playlist',
             ownerName: pl.owner?.display_name || 'Spotify',
+            ownerId: pl.owner?.id || undefined,
+            collaborative: Boolean(pl.collaborative),
+            public: typeof pl.public === 'boolean' ? pl.public : null,
+            snapshotId: pl.snapshot_id || undefined,
             description: cleanHtmlEntities(pl.description || ''),
             artwork: pickBestSpotifyImage(pl.images) || tracks[0]?.artwork || '',
             totalTracks: pl.tracks?.total ?? tracks.length,
@@ -2846,7 +2915,475 @@ async function createServer() {
           };
         }
       );
-      res.json(payload);
+      const canEdit = Boolean(
+        currentUserId &&
+          ((payload.ownerId && payload.ownerId === currentUserId) ||
+            payload.collaborative)
+      );
+      res.json({
+        ...payload,
+        canEdit,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Create a Spotify Playlist
+  app.post('/api/spotify/playlists', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const { sid, session } = getSpotifySessionFromReq(req);
+    const token = await ensureFreshSpotifyToken(req);
+    if (!sid || !session || !token) {
+      res.status(401).json({
+        error: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'Connect your Spotify account to create a Spotify playlist.',
+      });
+      return;
+    }
+
+    const scopeSet = getSessionScopeSet(session);
+    const body = (req.body || {}) as {
+      name?: unknown;
+      description?: unknown;
+      isPublic?: unknown;
+    };
+    const isPublic = body.isPublic === true;
+    const neededScope = isPublic ? 'playlist-modify-public' : 'playlist-modify-private';
+    if (
+      !scopeSet.has(neededScope) &&
+      !scopeSet.has('playlist-modify-public') &&
+      !scopeSet.has('playlist-modify-private')
+    ) {
+      res.status(403).json({
+        error: 'SPOTIFY_INSUFFICIENT_SCOPE',
+        message:
+          'Reconnect Spotify to grant playlist modification permissions, or create a VYBE local playlist.',
+      });
+      return;
+    }
+
+    const name = typeof body.name === 'string' ? body.name.trim() : '';
+    const description =
+      typeof body.description === 'string' ? body.description.trim().slice(0, 300) : '';
+    if (!name || name.length > 100) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'Playlist title must be between 1 and 100 characters.',
+      });
+      return;
+    }
+
+    try {
+      const userId = await ensureSessionUserId(req, sid, session);
+      const targetUrl = userId
+        ? `https://api.spotify.com/v1/users/${encodeURIComponent(userId)}/playlists`
+        : 'https://api.spotify.com/v1/me/playlists';
+
+      const created = await fetchSpotifyWithAuth<SpotifyApiPlaylist>(req, targetUrl, {
+        method: 'POST',
+        body: JSON.stringify({
+          name,
+          description,
+          public: isPublic,
+        }),
+      });
+
+      deleteCachedByPrefix(`sp:home:${session.userId || sid}`);
+      const mapped = mapSpotifyPlaylistSummary(created, userId);
+      res.status(201).json({
+        ...mapped,
+        canEdit: true,
+        totalTracks: 0,
+        totalDurationSec: 0,
+        tracks: [],
+        hasMore: false,
+      });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Update Spotify Playlist Details (name / description / public)
+  app.put('/api/spotify/playlists/:id', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const { sid, session } = getSpotifySessionFromReq(req);
+    const id = stripSpotifyPrefix(String(req.params.id || ''), 'sp-pl-');
+    if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
+      res.status(400).json({ error: 'INVALID_ID', message: 'Invalid Spotify playlist ID.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      name?: unknown;
+      description?: unknown;
+      isPublic?: unknown;
+    };
+    const updatePayload: Record<string, unknown> = {};
+    if (typeof body.name === 'string') {
+      const trimmed = body.name.trim();
+      if (!trimmed || trimmed.length > 100) {
+        res.status(400).json({
+          error: 'INVALID_PARAMS',
+          message: 'Playlist title must be between 1 and 100 characters.',
+        });
+        return;
+      }
+      updatePayload.name = trimmed;
+    }
+    if (typeof body.description === 'string') {
+      updatePayload.description = body.description.trim().slice(0, 300);
+    }
+    if (typeof body.isPublic === 'boolean') {
+      updatePayload.public = body.isPublic;
+    }
+    if (Object.keys(updatePayload).length === 0) {
+      res.status(400).json({ error: 'INVALID_PARAMS', message: 'No fields to update.' });
+      return;
+    }
+
+    try {
+      await fetchSpotifyWithAuth<void>(
+        req,
+        `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(updatePayload),
+          allowEmpty: true,
+        }
+      );
+      deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Upload Custom Square JPEG Cover to Spotify Playlist (<= 256 KB base64 JPEG limit)
+  app.put(
+    '/api/spotify/playlists/:id/images',
+    express.json({ limit: '512kb' }),
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      const cfg = getSpotifyConfig();
+      if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+        res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const { sid, session } = getSpotifySessionFromReq(req);
+      const token = await ensureFreshSpotifyToken(req);
+      if (!sid || !session || !token) {
+        res.status(401).json({
+          error: 'SPOTIFY_UNAUTHENTICATED',
+          message: 'Connect Spotify to update playlist cover artwork.',
+        });
+        return;
+      }
+      const scopeSet = getSessionScopeSet(session);
+      if (!scopeSet.has('ugc-image-upload')) {
+        res.status(403).json({
+          error: 'SPOTIFY_INSUFFICIENT_SCOPE',
+          message:
+            'Reconnect Spotify in Settings to grant custom playlist cover upload permission (ugc-image-upload).',
+        });
+        return;
+      }
+
+      const id = stripSpotifyPrefix(String(req.params.id || ''), 'sp-pl-');
+      if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
+        res.status(400).json({ error: 'INVALID_ID', message: 'Invalid Spotify playlist ID.' });
+        return;
+      }
+
+      const rawInput =
+        typeof (req.body as { imageBase64?: unknown })?.imageBase64 === 'string'
+          ? ((req.body as { imageBase64: string }).imageBase64 || '').trim()
+          : '';
+      const cleanBase64 = rawInput
+        .replace(/^data:image\/jpeg;base64,/i, '')
+        .replace(/\s+/g, '');
+
+      if (
+        !cleanBase64 ||
+        !/^[A-Za-z0-9+/=]+$/.test(cleanBase64) ||
+        Buffer.byteLength(cleanBase64, 'utf8') > 256 * 1024
+      ) {
+        res.status(400).json({
+          error: 'INVALID_IMAGE',
+          message: 'Playlist cover must be a base64 JPEG within 256 KB.',
+        });
+        return;
+      }
+
+      const decoded = Buffer.from(cleanBase64, 'base64');
+      if (
+        decoded.length < 32 ||
+        decoded[0] !== 0xff ||
+        decoded[1] !== 0xd8 ||
+        decoded[2] !== 0xff
+      ) {
+        res.status(400).json({
+          error: 'INVALID_IMAGE',
+          message: 'Playlist cover must be a valid JPEG image.',
+        });
+        return;
+      }
+
+      try {
+        await fetchSpotifyWithAuth<void>(
+          req,
+          `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/images`,
+          {
+            method: 'PUT',
+            contentType: 'image/jpeg',
+            body: cleanBase64,
+            allowEmpty: true,
+          }
+        );
+        deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+        deleteCachedByPrefix(`sp:home:${session.userId || sid}`);
+        res.json({ ok: true });
+      } catch (err) {
+        handleApiError(res, err);
+      }
+    }
+  );
+
+  // Add Tracks to Spotify Playlist
+  app.post('/api/spotify/playlists/:id/tracks', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const { sid, session } = getSpotifySessionFromReq(req);
+    const id = stripSpotifyPrefix(String(req.params.id || ''), 'sp-pl-');
+    if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
+      res.status(400).json({ error: 'INVALID_ID', message: 'Invalid Spotify playlist ID.' });
+      return;
+    }
+    const body = (req.body || {}) as { uris?: unknown; position?: unknown };
+    const uris = Array.isArray(body.uris)
+      ? body.uris
+          .map((u) => (typeof u === 'string' ? u.trim() : ''))
+          .filter((u) => /^spotify:track:[A-Za-z0-9]{10,40}$/.test(u))
+      : [];
+    if (uris.length === 0 || uris.length > 100) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'Provide 1 to 100 valid Spotify track URIs.',
+      });
+      return;
+    }
+    const position =
+      typeof body.position === 'number' && Number.isInteger(body.position) && body.position >= 0
+        ? body.position
+        : undefined;
+
+    try {
+      const result = await fetchSpotifyWithAuth<{ snapshot_id?: string }>(
+        req,
+        `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/tracks`,
+        {
+          method: 'POST',
+          body: JSON.stringify({
+            uris,
+            ...(position !== undefined ? { position } : {}),
+          }),
+        }
+      );
+      deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      res.json({ ok: true, snapshotId: result?.snapshot_id || null });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Remove Tracks from Spotify Playlist
+  app.delete('/api/spotify/playlists/:id/tracks', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const { sid, session } = getSpotifySessionFromReq(req);
+    const id = stripSpotifyPrefix(String(req.params.id || ''), 'sp-pl-');
+    if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
+      res.status(400).json({ error: 'INVALID_ID', message: 'Invalid Spotify playlist ID.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      tracks?: Array<{ uri?: unknown; positions?: unknown }>;
+      uris?: unknown;
+      snapshotId?: unknown;
+    };
+
+    const tracksPayload: Array<{ uri: string; positions?: number[] }> = [];
+    if (Array.isArray(body.tracks)) {
+      for (const item of body.tracks) {
+        const uri = typeof item?.uri === 'string' ? item.uri.trim() : '';
+        if (!/^spotify:track:[A-Za-z0-9]{10,40}$/.test(uri)) continue;
+        const positions = Array.isArray(item.positions)
+          ? item.positions.filter(
+              (p): p is number => typeof p === 'number' && Number.isInteger(p) && p >= 0
+            )
+          : undefined;
+        tracksPayload.push(
+          positions && positions.length > 0 ? { uri, positions } : { uri }
+        );
+      }
+    } else if (Array.isArray(body.uris)) {
+      for (const rawUri of body.uris) {
+        const uri = typeof rawUri === 'string' ? rawUri.trim() : '';
+        if (/^spotify:track:[A-Za-z0-9]{10,40}$/.test(uri)) {
+          tracksPayload.push({ uri });
+        }
+      }
+    }
+
+    if (tracksPayload.length === 0 || tracksPayload.length > 100) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'Provide 1 to 100 valid Spotify tracks to remove.',
+      });
+      return;
+    }
+    const snapshotId =
+      typeof body.snapshotId === 'string' && body.snapshotId.trim()
+        ? body.snapshotId.trim()
+        : undefined;
+
+    try {
+      const result = await fetchSpotifyWithAuth<{ snapshot_id?: string }>(
+        req,
+        `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/tracks`,
+        {
+          method: 'DELETE',
+          body: JSON.stringify({
+            tracks: tracksPayload,
+            ...(snapshotId ? { snapshot_id: snapshotId } : {}),
+          }),
+        }
+      );
+      deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      res.json({ ok: true, snapshotId: result?.snapshot_id || null });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Reorder Tracks in Spotify Playlist
+  app.put('/api/spotify/playlists/:id/tracks', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const { sid, session } = getSpotifySessionFromReq(req);
+    const id = stripSpotifyPrefix(String(req.params.id || ''), 'sp-pl-');
+    if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
+      res.status(400).json({ error: 'INVALID_ID', message: 'Invalid Spotify playlist ID.' });
+      return;
+    }
+    const body = (req.body || {}) as {
+      rangeStart?: unknown;
+      insertBefore?: unknown;
+      rangeLength?: unknown;
+      snapshotId?: unknown;
+    };
+    const rangeStart = Number(body.rangeStart);
+    const insertBefore = Number(body.insertBefore);
+    const rangeLength =
+      body.rangeLength === undefined ? 1 : Number(body.rangeLength);
+
+    if (
+      !Number.isInteger(rangeStart) ||
+      rangeStart < 0 ||
+      !Number.isInteger(insertBefore) ||
+      insertBefore < 0 ||
+      !Number.isInteger(rangeLength) ||
+      rangeLength < 1
+    ) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'Valid integer reorder positions are required.',
+      });
+      return;
+    }
+    const snapshotId =
+      typeof body.snapshotId === 'string' && body.snapshotId.trim()
+        ? body.snapshotId.trim()
+        : undefined;
+
+    try {
+      const result = await fetchSpotifyWithAuth<{ snapshot_id?: string }>(
+        req,
+        `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/tracks`,
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            range_start: rangeStart,
+            insert_before: insertBefore,
+            range_length: rangeLength,
+            ...(snapshotId ? { snapshot_id: snapshotId } : {}),
+          }),
+        }
+      );
+      deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      res.json({ ok: true, snapshotId: result?.snapshot_id || null });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Add Track to Active Spotify Connect / Web Playback Device Queue
+  app.post('/api/spotify/player/queue', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const body = (req.body || {}) as { uri?: unknown; deviceId?: unknown };
+    const uri = typeof body.uri === 'string' ? body.uri.trim() : '';
+    if (!/^spotify:track:[A-Za-z0-9]{10,40}$/.test(uri)) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'Valid Spotify track URI is required.',
+      });
+      return;
+    }
+    const deviceId =
+      typeof body.deviceId === 'string' && /^[A-Za-z0-9_-]{8,80}$/.test(body.deviceId.trim())
+        ? body.deviceId.trim()
+        : undefined;
+
+    try {
+      const url = new URL('https://api.spotify.com/v1/me/player/queue');
+      url.searchParams.set('uri', uri);
+      if (deviceId) url.searchParams.set('device_id', deviceId);
+      await fetchSpotifyWithAuth<void>(req, url.toString(), {
+        method: 'POST',
+        allowEmpty: true,
+      });
+      res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
     }

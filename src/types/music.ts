@@ -196,6 +196,8 @@ export interface Playlist {
   description: string;
   trackIds: string[];
   createdAt: number;
+  updatedAt?: number;
+  customArtwork?: string | null;
 }
 
 export interface SpotifyArtistSummary {
@@ -228,6 +230,11 @@ export interface SpotifyPlaylistSummary {
   spotifyId: string;
   title: string;
   ownerName: string;
+  ownerId?: string;
+  collaborative?: boolean;
+  public?: boolean | null;
+  canEdit?: boolean;
+  snapshotId?: string;
   description: string;
   artwork: string;
   trackCount: number;
@@ -303,6 +310,11 @@ export interface SpotifyPlaylistDetailData {
   spotifyId: string;
   title: string;
   ownerName: string;
+  ownerId?: string;
+  collaborative?: boolean;
+  public?: boolean | null;
+  canEdit?: boolean;
+  snapshotId?: string;
   description: string;
   artwork: string;
   totalTracks: number;
@@ -405,6 +417,8 @@ export interface VideoWindowState {
   showSongInfo: boolean;
 }
 
+export type LeftPanelMode = 'album' | 'artist' | 'playlist' | 'queue';
+
 export interface VybeSettings {
   visualMode: VisualMode;
   backgroundMode: BackgroundMode;
@@ -416,6 +430,8 @@ export interface VybeSettings {
   clockByPreset: Partial<Record<LayoutPresetId, ClockConfig>>;
   videoWindow: VideoWindowState;
   activeMusicSource: MusicSourceFilter;
+  leftPanelMode: LeftPanelMode;
+  leftPanelCollapsed: boolean;
   orbitProgressRing: boolean;
   showClock: boolean;
   clockFormat: ClockFormat;
@@ -465,6 +481,7 @@ export interface SpotifyStatusInfo {
   hasClientId: boolean;
   hasRedirectUri: boolean;
   authenticated: boolean;
+  userId?: string | null;
   displayName: string | null;
   product: string | null;
   expiresAt: number | null;
@@ -472,6 +489,8 @@ export interface SpotifyStatusInfo {
   canPersonalize: boolean;
   canModifyLibrary: boolean;
   canFollow: boolean;
+  canModifyPlaylists: boolean;
+  canUploadPlaylistImage: boolean;
   needsScopeReconnect: boolean;
   callbackPath: string;
   redirectOrigin?: string | null;

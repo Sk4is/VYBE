@@ -1,4 +1,5 @@
 import {
+  CornerDownRight,
   Disc3,
   Heart,
   Library,
@@ -28,6 +29,7 @@ export function SpotifyHomeView() {
     homeFeedError,
     refreshHomeFeed,
     playTrackList,
+    playNext,
     addToQueue,
     isFavoriteTrack,
     toggleFavoriteTrack,
@@ -493,8 +495,18 @@ export function SpotifyHomeView() {
                           />
                           <button
                             type="button"
+                            onClick={() => playNext(track.id, track)}
+                            aria-label={`Play ${track.title} next`}
+                            title="Play next"
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                          >
+                            <CornerDownRight className="w-3.5 h-3.5" />
+                          </button>
+                          <button
+                            type="button"
                             onClick={() => addToQueue(track.id, track)}
                             aria-label={`Add ${track.title} to queue`}
+                            title="Add to queue"
                             className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
                           >
                             <ListPlus className="w-3.5 h-3.5" />

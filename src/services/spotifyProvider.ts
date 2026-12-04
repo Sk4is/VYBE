@@ -24,6 +24,7 @@ const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   hasClientId: false,
   hasRedirectUri: false,
   authenticated: false,
+  userId: null,
   displayName: null,
   product: null,
   expiresAt: null,
@@ -31,6 +32,8 @@ const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   canPersonalize: false,
   canModifyLibrary: false,
   canFollow: false,
+  canModifyPlaylists: false,
+  canUploadPlaylistImage: false,
   needsScopeReconnect: false,
   callbackPath: '/auth/spotify/callback',
   redirectOrigin: null,
@@ -486,4 +489,162 @@ export async function fetchSpotifyPlaylist(
     await setPersistentCache(cacheKey, 'playlist', data);
     return data;
   });
+}
+
+async function invalidateSpotifyPlaylistCaches(playlistId?: string) {
+  if (playlistId) {
+    const cleanId = playlistId.replace(/^sp-pl-/, '');
+    await deletePersistentCacheByPrefix(`sp:playlist:sp-pl-${cleanId}`);
+    await deletePersistentCacheByPrefix(`sp:playlist:${cleanId}`);
+  } else {
+    await deletePersistentCacheByPrefix('sp:playlist:');
+  }
+  await deletePersistentCacheByPrefix('sp:home:');
+}
+
+export async function createSpotifyPlaylist(options: {
+  name: string;
+  description?: string;
+  isPublic?: boolean;
+}): Promise<SpotifyPlaylistDetailData> {
+  const res = await fetch('/api/spotify/playlists', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(options),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  const data = (await res.json()) as SpotifyPlaylistDetailData;
+  await invalidateSpotifyPlaylistCaches(data.id);
+  return data;
+}
+
+export async function updateSpotifyPlaylistDetails(
+  playlistId: string,
+  updates: { name?: string; description?: string; isPublic?: boolean }
+): Promise<{ ok: boolean }> {
+  const cleanId = playlistId.replace(/^sp-pl-/, '');
+  const res = await fetch(`/api/spotify/playlists/${encodeURIComponent(cleanId)}`, {
+    method: 'PUT',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(updates),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  await invalidateSpotifyPlaylistCaches(cleanId);
+  return await res.json();
+}
+
+export async function uploadSpotifyPlaylistCover(
+  playlistId: string,
+  jpegDataUrlOrBase64: string
+): Promise<{ ok: boolean }> {
+  const cleanId = playlistId.replace(/^sp-pl-/, '');
+  const res = await fetch(
+    `/api/spotify/playlists/${encodeURIComponent(cleanId)}/images`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ imageBase64: jpegDataUrlOrBase64 }),
+    }
+  );
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  await invalidateSpotifyPlaylistCaches(cleanId);
+  return await res.json();
+}
+
+export async function addTracksToSpotifyPlaylist(
+  playlistId: string,
+  uris: string[],
+  position?: number
+): Promise<{ ok: boolean; snapshotId?: string | null }> {
+  const cleanId = playlistId.replace(/^sp-pl-/, '');
+  const res = await fetch(
+    `/api/spotify/playlists/${encodeURIComponent(cleanId)}/tracks`,
+    {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ uris, ...(position !== undefined ? { position } : {}) }),
+    }
+  );
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  await invalidateSpotifyPlaylistCaches(cleanId);
+  return await res.json();
+}
+
+export async function removeTracksFromSpotifyPlaylist(
+  playlistId: string,
+  tracks: Array<{ uri: string; positions?: number[] }>,
+  snapshotId?: string
+): Promise<{ ok: boolean; snapshotId?: string | null }> {
+  const cleanId = playlistId.replace(/^sp-pl-/, '');
+  const res = await fetch(
+    `/api/spotify/playlists/${encodeURIComponent(cleanId)}/tracks`,
+    {
+      method: 'DELETE',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify({ tracks, ...(snapshotId ? { snapshotId } : {}) }),
+    }
+  );
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  await invalidateSpotifyPlaylistCaches(cleanId);
+  return await res.json();
+}
+
+export async function reorderSpotifyPlaylistTracks(
+  playlistId: string,
+  params: {
+    rangeStart: number;
+    insertBefore: number;
+    rangeLength?: number;
+    snapshotId?: string;
+  }
+): Promise<{ ok: boolean; snapshotId?: string | null }> {
+  const cleanId = playlistId.replace(/^sp-pl-/, '');
+  const res = await fetch(
+    `/api/spotify/playlists/${encodeURIComponent(cleanId)}/tracks`,
+    {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json' },
+      credentials: 'include',
+      body: JSON.stringify(params),
+    }
+  );
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  await invalidateSpotifyPlaylistCaches(cleanId);
+  return await res.json();
+}
+
+export async function enqueueSpotifyPlaybackQueue(
+  uri: string,
+  deviceId?: string | null
+): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/spotify/player/queue', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({
+      uri,
+      ...(deviceId ? { deviceId } : {}),
+    }),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
 }

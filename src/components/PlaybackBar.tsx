@@ -18,6 +18,7 @@ import {
 import { useVybe } from '../context/VybeContext';
 import { formatTime } from '../services/musicProvider';
 import { VisualMode } from '../types/music';
+import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 
 const VISUAL_MODES: { id: VisualMode; label: string }[] = [
@@ -157,8 +158,8 @@ export function PlaybackControlsCapsule({
           : 'w-full max-w-[972px] h-[54px] vybe-glass-curved-bar rounded-full px-4 py-1.5 flex flex-nowrap items-center justify-between gap-2 md:gap-3.5 overflow-hidden'
       }
     >
-      {/* Left: Artwork, Track Info & Favorite */}
-      <div className="flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial md:w-[225px]">
+      {/* Left: Artwork, Track Info, Favorite & Playlist */}
+      <div className="flex items-center gap-2 min-w-0 flex-1 md:flex-initial md:w-[245px]">
         {currentTrack ? (
           <>
             <button
@@ -203,6 +204,12 @@ export function PlaybackControlsCapsule({
             >
               <Heart className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`} />
             </button>
+
+            <AddToPlaylistButton
+              trackId={currentTrack.id}
+              trackObj={currentTrack}
+              compact
+            />
           </>
         ) : (
           <button

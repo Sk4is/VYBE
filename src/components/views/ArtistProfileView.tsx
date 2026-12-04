@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Check,
+  CornerDownRight,
   Disc3,
   Heart,
   ListPlus,
@@ -56,6 +57,7 @@ export function ArtistProfileView() {
     isPlaying,
     playTrackList,
     togglePlay,
+    playNext,
     addToQueue,
     isFavoriteTrack,
     toggleFavoriteTrack,
@@ -596,6 +598,15 @@ export function ArtistProfileView() {
                             <Heart
                               className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
                             />
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => playNext(track.id, track)}
+                            aria-label={`Play ${track.title} next`}
+                            title="Play next"
+                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+                          >
+                            <CornerDownRight className="w-4 h-4" />
                           </button>
                           <button
                             type="button"

@@ -1,5 +1,6 @@
 import {
   ArrowUpRight,
+  CornerDownRight,
   Disc3,
   ListPlus,
   Loader2,
@@ -167,7 +168,7 @@ export function ArtistInfoPanel() {
 }
 
 export function ArtistTracksPanel() {
-  const { currentTrack, isPlaying, playTrackList, togglePlay, addToQueue } =
+  const { currentTrack, isPlaying, playTrackList, togglePlay, playNext, addToQueue } =
     useVybe();
   const data = useCurrentArtistStudioData();
 
@@ -238,9 +239,19 @@ export function ArtistTracksPanel() {
                 >
                   <button
                     type="button"
+                    onClick={() => playNext(tr.id, tr)}
+                    aria-label={`Play ${tr.title} next`}
+                    title="Play next"
+                    className="p-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                  >
+                    <CornerDownRight className="w-3.5 h-3.5" />
+                  </button>
+                  <button
+                    type="button"
                     onClick={() => addToQueue(tr.id, tr)}
                     aria-label={`Queue ${tr.title}`}
-                    className="p-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white"
+                    title="Add to queue"
+                    className="p-1 rounded text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
                   >
                     <ListPlus className="w-3.5 h-3.5" />
                   </button>

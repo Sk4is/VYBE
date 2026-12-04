@@ -1,5 +1,6 @@
 import {
   Bookmark,
+  CornerDownRight,
   Disc3,
   Heart,
   ListMusic,
@@ -11,10 +12,12 @@ import {
 import { motion } from 'motion/react';
 import { useMemo, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
-import { formatTime } from '../../services/musicProvider';
-import { SpotifyAlbumSummary } from '../../types/music';
+import { formatTime, formatTotalDuration } from '../../services/musicProvider';
+import { SpotifyAlbumSummary, Track } from '../../types/music';
 import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
+import { PlaylistArtwork } from '../PlaylistArtwork';
+import { PlaylistEditorModal } from '../PlaylistEditorModal';
 
 type LibraryTab = 'playlists' | 'favorites' | 'albums';
 
@@ -26,9 +29,9 @@ export function LibraryView() {
     homeFeed,
     localAudioTracks,
     getTrackById,
-    createPlaylist,
     playPlaylist,
     playTrackList,
+    playNext,
     addToQueue,
     toggleFavoriteTrack,
     toggleSaveAlbum,
@@ -40,13 +43,11 @@ export function LibraryView() {
   } = useVybe();
 
   const [tab, setTab] = useState<LibraryTab>('playlists');
-  const [creating, setCreating] = useState(false);
-  const [newName, setNewName] = useState('');
-  const [newDesc, setNewDesc] = useState('');
+  const [creatorOpen, setCreatorOpen] = useState(false);
 
   const favoriteTracks = favorites
     .map((id) => getTrackById(id))
-    .filter((t): t is NonNullable<typeof t> => Boolean(t));
+    .filter((t): t is Track => Boolean(t));
 
   const savedAlbumCards = useMemo(() => {
     const byId = new Map<string, SpotifyAlbumSummary>();
@@ -65,16 +66,6 @@ export function LibraryView() {
 
   const spotifyPlaylists = homeFeed?.playlists || [];
 
-  const handleCreatePlaylist = (e: React.FormEvent) => {
-    e.preventDefault();
-    if (!newName.trim()) return;
-    const pl = createPlaylist(newName, newDesc);
-    setNewName('');
-    setNewDesc('');
-    setCreating(false);
-    navigateTo('playlist', { playlistId: pl.id });
-  };
-
   return (
     <motion.div
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
@@ -88,7 +79,7 @@ export function LibraryView() {
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
               Your Library
             </h1>
-            <p className="text-xs sm:text-sm text-zinc-400 mt-1">
+            <p className="text-xs sm:text-sm text-zinc-400 mt-1 tabular-nums">
               {playlists.length + spotifyPlaylists.length} playlists ·{' '}
               {favoriteTracks.length} favorites · {savedAlbumCards.length} saved
               albums
@@ -123,7 +114,7 @@ export function LibraryView() {
               type="button"
               onClick={() => {
                 setTab('playlists');
-                setCreating(true);
+                setCreatorOpen(true);
               }}
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white transition-transform active:scale-95 whitespace-nowrap"
               style={{ backgroundColor: 'rgb(var(--vybe-primary))' }}
@@ -134,54 +125,97 @@ export function LibraryView() {
           </div>
         </div>
 
-        {/* Create Playlist Form */}
-        {creating && (
-          <form
-            onSubmit={handleCreatePlaylist}
-            className="vybe-glass-subtle rounded-2xl p-5 space-y-3"
-          >
-            <h2 className="font-display text-base font-semibold text-white">
-              Create Local Playlist
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
-              <input
-                type="text"
-                autoFocus
-                required
-                value={newName}
-                onChange={(e) => setNewName(e.target.value)}
-                placeholder="Playlist title"
-                className="px-3.5 py-2 rounded-xl bg-white/10 text-sm text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/30"
-              />
-              <input
-                type="text"
-                value={newDesc}
-                onChange={(e) => setNewDesc(e.target.value)}
-                placeholder="Optional description"
-                className="px-3.5 py-2 rounded-xl bg-white/10 text-sm text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/30"
-              />
-            </div>
-            <div className="flex justify-end gap-2">
-              <button
-                type="button"
-                onClick={() => setCreating(false)}
-                className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:text-white"
-              >
-                Cancel
-              </button>
-              <button
-                type="submit"
-                className="px-4 py-2 rounded-xl text-xs font-semibold bg-white/20 text-white hover:bg-white/30"
-              >
-                Create Playlist
-              </button>
-            </div>
-          </form>
-        )}
-
         {/* Tab: Playlists */}
         {tab === 'playlists' && (
           <div className="space-y-6">
+            <section className="space-y-3">
+              <h2 className="font-display text-sm font-semibold text-white uppercase tracking-wider">
+                Your VYBE Playlists
+              </h2>
+              {playlists.length === 0 ? (
+                <div className="py-10 text-center text-zinc-400 text-sm vybe-glass-subtle rounded-2xl space-y-3">
+                  <p>
+                    No custom VYBE playlists yet. Create one with custom square
+                    artwork and flexible track ordering.
+                  </p>
+                  <button
+                    type="button"
+                    onClick={() => setCreatorOpen(true)}
+                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white transition-colors"
+                  >
+                    <Plus className="w-3.5 h-3.5" />
+                    <span>Create Playlist</span>
+                  </button>
+                </div>
+              ) : (
+                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  {playlists.map((pl) => {
+                    const resolvedTracks = pl.trackIds
+                      .map((id) => getTrackById(id))
+                      .filter((t): t is Track => Boolean(t));
+                    const totalDur = resolvedTracks.reduce(
+                      (sum, t) => sum + t.duration,
+                      0
+                    );
+
+                    return (
+                      <div
+                        key={pl.id}
+                        onClick={() =>
+                          navigateTo('playlist', { playlistId: pl.id })
+                        }
+                        className="group p-4 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors cursor-pointer flex flex-col justify-between gap-4"
+                      >
+                        <div className="flex items-start gap-3.5">
+                          <div className="w-16 h-16 rounded-xl overflow-hidden bg-white/10 shrink-0 ring-1 ring-white/10">
+                            <PlaylistArtwork
+                              customArtwork={pl.customArtwork}
+                              trackArtworks={resolvedTracks.map(
+                                (t) => t.artwork
+                              )}
+                              alt={pl.name}
+                              className="w-full h-full"
+                            />
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <h3 className="font-display text-base font-semibold text-white truncate">
+                              {pl.name}
+                            </h3>
+                            <p className="text-xs text-zinc-400 line-clamp-2 mt-0.5">
+                              {pl.description || 'Custom VYBE playlist'}
+                            </p>
+                          </div>
+                        </div>
+
+                        <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                          <span className="text-xs text-zinc-400 tabular-nums">
+                            {pl.trackIds.length} tracks
+                            {totalDur > 0
+                              ? ` · ${formatTotalDuration(totalDur)}`
+                              : ''}
+                          </span>
+
+                          <button
+                            type="button"
+                            disabled={pl.trackIds.length === 0}
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              playPlaylist(pl.id, 0);
+                            }}
+                            aria-label={`Play ${pl.name}`}
+                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/15 hover:bg-white/25 text-white disabled:opacity-35 transition-colors"
+                          >
+                            <Play className="w-3 h-3 fill-white" />
+                            <span>Play</span>
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
+            </section>
+
             {spotifyPlaylists.length > 0 && (
               <section className="space-y-3">
                 <div className="flex items-center gap-2">
@@ -214,7 +248,7 @@ export function LibraryView() {
                       <h3 className="font-display text-sm font-semibold text-white truncate">
                         {pl.title}
                       </h3>
-                      <p className="text-xs text-zinc-400 truncate mt-0.5">
+                      <p className="text-xs text-zinc-400 truncate mt-0.5 tabular-nums">
                         {pl.ownerName} · {pl.trackCount} tracks
                       </p>
                     </button>
@@ -222,78 +256,6 @@ export function LibraryView() {
                 </div>
               </section>
             )}
-
-            <section className="space-y-3">
-              <h2 className="font-display text-sm font-semibold text-white uppercase tracking-wider">
-                Local Playlists
-              </h2>
-              {playlists.length === 0 ? (
-                <div className="py-10 text-center text-zinc-400 text-sm vybe-glass-subtle rounded-2xl">
-                  No local playlists yet. Select New Playlist above to create
-                  one.
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {playlists.map((pl) => {
-                    const firstTrack = pl.trackIds[0]
-                      ? getTrackById(pl.trackIds[0])
-                      : undefined;
-
-                    return (
-                      <div
-                        key={pl.id}
-                        onClick={() =>
-                          navigateTo('playlist', { playlistId: pl.id })
-                        }
-                        className="group p-4 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors cursor-pointer flex flex-col justify-between gap-4"
-                      >
-                        <div className="flex items-start gap-3.5">
-                          <div className="w-16 h-16 rounded-xl overflow-hidden bg-white/10 flex items-center justify-center shrink-0">
-                            {firstTrack ? (
-                              <ArtworkImage
-                                src={firstTrack.artwork}
-                                alt={pl.name}
-                                className="w-full h-full object-cover"
-                              />
-                            ) : (
-                              <Disc3 className="w-7 h-7 text-zinc-400" />
-                            )}
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h3 className="font-display text-base font-semibold text-white truncate">
-                              {pl.name}
-                            </h3>
-                            <p className="text-xs text-zinc-400 line-clamp-2 mt-0.5">
-                              {pl.description || 'Custom local playlist'}
-                            </p>
-                          </div>
-                        </div>
-
-                        <div className="flex items-center justify-between pt-2 border-t border-white/10">
-                          <span className="text-xs text-zinc-400 tabular-nums">
-                            {pl.trackIds.length} tracks
-                          </span>
-
-                          <button
-                            type="button"
-                            disabled={pl.trackIds.length === 0}
-                            onClick={(e) => {
-                              e.stopPropagation();
-                              playPlaylist(pl.id, 0);
-                            }}
-                            aria-label={`Play ${pl.name}`}
-                            className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/15 hover:bg-white/25 text-white disabled:opacity-35 transition-colors"
-                          >
-                            <Play className="w-3 h-3 fill-white" />
-                            <span>Play</span>
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
           </div>
         )}
 
@@ -347,7 +309,7 @@ export function LibraryView() {
                       </div>
 
                       <div
-                        className="flex items-center gap-2 shrink-0"
+                        className="flex items-center gap-1.5 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
@@ -360,7 +322,17 @@ export function LibraryView() {
                         </button>
                         <button
                           type="button"
+                          onClick={() => playNext(track.id, track)}
+                          title="Play next"
+                          aria-label={`Play ${track.title} next`}
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                        >
+                          <CornerDownRight className="w-4 h-4" />
+                        </button>
+                        <button
+                          type="button"
                           onClick={() => addToQueue(track.id, track)}
+                          title="Add to queue"
                           aria-label={`Add ${track.title} to queue`}
                           className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                         >
@@ -459,6 +431,13 @@ export function LibraryView() {
           </section>
         )}
       </div>
+
+      <PlaylistEditorModal
+        open={creatorOpen}
+        mode="create"
+        onClose={() => setCreatorOpen(false)}
+        onSaved={(res) => navigateTo('playlist', { playlistId: res.id })}
+      />
     </motion.div>
   );
 }

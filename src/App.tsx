@@ -65,7 +65,12 @@ function ModularHomeStage() {
       case 'queue':
         if (!isQueueOpen && !isEditingLayout) return null;
         return (
-          <DraggablePanel key="queue" moduleId="queue" zIndex={26}>
+          <DraggablePanel
+            key="queue"
+            moduleId="queue"
+            zIndex={26}
+            allowPointerEventsInNormal={!settings.leftPanelCollapsed}
+          >
             <div className={`w-full h-full ${fadeClass}`}>
               {isQueueOpen ? (
                 <QueuePanel embedded />

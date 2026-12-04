@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowLeft,
   Bookmark,
+  CornerDownRight,
   Disc3,
   Heart,
   ListPlus,
@@ -37,6 +38,7 @@ export function AlbumDetailsView() {
     isPlaying,
     playTrackList,
     togglePlay,
+    playNext,
     addToQueue,
     isAlbumSaved,
     toggleSaveAlbum,
@@ -524,10 +526,20 @@ export function AlbumDetailsView() {
 
                           <button
                             type="button"
+                            onClick={() => playNext(track.id, track)}
+                            title="Play next"
+                            aria-label={`Play ${track.title} next`}
+                            className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
+                          >
+                            <CornerDownRight className="w-4 h-4" />
+                          </button>
+
+                          <button
+                            type="button"
                             onClick={() => addToQueue(track.id, track)}
                             title="Add to queue"
                             aria-label={`Add ${track.title} to queue`}
-                            className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
+                            className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
                           >
                             <ListPlus className="w-4 h-4" />
                           </button>

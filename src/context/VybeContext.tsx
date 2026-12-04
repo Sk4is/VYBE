@@ -16,6 +16,7 @@ import {
 } from '../services/colorEngine';
 import { fetchLyricsForTrack } from '../services/lyricsService';
 import {
+  enqueueSpotifyPlaybackQueue,
   fetchSpotifyArtistProfile,
   fetchSpotifyHome,
   fetchSpotifyStatus,
@@ -42,6 +43,7 @@ import {
   HomeSurfaceMode,
   LayoutModuleId,
   LayoutPresetId,
+  LeftPanelMode,
   LyricsCandidate,
   LyricsState,
   MusicSourceFilter,
@@ -129,6 +131,8 @@ const DEFAULT_SETTINGS: VybeSettings = {
   clockByPreset: {},
   videoWindow: DEFAULT_VIDEO_WINDOW,
   activeMusicSource: 'spotify',
+  leftPanelMode: 'queue',
+  leftPanelCollapsed: false,
   orbitProgressRing: true,
   showClock: true,
   clockFormat: '12h',
@@ -405,6 +409,14 @@ function readNormalizedSettings(): VybeSettings {
       // Ignore storage access errors
     }
 
+    const validLeftPanelMode: LeftPanelMode =
+      parsed.leftPanelMode === 'album' ||
+      parsed.leftPanelMode === 'artist' ||
+      parsed.leftPanelMode === 'playlist' ||
+      parsed.leftPanelMode === 'queue'
+        ? parsed.leftPanelMode
+        : DEFAULT_SETTINGS.leftPanelMode;
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -415,6 +427,11 @@ function readNormalizedSettings(): VybeSettings {
       clockByPreset,
       videoWindow: clampVideoWindow(parsed.videoWindow),
       activeMusicSource: validMusicSource,
+      leftPanelMode: validLeftPanelMode,
+      leftPanelCollapsed:
+        typeof parsed.leftPanelCollapsed === 'boolean'
+          ? parsed.leftPanelCollapsed
+          : DEFAULT_SETTINGS.leftPanelCollapsed,
       orbitProgressRing:
         typeof parsed.orbitProgressRing === 'boolean'
           ? parsed.orbitProgressRing
@@ -503,6 +520,12 @@ interface HistoryEntry {
   playlistId: string | null;
 }
 
+export interface PlaylistContextRef {
+  kind: 'local' | 'spotify';
+  id: string;
+  title?: string;
+}
+
 interface VybeContextValue {
   // Catalog & Spotify Discovery
   tracks: Track[];
@@ -528,6 +551,7 @@ interface VybeContextValue {
   currentTrack: Track | null;
   currentAlbum: Album | null;
   queue: string[];
+  queueIndex: number;
   isPlaying: boolean;
   currentTime: number;
   duration: number;
@@ -541,9 +565,15 @@ interface VybeContextValue {
 
   // Playback actions
   togglePlay: () => void;
-  playTrack: (trackId: string, newQueue?: string[], trackObj?: Track) => void;
+  playTrack: (
+    trackId: string,
+    newQueue?: string[],
+    trackObj?: Track,
+    explicitQueueIndex?: number
+  ) => void;
   playTrackList: (tracks: Track[], startIndex?: number, shuffleOrder?: boolean) => void;
   playPlaylist: (playlistId: string, startIndex?: number) => void;
+  playQueueIndex: (index: number) => void;
   nextTrack: () => void;
   prevTrack: () => void;
   seek: (seconds: number) => void;
@@ -551,9 +581,12 @@ interface VybeContextValue {
   cycleRepeat: () => void;
   setVolume: (vol: number) => void;
   toggleMute: () => void;
+  playNext: (trackId: string, trackObj?: Track) => void;
   addToQueue: (trackId: string, trackObj?: Track) => void;
   removeFromQueue: (index: number) => void;
   moveQueueItem: (fromIndex: number, toIndex: number) => void;
+  clearUpcomingQueue: () => void;
+  enqueueOnSpotifyDevice: (track: Track) => Promise<boolean>;
 
   // Lyrics, Manual Selection, Offset & Metadata Overrides
   lyricsState: LyricsState;
@@ -582,6 +615,8 @@ interface VybeContextValue {
   favorites: string[];
   savedAlbums: string[];
   playlists: Playlist[];
+  lastPlaylistContext: PlaylistContextRef | null;
+  setLastPlaylistContext: (ctx: PlaylistContextRef | null) => void;
   isFavoriteTrack: (trackId: string) => boolean;
   toggleFavoriteTrack: (trackId: string, trackObj?: Track) => void;
   isAlbumSaved: (albumId: string) => boolean;
@@ -589,8 +624,17 @@ interface VybeContextValue {
   createPlaylist: (
     name: string,
     description?: string,
-    initialTrack?: Track | string
+    initialTrack?: Track | string,
+    customArtwork?: string | null
   ) => Playlist;
+  updatePlaylistDetails: (
+    playlistId: string,
+    patch: {
+      name?: string;
+      description?: string;
+      customArtwork?: string | null;
+    }
+  ) => void;
   renamePlaylist: (
     playlistId: string,
     name: string,
@@ -602,6 +646,10 @@ interface VybeContextValue {
     trackId: string,
     trackObj?: Track
   ) => void;
+  addTracksToPlaylist: (
+    playlistId: string,
+    items: Array<Track | string>
+  ) => number;
   removeTrackFromPlaylist: (playlistId: string, index: number) => void;
   movePlaylistTrack: (
     playlistId: string,
@@ -733,6 +781,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   // Playback state (null initially — never auto-plays fake demo songs)
   const [queue, setQueue] = useState<string[]>([]);
+  const [queueIndex, setQueueIndex] = useState<number>(-1);
+  const queueRef = useRef<string[]>(queue);
+  const queueIndexRef = useRef<number>(queueIndex);
+  queueRef.current = queue;
+  queueIndexRef.current = queueIndex;
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const [currentTime, setCurrentTime] = useState<number>(0);
@@ -743,6 +796,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [isQueueOpen, setIsQueueOpen] = useState<boolean>(true);
   const [carouselIndex, setCarouselIndex] = useState<number>(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [lastPlaylistContext, setLastPlaylistContext] =
+    useState<PlaylistContextRef | null>(null);
 
   // Lyrics state
   const [lyricsState, setLyricsState] = useState<LyricsState>({
@@ -1995,15 +2050,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [settings.volume, isMuted, spotifySdkStatus]);
 
   const nextTrack = useCallback(() => {
-    if (!currentTrack || queue.length === 0) return;
-    const currentIdx = queue.indexOf(currentTrack.id);
+    const activeQueue = queueRef.current;
+    if (!currentTrack || activeQueue.length === 0) return;
+    const rawCursor = queueIndexRef.current;
+    const currentIdx =
+      rawCursor >= 0 &&
+      rawCursor < activeQueue.length &&
+      activeQueue[rawCursor] === currentTrack.id
+        ? rawCursor
+        : activeQueue.indexOf(currentTrack.id);
 
-    let nextId: string;
-    if (shuffle && queue.length > 1) {
-      const candidates = queue.filter((id) => id !== currentTrack.id);
-      nextId = candidates[Math.floor(Math.random() * candidates.length)];
-    } else if (currentIdx === -1 || currentIdx === queue.length - 1) {
-      if (repeat === 'off' && currentIdx === queue.length - 1) {
+    let nextIdx: number;
+    if (shuffle && activeQueue.length > 1) {
+      const candidateIndices = activeQueue
+        .map((_, idx) => idx)
+        .filter((idx) => idx !== currentIdx);
+      nextIdx =
+        candidateIndices[Math.floor(Math.random() * candidateIndices.length)];
+    } else if (currentIdx === -1 || currentIdx >= activeQueue.length - 1) {
+      if (repeat === 'off' && currentIdx >= activeQueue.length - 1) {
         setIsPlaying(false);
         if (currentTrack.sourceType === 'local') {
           const mediaEl = currentTrack.videoUrl
@@ -2024,18 +2089,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setCurrentTime(0);
         return;
       }
-      nextId = queue[0];
+      nextIdx = 0;
     } else {
-      nextId = queue[currentIdx + 1];
+      nextIdx = currentIdx + 1;
     }
 
+    const nextId = activeQueue[nextIdx];
     const nextTarget = getTrackById(nextId);
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
+    setQueueIndex(nextIdx);
     shouldAutoPlayLocalRef.current = nextTarget?.sourceType === 'local';
     shouldAutoPlaySpotifyRef.current = nextTarget?.sourceType === 'spotify';
     setCurrentTrackId(nextId);
-  }, [currentTrack, queue, shuffle, repeat, getTrackById]);
+  }, [currentTrack, shuffle, repeat, getTrackById]);
   nextTrackFnRef.current = nextTrack;
 
   // Bind HTML5 audio & local HTML5 video events
@@ -2218,7 +2285,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [currentTrack, isPlaying, ensureAudioAnalyser, startSpotifyPlayback]);
 
   const playTrack = useCallback(
-    (trackId: string, newQueue?: string[], trackObj?: Track) => {
+    (
+      trackId: string,
+      newQueue?: string[],
+      trackObj?: Track,
+      explicitQueueIndex?: number
+    ) => {
       if (trackObj) {
         registerTracks([trackObj]);
       }
@@ -2232,8 +2304,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       if (newQueue && newQueue.length > 0) {
         setQueue(newQueue);
-      } else if (!queue.includes(trackId)) {
-        setQueue((prev) => [trackId, ...prev]);
+        const resolvedIdx =
+          typeof explicitQueueIndex === 'number' &&
+          explicitQueueIndex >= 0 &&
+          explicitQueueIndex < newQueue.length &&
+          newQueue[explicitQueueIndex] === trackId
+            ? explicitQueueIndex
+            : newQueue.indexOf(trackId);
+        setQueueIndex(resolvedIdx >= 0 ? resolvedIdx : 0);
+      } else {
+        const currentQueue = queueRef.current;
+        const existingIdx = currentQueue.indexOf(trackId);
+        if (existingIdx === -1) {
+          setQueue((prev) => [trackId, ...prev]);
+          setQueueIndex(0);
+        } else {
+          setQueueIndex(existingIdx);
+        }
       }
 
       if (target.sourceType === 'spotify') {
@@ -2267,11 +2354,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [
       registerTracks,
       getTrackById,
-      queue,
       ensureAudioAnalyser,
       currentTrack?.id,
       startSpotifyPlayback,
     ]
+  );
+
+  const playQueueIndex = useCallback(
+    (index: number) => {
+      const currentQueue = queueRef.current;
+      if (index < 0 || index >= currentQueue.length) return;
+      const trackId = currentQueue[index];
+      const target = getTrackById(trackId);
+      if (!target) return;
+      setQueueIndex(index);
+      playTrack(trackId, currentQueue, target, index);
+    },
+    [getTrackById, playTrack]
   );
 
   const playTrackList = useCallback(
@@ -2291,13 +2390,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         orderedIds = copy;
         const firstTrack = list.find((t) => t.id === orderedIds[0]) || list[0];
-        playTrack(firstTrack.id, orderedIds, firstTrack);
+        playTrack(firstTrack.id, orderedIds, firstTrack, 0);
         return;
       }
 
       const safeIdx = Math.max(0, Math.min(startIndex, list.length - 1));
       const target = list[safeIdx];
-      playTrack(target.id, orderedIds, target);
+      playTrack(target.id, orderedIds, target, safeIdx);
     },
     [registerTracks, playTrack]
   );
@@ -2306,11 +2405,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     (playlistId: string, startIndex = 0) => {
       const pl = playlists.find((p) => p.id === playlistId);
       if (!pl || pl.trackIds.length === 0) return;
+      setLastPlaylistContext({ kind: 'local', id: pl.id, title: pl.name });
       const safeIdx = Math.max(
         0,
         Math.min(startIndex, pl.trackIds.length - 1)
       );
-      playTrack(pl.trackIds[safeIdx], [...pl.trackIds]);
+      playTrack(pl.trackIds[safeIdx], [...pl.trackIds], undefined, safeIdx);
     },
     [playlists, playTrack]
   );
@@ -2334,18 +2434,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    if (queue.length === 0) return;
-    const currentIdx = queue.indexOf(currentTrack.id);
-    const prevIdx = currentIdx <= 0 ? queue.length - 1 : currentIdx - 1;
-    const prevId = queue[prevIdx];
+    const activeQueue = queueRef.current;
+    if (activeQueue.length === 0) return;
+    const rawCursor = queueIndexRef.current;
+    const currentIdx =
+      rawCursor >= 0 &&
+      rawCursor < activeQueue.length &&
+      activeQueue[rawCursor] === currentTrack.id
+        ? rawCursor
+        : activeQueue.indexOf(currentTrack.id);
+    const prevIdx = currentIdx <= 0 ? activeQueue.length - 1 : currentIdx - 1;
+    const prevId = activeQueue[prevIdx];
     const prevTarget = getTrackById(prevId);
 
     verifiedSyncedTrackRef.current = null;
     setPlaybackError(null);
+    setQueueIndex(prevIdx);
     shouldAutoPlayLocalRef.current = prevTarget?.sourceType === 'local';
     shouldAutoPlaySpotifyRef.current = prevTarget?.sourceType === 'spotify';
     setCurrentTrackId(prevId);
-  }, [currentTrack, currentTime, queue, getTrackById]);
+  }, [currentTrack, currentTime, getTrackById]);
 
   const seek = useCallback(
     (seconds: number) => {
@@ -2391,6 +2499,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const playNext = useCallback(
+    (trackId: string, trackObj?: Track) => {
+      if (trackObj) registerTracks([trackObj]);
+      setQueue((prev) => {
+        if (prev.length === 0) {
+          return [trackId];
+        }
+        const rawCursor = queueIndexRef.current;
+        const activeIdx =
+          rawCursor >= 0 &&
+          rawCursor < prev.length &&
+          (!currentTrackId || prev[rawCursor] === currentTrackId)
+            ? rawCursor
+            : currentTrackId
+              ? prev.indexOf(currentTrackId)
+              : -1;
+        const insertIdx =
+          activeIdx >= 0 ? Math.min(prev.length, activeIdx + 1) : 0;
+        const next = [...prev];
+        next.splice(insertIdx, 0, trackId);
+        return next;
+      });
+    },
+    [registerTracks, currentTrackId]
+  );
+
   const addToQueue = useCallback(
     (trackId: string, trackObj?: Track) => {
       if (trackObj) registerTracks([trackObj]);
@@ -2400,7 +2534,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const removeFromQueue = useCallback((index: number) => {
-    setQueue((prev) => prev.filter((_, idx) => idx !== index));
+    setQueue((prev) => {
+      if (index < 0 || index >= prev.length) return prev;
+      const next = prev.filter((_, idx) => idx !== index);
+      setQueueIndex((curIdx) => {
+        if (curIdx < 0) return -1;
+        if (index < curIdx) return curIdx - 1;
+        if (index === curIdx) return Math.min(next.length - 1, curIdx);
+        return curIdx;
+      });
+      return next;
+    });
   }, []);
 
   const moveQueueItem = useCallback((fromIndex: number, toIndex: number) => {
@@ -2417,8 +2561,52 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const next = [...prev];
       const [moved] = next.splice(fromIndex, 1);
       next.splice(toIndex, 0, moved);
+      setQueueIndex((curIdx) => {
+        if (curIdx < 0) return curIdx;
+        if (curIdx === fromIndex) return toIndex;
+        if (fromIndex < curIdx && toIndex >= curIdx) return curIdx - 1;
+        if (fromIndex > curIdx && toIndex <= curIdx) return curIdx + 1;
+        return curIdx;
+      });
       return next;
     });
+  }, []);
+
+  const clearUpcomingQueue = useCallback(() => {
+    setQueue((prev) => {
+      if (prev.length === 0) return prev;
+      const rawCursor = queueIndexRef.current;
+      const activeIdx =
+        rawCursor >= 0 &&
+        rawCursor < prev.length &&
+        (!currentTrackId || prev[rawCursor] === currentTrackId)
+          ? rawCursor
+          : currentTrackId
+            ? prev.indexOf(currentTrackId)
+            : -1;
+      if (activeIdx < 0) {
+        setQueueIndex(-1);
+        return [];
+      }
+      setQueueIndex(activeIdx);
+      return prev.slice(0, activeIdx + 1);
+    });
+  }, [currentTrackId]);
+
+  const enqueueOnSpotifyDevice = useCallback(async (track: Track) => {
+    const uri =
+      track.spotifyUri ||
+      (track.spotifyId ? `spotify:track:${track.spotifyId}` : '');
+    if (!uri) return false;
+    try {
+      await enqueueSpotifyPlaybackQueue(
+        uri,
+        spotifySdkRef.current?.getDeviceId()
+      );
+      return true;
+    } catch {
+      return false;
+    }
   }, []);
 
   // Lyrics Offset & Manual Overrides
@@ -2564,7 +2752,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     (
       name: string,
       description = '',
-      initialTrack?: Track | string
+      initialTrack?: Track | string,
+      customArtwork?: string | null
     ): Playlist => {
       let initialTrackId: string | undefined;
       if (typeof initialTrack === 'string') {
@@ -2575,31 +2764,50 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
 
       const trimmed = name.trim() || 'Untitled Playlist';
+      const now = Date.now();
       const created: Playlist = {
-        id: `pl-${Date.now()}`,
+        id: `pl-${now}`,
         name: trimmed,
         description: description.trim(),
         trackIds: initialTrackId ? [initialTrackId] : [],
-        createdAt: Date.now(),
+        createdAt: now,
+        updatedAt: now,
+        customArtwork: customArtwork || null,
       };
       setPlaylists((prev) => [created, ...prev]);
+      setLastPlaylistContext({ kind: 'local', id: created.id, title: created.name });
       return created;
     },
     [registerTracks]
   );
 
-  const renamePlaylist = useCallback(
-    (playlistId: string, name: string, description?: string) => {
+  const updatePlaylistDetails = useCallback(
+    (
+      playlistId: string,
+      patch: {
+        name?: string;
+        description?: string;
+        customArtwork?: string | null;
+      }
+    ) => {
       setPlaylists((prev) =>
         prev.map((pl) =>
           pl.id === playlistId
             ? {
                 ...pl,
-                name: name.trim() || pl.name,
+                name:
+                  patch.name !== undefined
+                    ? patch.name.trim() || pl.name
+                    : pl.name,
                 description:
-                  description !== undefined
-                    ? description.trim()
+                  patch.description !== undefined
+                    ? patch.description.trim()
                     : pl.description,
+                customArtwork:
+                  patch.customArtwork !== undefined
+                    ? patch.customArtwork
+                    : pl.customArtwork,
+                updatedAt: Date.now(),
               }
             : pl
         )
@@ -2608,9 +2816,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const renamePlaylist = useCallback(
+    (playlistId: string, name: string, description?: string) => {
+      updatePlaylistDetails(playlistId, { name, description });
+    },
+    [updatePlaylistDetails]
+  );
+
   const deletePlaylist = useCallback(
     (playlistId: string) => {
       setPlaylists((prev) => prev.filter((pl) => pl.id !== playlistId));
+      setLastPlaylistContext((prev) =>
+        prev?.kind === 'local' && prev.id === playlistId ? null : prev
+      );
       if (selectedPlaylistId === playlistId) {
         setActiveView('library');
         setSelectedPlaylistId(null);
@@ -2625,10 +2843,45 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setPlaylists((prev) =>
         prev.map((pl) =>
           pl.id === playlistId
-            ? { ...pl, trackIds: [...pl.trackIds, trackId] }
+            ? {
+                ...pl,
+                trackIds: [...pl.trackIds, trackId],
+                updatedAt: Date.now(),
+              }
             : pl
         )
       );
+    },
+    [registerTracks]
+  );
+
+  const addTracksToPlaylist = useCallback(
+    (playlistId: string, items: Array<Track | string>): number => {
+      const tracksToReg: Track[] = [];
+      const ids: string[] = [];
+      for (const item of items) {
+        if (typeof item === 'string') {
+          if (item) ids.push(item);
+        } else if (item?.id) {
+          tracksToReg.push(item);
+          ids.push(item.id);
+        }
+      }
+      if (tracksToReg.length > 0) registerTracks(tracksToReg);
+      if (ids.length === 0) return 0;
+
+      setPlaylists((prev) =>
+        prev.map((pl) =>
+          pl.id === playlistId
+            ? {
+                ...pl,
+                trackIds: [...pl.trackIds, ...ids],
+                updatedAt: Date.now(),
+              }
+            : pl
+        )
+      );
+      return ids.length;
     },
     [registerTracks]
   );
@@ -2641,6 +2894,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             ? {
                 ...pl,
                 trackIds: pl.trackIds.filter((_, idx) => idx !== index),
+                updatedAt: Date.now(),
               }
             : pl
         )
@@ -2665,7 +2919,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           const next = [...pl.trackIds];
           const [moved] = next.splice(fromIndex, 1);
           next.splice(toIndex, 0, moved);
-          return { ...pl, trackIds: next };
+          return { ...pl, trackIds: next, updatedAt: Date.now() };
         })
       );
     },
@@ -2698,6 +2952,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedArtistId(params?.artistId ?? null);
       setSelectedArtistName(params?.artistName ?? null);
       setSelectedPlaylistId(params?.playlistId ?? null);
+
+      if (view === 'playlist' && params?.playlistId) {
+        const isSp = params.playlistId.startsWith('sp-pl-');
+        setLastPlaylistContext({
+          kind: isSp ? 'spotify' : 'local',
+          id: params.playlistId,
+        });
+      }
 
       if (view !== 'home' && settings.visualMode !== 'normal') {
         setSettings((prev) => ({ ...prev, visualMode: 'normal' }));
@@ -3121,6 +3383,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
       }
       setQueue((prev) => [trackId, ...prev]);
+      setQueueIndex(0);
       setCurrentTrackId(trackId);
     },
     [ensureAudioAnalyser]
@@ -3150,6 +3413,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     currentTrack,
     currentAlbum,
     queue,
+    queueIndex,
     isPlaying,
     currentTime,
     duration,
@@ -3164,6 +3428,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     playTrack,
     playTrackList,
     playPlaylist,
+    playQueueIndex,
     nextTrack,
     prevTrack,
     seek,
@@ -3171,9 +3436,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     cycleRepeat,
     setVolume,
     toggleMute,
+    playNext,
     addToQueue,
     removeFromQueue,
     moveQueueItem,
+    clearUpcomingQueue,
+    enqueueOnSpotifyDevice,
     lyricsState,
     lyricsOffset,
     setLyricsOffset,
@@ -3191,14 +3459,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     favorites,
     savedAlbums,
     playlists,
+    lastPlaylistContext,
+    setLastPlaylistContext,
     isFavoriteTrack,
     toggleFavoriteTrack,
     isAlbumSaved,
     toggleSaveAlbum,
     createPlaylist,
+    updatePlaylistDetails,
     renamePlaylist,
     deletePlaylist,
     addTrackToPlaylist,
+    addTracksToPlaylist,
     removeTrackFromPlaylist,
     movePlaylistTrack,
     activeView,

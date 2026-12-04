@@ -1,6 +1,7 @@
 import {
   AlertTriangle,
   Clock,
+  CornerDownRight,
   Disc3,
   Heart,
   ListMusic,
@@ -57,6 +58,7 @@ export function SearchView() {
     playTrack,
     playTrackList,
     togglePlay,
+    playNext,
     addToQueue,
     isFavoriteTrack,
     toggleFavoriteTrack,
@@ -889,9 +891,19 @@ export function SearchView() {
                                     </button>
                                     <button
                                       type="button"
+                                      onClick={() => playNext(track.id, track)}
+                                      aria-label={`Play ${track.title} next`}
+                                      title="Play next"
+                                      className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                    >
+                                      <CornerDownRight className="w-3.5 h-3.5" />
+                                    </button>
+                                    <button
+                                      type="button"
                                       onClick={() => addToQueue(track.id, track)}
                                       aria-label={`Add ${track.title} to queue`}
-                                      className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white"
+                                      title="Add to queue"
+                                      className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
                                     >
                                       <ListPlus className="w-3.5 h-3.5" />
                                     </button>
@@ -1027,9 +1039,19 @@ export function SearchView() {
                               </button>
                               <button
                                 type="button"
+                                onClick={() => playNext(track.id, track)}
+                                aria-label={`Play ${track.title} next`}
+                                title="Play next"
+                                className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                              >
+                                <CornerDownRight className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
                                 onClick={() => addToQueue(track.id, track)}
                                 aria-label={`Add ${track.title} to queue`}
-                                className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white"
+                                title="Add to queue"
+                                className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
                               >
                                 <ListPlus className="w-4 h-4" />
                               </button>
