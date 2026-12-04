@@ -8,7 +8,7 @@ const CDN_VIDEO = /https:\/\/canvaz[.]scdn[.]co\/[^\s"'<>]+?[.]mp4/g;
 const ALLOWED_HOST = 'canvaz.scdn.co';
 
 export function extractCanvasUrls(html: string): string[] {
-  const decoded = html.replace(/\\\\\//g, '/').replace(/&amp;/g, '&')
+  const decoded = html.replace(/\\\//g, '/').replace(/&amp;/g, '&')
     .replace(/&#x2F;|&#47;/gi, '/');
   const urls = new Set<string>();
   for (const match of decoded.matchAll(CDN_VIDEO)) {
