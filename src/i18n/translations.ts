@@ -1,0 +1,2191 @@
+import {
+  AppLanguage,
+  ClockFontStyle,
+  LayoutModuleId,
+  LayoutPresetId,
+  LyricStylePreset,
+  PlaybackBarPresetId,
+} from '../types/music';
+
+export const EN_TRANSLATIONS = {
+  // Navigation & Top Bar
+  'nav.back': 'Back',
+  'nav.home': 'Home',
+  'nav.forYou': 'For You',
+  'nav.search': 'Search',
+  'nav.library': 'Library',
+  'nav.settings': 'Settings',
+  'nav.queue': 'Queue',
+  'nav.stage': 'Stage',
+  'nav.spotifyHome': 'Spotify',
+  'nav.menu': 'Menu',
+  'nav.editLayout': 'Edit Layout',
+  'nav.done': 'Done',
+  'nav.hideUi': 'Hide UI',
+  'nav.spotifyConnected': 'Spotify Connected',
+  'nav.connectSpotify': 'Connect Spotify',
+  'nav.connectedAs': 'Connected as {name}',
+  'nav.switchToStage': 'Switch to Visual Stage',
+  'nav.switchToSpotifyHome': 'Switch to Spotify Home',
+  'nav.hideControls': 'Hide interface controls',
+  'nav.showControls': 'Show interface controls',
+  'nav.returnHome': 'Return to home stage',
+  'nav.primaryNav': 'Primary Navigation',
+  'nav.previewingPreset': 'Previewing',
+
+  // Common Actions & Labels
+  'common.play': 'Play',
+  'common.pause': 'Pause',
+  'common.resume': 'Resume',
+  'common.playAll': 'Play All',
+  'common.shuffle': 'Shuffle',
+  'common.playNext': 'Play Next',
+  'common.addToQueue': 'Add to Queue',
+  'common.addToPlaylist': 'Add to Playlist',
+  'common.saveAlbum': 'Save Album',
+  'common.savedAlbum': 'Saved',
+  'common.removeAlbum': 'Remove from Saved Albums',
+  'common.favorite': 'Favorite',
+  'common.favorited': 'Favorited',
+  'common.removeFavorite': 'Remove from Favorites',
+  'common.openInSpotify': 'Open in Spotify',
+  'common.refresh': 'Refresh',
+  'common.refreshing': 'Refreshing...',
+  'common.retry': 'Retry',
+  'common.cancel': 'Cancel',
+  'common.close': 'Close',
+  'common.save': 'Save',
+  'common.create': 'Create',
+  'common.delete': 'Delete',
+  'common.edit': 'Edit',
+  'common.apply': 'Apply',
+  'common.applied': 'Applied',
+  'common.active': 'Active',
+  'common.preview': 'Preview',
+  'common.recommended': 'Recommended',
+  'common.moveUp': 'Move up',
+  'common.moveDown': 'Move down',
+  'common.remove': 'Remove',
+  'common.clear': 'Clear',
+  'common.reset': 'Reset',
+  'common.confirm': 'Confirm',
+  'common.loading': 'Loading...',
+  'common.track': 'Track',
+  'common.tracks': 'Tracks',
+  'common.album': 'Album',
+  'common.single': 'Single',
+  'common.ep': 'EP',
+  'common.compilation': 'Compilation',
+  'common.artist': 'Artist',
+  'common.playlist': 'Playlist',
+  'common.explicit': 'Explicit',
+  'common.preview30s': '30s Preview',
+  'common.unplayable': 'Unavailable',
+  'common.songsCount': '{count} songs',
+  'common.followersCount': '{count} followers',
+  'common.unknownArtist': 'Unknown Artist',
+  'common.unknownAlbum': 'Unknown Album',
+  'common.justNow': 'Just now',
+  'common.minutesAgo': '{n}m ago',
+  'common.hoursAgo': '{n}h ago',
+  'common.yesterdayAt': 'Yesterday · {time}',
+  'common.previous': 'Previous',
+  'common.next': 'Next',
+  'common.all': 'All',
+  'common.local': 'Local',
+  'common.spotify': 'Spotify',
+
+  // Visual Modes & Presets
+  'mode.normal': 'Normal',
+  'mode.canvasLyrics': 'Canvas + Lyrics',
+  'mode.lyricsOnly': 'Lyrics Only',
+  'bg.visualizer': 'VYBE Ambient Canvas (Default)',
+  'bg.visualizerDesc':
+    'Fluid animated WebGL gradients driven by true song colors and playback rhythm behind the stage.',
+  'bg.staticArtwork': 'Static Artwork Backdrop',
+  'bg.staticArtworkDesc':
+    'Calm blurred still album artwork tinted by the song palette with zero animated shader GPU load.',
+  'bg.video': 'Local HTML5 Video Background',
+  'bg.videoDesc':
+    'Edge-to-edge fullscreen video background for local HTML5 video files behind Clock, Lyrics & Queue.',
+  'visibility.always': 'Always Visible',
+  'visibility.alwaysDesc':
+    'Keep navigation, queue, and playback controls visible at all times.',
+  'visibility.auto3s': 'Hide After 3s',
+  'visibility.auto3sDesc':
+    'Fade controls after 3 seconds of inactivity; keep background, borders & clock.',
+  'visibility.auto5s': 'Hide After 5s',
+  'visibility.auto5sDesc':
+    'Fade controls after 5 seconds of inactivity; restores on mouse move.',
+  'visibility.manualImmersive': 'Manual Immersive',
+  'visibility.manualImmersiveDesc':
+    'Hide nonessential panels until you choose to reveal them.',
+
+  'preset.cinematic-minimal.name': 'Cinematic Minimal',
+  'preset.cinematic-minimal.tag': 'Top-Center Clock · 3D Carousel · Floating Left Queue',
+  'preset.cinematic-minimal.desc':
+    'Large top-center clock, full-viewport centered 3D carousel, translucent left queue, and slim glass console bar.',
+  'preset.ultra-minimal.name': 'Ultra Minimal',
+  'preset.ultra-minimal.tag': 'Transparent Controls · Pure Artwork · Zero Clutter',
+  'preset.ultra-minimal.desc':
+    'Whisper-light floating stage with transparent unboxed controls, centered artwork, queue tucked away until requested, and zero visual distractions.',
+  'preset.aether.name': 'Aether',
+  'preset.aether.tag': 'Luminous Minimalism · Centered Artwork · Floating Pill',
+  'preset.aether.desc':
+    'Airy gallery-grade minimalism framing a centered square cover with whisper-light typography, compact left queue, and a slim Floating Pill bar.',
+  'preset.nocturne.name': 'Nocturne',
+  'preset.nocturne.tag': 'Architectural Cinema · Editorial Serif · Cinematic Dock',
+  'preset.nocturne.desc':
+    'Dark architectural framing with hairline corner ticks, editorial serif clock, right-docked queue, and a wide low-profile Cinematic Dock bar.',
+  'preset.orbit-player.name': 'Orbit Player',
+  'preset.orbit-player.tag': 'Radial Artwork Wheel · Orbital Releases · Progress Ring',
+  'preset.orbit-player.desc':
+    'Circular central artwork with optional progress ring surrounded by live-synchronized radial releases and floating queue.',
+  'preset.floating-studio.name': 'Floating Studio',
+  'preset.floating-studio.tag': 'Multi-Panel Spatial Console · Live Lyrics · 3D Carousel',
+  'preset.floating-studio.desc':
+    'Spatial multi-panel studio combining clock, carousel, independent queue, now playing card, and synchronized live lyrics.',
+  'preset.music-hub.name': 'Music Hub',
+  'preset.music-hub.tag': 'Discovery Explorer · Source Selector · Minimal Line',
+  'preset.music-hub.desc':
+    'Music-first discovery console with floating source selector, album/track explorer, and compact Minimal Line playback bar.',
+
+  // Playback Bar & Controls
+  'player.noTrackSelected': 'No track selected',
+  'player.selectTrackHint': 'Search Spotify or choose a release to start',
+  'player.readyToPlay': 'Ready to Play',
+  'player.searchSpotifyCta': 'Search Spotify',
+  'player.previous': 'Previous track',
+  'player.next': 'Next track',
+  'player.shuffleOn': 'Shuffle enabled',
+  'player.shuffleOff': 'Shuffle disabled',
+  'player.repeatOff': 'Repeat off',
+  'player.repeatAll': 'Repeat queue',
+  'player.repeatOne': 'Repeat current track',
+  'player.mute': 'Mute',
+  'player.unmute': 'Unmute',
+  'player.volume': 'Volume',
+  'player.seek': 'Playback progress',
+  'player.toggleLyrics': 'Toggle Lyrics mode',
+  'player.toggleQueue': 'Toggle Playback Queue',
+  'player.moreOptions': 'Playback & view options',
+  'player.playbackNotice': 'Playback Notice',
+  'player.connectDevices': 'Spotify Connect Devices',
+  'player.refreshDevices': 'Refresh devices',
+  'player.noDevicesFound':
+    'No active Spotify Connect devices found. Open Spotify on your phone, desktop, or speaker.',
+  'player.deviceActive': 'Active',
+  'player.deviceRestricted': 'Restricted',
+  'player.playHere': 'Play Here',
+  'player.useDevice': 'Use',
+  'player.localFileUpload': 'Load Local Audio / Video',
+  'player.visualModeHeading': 'Visual Mode',
+  'player.backgroundHeading': 'Background Layer',
+  'player.customizeBar': 'Customize Playback Bar',
+  'player.openSettings': 'Open Settings',
+  'player.modeNormalShort': 'Normal',
+  'player.modeCanvasShort': 'Canvas + Lyrics',
+  'player.modeLyricsShort': 'Lyrics Only',
+
+  // Playback Bar Presets
+  'barPreset.floating-pill.name': 'Floating Pill',
+  'barPreset.floating-pill.desc':
+    'Sleek weightless capsule with gentle glass halo and airy spacing.',
+  'barPreset.minimal-line.name': 'Minimal Line',
+  'barPreset.minimal-line.desc':
+    'Hairline borderless surface with crisp tabular controls and zero visual weight.',
+  'barPreset.transparent-float.name': 'Transparent Float',
+  'barPreset.transparent-float.desc':
+    'Unboxed transparent transport floating directly over the animated canvas.',
+  'barPreset.cinematic-dock.name': 'Cinematic Dock',
+  'barPreset.cinematic-dock.desc':
+    'Wide architectural console with structured corners, editorial text, and deep contrast.',
+  'barPreset.glass-console.name': 'Glass Console',
+  'barPreset.glass-console.desc':
+    'Sculpted translucent glass bar with luminous song glow and tactile transport depth.',
+
+  // Clock Font Styles
+  'clockFont.cinematic-thin.name': 'Cinematic Thin',
+  'clockFont.cinematic-thin.desc': 'Tall, condensed architectural numerals',
+  'clockFont.crystal-glass.name': 'Crystal Glass',
+  'clockFont.crystal-glass.desc': 'Translucent frosted digits with specular rim',
+  'clockFont.neon-glow.name': 'Neon Glow',
+  'clockFont.neon-glow.desc': 'Luminous atmospheric edge-lit lettering',
+  'clockFont.digital-minimal.name': 'Digital Minimal',
+  'clockFont.digital-minimal.desc': 'Crisp monospaced tabular precision',
+  'clockFont.bold-modern.name': 'Bold Modern',
+  'clockFont.bold-modern.desc': 'Heavy contemporary geometric presence',
+  'clockFont.classic-elegant.name': 'Classic Elegant',
+  'clockFont.classic-elegant.desc': 'Refined editorial serif numerals',
+
+  // Lyric Style Presets
+  'lyricStyle.curved-carousel.name': 'Curved 3D Cylinder',
+  'lyricStyle.curved-carousel.desc':
+    'Arcing phrases rotating along a vertical 3D cylindrical drum with radial tilt and depth blur.',
+  'lyricStyle.cinematic-3d.name': 'Depth Zoom',
+  'lyricStyle.cinematic-3d.desc':
+    'Bold rounded typography surging forward along the Z-axis as older lines recede into deep space.',
+  'lyricStyle.floating-depth.name': 'Floating Cards',
+  'lyricStyle.floating-depth.desc':
+    'Frosted spatial glass phrase cards with subtle lateral drift and 3D depth separation.',
+  'lyricStyle.cinematic-reveal.name': 'Cinematic Reveal',
+  'lyricStyle.cinematic-reveal.desc':
+    'Crisp left-to-right mask reveal sweep accented by song luminance.',
+  'lyricStyle.smooth-flow.name': 'Continuous Flow',
+  'lyricStyle.smooth-flow.desc':
+    'Soft editorial typography with calm vertical glide and gentle depth blur on inactive lines.',
+  'lyricStyle.karaoke-glow.name': 'Karaoke Neon',
+  'lyricStyle.karaoke-glow.desc':
+    'Energetic neon glow tinted by song accent colors with per-word timing highlight when available.',
+
+  // Queue Panel
+  'queue.title': 'Playback Queue',
+  'queue.subtitleUpNext': 'Playing · Up Next ({count})',
+  'queue.subtitleCount': '{count} tracks',
+  'queue.nowPlaying': 'Now Playing',
+  'queue.upNext': 'Up Next',
+  'queue.clearUpcoming': 'Clear',
+  'queue.emptyTitle': 'Your queue is empty',
+  'queue.emptyBody':
+    'Search Spotify, open an album, or pick from your library to queue tracks.',
+  'queue.noUpcoming': 'No upcoming tracks queued.',
+  'queue.addHint': 'Use any track’s Play Next or Add to Queue option.',
+  'queue.spotifyEnqueue': 'Send to Spotify queue',
+  'queue.sentToSpotify': 'Queued on your active Spotify Connect device',
+  'queue.failedSpotifyEnqueue': 'Could not reach Spotify Connect queue',
+  'queue.itemActions': 'Track options',
+  'queue.playThisTrack': 'Play now',
+  'queue.removeFromQueue': 'Remove from queue',
+  'queue.goToArtist': 'Go to Artist',
+  'queue.goToAlbum': 'Go to Album',
+  'queue.dragToReorder': 'Drag to reorder',
+  'queue.collapse': 'Collapse Queue',
+  'queue.expand': 'Expand Queue',
+  'queue.tracksCount': '{count} tracks in queue',
+  'queue.tracksTab': 'Tracks',
+  'queue.artistsTab': 'Artists',
+  'queue.albumsTab': 'Albums',
+  'queue.sourcesTab': 'Sources',
+
+  // Lyrics Engine
+  'lyrics.synced': 'Synced Lyrics',
+  'lyrics.plain': 'Plain Lyrics',
+  'lyrics.instrumental': 'Instrumental',
+  'lyrics.loading': 'Searching synchronized lyrics...',
+  'lyrics.notFound': 'No lyrics found for this track.',
+  'lyrics.notFoundSub':
+    'Try choosing an alternative match or adjusting track metadata.',
+  'lyrics.instrumentalSub': 'This track appears to be instrumental.',
+  'lyrics.error': 'Could not load lyrics right now.',
+  'lyrics.searchTitle': 'Choose Lyrics Version',
+  'lyrics.searchPlaceholder': 'Search lyrics by title or artist...',
+  'lyrics.chooseVersion': 'Versions',
+  'lyrics.hideOverlay': 'Hide Lyrics',
+  'lyrics.showOverlay': 'Show Lyrics',
+  'lyrics.followLyrics': 'Follow Lyrics',
+  'lyrics.offsetLabel': 'Sync Offset',
+  'lyrics.offsetEarlier': '-0.5s',
+  'lyrics.offsetMuchEarlier': '-5s',
+  'lyrics.offsetLater': '+0.5s',
+  'lyrics.offsetMuchLater': '+5s',
+  'lyrics.offsetReset': 'Reset',
+  'lyrics.confirmMoment': 'Confirm Current Moment',
+  'lyrics.fixMetadata': 'Metadata',
+  'lyrics.restoreAuto': 'Auto Match',
+  'lyrics.manualSelected': 'Manual Selection',
+  'lyrics.noCandidates': 'No lyric candidates found.',
+  'lyrics.saveMetadata': 'Save & Refetch Lyrics',
+  'lyrics.metadataTitle': 'Edit Track Metadata',
+  'lyrics.metadataTrackTitle': 'Track Title',
+  'lyrics.metadataArtist': 'Artist',
+  'lyrics.metadataAlbum': 'Album',
+  'lyrics.metadataSaved': 'Metadata updated and lyrics refreshed.',
+  'lyrics.selectCandidate': 'Use This Version',
+  'lyrics.unsyncedBadge': 'Unsynced Text',
+  'lyrics.syncedBadge': 'Synced LRC',
+
+  // Carousel, Orbit & Stages
+  'carousel.emptyTitle': 'Your Stage Awaits',
+  'carousel.emptyBody':
+    'Connect Spotify or search any artist, album, or song to illuminate the stage.',
+  'carousel.loadingReleases': 'Loading artist discography...',
+  'carousel.prevRelease': 'Previous release',
+  'carousel.nextRelease': 'Next release',
+  'carousel.openAlbum': 'Open Album',
+  'carousel.playTrack': 'Play Release',
+  'carousel.discographyCount': '{count} releases',
+  'orbit.emptyTitle': 'Orbit Player',
+  'orbit.emptyBody':
+    'Start a Spotify track to orbit releases and play nearby albums directly from the wheel.',
+  'orbit.clickToPlay':
+    'Click center to play/pause · Click orbiting release to play or rotate',
+  'orbit.centerPause': 'Pause playback',
+  'orbit.centerPlay': 'Play track',
+  'orbit.dragScrub': 'Drag ring to seek playback',
+  'aether.connectPrompt': 'Connect Spotify or search music to enter Aether stage',
+  'nocturne.connectPrompt':
+    'Select a track from Search or Library to begin Nocturne mode',
+  'nowPlaying.title': 'Now Playing',
+  'nowPlaying.ready': 'Ready for Music',
+  'nowPlaying.sourceSpotify': 'Spotify Stream',
+  'nowPlaying.sourceLocal': 'Local Media',
+
+  // Video Stage
+  'video.loading': 'Loading authorized video canvas...',
+  'video.fallbackNotice':
+    'Video stream unavailable — displaying artwork canvas',
+  'video.badgeLocal': 'Authorized Local Video',
+  'video.badgeCanvas': 'Authorized Video Canvas',
+
+  // Spotify Home View
+  'home.greetingMorning': 'Good morning',
+  'home.greetingAfternoon': 'Good afternoon',
+  'home.greetingEvening': 'Good evening',
+  'home.title': 'Your Spotify Universe',
+  'home.subtitle':
+    'Real listening history, playlists, top artists, and personalized releases.',
+  'home.refreshFeed': 'Refresh Feed',
+  'home.openStage': 'Open Stage',
+  'home.connectCardTitle': 'Connect Your Spotify Account',
+  'home.connectCardBody':
+    'Sign in with Spotify to browse your playlists, listening history, top tracks, saved albums, and enjoy Spotify Premium playback.',
+  'home.connectButton': 'Connect Spotify Account',
+  'home.scopeBannerTitle': 'Additional Spotify permissions recommended',
+  'home.scopeBannerBody':
+    'Reconnect Spotify to grant listening history, playlists, and library read permissions.',
+  'home.reconnectSpotify': 'Reconnect Spotify',
+  'home.recentlyPlayed': 'Recently Played',
+  'home.viewFullHistory': 'Full History',
+  'home.yourPlaylists': 'Your Playlists',
+  'home.topArtists': 'Your Top Artists',
+  'home.topTracks': 'Top Tracks',
+  'home.savedAlbums': 'Saved Albums',
+  'home.newReleases': 'New Releases',
+  'home.emptyFeedTitle': 'Nothing to show yet',
+  'home.emptyFeedBody':
+    'Play music on Spotify or search the catalog to populate your personalized home.',
+
+  // Search View
+  'search.title': 'Search Spotify',
+  'search.subtitle':
+    'Search tracks, artists, albums, and playlists directly from Spotify.',
+  'search.placeholder': 'Artists, songs, albums, or playlists...',
+  'search.clearQuery': 'Clear search',
+  'search.filterAll': 'All',
+  'search.filterSongs': 'Songs',
+  'search.filterArtists': 'Artists',
+  'search.filterAlbums': 'Albums',
+  'search.filterPlaylists': 'Playlists',
+  'search.topResult': 'Top Result',
+  'search.songs': 'Songs',
+  'search.artists': 'Artists',
+  'search.albums': 'Albums, EPs & Singles',
+  'search.playlists': 'Playlists',
+  'search.loadMore': 'Load More Results',
+  'search.loadingMore': 'Loading more...',
+  'search.searching': 'Searching Spotify...',
+  'search.noResultsTitle': 'No Spotify matches found for "{query}"',
+  'search.noResultsBody':
+    'Try checking the spelling or switching to another filter tab.',
+  'search.connectTitle': 'Connect Spotify to Search',
+  'search.connectBody':
+    'Sign in with your Spotify account to search the full live catalog.',
+  'search.emptyPromptTitle': 'Search the Spotify Catalog',
+  'search.emptyPromptBody':
+    'Type a song title, artist name, album, or playlist above.',
+  'search.recentSearches': 'Recent Searches',
+  'search.clearRecent': 'Clear history',
+
+  // Library View & Listening History
+  'library.title': 'Your Library',
+  'library.subtitle':
+    'Favorites, playlists, saved albums, local media, and Spotify listening history.',
+  'library.tabFavorites': 'Favorites',
+  'library.tabPlaylists': 'Playlists',
+  'library.tabAlbums': 'Albums',
+  'library.tabHistory': 'Listening History',
+  'library.tabLocal': 'Local Media',
+  'library.createPlaylist': 'New Playlist',
+  'library.uploadLocal': 'Load Audio / Video',
+  'library.favoritesEmptyTitle': 'No favorite songs yet',
+  'library.favoritesEmptyBody':
+    'Tap the heart button on any song to save it to your favorites.',
+  'library.playlistsEmptyTitle': 'No playlists created yet',
+  'library.playlistsEmptyBody':
+    'Create custom playlists to organize your favorite tracks.',
+  'library.albumsEmptyTitle': 'No saved albums yet',
+  'library.albumsEmptyBody':
+    'Save albums while browsing artists or search results.',
+  'library.localEmptyTitle': 'No local files loaded',
+  'library.localEmptyBody':
+    'Drop or upload local MP3, FLAC, WAV, MP4, or WebM files for reactive audio playback.',
+  'library.historyTitle': 'Spotify Listening History',
+  'library.historySubtitle':
+    'Most recent plays reported by Spotify for your connected account.',
+  'library.historyEmptyTitle': 'No recent listening history yet',
+  'library.historyEmptyBody':
+    'Listen to tracks on Spotify and click Refresh to load your recent plays.',
+  'library.historyConnectTitle': 'Connect Spotify for Listening History',
+  'library.historyConnectBody':
+    'Connect your Spotify account to view your recently played tracks and timestamps.',
+  'library.historyScopeTitle': 'Permission Required for History',
+  'library.historyScopeBody':
+    'Your Spotify session needs the user-read-recently-played permission. Reconnect Spotify in Settings.',
+  'library.historyLastSynced': 'Synced {time}',
+  'library.historyNotice':
+    'Spotify provides your most recent plays along with their exact timestamps.',
+  'library.deletePlaylistConfirm': 'Delete playlist "{name}"?',
+  'library.deletePlaylistYes': 'Delete Playlist',
+
+  // Artist Profile View
+  'artist.verified': 'Spotify Artist',
+  'artist.follow': 'Follow',
+  'artist.following': 'Following',
+  'artist.popularTracks': 'Popular',
+  'artist.searchCatalogPlaceholder': 'Search tracks by {artist}...',
+  'artist.searchResults': 'Catalog Results',
+  'artist.albums': 'Albums',
+  'artist.singlesAndEps': 'Singles & EPs',
+  'artist.compilations': 'Compilations',
+  'artist.appearsOn': 'Appears On',
+  'artist.loadMore': 'Load More',
+  'artist.loading': 'Loading artist profile...',
+  'artist.error': 'Unable to load artist profile.',
+
+  // Album Details View
+  'album.tracksCount': '{count} tracks',
+  'album.disc': 'Disc {n}',
+  'album.loading': 'Loading album details...',
+  'album.error': 'Unable to load album details.',
+  'album.empty': 'No tracks returned for this release.',
+
+  // Playlist View & Modals
+  'playlist.localBadge': 'Local Playlist',
+  'playlist.spotifyBadge': 'Spotify Playlist',
+  'playlist.collaborative': 'Collaborative',
+  'playlist.byOwner': 'By {owner}',
+  'playlist.editDetails': 'Edit Details',
+  'playlist.addSongs': 'Add Songs',
+  'playlist.emptyTitle': 'This playlist is empty',
+  'playlist.emptyBody':
+    'Add tracks from Search or use the button above to add songs.',
+  'playlist.loading': 'Loading playlist...',
+  'playlist.error': 'Unable to load playlist.',
+  'playlist.dragToReorder': 'Drag to reorder',
+  'playlist.modalCreateTitle': 'Create Playlist',
+  'playlist.modalEditTitle': 'Edit Playlist',
+  'playlist.nameLabel': 'Playlist Name',
+  'playlist.namePlaceholder': 'e.g. Midnight Drive',
+  'playlist.descLabel': 'Description (optional)',
+  'playlist.descPlaceholder': 'Describe the mood or theme...',
+  'playlist.coverLabel': 'Cover Artwork (optional)',
+  'playlist.uploadCover': 'Upload Image',
+  'playlist.clearCover': 'Reset Cover',
+  'playlist.searchSongsTitle': 'Add Songs to "{name}"',
+  'playlist.searchSongsPlaceholder': 'Search Spotify tracks to add...',
+  'playlist.addedBadge': 'Added',
+  'playlist.newPlaylistBtn': 'New Playlist',
+
+  // Music Sources & Hub Panels
+  'sources.title': 'Music Sources',
+  'sources.filterLabel': 'Active Catalog Scope',
+  'sources.filterAll': 'All Sources',
+  'sources.filterSpotify': 'Spotify',
+  'sources.filterLocal': 'Local Media',
+  'sources.connected': 'Connected',
+  'sources.pendingConfig': 'Pending Config',
+  'sources.notConfigured': 'Not Configured',
+  'sources.loadLocal': 'Load Local Audio / Video',
+  'hub.searchPlaceholder': 'Quick Spotify search...',
+  'hub.artistBioTitle': 'Artist Overview',
+  'hub.noArtistSelected': 'Play a track to inspect artist details',
+  'hub.openArtistProfile': 'Full Profile',
+  'hub.topTracks': 'Top Tracks',
+  'hub.releases': 'Releases',
+
+  // Layout Editor & Panels
+  'layout.editorTitle': 'Studio Layout Editor',
+  'layout.editorSubtitle': 'Drag & resize panels directly on stage',
+  'layout.snapGrid': 'Snap to Grid',
+  'layout.preventOverlap': 'Prevent Overlap',
+  'layout.resetSelected': 'Reset Selected',
+  'layout.resetPreset': 'Reset Preset Layout',
+  'layout.resetAll': 'Reset All Layouts',
+  'layout.doneEditing': 'Done Editing',
+  'layout.overlaps': 'Overlaps',
+  'layout.selectModuleHint':
+    'Select any panel to adjust position and size',
+  'layout.previewStageLabel': 'Interactive Stage Preview',
+  'layout.applyPreset': 'Apply Layout',
+  'layout.cancelPreview': 'Cancel Preview',
+  'layout.inspectFullStage': 'Inspect Full Stage',
+
+  'panel.clock': 'Clock',
+  'panel.queue': 'Playback Queue',
+  'panel.carousel': 'Album Carousel',
+  'panel.aetherStage': 'Aether Centerpiece',
+  'panel.nocturneStage': 'Nocturne Cinema Frame',
+  'panel.orbit': 'Orbit Artwork Wheel',
+  'panel.controls': 'Playback Controls',
+  'panel.progress': 'Progress Bar',
+  'panel.lyrics': 'Lyrics Panel',
+  'panel.nowPlaying': 'Currently Playing',
+  'panel.sourceSelector': 'Music Sources',
+  'panel.searchPanel': 'Music Discovery',
+  'panel.artistInfo': 'Artist Info',
+  'panel.playlistContext': 'Playlist Context',
+  'panel.videoWindow': 'Video Canvas',
+
+  // Settings View (Unified Save / Discard / Reset + All Sections)
+  'settings.title': 'Preferences',
+  'settings.subtitle':
+    'Customize language, interface layouts, playback bar styling, clock typography, lyrics motion, backgrounds, and Spotify sources.',
+  'settings.tabAll': 'All',
+  'settings.tabLayout': 'Layout',
+  'settings.tabPlaybackBar': 'Playback Bar',
+  'settings.tabClock': 'Clock',
+  'settings.tabLyrics': 'Lyrics',
+  'settings.tabVisualizer': 'Visualizer',
+  'settings.tabBackground': 'Background',
+  'settings.tabInterfaceAudio': 'Interface & Audio',
+
+  'settings.unsavedBanner': 'Unsaved changes · Previewing live across VYBE',
+  'settings.savedState': 'All preferences saved',
+  'settings.saveChanges': 'Save Changes',
+  'settings.discardChanges': 'Discard Changes',
+  'settings.resetAllButton': 'Reset All Settings',
+  'settings.resetAllConfirmTitle': 'Reset all visual and player settings?',
+  'settings.resetAllConfirmBody':
+    'Your Spotify connection, playlists, favorites, saved albums, and listening history will remain untouched.',
+  'settings.resetAllConfirmYes': 'Confirm Reset',
+
+  'settings.languageTitle': 'Language',
+  'settings.languageSubtitle':
+    'Choose the display language for VYBE menus, views, presets, and dates.',
+  'settings.langEnglish': 'English',
+  'settings.langSpanish': 'Español (España)',
+
+  'settings.layoutTitle': 'Interface Layout',
+  'settings.layoutSubtitle':
+    'Preview any spatial layout before applying, or enter Edit Layout mode to drag, snap, and resize panels per preset.',
+  'settings.editLayoutOnStage': 'Edit Layout',
+  'settings.resetCurrentLayout': 'Reset Current Layout',
+  'settings.resetAllLayouts': 'Reset All Layouts',
+  'settings.orbitProgressRingTitle': 'Orbit circular playback progress ring',
+  'settings.orbitProgressRingDesc':
+    'Interactive radial scrubber surrounding the Orbit Player center artwork',
+
+  'settings.playbackBarTitle': 'Playback Bar Customization',
+  'settings.playbackBarSubtitle':
+    'Live preview & per-layout defaults saved independently for {preset}.',
+  'settings.restoreBarDefaults': 'Reset Bar Defaults',
+  'settings.liveBarPreview': 'Live Playback Bar Preview',
+  'settings.barWidth': 'Bar width',
+  'settings.barHeight': 'Bar height',
+  'settings.barCornerRadius': 'Corner radius',
+  'settings.barPill': 'Pill',
+  'settings.barTransparency': 'Background transparency',
+  'settings.barGlass': 'Glass blur intensity',
+  'settings.barShadow': 'Shadow intensity',
+  'settings.barGlow': 'Accent glow intensity',
+  'settings.barSpacing': 'Control spacing',
+  'settings.barSpacingCompact': 'Compact',
+  'settings.barSpacingBalanced': 'Balanced',
+  'settings.barSpacingSpacious': 'Spacious',
+  'settings.barArtwork': 'Artwork thumbnail',
+  'settings.barSizeSm': 'Small',
+  'settings.barSizeMd': 'Medium',
+  'settings.barSizeLg': 'Large',
+  'settings.barInfoAlign': 'Track info alignment',
+  'settings.barAlignLeft': 'Left',
+  'settings.barAlignCenter': 'Center',
+  'settings.barTypography': 'Typography',
+  'settings.barTypoModern': 'Modern',
+  'settings.barTypoEditorial': 'Editorial',
+  'settings.barTypoMono': 'Mono',
+  'settings.barDensity': 'Bar density',
+  'settings.barDensityCompact': 'Compact',
+  'settings.barDensityExpanded': 'Expanded',
+  'settings.barButtonStyle': 'Button style',
+  'settings.barButtonSoft': 'Soft',
+  'settings.barButtonOutlined': 'Outlined',
+  'settings.barButtonSolid': 'Solid',
+  'settings.barProgressStyle': 'Progress bar style',
+  'settings.barProgressLine': 'Line',
+  'settings.barProgressGlow': 'Glow',
+  'settings.barProgressSegmented': 'Segmented',
+  'settings.barProgressIntegrated': 'Integrated',
+  'settings.barAccentColor': 'Accent color',
+  'settings.accentSongTheme': 'Song Theme',
+  'settings.accentArtwork': 'Artwork Palette',
+  'settings.accentCustom': 'Custom',
+
+  'settings.visTitle': 'Visualizer Environment',
+  'settings.visSubtitle':
+    'Live shader preview & visual tuning saved per {preset} preset. Performance profiles affect shader rendering only, never Spotify audio quality.',
+  'settings.restoreVisDefaults': 'Reset Visualizer Defaults',
+  'settings.visPreviewBadge': 'Live Visualizer Preview',
+  'settings.visCenteredFrame': 'Centered 1:1 Visualizer Frame',
+  'settings.visFullscreenCanvas': 'Fullscreen Immersive Canvas',
+  'settings.visDisabledNotice':
+    'Visualizer disabled — Obsidian backdrop active (zero shader GPU load)',
+  'settings.visRealAnalysisBadge': 'REAL AUDIO ANALYSIS',
+  'settings.visPlaybackSyncedBadge': 'PLAYBACK-SYNCED AMBIENT',
+  'settings.visAmbientMotionBadge': 'AMBIENT MOTION',
+  'settings.visEnable': 'Enable music visualizer',
+  'settings.visEnableDesc':
+    'Turn off for pure dark backdrop with zero shader GPU/CPU work',
+  'settings.visPresentation': 'Presentation layout',
+  'settings.visPresentationDesc':
+    'Fullscreen canvas or centered 1:1 visual frame',
+  'settings.visPresentationFullscreen': 'Fullscreen',
+  'settings.visPresentationCentered': 'Centered 1:1',
+  'settings.visProfile': 'Performance profile',
+  'settings.visProfileDesc':
+    'Tunes shader resolution & detail only (never audio bitrate)',
+  'settings.visProfilePerformance': 'Performance',
+  'settings.visProfileBalanced': 'Balanced',
+  'settings.visProfileQuality': 'Quality',
+  'settings.visReducedMotion': 'Reduced motion',
+  'settings.visReducedMotionDesc':
+    'Follow OS preference or override visualizer motion',
+  'settings.visMotionSystem': 'System',
+  'settings.visMotionAlways': 'Always',
+  'settings.visMotionFull': 'Full',
+  'settings.visCenteredSize': 'Centered frame size',
+  'settings.visCenteredRadius': 'Corner radius',
+  'settings.visGlassFrame': 'Glass frame border',
+  'settings.visGlassFrameDesc': 'Subtle rim & glow shadow',
+  'settings.visIntensity': 'Animation intensity',
+  'settings.visSpeed': 'Motion speed',
+  'settings.visParticles': 'Particle density',
+  'settings.visSmoothness': 'Wave smoothness',
+  'settings.visGlow': 'Glow intensity',
+  'settings.visBlur': 'Background blur',
+  'settings.visColorAdapt': 'Artwork color adaptation',
+  'settings.visColorAdaptDesc': 'Extract vivid theme hues from track artwork',
+  'settings.visEdgeWaves': 'Perimeter edge waves',
+  'settings.visEdgeWavesDesc': 'Ultra-thin neon waveform border lines',
+  'settings.visEdgeIntensity': 'Edge-wave intensity',
+
+  'settings.backgroundTitle': 'Background Mode',
+  'settings.backgroundArchNote':
+    'Official Spotify Canvas looping track videos are not exposed by Spotify’s public Web API, so VYBE pairs Spotify playback with its live artwork-adaptive Ambient Canvas, Centered 1:1 Visualizer Frame, Static Artwork Backdrop, or local HTML5 videos (.mp4, .webm, .mov).',
+
+  'settings.lyricsTitle': 'Lyrics Appearance',
+  'settings.lyricsNote':
+    'Updates all lyric views cleanly without interrupting playback',
+  'settings.lyricsPreviewLabel': 'Active Style Animation Preview',
+  'settings.lyricsFontSize': 'Font size',
+  'settings.lyricsFontSizeDesc':
+    'Adapts base typography scale while preserving automatic long-phrase wrapping',
+  'settings.lyricsAnimation': 'Animation intensity',
+  'settings.lyricsAnimationDesc':
+    'Controls glide pacing and spring motion between active phrases',
+  'settings.lyricsContrast': 'Background contrast',
+  'settings.lyricsContrastDesc':
+    'Soft radial scrim behind lyrics for crisp readability',
+  'settings.lyricsInactiveOpacity': 'Inactive lyric opacity',
+  'settings.lyricsInactiveOpacityDesc':
+    'Visibility of previous and upcoming lyric lines',
+  'settings.levelSmall': 'Small',
+  'settings.levelMedium': 'Medium',
+  'settings.levelLarge': 'Large',
+  'settings.levelLow': 'Low',
+  'settings.levelHigh': 'High',
+
+  'settings.clockTitle': 'Clock Appearance',
+  'settings.clockSubtitle':
+    'Live preview & customization saved independently for {preset}.',
+  'settings.restoreClockDefaults': 'Reset Clock Defaults',
+  'settings.clockLivePreview': 'Live Preview',
+  'settings.clockHiddenNotice':
+    'Clock is hidden for this preset. Enable "Show clock" below to preview.',
+  'settings.clockVisible': 'Show clock',
+  'settings.clockVisibleDesc': 'Toggle clock visibility',
+  'settings.clockFormat': 'Time format',
+  'settings.clock12h': '12-Hour',
+  'settings.clock24h': '24-Hour',
+  'settings.clockShowSeconds': 'Show seconds',
+  'settings.clockShowDate': 'Show date',
+  'settings.clockSizePresets': 'Size presets',
+  'settings.clockXLarge': 'X-Large',
+  'settings.clockFontSize': 'Font size',
+  'settings.clockLetterSpacing': 'Letter spacing',
+  'settings.clockLineHeight': 'Line height',
+  'settings.clockScaleX': 'Horizontal scale',
+  'settings.clockScaleY': 'Vertical scale',
+  'settings.clockDateSize': 'Date size',
+  'settings.clockColorSource': 'Color source',
+  'settings.clockGradientText': 'Gradient text',
+  'settings.clockGlassPanel': 'Glass backing panel',
+  'settings.clockOpacity': 'Clock opacity',
+  'settings.clockGlow': 'Soft glow',
+  'settings.clockShadow': 'Shadow depth',
+  'settings.clockExtrusion': '3D extrusion',
+  'settings.clockReflection': 'Mirror reflection',
+  'settings.clockGlassTransparency': 'Glass transparency',
+  'settings.clockBackdropContrast': 'Backdrop contrast',
+
+  'settings.visibilityTitle': 'Interface Visibility & Auto-Hide',
+  'settings.bordersTitle': 'Audio-Reactive Edge Borders & Motion',
+  'settings.borderEnabled': 'Enable edge waveform borders',
+  'settings.borderEnabledDesc':
+    'Thin luminous neon perimeter lines tinted dynamically by the current song',
+  'settings.borderAudioReactive': 'Real audio spectrum analysis',
+  'settings.borderAudioDescSpotify':
+    'Spotify Web Playback SDK uses protected DRM audio; edge waves run smooth motion synced cleanly to playback state without faking spectrum meters.',
+  'settings.borderAudioDescReal':
+    'Web Audio AnalyserNode active — driving bass displacement, mid/treble ripples, RMS glow, and transient pulses.',
+  'settings.borderAudioDescFallback':
+    'Uses Web Audio AnalyserNode for local audio & HTML5 video playback; calm ambient motion during Spotify playback or pause.',
+  'settings.borderIntensity': 'Edge intensity',
+  'settings.borderIntensityDesc':
+    'Master visibility of the neon perimeter waveform',
+  'settings.borderSensitivity': 'Real audio sensitivity',
+  'settings.borderSensitivityDesc':
+    'Amplifies live bass & transient deflection for local audio/video',
+  'settings.borderGlow': 'Border glow intensity',
+  'settings.borderGlowDesc': 'Controls soft outer neon aura radius',
+  'settings.borderAmplitude': 'Wave amplitude',
+  'settings.borderAmplitudeDesc':
+    'Inward displacement depth of bass and harmonic peaks',
+  'settings.showDiagnostic': 'Show audio analysis diagnostic badge',
+  'settings.showDiagnosticDesc':
+    'Optional discreet indicator showing REAL AUDIO ANALYSIS vs AMBIENT FALLBACK',
+  'settings.bgCanvasIntensity': 'Ambient canvas intensity',
+  'settings.bgCanvasIntensityDesc':
+    'Adjust parallax motion, brightness, and fluid shader vibrancy',
+  'settings.reducedMotion': 'Reduced motion',
+  'settings.reducedMotionDesc':
+    'Minimize drift, spring transitions, and color transition speed',
+  'settings.masterVolume': 'Master output volume',
+  'settings.masterVolumeDesc': 'Persisted playback gain level',
+
+  'settings.sourcesTitle': 'Music Sources',
+  'settings.sourcesSubtitle':
+    'Active search scope and connected streaming or local adapters.',
+  'settings.spotifyAccountLabel': 'Account: {name} · {product}',
+  'settings.spotifyReconnectScopes': 'Reconnect for Full Discovery Scopes',
+  'settings.spotifyReconnect': 'Reconnect',
+  'settings.spotifyDisconnect': 'Disconnect',
+  'settings.spotifyWorking': 'Working...',
+  'settings.spotifyOpening': 'Opening Spotify...',
+  'settings.drmTitle': 'Browser Playback Compatibility & Spotify Connect',
+  'settings.drmReady': 'Widevine EME Ready',
+  'settings.drmUnavailable': 'DRM Unavailable',
+  'settings.drmReadyDesc':
+    'Your browser supports Widevine Encrypted Media Extensions (EME) for direct Spotify Premium Web Playback, plus Spotify Connect remote device control.',
+  'settings.drmFallbackDesc':
+    '{browser} cannot initialize DRM-protected Spotify Web Playback in-browser. Catalog search, playlists, lyrics, 30s previews, Spotify Connect, and Open in Spotify remain fully functional.',
+  'settings.recheckDrm': 'Re-check DRM',
+
+  'settings.diagTitle': 'Developer Diagnostics',
+  'settings.diagSubtitle':
+    'API quota consumption, persistent cache efficiency, deduplication, and provider readiness (no secrets exposed).',
+  'settings.clearCache': 'Clear Local Cache',
+  'settings.cacheCleared': 'Local IndexedDB cache cleared.',
+  'settings.diagLoading': 'Loading telemetry...',
+  'settings.diagUnavailable': 'Diagnostics unavailable right now.',
+
+  // Errors & Fallback
+  'error.boundaryTitle': 'Something went wrong in this panel',
+  'error.boundaryBody':
+    'An unexpected rendering issue occurred here. You can recover without stopping music.',
+  'error.boundaryRetry': 'Reload Panel',
+
+  // Additional UI Keys
+  'lyrics.sample1': 'Waves of golden static rising',
+  'lyrics.sample2': 'Echoes drift across the night',
+  'lyrics.sample3': 'Neon shadows hold the rhythm',
+  'lyrics.sample4': 'Every pulse reveals the light',
+  'lyrics.noSongTitle': 'No Song Playing',
+  'lyrics.noSongBody': 'Play any Spotify track to display live synchronized lyrics.',
+  'lyrics.searchingFor': 'Searching lyrics for {artist} — {title}...',
+  'lyrics.tempUnavailable': 'Lyrics Temporarily Unavailable',
+  'lyrics.providerUnavailable': 'Could not reach lyrics provider.',
+  'lyrics.plainHeader': 'Plain lyrics · No timestamps on {source}',
+  'lyrics.instrumentalDesc': '{title} has no vocal lyrics.',
+  'lyrics.notAvailableDesc':
+    'No reliable lyrics match found on LRCLIB for "{title}" by {artist}.',
+  'lyrics.syncButtonLabel': 'Sync',
+  'lyrics.offsetBadge': 'Offset {offset}',
+  'lyrics.findDifferent': 'Find different lyrics',
+  'lyrics.timingSyncTitle': 'Lyrics Timing Sync',
+  'lyrics.timingSummaryVideo': 'Video',
+  'lyrics.timingSummaryLyric': 'Lyric',
+  'lyrics.timingSummaryIntro': 'Intro',
+  'lyrics.syncToCurrentLine': 'Sync to current line',
+  'lyrics.pickLineInLyrics': 'Pick line from list',
+  'lyrics.pickingInLyrics': 'Picking in lyrics...',
+  'lyrics.clickLinePrompt': 'Click any lyric line below to select it for syncing',
+  'lyrics.pickerModalTitle': 'Find Different Lyrics & Metadata',
+  'lyrics.pickerModalSub': 'Search LRCLIB manually or correct song title & artist',
+  'lyrics.searchLrclib': 'Search LRCLIB',
+  'lyrics.searchingBtn': 'Searching...',
+  'lyrics.saveArtistTitle': 'Save Artist & Title',
+  'lyrics.useAutoMatch': 'Use automatic match',
+  'lyrics.adjustPrompt': 'Adjust the song title or artist above and click Search LRCLIB.',
+  'lyrics.noLrclibMatches': 'No matching lyrics found on LRCLIB for that query.',
+  'lyrics.metadataUpdatedShort': 'Song metadata updated',
+  'lyrics.syncedWord': 'Synced',
+  'lyrics.plainWord': 'Plain',
+
+  'layout.panelsOverlapOne': '1 panel overlaps',
+  'layout.panelsOverlapMany': '{count} panels overlap',
+  'layout.presetsAndClock': 'Presets & Clock',
+  'layout.resetAllQuestion': 'Reset all?',
+  'layout.defaultBar': 'Default bar: {bar}',
+  'layout.previewTitle': 'Layout Preview',
+  'layout.overlapsWith': 'Overlaps {panel}',
+  'layout.queueHiddenPlaceholder': 'Queue (currently hidden)',
+  'layout.equalHorizontalGap': 'Equal horizontal gap ({gap}%)',
+  'player.connectShort': 'Connect',
+
+  'hub.fullView': 'Full View',
+  'hub.connectBanner': 'Connect Spotify to discover and stream music.',
+  'hub.recommendedReleases': 'Recommended Releases',
+  'hub.recentAndTopTracks': 'Recently Played & Top Tracks',
+  'hub.emptyAuthenticated': 'Search Spotify above or open For You to load tracks.',
+  'hub.emptyUnauthenticated': 'No local or Spotify tracks loaded yet.',
+
+  'sources.subtitle': 'Spotify streaming & local media',
+  'sources.connecting': 'Connecting...',
+  'sources.uploadedLocal': 'Uploaded Local Files',
+  'sources.notConnected': 'Not Connected',
+
+  'playlist.modalEditTitleFull': 'Edit Playlist Details',
+  'playlist.syncsSpotifyNote': 'Syncs directly with your Spotify account.',
+  'playlist.storedLocallyNote':
+    'Stored locally in VYBE with custom artwork and flexible ordering.',
+  'playlist.vybePlaylist': 'VYBE Playlist',
+  'playlist.spotifyPlaylist': 'Spotify Playlist',
+  'playlist.reconnectForModify':
+    'Reconnect Spotify to grant playlist creation and cover upload permissions.',
+  'playlist.connectToModify':
+    'Connect your Spotify account to create or edit Spotify playlists.',
+  'playlist.uploadCover1x1': 'Upload 1:1 Cover',
+  'playlist.dragToCenter': 'Drag image to center',
+  'playlist.changeImage': 'Change Image',
+  'playlist.chooseImage': 'Choose Image',
+  'playlist.removeCover': 'Remove custom cover',
+  'playlist.publicOnSpotify': 'Public on Spotify',
+  'playlist.publicVisible': 'Visible on your Spotify profile',
+  'playlist.publicPrivate': 'Private to your Spotify account',
+  'playlist.savingBtn': 'Saving...',
+  'playlist.saveChangesBtn': 'Save Changes',
+  'playlist.enterTitleError': 'Enter a playlist title.',
+  'playlist.spotifyCoverScopeErr':
+    'Spotify playlist was created, but custom cover upload needs updated Spotify permissions (ugc-image-upload).',
+  'playlist.addSongsHeading': 'Add Songs to Playlist',
+  'playlist.addSongsSub':
+    'Search Spotify tracks and add them without interrupting playback.',
+  'playlist.searchSongsInput': 'Search songs, artists, or albums...',
+  'playlist.inPlaylist': 'In playlist',
+  'playlist.inPlaylistCount': 'In playlist ({count})',
+  'playlist.addBtn': 'Add',
+  'playlist.noTracksMatching': 'No matching tracks found for “{query}”.',
+  'playlist.connectInSettings': 'Connect Spotify in Settings to search catalog songs.',
+  'playlist.yourSpotifyPlaylists': 'Your Spotify Playlists',
+  'playlist.noneYetHint': 'No playlists yet. Create one below.',
+  'playlist.customBtn': 'Custom',
+  'playlist.playlistShort': 'Playlist',
+  'playlist.nameInputShort': 'Playlist name...',
+
+  'library.localCount': '{count} local files',
+  'library.albumsSavedCount': '{count} saved albums',
+  'library.playlistsCountLabel': '{count} playlists',
+  'library.favoritesCountLabel': '{count} favorites',
+  'library.playsCountLabel': '{count} recent plays',
+  'artist.searchingCatalog': 'Searching artist tracks...',
+  'artist.noReleases': 'No releases available.',
+
+  // Remaining View & Settings Keys
+  'home.spotifyForYou': 'Spotify For You',
+  'home.welcomeBack': 'Welcome back, {name}',
+  'home.exploreSpotify': 'Explore Spotify',
+  'home.backToStage': 'Back to 3D Stage',
+  'home.3dStage': '3D Stage',
+  'home.loadingCatalog': 'Loading your Spotify catalog...',
+  'home.scopeNoticeShort':
+    'Reconnect Spotify once to grant permissions for Recently Played, Top Artists, Top Tracks, and Saved Albums.',
+
+  'search.resultsFor': 'Results for “{query}”',
+  'search.discoverMusic': 'Discover Music',
+  'search.discoverSubtitle':
+    'Songs, artists, albums, EPs, singles, and Spotify playlists',
+  'search.inputAria': 'Search Spotify songs, artists, albums, and playlists',
+  'search.filterAria': 'Search result filters',
+  'search.suggestionsTitle': 'Suggestions',
+  'search.recentAndQuick': 'Recent & Quick Picks',
+  'search.suggestionRecent': 'Recent',
+  'search.suggestionArtist': 'Artist',
+  'search.suggestionTrack': 'Song',
+  'search.openArtistProfile': 'Open artist profile',
+  'search.viewArtist': 'View Artist',
+  'search.openRelease': 'Open {type}',
+  'search.releaseLabel': 'Release',
+  'search.spotifyPlaylist': 'Spotify playlist',
+  'search.openPlaylist': 'Open Playlist',
+  'search.seeAllSongs': 'See all songs',
+  'search.jumpBackIn': 'Jump Back In',
+  'search.serverConfigRequired':
+    'Spotify client configuration is required on the server (SPOTIFY_CLIENT_ID).',
+  'search.noticeTitle': 'Spotify Search Notice',
+
+  'library.summaryLine':
+    '{playlists} playlists · {favorites} favorites · {albums} saved albums',
+  'library.vybePlaylists': 'Your VYBE Playlists',
+  'library.spotifyPlaylists': 'Spotify Playlists',
+  'library.createFirstPlaylist': 'Create Playlist',
+  'library.customPlaylistDesc': 'Custom VYBE playlist',
+  'library.loadedLocalFiles': 'Loaded Local Files',
+
+  'album.connectTitle': 'Connect Spotify to View Albums',
+  'album.connectBody':
+    'Sign in with Spotify to open full album tracklists, save releases, and stream tracks.',
+  'album.selectPrompt':
+    'Select a Spotify album from Search, Home, or an Artist page to view its complete tracklist.',
+  'album.exploreAlbums': 'Explore Albums',
+  'album.playAlbum': 'Play Album',
+  'album.savedInLibrary': 'Saved in Library',
+  'album.queueButton': 'Queue',
+  'album.addedAllQueue': 'Added album tracks to queue.',
+  'album.pinnedLocally':
+    'Pinned locally. Reconnect Spotify in Settings to sync with your Spotify library.',
+  'album.reconnectToSave':
+    'Reconnect Spotify to save albums directly to your Spotify library.',
+  'album.saveStatusError': 'Unable to update album save status right now.',
+  'album.colTitle': 'Title',
+  'album.colDuration': 'Duration',
+  'album.releasedDate': 'Released: {date}',
+
+  'artist.connectTitle': 'Connect Spotify to View Artists',
+  'artist.connectBody':
+    'Sign in with your Spotify account to explore full artist profiles, top tracks, and discographies.',
+  'artist.selectPrompt':
+    'Select an artist from Search, an album, or the currently playing song to view their profile.',
+  'artist.playPopular': 'Play Popular',
+  'artist.resultsInArtist': 'Search Results in {artist}',
+  'artist.playResults': 'Play Results',
+  'artist.releasesScanned': '{count} releases scanned',
+  'artist.noMatchingSongs':
+    'No matching songs found for “{query}” in {artist}’s catalog.',
+  'artist.discography': 'Discography',
+  'artist.noReleasesInCategory': 'No releases found in {category}.',
+  'artist.loadMoreReleases': 'Load More Releases',
+  'artist.loadMoreMatchingSongs': 'Load More Matching Songs',
+  'artist.followTooltip': 'Follow artist on Spotify',
+  'artist.unfollowTooltip': 'Unfollow artist on Spotify',
+  'artist.followScopeTooltip': 'Reconnect Spotify in Settings to follow artists',
+
+  'playlist.connectToView':
+    'Connect your Spotify account to view and play this playlist.',
+  'playlist.editCover': 'Edit Cover',
+  'playlist.publicBadge': 'Public',
+  'playlist.privateBadge': 'Private',
+  'playlist.ownerScopeBanner':
+    'Reconnect Spotify to edit tracks, title, or cover art directly on Spotify, or save a local copy in VYBE.',
+  'playlist.playPlaylist': 'Play Playlist',
+  'playlist.queueAll': 'Queue All',
+  'playlist.doneAdding': 'Done Adding',
+  'playlist.saveLocalCopy': 'Save Local Copy',
+  'playlist.savedLocalCopy': 'Saved Local Copy',
+  'playlist.customPlaylistLabel': 'Custom Playlist',
+  'playlist.deleteQuestion': 'Delete playlist?',
+  'playlist.noneFound': 'No playlists found.',
+  'playlist.goToLibrary': 'Go to Library',
+  'playlist.emptyLocalHint':
+    'This playlist is empty. Search Spotify songs directly here to build your mix.',
+  'playlist.emptySpotifyHint': 'No tracks in this Spotify playlist yet.',
+
+  'settings.previewingBadge': 'Previewing',
+  'settings.resetLayoutPresetQuestion': 'Reset all?',
+  'settings.musicSourceAll': 'All',
+  'settings.musicSourceSpotify': 'Spotify',
+  'settings.musicSourceLocal': 'Local Files',
+  'settings.capSearch': 'Search',
+  'settings.capMetadata': 'Metadata',
+  'settings.capArtwork': 'Artwork',
+  'settings.capArtists': 'Artists',
+  'settings.capAlbums': 'Albums',
+  'settings.capPlayback': 'Playback',
+  'settings.authLabel': 'Auth: {req}',
+  'settings.connectPkceTooltip': 'Connect Spotify account via OAuth PKCE',
+  'settings.missingServerConfig': 'Missing {vars}',
+  'settings.spotifyConnectedMsg': 'Spotify account connected.',
+  'settings.spotifyAuthIncompleteMsg':
+    'Spotify authorization did not complete.',
+  'settings.spotifyDisconnectedMsg': 'Spotify disconnected.',
+  'settings.spotifyRefreshedMsg': 'Spotify session refreshed.',
+  'settings.spotifyRefreshFailMsg':
+    'Unable to refresh Spotify session; reconnect if expired.',
+  'settings.activeMusicSourceLabel': 'Active Music Source:',
+  'settings.diagSpotifyIntegration': 'Spotify Integration',
+  'settings.diagCacheDedup': 'Cache & Deduplication',
+  'settings.diagClientRedirect': 'Client ID / Redirect:',
+  'settings.diagPersonalization': 'Personalization Scope:',
+  'settings.diagLibraryFollow': 'Library / Follow:',
+  'settings.diagChromeSdk': 'Chrome Playback SDK:',
+  'settings.diagServerMem': 'Server Memory Cache:',
+  'settings.diagServerInflight': 'Server In-Flight:',
+  'settings.diagClientIdb': 'Client IDB Hits / Miss:',
+  'settings.diagClientDedup': 'Client Deduplicated:',
+  'settings.diagLastError': 'Last Client Notice:',
+  'settings.diagSet': 'Set',
+  'settings.diagMissing': 'Missing',
+  'settings.diagGranted': 'Granted',
+  'settings.diagYes': 'Yes',
+  'settings.diagNo': 'No',
+  'settings.diagReady': 'Ready',
+  'settings.diagInactive': 'Inactive',
+  'settings.diagEntries': '{count} entries',
+  'settings.diagActiveCount': '{count} active',
+  'settings.diagIdbEntries': '{count} IDB entries',
+  'settings.diagAuthStatusAuth': 'AUTHENTICATED ({product})',
+  'settings.diagAuthStatusReady': 'READY FOR AUTH',
+  'settings.diagAuthStatusMissing': 'MISSING ENV CONFIG',
+  'settings.profileNoteIntensity': 'Intensity: {level}',
+  'settings.visProfileWord': '{profile} profile',
+  'settings.missingEnvVarsList': 'Missing server env vars: {vars}',
+  'settings.serverConfigWord': 'Server Config',
+  'settings.spotifyUserFallback': 'Spotify User',
+  'settings.freeTier': 'Free',
+} as const;
+
+export type TranslationKey = keyof typeof EN_TRANSLATIONS;
+
+export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
+  // Navigation & Top Bar
+  'nav.back': 'Atrás',
+  'nav.home': 'Inicio',
+  'nav.forYou': 'Para ti',
+  'nav.search': 'Buscar',
+  'nav.library': 'Biblioteca',
+  'nav.settings': 'Ajustes',
+  'nav.queue': 'Cola',
+  'nav.stage': 'Escenario',
+  'nav.spotifyHome': 'Spotify',
+  'nav.menu': 'Menú',
+  'nav.editLayout': 'Editar diseño',
+  'nav.done': 'Listo',
+  'nav.hideUi': 'Ocultar interfaz',
+  'nav.spotifyConnected': 'Spotify conectado',
+  'nav.connectSpotify': 'Conectar Spotify',
+  'nav.connectedAs': 'Conectado como {name}',
+  'nav.switchToStage': 'Ir al escenario visual',
+  'nav.switchToSpotifyHome': 'Ir al inicio de Spotify',
+  'nav.hideControls': 'Ocultar controles de la interfaz',
+  'nav.showControls': 'Mostrar controles de la interfaz',
+  'nav.returnHome': 'Volver al escenario principal',
+  'nav.primaryNav': 'Navegación principal',
+  'nav.previewingPreset': 'Vista previa',
+
+  // Common Actions & Labels
+  'common.play': 'Reproducir',
+  'common.pause': 'Pausar',
+  'common.resume': 'Reanudar',
+  'common.playAll': 'Reproducir todo',
+  'common.shuffle': 'Aleatorio',
+  'common.playNext': 'Siguiente en la cola',
+  'common.addToQueue': 'Añadir a la cola',
+  'common.addToPlaylist': 'Añadir a la lista',
+  'common.saveAlbum': 'Guardar álbum',
+  'common.savedAlbum': 'Guardado',
+  'common.removeAlbum': 'Quitar de álbumes guardados',
+  'common.favorite': 'Favorito',
+  'common.favorited': 'En favoritos',
+  'common.removeFavorite': 'Quitar de favoritos',
+  'common.openInSpotify': 'Abrir en Spotify',
+  'common.refresh': 'Actualizar',
+  'common.refreshing': 'Actualizando...',
+  'common.retry': 'Reintentar',
+  'common.cancel': 'Cancelar',
+  'common.close': 'Cerrar',
+  'common.save': 'Guardar',
+  'common.create': 'Crear',
+  'common.delete': 'Eliminar',
+  'common.edit': 'Editar',
+  'common.apply': 'Aplicar',
+  'common.applied': 'Aplicado',
+  'common.active': 'Activo',
+  'common.preview': 'Vista previa',
+  'common.recommended': 'Recomendado',
+  'common.moveUp': 'Subir',
+  'common.moveDown': 'Bajar',
+  'common.remove': 'Quitar',
+  'common.clear': 'Vaciar',
+  'common.reset': 'Restablecer',
+  'common.confirm': 'Confirmar',
+  'common.loading': 'Cargando...',
+  'common.track': 'Canción',
+  'common.tracks': 'Canciones',
+  'common.album': 'Álbum',
+  'common.single': 'Sencillo',
+  'common.ep': 'EP',
+  'common.compilation': 'Recopilatorio',
+  'common.artist': 'Artista',
+  'common.playlist': 'Lista de reproducción',
+  'common.explicit': 'Explícito',
+  'common.preview30s': 'Avance de 30 s',
+  'common.unplayable': 'No disponible',
+  'common.songsCount': '{count} canciones',
+  'common.followersCount': '{count} seguidores',
+  'common.unknownArtist': 'Artista desconocido',
+  'common.unknownAlbum': 'Álbum desconocido',
+  'common.justNow': 'Ahora mismo',
+  'common.minutesAgo': 'Hace {n} min',
+  'common.hoursAgo': 'Hace {n} h',
+  'common.yesterdayAt': 'Ayer · {time}',
+  'common.previous': 'Anterior',
+  'common.next': 'Siguiente',
+  'common.all': 'Todo',
+  'common.local': 'Local',
+  'common.spotify': 'Spotify',
+
+  // Visual Modes & Presets
+  'mode.normal': 'Normal',
+  'mode.canvasLyrics': 'Lienzo + Letras',
+  'mode.lyricsOnly': 'Solo letras',
+  'bg.visualizer': 'Lienzo ambiental VYBE (Predeterminado)',
+  'bg.visualizerDesc':
+    'Degradados WebGL animados y fluidos guiados por los colores reales de la carátula y el ritmo de reproducción.',
+  'bg.staticArtwork': 'Fondo de carátula estática',
+  'bg.staticArtworkDesc':
+    'Carátula desenfocada y reposada teñida con la paleta de la canción y sin carga gráfica en GPU.',
+  'bg.video': 'Fondo de vídeo HTML5 local',
+  'bg.videoDesc':
+    'Vídeo local a pantalla completa detrás del reloj, las letras y la cola de reproducción.',
+  'visibility.always': 'Siempre visible',
+  'visibility.alwaysDesc':
+    'Mantiene visibles la navegación, la cola y los controles en todo momento.',
+  'visibility.auto3s': 'Ocultar tras 3 s',
+  'visibility.auto3sDesc':
+    'Atenúa los controles tras 3 segundos de inactividad manteniendo fondo, bordes y reloj.',
+  'visibility.auto5s': 'Ocultar tras 5 s',
+  'visibility.auto5sDesc':
+    'Atenúa los controles tras 5 segundos de inactividad; reaparecen al mover el ratón.',
+  'visibility.manualImmersive': 'Inmersivo manual',
+  'visibility.manualImmersiveDesc':
+    'Oculta los paneles secundarios hasta que decidas mostrarlos.',
+
+  'preset.cinematic-minimal.name': 'Minimalista cinematográfico',
+  'preset.cinematic-minimal.tag': 'Reloj superior · Carrusel 3D · Cola lateral',
+  'preset.cinematic-minimal.desc':
+    'Gran reloj superior centrado, carrusel 3D centrado en pantalla, cola izquierda translúcida y barra de cristal estilizada.',
+  'preset.ultra-minimal.name': 'Ultramínimo',
+  'preset.ultra-minimal.tag': 'Controles transparentes · Carátula pura · Cero ruido',
+  'preset.ultra-minimal.desc':
+    'Escenario ligero con controles transparentes sin recuadro, carátula centrada, cola oculta hasta solicitarla y cero distracciones.',
+  'preset.aether.name': 'Éter',
+  'preset.aether.tag': 'Minimalismo luminoso · Carátula centrada · Cápsula flotante',
+  'preset.aether.desc':
+    'Minimalismo aéreo de galería con carátula cuadrada centrada, tipografía ligera, cola compacta y barra en cápsula flotante.',
+  'preset.nocturne.name': 'Nocturno',
+  'preset.nocturne.tag': 'Cine arquitectónico · Serif editorial · Base cinematográfica',
+  'preset.nocturne.desc':
+    'Marco nocturno arquitectónico con esquinas finas, reloj serif editorial, cola a la derecha y barra cinematográfica amplia.',
+  'preset.orbit-player.name': 'Reproductor orbital',
+  'preset.orbit-player.tag': 'Rueda radial de carátulas · Anillo de progreso',
+  'preset.orbit-player.desc':
+    'Carátula central circular con anillo de progreso opcional rodeada de lanzamientos orbitales interactivos y cola flotante.',
+  'preset.floating-studio.name': 'Estudio flotante',
+  'preset.floating-studio.tag': 'Consola espacial multipanel · Letras · Carrusel 3D',
+  'preset.floating-studio.desc':
+    'Estudio multipanel que combina reloj, carrusel, cola independiente, tarjeta en reproducción y letras sincronizadas en vivo.',
+  'preset.music-hub.name': 'Centro musical',
+  'preset.music-hub.tag': 'Explorador musical · Selector de fuente · Línea mínima',
+  'preset.music-hub.desc':
+    'Consola centrada en el descubrimiento con selector de fuentes flotante, explorador de álbumes y barra minimalista.',
+
+  // Playback Bar & Controls
+  'player.noTrackSelected': 'Ninguna canción seleccionada',
+  'player.selectTrackHint': 'Busca en Spotify o elige un lanzamiento para empezar',
+  'player.readyToPlay': 'Listo para reproducir',
+  'player.searchSpotifyCta': 'Buscar en Spotify',
+  'player.previous': 'Canción anterior',
+  'player.next': 'Siguiente canción',
+  'player.shuffleOn': 'Reproducción aleatoria activada',
+  'player.shuffleOff': 'Reproducción aleatoria desactivada',
+  'player.repeatOff': 'Repetición desactivada',
+  'player.repeatAll': 'Repetir toda la cola',
+  'player.repeatOne': 'Repetir canción actual',
+  'player.mute': 'Silenciar',
+  'player.unmute': 'Activar sonido',
+  'player.volume': 'Volumen',
+  'player.seek': 'Progreso de reproducción',
+  'player.toggleLyrics': 'Alternar modo de letras',
+  'player.toggleQueue': 'Mostrar u ocultar cola de reproducción',
+  'player.moreOptions': 'Opciones de reproducción y vista',
+  'player.playbackNotice': 'Aviso de reproducción',
+  'player.connectDevices': 'Dispositivos Spotify Connect',
+  'player.refreshDevices': 'Actualizar dispositivos',
+  'player.noDevicesFound':
+    'No se encontraron dispositivos Spotify Connect activos. Abre Spotify en tu móvil, ordenador o altavoz.',
+  'player.deviceActive': 'Activo',
+  'player.deviceRestricted': 'Restringido',
+  'player.playHere': 'Reproducir aquí',
+  'player.useDevice': 'Usar',
+  'player.localFileUpload': 'Cargar audio o vídeo local',
+  'player.visualModeHeading': 'Modo visual',
+  'player.backgroundHeading': 'Capa de fondo',
+  'player.customizeBar': 'Personalizar barra',
+  'player.openSettings': 'Abrir ajustes',
+  'player.modeNormalShort': 'Normal',
+  'player.modeCanvasShort': 'Lienzo + Letras',
+  'player.modeLyricsShort': 'Solo letras',
+
+  // Playback Bar Presets
+  'barPreset.floating-pill.name': 'Cápsula flotante',
+  'barPreset.floating-pill.desc':
+    'Cápsula estilizada y ligera con halo de cristal suave y espaciado aéreo.',
+  'barPreset.minimal-line.name': 'Línea mínima',
+  'barPreset.minimal-line.desc':
+    'Superficie fina sin bordes con controles tabulares nítidos y peso visual mínimo.',
+  'barPreset.transparent-float.name': 'Flotante transparente',
+  'barPreset.transparent-float.desc':
+    'Controles transparentes sin recuadro flotando directamente sobre el lienzo animado.',
+  'barPreset.cinematic-dock.name': 'Base cinematográfica',
+  'barPreset.cinematic-dock.desc':
+    'Consola ancha y arquitectónica con esquinas definidas, texto editorial y alto contraste.',
+  'barPreset.glass-console.name': 'Consola de cristal',
+  'barPreset.glass-console.desc':
+    'Barra translúcida esculpida en cristal con resplandor de la canción y controles táctiles.',
+
+  // Clock Font Styles
+  'clockFont.cinematic-thin.name': 'Cinematográfica fina',
+  'clockFont.cinematic-thin.desc': 'Números altos, condensados y arquitectónicos',
+  'clockFont.crystal-glass.name': 'Cristal esmerilado',
+  'clockFont.crystal-glass.desc': 'Dígitos translúcidos con brillo especular',
+  'clockFont.neon-glow.name': 'Neón luminoso',
+  'clockFont.neon-glow.desc': 'Tipografía atmosférica iluminada por los bordes',
+  'clockFont.digital-minimal.name': 'Digital mínima',
+  'clockFont.digital-minimal.desc': 'Precisión tabular monoespaciada limpia',
+  'clockFont.bold-modern.name': 'Moderna rotunda',
+  'clockFont.bold-modern.desc': 'Presencia geométrica contemporánea de gran peso',
+  'clockFont.classic-elegant.name': 'Clásica elegante',
+  'clockFont.classic-elegant.desc': 'Numerales serif de estilo editorial refinado',
+
+  // Lyric Style Presets
+  'lyricStyle.curved-carousel.name': 'Cilindro 3D curvo',
+  'lyricStyle.curved-carousel.desc':
+    'Frases arqueadas girando sobre un tambor cilíndrico 3D con inclinación y desenfoque.',
+  'lyricStyle.cinematic-3d.name': 'Zoom de profundidad',
+  'lyricStyle.cinematic-3d.desc':
+    'Tipografía redondeada que avanza en el eje Z mientras las líneas pasadas retroceden.',
+  'lyricStyle.floating-depth.name': 'Tarjetas flotantes',
+  'lyricStyle.floating-depth.desc':
+    'Tarjetas translúcidas flotantes con deriva lateral sutil y separación en profundidad.',
+  'lyricStyle.cinematic-reveal.name': 'Revelado cinematográfico',
+  'lyricStyle.cinematic-reveal.desc':
+    'Barrido limpio de izquierda a derecha acentuado con la luminancia de la canción.',
+  'lyricStyle.smooth-flow.name': 'Flujo continuo',
+  'lyricStyle.smooth-flow.desc':
+    'Tipografía editorial suave con desplazamiento vertical sereno y desenfoque sutil.',
+  'lyricStyle.karaoke-glow.name': 'Neón karaoke',
+  'lyricStyle.karaoke-glow.desc':
+    'Resplandor neón con colores de la canción y resaltado palabra por palabra si está disponible.',
+
+  // Queue Panel
+  'queue.title': 'Cola de reproducción',
+  'queue.subtitleUpNext': 'Sonando · A continuación ({count})',
+  'queue.subtitleCount': '{count} canciones',
+  'queue.nowPlaying': 'Sonando ahora',
+  'queue.upNext': 'A continuación',
+  'queue.clearUpcoming': 'Vaciar',
+  'queue.emptyTitle': 'Tu cola está vacía',
+  'queue.emptyBody':
+    'Busca en Spotify, abre un álbum o elige desde tu biblioteca para añadir canciones.',
+  'queue.noUpcoming': 'No hay más canciones en la cola.',
+  'queue.addHint': 'Usa Siguiente en la cola o Añadir a la cola en cualquier canción.',
+  'queue.spotifyEnqueue': 'Enviar a la cola de Spotify',
+  'queue.sentToSpotify': 'Añadida a la cola de tu dispositivo Spotify Connect',
+  'queue.failedSpotifyEnqueue': 'No se pudo enviar a la cola de Spotify Connect',
+  'queue.itemActions': 'Opciones de la canción',
+  'queue.playThisTrack': 'Reproducir ahora',
+  'queue.removeFromQueue': 'Quitar de la cola',
+  'queue.goToArtist': 'Ir al artista',
+  'queue.goToAlbum': 'Ir al álbum',
+  'queue.dragToReorder': 'Arrastrar para reordenar',
+  'queue.collapse': 'Contraer cola',
+  'queue.expand': 'Expandir cola',
+  'queue.tracksCount': '{count} canciones en la cola',
+  'queue.tracksTab': 'Canciones',
+  'queue.artistsTab': 'Artistas',
+  'queue.albumsTab': 'Álbumes',
+  'queue.sourcesTab': 'Fuentes',
+
+  // Lyrics Engine
+  'lyrics.synced': 'Letras sincronizadas',
+  'lyrics.plain': 'Letra sin sincronizar',
+  'lyrics.instrumental': 'Instrumental',
+  'lyrics.loading': 'Buscando letras sincronizadas...',
+  'lyrics.notFound': 'No se encontraron letras para esta canción.',
+  'lyrics.notFoundSub':
+    'Prueba a elegir otra coincidencia o a editar los metadatos.',
+  'lyrics.instrumentalSub': 'Esta pista parece ser instrumental.',
+  'lyrics.error': 'No se pudieron cargar las letras ahora mismo.',
+  'lyrics.searchTitle': 'Elegir versión de la letra',
+  'lyrics.searchPlaceholder': 'Buscar letras por título o artista...',
+  'lyrics.chooseVersion': 'Versiones',
+  'lyrics.hideOverlay': 'Ocultar letras',
+  'lyrics.showOverlay': 'Mostrar letras',
+  'lyrics.followLyrics': 'Seguir letra',
+  'lyrics.offsetLabel': 'Desfase',
+  'lyrics.offsetEarlier': '-0,5 s',
+  'lyrics.offsetMuchEarlier': '-5 s',
+  'lyrics.offsetLater': '+0,5 s',
+  'lyrics.offsetMuchLater': '+5 s',
+  'lyrics.offsetReset': 'Restablecer',
+  'lyrics.confirmMoment': 'Fijar instante actual',
+  'lyrics.fixMetadata': 'Metadatos',
+  'lyrics.restoreAuto': 'Búsqueda automática',
+  'lyrics.manualSelected': 'Selección manual',
+  'lyrics.noCandidates': 'No se encontraron coincidencias de letra.',
+  'lyrics.saveMetadata': 'Guardar y buscar letra',
+  'lyrics.metadataTitle': 'Editar metadatos de la pista',
+  'lyrics.metadataTrackTitle': 'Título de la canción',
+  'lyrics.metadataArtist': 'Artista',
+  'lyrics.metadataAlbum': 'Álbum',
+  'lyrics.metadataSaved': 'Metadatos guardados y letra actualizada.',
+  'lyrics.selectCandidate': 'Usar esta versión',
+  'lyrics.unsyncedBadge': 'Texto sin sincronizar',
+  'lyrics.syncedBadge': 'LRC sincronizado',
+
+  // Carousel, Orbit & Stages
+  'carousel.emptyTitle': 'Tu escenario te espera',
+  'carousel.emptyBody':
+    'Conecta tu cuenta de Spotify o busca cualquier artista, álbum o canción para empezar.',
+  'carousel.loadingReleases': 'Cargando discografía del artista...',
+  'carousel.prevRelease': 'Lanzamiento anterior',
+  'carousel.nextRelease': 'Siguiente lanzamiento',
+  'carousel.openAlbum': 'Abrir álbum',
+  'carousel.playTrack': 'Reproducir lanzamiento',
+  'carousel.discographyCount': '{count} lanzamientos',
+  'orbit.emptyTitle': 'Reproductor orbital',
+  'orbit.emptyBody':
+    'Reproduce una canción de Spotify para hacer girar su discografía alrededor de la pista activa.',
+  'orbit.clickToPlay':
+    'Pulsa en el centro para pausar/reanudar · Pulsa un disco orbital para reproducirlo',
+  'orbit.centerPause': 'Pausar reproducción',
+  'orbit.centerPlay': 'Reproducir canción',
+  'orbit.dragScrub': 'Arrastra el anillo para avanzar o retroceder',
+  'aether.connectPrompt': 'Conecta Spotify o busca música para entrar en el modo Éter',
+  'nocturne.connectPrompt':
+    'Elige una canción desde Buscar o Biblioteca para iniciar el modo Nocturno',
+  'nowPlaying.title': 'Sonando ahora',
+  'nowPlaying.ready': 'Listo para sonar',
+  'nowPlaying.sourceSpotify': 'Audio de Spotify',
+  'nowPlaying.sourceLocal': 'Archivo local',
+
+  // Video Stage
+  'video.loading': 'Cargando lienzo de vídeo autorizado...',
+  'video.fallbackNotice':
+    'Vídeo no disponible: mostrando carátula y fondo ambiental',
+  'video.badgeLocal': 'Vídeo local autorizado',
+  'video.badgeCanvas': 'Lienzo de vídeo autorizado',
+
+  // Spotify Home View
+  'home.greetingMorning': 'Buenos días',
+  'home.greetingAfternoon': 'Buenas tardes',
+  'home.greetingEvening': 'Buenas noches',
+  'home.title': 'Tu universo Spotify',
+  'home.subtitle':
+    'Tu historial real de escucha, listas, artistas favoritos y novedades.',
+  'home.refreshFeed': 'Actualizar inicio',
+  'home.openStage': 'Ir al escenario',
+  'home.connectCardTitle': 'Conecta tu cuenta de Spotify',
+  'home.connectCardBody':
+    'Inicia sesión con Spotify para ver tus listas, historial reciente, álbumes guardados y disfrutar de reproducción con Spotify Premium.',
+  'home.connectButton': 'Conectar con Spotify',
+  'home.scopeBannerTitle': 'Permisos adicionales de Spotify recomendados',
+  'home.scopeBannerBody':
+    'Vuelve a conectar Spotify para permitir la lectura de tu historial, listas y biblioteca.',
+  'home.reconnectSpotify': 'Reconectar Spotify',
+  'home.recentlyPlayed': 'Escuchado recientemente',
+  'home.viewFullHistory': 'Ver historial completo',
+  'home.yourPlaylists': 'Tus listas de reproducción',
+  'home.topArtists': 'Tus artistas más escuchados',
+  'home.topTracks': 'Canciones más escuchadas',
+  'home.savedAlbums': 'Álbumes guardados',
+  'home.newReleases': 'Novedades',
+  'home.emptyFeedTitle': 'Aún no hay contenido',
+  'home.emptyFeedBody':
+    'Escucha música en Spotify o busca en el catálogo para llenar tu pantalla de inicio.',
+
+  // Search View
+  'search.title': 'Buscar en Spotify',
+  'search.subtitle':
+    'Busca canciones, artistas, álbumes y listas directamente en Spotify.',
+  'search.placeholder': 'Artistas, canciones, álbumes o listas...',
+  'search.clearQuery': 'Borrar búsqueda',
+  'search.filterAll': 'Todo',
+  'search.filterSongs': 'Canciones',
+  'search.filterArtists': 'Artistas',
+  'search.filterAlbums': 'Álbumes',
+  'search.filterPlaylists': 'Listas',
+  'search.topResult': 'Mejor resultado',
+  'search.songs': 'Canciones',
+  'search.artists': 'Artistas',
+  'search.albums': 'Álbumes, EP y sencillos',
+  'search.playlists': 'Listas de reproducción',
+  'search.loadMore': 'Cargar más resultados',
+  'search.loadingMore': 'Cargando más...',
+  'search.searching': 'Buscando en Spotify...',
+  'search.noResultsTitle': 'Sin resultados para «{query}»',
+  'search.noResultsBody':
+    'Comprueba la ortografía o cambia a otra pestaña de filtro.',
+  'search.connectTitle': 'Conecta Spotify para buscar',
+  'search.connectBody':
+    'Inicia sesión con tu cuenta de Spotify para buscar en todo el catálogo.',
+  'search.emptyPromptTitle': 'Explora el catálogo de Spotify',
+  'search.emptyPromptBody':
+    'Escribe arriba el nombre de una canción, artista, álbum o lista.',
+  'search.recentSearches': 'Búsquedas recientes',
+  'search.clearRecent': 'Limpiar historial',
+
+  // Library View & Listening History
+  'library.title': 'Tu biblioteca',
+  'library.subtitle':
+    'Favoritos, listas, álbumes guardados, archivos locales e historial de Spotify.',
+  'library.tabFavorites': 'Favoritos',
+  'library.tabPlaylists': 'Listas',
+  'library.tabAlbums': 'Álbumes',
+  'library.tabHistory': 'Historial de escucha',
+  'library.tabLocal': 'Archivos locales',
+  'library.createPlaylist': 'Nueva lista',
+  'library.uploadLocal': 'Cargar audio o vídeo',
+  'library.favoritesEmptyTitle': 'Todavía no tienes favoritos',
+  'library.favoritesEmptyBody':
+    'Pulsa el icono de corazón en cualquier canción para guardarla aquí.',
+  'library.playlistsEmptyTitle': 'Aún no has creado listas',
+  'library.playlistsEmptyBody':
+    'Crea listas personalizadas para organizar tus canciones favoritas.',
+  'library.albumsEmptyTitle': 'Todavía no has guardado álbumes',
+  'library.albumsEmptyBody':
+    'Guarda álbumes mientras exploras perfiles de artistas o búsquedas.',
+  'library.localEmptyTitle': 'No hay archivos locales cargados',
+  'library.localEmptyBody':
+    'Carga archivos MP3, FLAC, WAV, MP4 o WebM para reproducción reactiva.',
+  'library.historyTitle': 'Historial de escucha de Spotify',
+  'library.historySubtitle':
+    'Últimas reproducciones registradas por Spotify en tu cuenta conectada.',
+  'library.historyEmptyTitle': 'No hay historial reciente todavía',
+  'library.historyEmptyBody':
+    'Reproduce música en Spotify y pulsa Actualizar para ver tus últimas escuchas.',
+  'library.historyConnectTitle': 'Conecta Spotify para ver tu historial',
+  'library.historyConnectBody':
+    'Inicia sesión con Spotify para consultar tus canciones escuchadas recientemente.',
+  'library.historyScopeTitle': 'Se necesita permiso para el historial',
+  'library.historyScopeBody':
+    'Tu sesión de Spotify necesita el permiso user-read-recently-played. Reconecta Spotify en Ajustes.',
+  'library.historyLastSynced': 'Sincronizado {time}',
+  'library.historyNotice':
+    'Spotify proporciona tus reproducciones más recientes junto con la fecha y hora exactas.',
+  'library.deletePlaylistConfirm': '¿Eliminar la lista «{name}»?',
+  'library.deletePlaylistYes': 'Eliminar lista',
+
+  // Artist Profile View
+  'artist.verified': 'Artista de Spotify',
+  'artist.follow': 'Seguir',
+  'artist.following': 'Siguiendo',
+  'artist.popularTracks': 'Populares',
+  'artist.searchCatalogPlaceholder': 'Buscar canciones de {artist}...',
+  'artist.searchResults': 'Resultados del catálogo',
+  'artist.albums': 'Álbumes',
+  'artist.singlesAndEps': 'Sencillos y EP',
+  'artist.compilations': 'Recopilatorios',
+  'artist.appearsOn': 'Colaboraciones',
+  'artist.loadMore': 'Cargar más',
+  'artist.loading': 'Cargando perfil del artista...',
+  'artist.error': 'No se pudo cargar el perfil del artista.',
+
+  // Album Details View
+  'album.tracksCount': '{count} canciones',
+  'album.disc': 'Disco {n}',
+  'album.loading': 'Cargando detalles del álbum...',
+  'album.error': 'No se pudieron cargar los detalles del álbum.',
+  'album.empty': 'Este lanzamiento no contiene canciones disponibles.',
+
+  // Playlist View & Modals
+  'playlist.localBadge': 'Lista local',
+  'playlist.spotifyBadge': 'Lista de Spotify',
+  'playlist.collaborative': 'Colaborativa',
+  'playlist.byOwner': 'De {owner}',
+  'playlist.editDetails': 'Editar detalles',
+  'playlist.addSongs': 'Añadir canciones',
+  'playlist.emptyTitle': 'Esta lista está vacía',
+  'playlist.emptyBody':
+    'Añade canciones desde el buscador o con el botón superior.',
+  'playlist.loading': 'Cargando lista de reproducción...',
+  'playlist.error': 'No se pudo cargar la lista de reproducción.',
+  'playlist.dragToReorder': 'Arrastrar para reordenar',
+  'playlist.modalCreateTitle': 'Crear lista',
+  'playlist.modalEditTitle': 'Editar lista',
+  'playlist.nameLabel': 'Nombre de la lista',
+  'playlist.namePlaceholder': 'p. ej. Viaje nocturno',
+  'playlist.descLabel': 'Descripción (opcional)',
+  'playlist.descPlaceholder': 'Describe el ambiente o la temática...',
+  'playlist.coverLabel': 'Imagen de portada (opcional)',
+  'playlist.uploadCover': 'Subir imagen',
+  'playlist.clearCover': 'Restablecer portada',
+  'playlist.searchSongsTitle': 'Añadir canciones a «{name}»',
+  'playlist.searchSongsPlaceholder': 'Busca canciones en Spotify para añadir...',
+  'playlist.addedBadge': 'Añadida',
+  'playlist.newPlaylistBtn': 'Nueva lista',
+
+  // Music Sources & Hub Panels
+  'sources.title': 'Fuentes de música',
+  'sources.filterLabel': 'Alcance del catálogo activo',
+  'sources.filterAll': 'Todas las fuentes',
+  'sources.filterSpotify': 'Spotify',
+  'sources.filterLocal': 'Archivos locales',
+  'sources.connected': 'Conectado',
+  'sources.pendingConfig': 'Pendiente de configurar',
+  'sources.notConfigured': 'Sin configurar',
+  'sources.loadLocal': 'Cargar audio o vídeo local',
+  'hub.searchPlaceholder': 'Búsqueda rápida en Spotify...',
+  'hub.artistBioTitle': 'Resumen del artista',
+  'hub.noArtistSelected': 'Reproduce una canción para ver detalles del artista',
+  'hub.openArtistProfile': 'Ver perfil',
+  'hub.topTracks': 'Canciones populares',
+  'hub.releases': 'Lanzamientos',
+
+  // Layout Editor & Panels
+  'layout.editorTitle': 'Editor de diseño',
+  'layout.editorSubtitle': 'Arrastra y redimensiona los paneles directamente',
+  'layout.snapGrid': 'Ajustar a cuadrícula',
+  'layout.preventOverlap': 'Evitar solapamiento',
+  'layout.resetSelected': 'Restablecer selección',
+  'layout.resetPreset': 'Restablecer diseño actual',
+  'layout.resetAll': 'Restablecer todos los diseños',
+  'layout.doneEditing': 'Terminar edición',
+  'layout.overlaps': 'Se solapa',
+  'layout.selectModuleHint':
+    'Selecciona cualquier panel para ajustar su posición y tamaño',
+  'layout.previewStageLabel': 'Vista previa interactiva',
+  'layout.applyPreset': 'Aplicar diseño',
+  'layout.cancelPreview': 'Cancelar vista previa',
+  'layout.inspectFullStage': 'Ver escenario completo',
+
+  'panel.clock': 'Reloj',
+  'panel.queue': 'Cola de reproducción',
+  'panel.carousel': 'Carrusel de álbumes',
+  'panel.aetherStage': 'Escenario central Éter',
+  'panel.nocturneStage': 'Marco cinematográfico Nocturno',
+  'panel.orbit': 'Rueda orbital',
+  'panel.controls': 'Controles de reproducción',
+  'panel.progress': 'Barra de progreso',
+  'panel.lyrics': 'Panel de letras',
+  'panel.nowPlaying': 'Sonando ahora',
+  'panel.sourceSelector': 'Fuentes de música',
+  'panel.searchPanel': 'Descubrimiento musical',
+  'panel.artistInfo': 'Información del artista',
+  'panel.playlistContext': 'Contexto de lista',
+  'panel.videoWindow': 'Ventana de vídeo',
+
+  // Settings View (Unified Save / Discard / Reset + All Sections)
+  'settings.title': 'Preferencias',
+  'settings.subtitle':
+    'Personaliza el idioma, los diseños de interfaz, la barra de reproducción, el reloj, las letras, los fondos y Spotify.',
+  'settings.tabAll': 'Todo',
+  'settings.tabLayout': 'Diseño',
+  'settings.tabPlaybackBar': 'Barra',
+  'settings.tabClock': 'Reloj',
+  'settings.tabLyrics': 'Letras',
+  'settings.tabVisualizer': 'Visualizador',
+  'settings.tabBackground': 'Fondo',
+  'settings.tabInterfaceAudio': 'Interfaz y audio',
+
+  'settings.unsavedBanner':
+    'Cambios sin guardar · Vista previa en tiempo real en VYBE',
+  'settings.savedState': 'Todas las preferencias guardadas',
+  'settings.saveChanges': 'Guardar cambios',
+  'settings.discardChanges': 'Descartar cambios',
+  'settings.resetAllButton': 'Restablecer todos los ajustes',
+  'settings.resetAllConfirmTitle':
+    '¿Restablecer todos los ajustes visuales y de reproducción?',
+  'settings.resetAllConfirmBody':
+    'Tu sesión de Spotify, tus listas, favoritos, álbumes guardados e historial de escucha permanecerán intactos.',
+  'settings.resetAllConfirmYes': 'Confirmar restablecimiento',
+
+  'settings.languageTitle': 'Idioma',
+  'settings.languageSubtitle':
+    'Elige el idioma de menús, vistas, diseños y fechas en todo VYBE.',
+  'settings.langEnglish': 'English',
+  'settings.langSpanish': 'Español (España)',
+
+  'settings.layoutTitle': 'Diseño de interfaz',
+  'settings.layoutSubtitle':
+    'Previsualiza cualquier diseño espacial antes de aplicarlo o entra en Editar diseño para mover y redimensionar cada panel.',
+  'settings.editLayoutOnStage': 'Editar diseño',
+  'settings.resetCurrentLayout': 'Restablecer diseño actual',
+  'settings.resetAllLayouts': 'Restablecer todos los diseños',
+  'settings.orbitProgressRingTitle': 'Anillo circular de progreso orbital',
+  'settings.orbitProgressRingDesc':
+    'Selector radial interactivo alrededor de la carátula central en el reproductor orbital',
+
+  'settings.playbackBarTitle': 'Personalización de la barra de reproducción',
+  'settings.playbackBarSubtitle':
+    'Vista previa en tiempo real y ajustes independientes guardados para {preset}.',
+  'settings.restoreBarDefaults': 'Restablecer barra',
+  'settings.liveBarPreview': 'Vista previa de barra',
+  'settings.barWidth': 'Anchura de la barra',
+  'settings.barHeight': 'Altura de la barra',
+  'settings.barCornerRadius': 'Radio de esquinas',
+  'settings.barPill': 'Cápsula',
+  'settings.barTransparency': 'Transparencia de fondo',
+  'settings.barGlass': 'Desenfoque de cristal',
+  'settings.barShadow': 'Intensidad de sombra',
+  'settings.barGlow': 'Intensidad del brillo',
+  'settings.barSpacing': 'Espaciado entre controles',
+  'settings.barSpacingCompact': 'Compacto',
+  'settings.barSpacingBalanced': 'Equilibrado',
+  'settings.barSpacingSpacious': 'Amplio',
+  'settings.barArtwork': 'Tamaño de carátula',
+  'settings.barSizeSm': 'Pequeño',
+  'settings.barSizeMd': 'Mediano',
+  'settings.barSizeLg': 'Grande',
+  'settings.barInfoAlign': 'Alineación de pista',
+  'settings.barAlignLeft': 'Izquierda',
+  'settings.barAlignCenter': 'Centrado',
+  'settings.barTypography': 'Tipografía',
+  'settings.barTypoModern': 'Moderna',
+  'settings.barTypoEditorial': 'Editorial',
+  'settings.barTypoMono': 'Monoespaciada',
+  'settings.barDensity': 'Densidad de la barra',
+  'settings.barDensityCompact': 'Compacta',
+  'settings.barDensityExpanded': 'Expandida',
+  'settings.barButtonStyle': 'Estilo de botones',
+  'settings.barButtonSoft': 'Suave',
+  'settings.barButtonOutlined': 'Contorno',
+  'settings.barButtonSolid': 'Sólido',
+  'settings.barProgressStyle': 'Estilo de progreso',
+  'settings.barProgressLine': 'Línea',
+  'settings.barProgressGlow': 'Resplandor',
+  'settings.barProgressSegmented': 'Segmentada',
+  'settings.barProgressIntegrated': 'Integrada',
+  'settings.barAccentColor': 'Color de acento',
+  'settings.accentSongTheme': 'Tema de la canción',
+  'settings.accentArtwork': 'Paleta de carátula',
+  'settings.accentCustom': 'Personalizado',
+
+  'settings.visTitle': 'Entorno del visualizador',
+  'settings.visSubtitle':
+    'Vista previa de shaders y ajustes guardados para {preset}. Los perfiles de rendimiento solo afectan al renderizado visual, nunca al audio de Spotify.',
+  'settings.restoreVisDefaults': 'Restablecer visualizador',
+  'settings.visPreviewBadge': 'Vista previa del visualizador',
+  'settings.visCenteredFrame': 'Marco de visualizador centrado 1:1',
+  'settings.visFullscreenCanvas': 'Lienzo inmersivo a pantalla completa',
+  'settings.visDisabledNotice':
+    'Visualizador desactivado: fondo obsidiana activo (sin carga en GPU)',
+  'settings.visRealAnalysisBadge': 'ANÁLISIS DE AUDIO REAL',
+  'settings.visPlaybackSyncedBadge': 'AMBIENTE SINCRONIZADO',
+  'settings.visAmbientMotionBadge': 'MOVIMIENTO AMBIENTAL',
+  'settings.visEnable': 'Activar visualizador musical',
+  'settings.visEnableDesc':
+    'Desactívalo para mostrar un fondo oscuro limpio sin consumo de GPU/CPU',
+  'settings.visPresentation': 'Formato de presentación',
+  'settings.visPresentationDesc':
+    'Lienzo a pantalla completa o marco visual centrado 1:1',
+  'settings.visPresentationFullscreen': 'Pantalla completa',
+  'settings.visPresentationCentered': 'Centrado 1:1',
+  'settings.visProfile': 'Perfil de rendimiento',
+  'settings.visProfileDesc':
+    'Ajusta la resolución y el detalle visual (nunca la calidad del audio)',
+  'settings.visProfilePerformance': 'Rendimiento',
+  'settings.visProfileBalanced': 'Equilibrado',
+  'settings.visProfileQuality': 'Calidad',
+  'settings.visReducedMotion': 'Reducir movimiento',
+  'settings.visReducedMotionDesc':
+    'Sigue la preferencia del sistema o anula la animación del visualizador',
+  'settings.visMotionSystem': 'Sistema',
+  'settings.visMotionAlways': 'Siempre',
+  'settings.visMotionFull': 'Completo',
+  'settings.visCenteredSize': 'Tamaño del marco centrado',
+  'settings.visCenteredRadius': 'Radio de esquinas',
+  'settings.visGlassFrame': 'Borde en cristal',
+  'settings.visGlassFrameDesc': 'Contorno sutil y sombra luminosa',
+  'settings.visIntensity': 'Intensidad de animación',
+  'settings.visSpeed': 'Velocidad de movimiento',
+  'settings.visParticles': 'Densidad de partículas',
+  'settings.visSmoothness': 'Suavidad de ondas',
+  'settings.visGlow': 'Intensidad de resplandor',
+  'settings.visBlur': 'Desenfoque de fondo',
+  'settings.visColorAdapt': 'Adaptación cromática a la carátula',
+  'settings.visColorAdaptDesc':
+    'Extrae tonos vivos automáticamente de la portada actual',
+  'settings.visEdgeWaves': 'Ondas en los bordes de pantalla',
+  'settings.visEdgeWavesDesc': 'Líneas de onda neón ultrafinas en el perímetro',
+  'settings.visEdgeIntensity': 'Intensidad de ondas en bordes',
+
+  'settings.backgroundTitle': 'Modo de fondo',
+  'settings.backgroundArchNote':
+    'La API pública de Spotify no proporciona vídeos en bucle oficiales de Spotify Canvas, por lo que VYBE combina tu música de Spotify con el Lienzo ambiental reactivo, el marco 1:1, la carátula estática o vídeos HTML5 locales (.mp4, .webm, .mov).',
+
+  'settings.lyricsTitle': 'Apariencia de las letras',
+  'settings.lyricsNote':
+    'Actualiza todas las vistas de letras al instante sin interrumpir la música',
+  'settings.lyricsPreviewLabel': 'Vista previa de animación activa',
+  'settings.lyricsFontSize': 'Tamaño de fuente',
+  'settings.lyricsFontSizeDesc':
+    'Ajusta la escala tipográfica manteniendo el salto automático en líneas largas',
+  'settings.lyricsAnimation': 'Intensidad de animación',
+  'settings.lyricsAnimationDesc':
+    'Controla la fluidez del desplazamiento y los muelles entre frases',
+  'settings.lyricsContrast': 'Contraste de fondo',
+  'settings.lyricsContrastDesc':
+    'Sombra radial sutil tras las letras para mejorar la lectura',
+  'settings.lyricsInactiveOpacity': 'Opacidad de líneas inactivas',
+  'settings.lyricsInactiveOpacityDesc':
+    'Visibilidad de los versos anteriores y siguientes',
+  'settings.levelSmall': 'Pequeño',
+  'settings.levelMedium': 'Medio',
+  'settings.levelLarge': 'Grande',
+  'settings.levelLow': 'Baja',
+  'settings.levelHigh': 'Alta',
+
+  'settings.clockTitle': 'Apariencia del reloj',
+  'settings.clockSubtitle':
+    'Vista previa en vivo y personalización guardada de forma independiente para {preset}.',
+  'settings.restoreClockDefaults': 'Restablecer reloj',
+  'settings.clockLivePreview': 'Vista previa',
+  'settings.clockHiddenNotice':
+    'El reloj está oculto en este diseño. Activa «Mostrar reloj» abajo para previsualizarlo.',
+  'settings.clockVisible': 'Mostrar reloj',
+  'settings.clockVisibleDesc': 'Activar o desactivar visibilidad del reloj',
+  'settings.clockFormat': 'Formato de hora',
+  'settings.clock12h': '12 horas',
+  'settings.clock24h': '24 horas',
+  'settings.clockShowSeconds': 'Mostrar segundos',
+  'settings.clockShowDate': 'Mostrar fecha',
+  'settings.clockSizePresets': 'Tamaños predefinidos',
+  'settings.clockXLarge': 'Extra grande',
+  'settings.clockFontSize': 'Tamaño de letra',
+  'settings.clockLetterSpacing': 'Espaciado entre letras',
+  'settings.clockLineHeight': 'Interlineado',
+  'settings.clockScaleX': 'Escala horizontal',
+  'settings.clockScaleY': 'Escala vertical',
+  'settings.clockDateSize': 'Tamaño de fecha',
+  'settings.clockColorSource': 'Origen del color',
+  'settings.clockGradientText': 'Texto degradado',
+  'settings.clockGlassPanel': 'Panel de cristal trasero',
+  'settings.clockOpacity': 'Opacidad del reloj',
+  'settings.clockGlow': 'Brillo suave',
+  'settings.clockShadow': 'Profundidad de sombra',
+  'settings.clockExtrusion': 'Extrusión 3D',
+  'settings.clockReflection': 'Reflejo espejo',
+  'settings.clockGlassTransparency': 'Transparencia de cristal',
+  'settings.clockBackdropContrast': 'Contraste de fondo',
+
+  'settings.visibilityTitle': 'Visibilidad de la interfaz y ocultación',
+  'settings.bordersTitle': 'Bordes reactivos al audio y movimiento',
+  'settings.borderEnabled': 'Activar bordes de onda en pantalla',
+  'settings.borderEnabledDesc':
+    'Finas líneas luminosas de neón perimetrales teñidas por la canción actual',
+  'settings.borderAudioReactive': 'Análisis real de espectro de audio',
+  'settings.borderAudioDescSpotify':
+    'Spotify Web Playback SDK usa audio protegido con DRM; los bordes mantienen un movimiento fluido sincronizado con el estado de reproducción sin simular medidores falsos.',
+  'settings.borderAudioDescReal':
+    'Web Audio AnalyserNode activo: impulsando desplazamientos de graves, agudos, brillo RMS y pulsos en tiempo real.',
+  'settings.borderAudioDescFallback':
+    'Usa Web Audio AnalyserNode para archivos locales y vídeo HTML5; movimiento ambiental fluido durante Spotify o en pausa.',
+  'settings.borderIntensity': 'Intensidad del borde',
+  'settings.borderIntensityDesc':
+    'Visibilidad general del contorno luminoso perimetral',
+  'settings.borderSensitivity': 'Sensibilidad de audio real',
+  'settings.borderSensitivityDesc':
+    'Amplifica la respuesta de graves y transitorios en audio/vídeo local',
+  'settings.borderGlow': 'Resplandor del borde',
+  'settings.borderGlowDesc': 'Controla el radio del halo neón exterior',
+  'settings.borderAmplitude': 'Amplitud de onda',
+  'settings.borderAmplitudeDesc':
+    'Profundidad hacia el interior de los picos graves y armónicos',
+  'settings.showDiagnostic': 'Mostrar indicador de diagnóstico de audio',
+  'settings.showDiagnosticDesc':
+    'Discreta insignia que indica análisis real frente a modo ambiental',
+  'settings.bgCanvasIntensity': 'Intensidad del lienzo ambiental',
+  'settings.bgCanvasIntensityDesc':
+    'Ajusta el movimiento parallax, el brillo y la vitalidad cromática',
+  'settings.reducedMotion': 'Reducir movimiento',
+  'settings.reducedMotionDesc':
+    'Minimiza los desplazamientos, muelles y velocidad de transición cromática',
+  'settings.masterVolume': 'Volumen principal de salida',
+  'settings.masterVolumeDesc': 'Nivel de ganancia persistente al reproducir',
+
+  'settings.sourcesTitle': 'Fuentes de música',
+  'settings.sourcesSubtitle':
+    'Alcance de búsqueda activo y adaptadores locales o de streaming conectados.',
+  'settings.spotifyAccountLabel': 'Cuenta: {name} · {product}',
+  'settings.spotifyReconnectScopes': 'Reconectar para ampliar permisos',
+  'settings.spotifyReconnect': 'Reconectar',
+  'settings.spotifyDisconnect': 'Desconectar',
+  'settings.spotifyWorking': 'Procesando...',
+  'settings.spotifyOpening': 'Abriendo Spotify...',
+  'settings.drmTitle': 'Compatibilidad de reproducción y Spotify Connect',
+  'settings.drmReady': 'Widevine EME listo',
+  'settings.drmUnavailable': 'DRM no disponible',
+  'settings.drmReadyDesc':
+    'Tu navegador admite extensiones DRM Widevine para reproducción directa con Spotify Premium y control remoto mediante Spotify Connect.',
+  'settings.drmFallbackDesc':
+    '{browser} no permite inicializar la reproducción web DRM de Spotify. La búsqueda, listas, letras, avances de 30 s, Spotify Connect y Abrir en Spotify funcionan con normalidad.',
+  'settings.recheckDrm': 'Comprobar DRM',
+
+  'settings.diagTitle': 'Diagnóstico técnico',
+  'settings.diagSubtitle':
+    'Consumo de cuotas de API, caché persistente, deduplicación y estado de proveedores (sin exponer claves).',
+  'settings.clearCache': 'Vaciar caché local',
+  'settings.cacheCleared': 'Caché local de IndexedDB vaciada.',
+  'settings.diagLoading': 'Cargando telemetría...',
+  'settings.diagUnavailable': 'Diagnóstico no disponible ahora mismo.',
+
+  // Errors & Fallback
+  'error.boundaryTitle': 'Ha ocurrido un error en este panel',
+  'error.boundaryBody':
+    'Se ha producido un fallo inesperado en esta sección. Puedes recargarla sin detener la música.',
+  'error.boundaryRetry': 'Recargar panel',
+
+  // Additional UI Keys
+  'lyrics.sample1': 'Olas de estática dorada subiendo',
+  'lyrics.sample2': 'Ecos que flotan por toda la noche',
+  'lyrics.sample3': 'Sombras de neón marcan el ritmo',
+  'lyrics.sample4': 'Cada latido revela la luz',
+  'lyrics.noSongTitle': 'Ninguna canción sonando',
+  'lyrics.noSongBody':
+    'Reproduce cualquier canción de Spotify para ver las letras sincronizadas.',
+  'lyrics.searchingFor': 'Buscando letras para {artist} — {title}...',
+  'lyrics.tempUnavailable': 'Letras no disponibles temporalmente',
+  'lyrics.providerUnavailable': 'No se pudo conectar con el proveedor de letras.',
+  'lyrics.plainHeader': 'Letra sin sincronizar · Sin marcas de tiempo en {source}',
+  'lyrics.instrumentalDesc': '{title} no contiene voz.',
+  'lyrics.notAvailableDesc':
+    'No se encontró ninguna letra fiable en LRCLIB para «{title}» de {artist}.',
+  'lyrics.syncButtonLabel': 'Sincronizar',
+  'lyrics.offsetBadge': 'Desfase {offset}',
+  'lyrics.findDifferent': 'Buscar otra letra',
+  'lyrics.timingSyncTitle': 'Sincronización de letra',
+  'lyrics.timingSummaryVideo': 'Vídeo',
+  'lyrics.timingSummaryLyric': 'Letra',
+  'lyrics.timingSummaryIntro': 'Intro',
+  'lyrics.syncToCurrentLine': 'Sincronizar con la línea actual',
+  'lyrics.pickLineInLyrics': 'Elegir línea de la lista',
+  'lyrics.pickingInLyrics': 'Eligiendo en la letra...',
+  'lyrics.clickLinePrompt':
+    'Pulsa cualquier línea inferior para seleccionarla y sincronizar',
+  'lyrics.pickerModalTitle': 'Buscar otra letra y metadatos',
+  'lyrics.pickerModalSub':
+    'Busca manualmente en LRCLIB o corrige el título y el artista',
+  'lyrics.searchLrclib': 'Buscar en LRCLIB',
+  'lyrics.searchingBtn': 'Buscando...',
+  'lyrics.saveArtistTitle': 'Guardar artista y título',
+  'lyrics.useAutoMatch': 'Usar coincidencia automática',
+  'lyrics.adjustPrompt':
+    'Ajusta el título o el artista arriba y pulsa Buscar en LRCLIB.',
+  'lyrics.noLrclibMatches':
+    'No se encontraron coincidencias en LRCLIB para esa búsqueda.',
+  'lyrics.metadataUpdatedShort': 'Metadatos actualizados',
+  'lyrics.syncedWord': 'Sincronizada',
+  'lyrics.plainWord': 'Texto plano',
+
+  'layout.panelsOverlapOne': '1 panel se solapa',
+  'layout.panelsOverlapMany': '{count} paneles se solapan',
+  'layout.presetsAndClock': 'Diseños y reloj',
+  'layout.resetAllQuestion': '¿Restablecer todo?',
+  'layout.defaultBar': 'Barra predeterminada: {bar}',
+  'layout.previewTitle': 'Vista previa de diseño',
+  'layout.overlapsWith': 'Se solapa con {panel}',
+  'layout.queueHiddenPlaceholder': 'Cola (oculta ahora mismo)',
+  'layout.equalHorizontalGap': 'Separación horizontal uniforme ({gap}%)',
+  'player.connectShort': 'Conectar',
+
+  'hub.fullView': 'Vista completa',
+  'hub.connectBanner': 'Conecta Spotify para descubrir y escuchar música.',
+  'hub.recommendedReleases': 'Lanzamientos recomendados',
+  'hub.recentAndTopTracks': 'Escuchadas y favoritas',
+  'hub.emptyAuthenticated':
+    'Busca en Spotify arriba o abre Para ti para cargar canciones.',
+  'hub.emptyUnauthenticated': 'No hay canciones locales ni de Spotify cargadas aún.',
+
+  'sources.subtitle': 'Streaming de Spotify y medios locales',
+  'sources.connecting': 'Conectando...',
+  'sources.uploadedLocal': 'Archivos locales cargados',
+  'sources.notConnected': 'Sin conectar',
+
+  'playlist.modalEditTitleFull': 'Editar detalles de la lista',
+  'playlist.syncsSpotifyNote': 'Se sincroniza directamente con tu cuenta de Spotify.',
+  'playlist.storedLocallyNote':
+    'Guardada localmente en VYBE con portada propia y orden flexible.',
+  'playlist.vybePlaylist': 'Lista de VYBE',
+  'playlist.spotifyPlaylist': 'Lista de Spotify',
+  'playlist.reconnectForModify':
+    'Vuelve a conectar Spotify para permitir la creación de listas y subida de portadas.',
+  'playlist.connectToModify':
+    'Conecta tu cuenta de Spotify para crear o editar listas de Spotify.',
+  'playlist.uploadCover1x1': 'Subir portada 1:1',
+  'playlist.dragToCenter': 'Arrastra para centrar',
+  'playlist.changeImage': 'Cambiar imagen',
+  'playlist.chooseImage': 'Elegir imagen',
+  'playlist.removeCover': 'Quitar portada personalizada',
+  'playlist.publicOnSpotify': 'Pública en Spotify',
+  'playlist.publicVisible': 'Visible en tu perfil de Spotify',
+  'playlist.publicPrivate': 'Privada en tu cuenta de Spotify',
+  'playlist.savingBtn': 'Guardando...',
+  'playlist.saveChangesBtn': 'Guardar cambios',
+  'playlist.enterTitleError': 'Introduce un título para la lista.',
+  'playlist.spotifyCoverScopeErr':
+    'Se creó la lista en Spotify, pero subir una portada propia requiere permisos actualizados (ugc-image-upload).',
+  'playlist.addSongsHeading': 'Añadir canciones a la lista',
+  'playlist.addSongsSub':
+    'Busca canciones en Spotify y añádelas sin interrumpir la música.',
+  'playlist.searchSongsInput': 'Buscar canciones, artistas o álbumes...',
+  'playlist.inPlaylist': 'En la lista',
+  'playlist.inPlaylistCount': 'En la lista ({count})',
+  'playlist.addBtn': 'Añadir',
+  'playlist.noTracksMatching': 'No se encontraron canciones para «{query}».',
+  'playlist.connectInSettings':
+    'Conecta Spotify en Ajustes para buscar canciones del catálogo.',
+  'playlist.yourSpotifyPlaylists': 'Tus listas de Spotify',
+  'playlist.noneYetHint': 'Aún no hay listas. Crea una abajo.',
+  'playlist.customBtn': 'Personalizar',
+  'playlist.playlistShort': 'Lista',
+  'playlist.nameInputShort': 'Nombre de la lista...',
+
+  'library.localCount': '{count} archivos locales',
+  'library.albumsSavedCount': '{count} álbumes guardados',
+  'library.playlistsCountLabel': '{count} listas',
+  'library.favoritesCountLabel': '{count} favoritos',
+  'library.playsCountLabel': '{count} reproducciones recientes',
+  'artist.searchingCatalog': 'Buscando canciones del artista...',
+  'artist.noReleases': 'No hay lanzamientos disponibles.',
+
+  // Remaining View & Settings Keys
+  'home.spotifyForYou': 'Spotify para ti',
+  'home.welcomeBack': 'Hola de nuevo, {name}',
+  'home.exploreSpotify': 'Explorar Spotify',
+  'home.backToStage': 'Volver al escenario 3D',
+  'home.3dStage': 'Escenario 3D',
+  'home.loadingCatalog': 'Cargando tu catálogo de Spotify...',
+  'home.scopeNoticeShort':
+    'Vuelve a conectar Spotify para conceder permisos de escuchadas recientemente, artistas favoritos, canciones top y álbumes guardados.',
+
+  'search.resultsFor': 'Resultados para «{query}»',
+  'search.discoverMusic': 'Descubrir música',
+  'search.discoverSubtitle':
+    'Canciones, artistas, álbumes, EPs, sencillos y listas de Spotify',
+  'search.inputAria': 'Buscar canciones, artistas, álbumes y listas de Spotify',
+  'search.filterAria': 'Filtros de búsqueda',
+  'search.suggestionsTitle': 'Sugerencias',
+  'search.recentAndQuick': 'Búsquedas recientes y sugerencias',
+  'search.suggestionRecent': 'Reciente',
+  'search.suggestionArtist': 'Artista',
+  'search.suggestionTrack': 'Canción',
+  'search.openArtistProfile': 'Abrir perfil del artista',
+  'search.viewArtist': 'Ver artista',
+  'search.openRelease': 'Abrir {type}',
+  'search.releaseLabel': 'Lanzamiento',
+  'search.spotifyPlaylist': 'Lista de Spotify',
+  'search.openPlaylist': 'Abrir lista',
+  'search.seeAllSongs': 'Ver todas las canciones',
+  'search.jumpBackIn': 'Vuelve a escuchar',
+  'search.serverConfigRequired':
+    'Se requiere configurar las credenciales de Spotify en el servidor (SPOTIFY_CLIENT_ID).',
+  'search.noticeTitle': 'Aviso de búsqueda de Spotify',
+
+  'library.summaryLine':
+    '{playlists} listas · {favorites} favoritos · {albums} álbumes guardados',
+  'library.vybePlaylists': 'Tus listas de VYBE',
+  'library.spotifyPlaylists': 'Listas de Spotify',
+  'library.createFirstPlaylist': 'Crear lista',
+  'library.customPlaylistDesc': 'Lista personalizada de VYBE',
+  'library.loadedLocalFiles': 'Archivos locales cargados',
+
+  'album.connectTitle': 'Conecta Spotify para ver álbumes',
+  'album.connectBody':
+    'Inicia sesión con Spotify para abrir listas completas de álbumes, guardar lanzamientos y escuchar canciones.',
+  'album.selectPrompt':
+    'Selecciona un álbum de Spotify desde Buscar, Inicio o la página de un artista para ver sus canciones.',
+  'album.exploreAlbums': 'Explorar álbumes',
+  'album.playAlbum': 'Reproducir álbum',
+  'album.savedInLibrary': 'Guardado en biblioteca',
+  'album.queueButton': 'En cola',
+  'album.addedAllQueue': 'Canciones del álbum añadidas a la cola.',
+  'album.pinnedLocally':
+    'Fijado localmente. Vuelve a conectar Spotify en Ajustes para sincronizar con tu biblioteca.',
+  'album.reconnectToSave':
+    'Vuelve a conectar Spotify para guardar álbumes directamente en tu biblioteca de Spotify.',
+  'album.saveStatusError':
+    'No se pudo actualizar el estado del álbum ahora mismo.',
+  'album.colTitle': 'Título',
+  'album.colDuration': 'Duración',
+  'album.releasedDate': 'Publicado: {date}',
+
+  'artist.connectTitle': 'Conecta Spotify para ver artistas',
+  'artist.connectBody':
+    'Inicia sesión con tu cuenta de Spotify para explorar perfiles de artistas, canciones populares y discografías.',
+  'artist.selectPrompt':
+    'Selecciona un artista desde Buscar, un álbum o la canción actual para ver su perfil.',
+  'artist.playPopular': 'Reproducir populares',
+  'artist.resultsInArtist': 'Resultados en {artist}',
+  'artist.playResults': 'Reproducir resultados',
+  'artist.releasesScanned': '{count} lanzamientos analizados',
+  'artist.noMatchingSongs':
+    'No se encontraron canciones que coincidan con «{query}» en el catálogo de {artist}.',
+  'artist.discography': 'Discografía',
+  'artist.noReleasesInCategory': 'No hay lanzamientos en {category}.',
+  'artist.loadMoreReleases': 'Cargar más lanzamientos',
+  'artist.loadMoreMatchingSongs': 'Cargar más canciones',
+  'artist.followTooltip': 'Seguir al artista en Spotify',
+  'artist.unfollowTooltip': 'Dejar de seguir en Spotify',
+  'artist.followScopeTooltip':
+    'Vuelve a conectar Spotify en Ajustes para seguir artistas',
+
+  'playlist.connectToView':
+    'Conecta tu cuenta de Spotify para ver y reproducir esta lista.',
+  'playlist.editCover': 'Editar portada',
+  'playlist.publicBadge': 'Pública',
+  'playlist.privateBadge': 'Privada',
+  'playlist.ownerScopeBanner':
+    'Vuelve a conectar Spotify para editar canciones, título o portada directamente en Spotify, o guarda una copia local en VYBE.',
+  'playlist.playPlaylist': 'Reproducir lista',
+  'playlist.queueAll': 'Añadir todo a la cola',
+  'playlist.doneAdding': 'Terminar',
+  'playlist.saveLocalCopy': 'Guardar copia local',
+  'playlist.savedLocalCopy': 'Copia local guardada',
+  'playlist.customPlaylistLabel': 'Lista personalizada',
+  'playlist.deleteQuestion': '¿Eliminar lista?',
+  'playlist.noneFound': 'No se encontraron listas.',
+  'playlist.goToLibrary': 'Ir a la biblioteca',
+  'playlist.emptyLocalHint':
+    'Esta lista está vacía. Busca canciones de Spotify aquí para crear tu mezcla.',
+  'playlist.emptySpotifyHint': 'Esta lista de Spotify aún no tiene canciones.',
+
+  'settings.previewingBadge': 'Vista previa',
+  'settings.resetLayoutPresetQuestion': '¿Restablecer todo?',
+  'settings.musicSourceAll': 'Todo',
+  'settings.musicSourceSpotify': 'Spotify',
+  'settings.musicSourceLocal': 'Archivos locales',
+  'settings.capSearch': 'Búsqueda',
+  'settings.capMetadata': 'Metadatos',
+  'settings.capArtwork': 'Carátulas',
+  'settings.capArtists': 'Artistas',
+  'settings.capAlbums': 'Álbumes',
+  'settings.capPlayback': 'Reproducción',
+  'settings.authLabel': 'Autenticación: {req}',
+  'settings.connectPkceTooltip': 'Conectar cuenta de Spotify mediante OAuth PKCE',
+  'settings.missingServerConfig': 'Falta {vars}',
+  'settings.spotifyConnectedMsg': 'Cuenta de Spotify conectada.',
+  'settings.spotifyAuthIncompleteMsg':
+    'La autorización de Spotify no se completó.',
+  'settings.spotifyDisconnectedMsg': 'Spotify desconectado.',
+  'settings.spotifyRefreshedMsg': 'Sesión de Spotify actualizada.',
+  'settings.spotifyRefreshFailMsg':
+    'No se pudo actualizar la sesión; reconecta si ha caducado.',
+  'settings.activeMusicSourceLabel': 'Fuente musical activa:',
+  'settings.diagSpotifyIntegration': 'Integración con Spotify',
+  'settings.diagCacheDedup': 'Caché y deduplicación',
+  'settings.diagClientRedirect': 'Client ID / Redirección:',
+  'settings.diagPersonalization': 'Permiso de personalización:',
+  'settings.diagLibraryFollow': 'Biblioteca / Seguir:',
+  'settings.diagChromeSdk': 'SDK de Chrome:',
+  'settings.diagServerMem': 'Caché en memoria (servidor):',
+  'settings.diagServerInflight': 'Peticiones en curso:',
+  'settings.diagClientIdb': 'Aciertos / Fallos IDB:',
+  'settings.diagClientDedup': 'Deduplicadas en cliente:',
+  'settings.diagLastError': 'Último aviso en cliente:',
+  'settings.diagSet': 'Configurado',
+  'settings.diagMissing': 'Falta',
+  'settings.diagGranted': 'Concedido',
+  'settings.diagYes': 'Sí',
+  'settings.diagNo': 'No',
+  'settings.diagReady': 'Listo',
+  'settings.diagInactive': 'Inactivo',
+  'settings.diagEntries': '{count} entradas',
+  'settings.diagActiveCount': '{count} activas',
+  'settings.diagIdbEntries': '{count} entradas IDB',
+  'settings.diagAuthStatusAuth': 'AUTENTICADO ({product})',
+  'settings.diagAuthStatusReady': 'LISTO PARA CONECTAR',
+  'settings.diagAuthStatusMissing': 'FALTA CONFIGURACIÓN',
+  'settings.profileNoteIntensity': 'Intensidad: {level}',
+  'settings.visProfileWord': 'Perfil {profile}',
+  'settings.missingEnvVarsList': 'Faltan variables de servidor: {vars}',
+  'settings.serverConfigWord': 'Configuración del servidor',
+  'settings.spotifyUserFallback': 'Usuario de Spotify',
+  'settings.freeTier': 'Gratis',
+} as const;
+
+export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {
+  en: EN_TRANSLATIONS,
+  es: ES_TRANSLATIONS,
+};
+
+export function translate(
+  lang: AppLanguage,
+  key: TranslationKey,
+  vars?: Record<string, string | number>
+): string {
+  const dict = TRANSLATIONS[lang] ?? EN_TRANSLATIONS;
+  let template = dict[key] ?? EN_TRANSLATIONS[key] ?? key;
+  if (vars) {
+    for (const [k, v] of Object.entries(vars)) {
+      template = template.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
+    }
+  }
+  return template;
+}
+
+export function getLocalizedPresetCopy(
+  lang: AppLanguage,
+  presetId: LayoutPresetId
+): { name: string; tagline: string; subtitle: string } {
+  const nameKey = `preset.${presetId}.name` as TranslationKey;
+  const tagKey = `preset.${presetId}.tag` as TranslationKey;
+  const descKey = `preset.${presetId}.desc` as TranslationKey;
+  return {
+    name: translate(lang, nameKey),
+    tagline: translate(lang, tagKey),
+    subtitle: translate(lang, descKey),
+  };
+}
+
+export function getLocalizedBarPresetCopy(
+  lang: AppLanguage,
+  presetId: PlaybackBarPresetId
+): { name: string; desc: string } {
+  return {
+    name: translate(lang, `barPreset.${presetId}.name` as TranslationKey),
+    desc: translate(lang, `barPreset.${presetId}.desc` as TranslationKey),
+  };
+}
+
+export function getLocalizedClockFontCopy(
+  lang: AppLanguage,
+  fontId: ClockFontStyle
+): { name: string; desc: string } {
+  return {
+    name: translate(lang, `clockFont.${fontId}.name` as TranslationKey),
+    desc: translate(lang, `clockFont.${fontId}.desc` as TranslationKey),
+  };
+}
+
+export function getLocalizedLyricStyleCopy(
+  lang: AppLanguage,
+  styleId: LyricStylePreset
+): { title: string; desc: string } {
+  if (styleId === 'minimal') {
+    return {
+      title: translate(lang, 'lyricStyle.smooth-flow.name'),
+      desc: translate(lang, 'lyricStyle.smooth-flow.desc'),
+    };
+  }
+  return {
+    title: translate(lang, `lyricStyle.${styleId}.name` as TranslationKey),
+    desc: translate(lang, `lyricStyle.${styleId}.desc` as TranslationKey),
+  };
+}
+
+export function getLocalizedModuleLabel(
+  lang: AppLanguage,
+  moduleId: LayoutModuleId
+): string {
+  return translate(lang, `panel.${moduleId}` as TranslationKey);
+}

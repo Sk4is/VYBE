@@ -2,6 +2,7 @@ import {
   CornerDownRight,
   Disc3,
   Heart,
+  History,
   Library,
   ListPlus,
   Loader2,
@@ -14,9 +15,10 @@ import {
   User,
 } from 'lucide-react';
 import { useVybe } from '../../context/VybeContext';
+import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
 import { startSpotifyAuthPopup } from '../../services/spotifyProvider';
-import { Track } from '../../types/music';
+import { SpotifyAlbumSummary, Track } from '../../types/music';
 import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
 
@@ -39,6 +41,28 @@ export function SpotifyHomeView() {
     togglePlay,
     setHomeSurfaceMode,
   } = useVybe();
+  const { t, formatPlayedAt } = useTranslation();
+
+  const hour = new Date().getHours();
+  const greetingKey =
+    hour < 12
+      ? 'home.greetingMorning'
+      : hour < 20
+        ? 'home.greetingAfternoon'
+        : 'home.greetingEvening';
+
+  const translatePrimaryType = (type: SpotifyAlbumSummary['primaryType']) => {
+    switch (type) {
+      case 'Single':
+        return t('common.single');
+      case 'EP':
+        return t('common.ep');
+      case 'Compilation':
+        return t('common.compilation');
+      default:
+        return t('common.album');
+    }
+  };
 
   const handleConnectSpotify = async () => {
     try {
@@ -57,6 +81,15 @@ export function SpotifyHomeView() {
       return;
     }
     playTrackList(tracks, index);
+  };
+
+  const handleOpenFullHistory = () => {
+    try {
+      window.sessionStorage.setItem('vybe_library_initial_tab', 'history');
+    } catch {
+      // Ignore storage errors
+    }
+    navigateTo('library');
   };
 
   const renderTrackArtists = (track: Track) => {
@@ -98,29 +131,25 @@ export function SpotifyHomeView() {
   // Unauthenticated state: clean Spotify sign-in invitation
   if (!spotifyStatus?.authenticated) {
     return (
-      <div className="w-full h-full overflow-y-auto vybe-scroll px-5 sm:px-8 pt-20 pb-40">
+      <div className="w-full h-full overflow-y-auto vybe-scroll px-4 sm:px-8 pt-20 pb-40">
         <div className="max-w-3xl mx-auto min-h-[60vh] flex items-center justify-center">
-          <div className="w-full vybe-glass-floating rounded-3xl p-8 sm:p-10 text-center space-y-5">
+          <div className="w-full vybe-glass-floating rounded-3xl p-6 sm:p-10 text-center space-y-5">
             <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
               <Sparkles className="w-7 h-7 text-emerald-300" />
             </div>
 
             <div className="space-y-2">
               <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight">
-                Your Spotify Stage Awaits
+                {t('home.connectCardTitle')}
               </h1>
               <p className="text-sm text-zinc-300 max-w-lg mx-auto leading-relaxed">
-                Connect your Spotify account to discover personalized mixes,
-                recently played tracks, top artists, albums, and full Premium
-                playback in Google Chrome.
+                {t('home.connectCardBody')}
               </p>
             </div>
 
             {spotifyStatus && !spotifyStatus.configured ? (
               <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-400/25 rounded-2xl px-4 py-3 max-w-md mx-auto">
-                Spotify client credentials are not configured on this server
-                yet. Add SPOTIFY_CLIENT_ID in the server environment to enable
-                sign-in.
+                {t('search.serverConfigRequired')}
               </p>
             ) : (
               <div className="flex flex-wrap items-center justify-center gap-3 pt-1">
@@ -129,14 +158,14 @@ export function SpotifyHomeView() {
                   onClick={() => void handleConnectSpotify()}
                   className="px-6 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold transition-all shadow-lg"
                 >
-                  Connect Spotify
+                  {t('home.connectButton')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setHomeSurfaceMode('stage')}
                   className="px-5 py-2.5 rounded-full vybe-glass-subtle hover:bg-white/15 text-zinc-100 text-sm font-medium transition-colors"
                 >
-                  Back to 3D Stage
+                  {t('home.backToStage')}
                 </button>
               </div>
             )}
@@ -147,22 +176,22 @@ export function SpotifyHomeView() {
   }
 
   return (
-    <div className="w-full h-full overflow-y-auto vybe-scroll px-5 sm:px-8 pt-20 pb-40">
+    <div className="w-full h-full overflow-y-auto vybe-scroll px-4 sm:px-8 pt-20 pb-40">
       <div className="max-w-6xl mx-auto space-y-8">
         {/* Header Bar */}
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
             <p className="text-[11px] uppercase tracking-[0.2em] text-zinc-400">
-              Spotify For You
+              {t(greetingKey)} · {t('home.spotifyForYou')}
             </p>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight mt-0.5">
               {spotifyStatus.displayName
-                ? `Welcome back, ${spotifyStatus.displayName}`
-                : 'Explore Spotify'}
+                ? t('home.welcomeBack', { name: spotifyStatus.displayName })
+                : t('home.exploreSpotify')}
             </h1>
           </div>
 
-          <div className="flex items-center gap-2">
+          <div className="flex flex-wrap items-center gap-2">
             <button
               type="button"
               onClick={() => void refreshHomeFeed(true)}
@@ -172,7 +201,7 @@ export function SpotifyHomeView() {
               <RefreshCw
                 className={`w-3.5 h-3.5 ${homeFeedLoading ? 'animate-spin' : ''}`}
               />
-              <span>Refresh</span>
+              <span>{t('common.refresh')}</span>
             </button>
 
             <button
@@ -181,7 +210,7 @@ export function SpotifyHomeView() {
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl vybe-glass-subtle hover:bg-white/15 text-xs font-medium text-zinc-200 transition-colors"
             >
               <Search className="w-3.5 h-3.5" />
-              <span>Search</span>
+              <span>{t('nav.search')}</span>
             </button>
 
             <button
@@ -190,7 +219,7 @@ export function SpotifyHomeView() {
               className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-medium text-white transition-colors"
             >
               <Disc3 className="w-3.5 h-3.5" />
-              <span>3D Stage</span>
+              <span>{t('home.3dStage')}</span>
             </button>
           </div>
         </div>
@@ -198,16 +227,13 @@ export function SpotifyHomeView() {
         {/* Missing Personalization Scopes Banner */}
         {homeFeed?.needsScopeReconnect && (
           <div className="vybe-glass-subtle rounded-2xl border border-emerald-400/25 px-4 py-3 flex flex-wrap items-center justify-between gap-3">
-            <p className="text-xs text-zinc-200">
-              Reconnect Spotify once to grant permissions for Recently Played,
-              Top Artists, Top Tracks, and Saved Albums.
-            </p>
+            <p className="text-xs text-zinc-200">{t('home.scopeNoticeShort')}</p>
             <button
               type="button"
               onClick={() => void handleConnectSpotify()}
               className="px-3.5 py-1.5 rounded-xl bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors shrink-0"
             >
-              Reconnect Spotify
+              {t('home.reconnectSpotify')}
             </button>
           </div>
         )}
@@ -220,7 +246,7 @@ export function SpotifyHomeView() {
               onClick={() => void refreshHomeFeed(true)}
               className="px-3 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white shrink-0"
             >
-              Retry
+              {t('common.retry')}
             </button>
           </div>
         )}
@@ -230,7 +256,7 @@ export function SpotifyHomeView() {
           <div className="space-y-6 py-4">
             <div className="flex items-center gap-2 text-xs text-zinc-400">
               <Loader2 className="w-4 h-4 animate-spin" />
-              <span>Loading your Spotify catalog...</span>
+              <span>{t('home.loadingCatalog')}</span>
             </div>
             <div className="grid grid-cols-2 sm:grid-cols-4 lg:grid-cols-6 gap-4">
               {Array.from({ length: 6 }).map((_, idx) => (
@@ -252,22 +278,35 @@ export function SpotifyHomeView() {
             {/* Recently Played */}
             {homeFeed.recentlyPlayed.length > 0 && (
               <section className="space-y-3">
-                <div className="flex items-center justify-between">
-                  <h2 className="font-display text-lg font-semibold text-white">
-                    Recently Played
-                  </h2>
-                  <button
-                    type="button"
-                    onClick={() => playTrackList(homeFeed.recentlyPlayed, 0)}
-                    className="text-xs text-zinc-300 hover:text-white transition-colors"
-                  >
-                    Play all
-                  </button>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <div className="flex items-center gap-2">
+                    <History className="w-4 h-4 text-zinc-400" />
+                    <h2 className="font-display text-lg font-semibold text-white">
+                      {t('home.recentlyPlayed')}
+                    </h2>
+                  </div>
+                  <div className="flex items-center gap-3">
+                    <button
+                      type="button"
+                      onClick={handleOpenFullHistory}
+                      className="text-xs text-zinc-300 hover:text-white transition-colors"
+                    >
+                      {t('home.viewFullHistory')}
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => playTrackList(homeFeed.recentlyPlayed, 0)}
+                      className="text-xs text-zinc-300 hover:text-white transition-colors font-medium"
+                    >
+                      {t('common.playAll')}
+                    </button>
+                  </div>
                 </div>
 
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                   {homeFeed.recentlyPlayed.slice(0, 12).map((track, idx) => {
                     const active = currentTrack?.id === track.id;
+                    const playedLabel = formatPlayedAt(track.playedAt);
                     return (
                       <div
                         key={`${track.id}-${idx}`}
@@ -286,7 +325,7 @@ export function SpotifyHomeView() {
                             className={`absolute bottom-2 right-2 w-8 h-8 rounded-full flex items-center justify-center shadow-lg transition-all ${
                               active
                                 ? 'opacity-100 bg-white text-zinc-950'
-                                : 'opacity-0 translate-y-1 group-hover:opacity-100 group-hover:translate-y-0 bg-emerald-500 text-zinc-950'
+                                : 'opacity-90 sm:opacity-0 sm:translate-y-1 sm:group-hover:opacity-100 sm:group-hover:translate-y-0 bg-emerald-500 text-zinc-950'
                             }`}
                           >
                             {active && isPlaying ? (
@@ -302,6 +341,11 @@ export function SpotifyHomeView() {
                         <p className="text-[11px] text-zinc-400 truncate mt-0.5">
                           {renderTrackArtists(track)}
                         </p>
+                        {playedLabel && (
+                          <p className="text-[10px] text-zinc-500 truncate mt-0.5">
+                            {playedLabel}
+                          </p>
+                        )}
                       </div>
                     );
                   })}
@@ -315,7 +359,7 @@ export function SpotifyHomeView() {
                 <div className="flex items-center gap-2">
                   <Library className="w-4 h-4 text-zinc-400" />
                   <h2 className="font-display text-lg font-semibold text-white">
-                    Your Spotify Playlists
+                    {t('home.yourPlaylists')}
                   </h2>
                 </div>
 
@@ -340,7 +384,8 @@ export function SpotifyHomeView() {
                         {pl.title}
                       </p>
                       <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                        {pl.ownerName} · {pl.trackCount} tracks
+                        {pl.ownerName} ·{' '}
+                        {t('album.tracksCount', { count: pl.trackCount })}
                       </p>
                     </button>
                   ))}
@@ -354,7 +399,7 @@ export function SpotifyHomeView() {
                 <div className="flex items-center gap-2">
                   <User className="w-4 h-4 text-zinc-400" />
                   <h2 className="font-display text-lg font-semibold text-white">
-                    Your Top Artists
+                    {t('home.topArtists')}
                   </h2>
                 </div>
 
@@ -383,7 +428,7 @@ export function SpotifyHomeView() {
                         {artist.name}
                       </p>
                       <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                        {artist.genres?.[0] || 'Artist'}
+                        {artist.genres?.[0] || t('common.artist')}
                       </p>
                     </button>
                   ))}
@@ -398,7 +443,7 @@ export function SpotifyHomeView() {
                   <div className="flex items-center gap-2">
                     <Music2 className="w-4 h-4 text-zinc-400" />
                     <h2 className="font-display text-lg font-semibold text-white">
-                      Your Top Tracks
+                      {t('home.topTracks')}
                     </h2>
                   </div>
                   <button
@@ -406,7 +451,7 @@ export function SpotifyHomeView() {
                     onClick={() => playTrackList(homeFeed.topTracks, 0)}
                     className="text-xs text-zinc-300 hover:text-white transition-colors"
                   >
-                    Play all
+                    {t('common.playAll')}
                   </button>
                 </div>
 
@@ -448,23 +493,24 @@ export function SpotifyHomeView() {
                           </p>
                           <div className="flex items-center gap-1.5 text-[11px] text-zinc-400 truncate">
                             {renderTrackArtists(track)}
-                            {track.albumTitle && track.albumId.startsWith('sp-alb-') && (
-                              <>
-                                <span>·</span>
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    navigateTo('album', {
-                                      albumId: track.albumId,
-                                    });
-                                  }}
-                                  className="hover:text-white hover:underline underline-offset-2 truncate"
-                                >
-                                  {track.albumTitle}
-                                </button>
-                              </>
-                            )}
+                            {track.albumTitle &&
+                              track.albumId.startsWith('sp-alb-') && (
+                                <>
+                                  <span>·</span>
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      navigateTo('album', {
+                                        albumId: track.albumId,
+                                      });
+                                    }}
+                                    className="hover:text-white hover:underline underline-offset-2 truncate"
+                                  >
+                                    {track.albumTitle}
+                                  </button>
+                                </>
+                              )}
                           </div>
                         </div>
 
@@ -476,7 +522,9 @@ export function SpotifyHomeView() {
                             type="button"
                             onClick={() => toggleFavoriteTrack(track.id, track)}
                             aria-label={
-                              liked ? 'Remove favorite' : 'Add favorite'
+                              liked
+                                ? t('common.removeFavorite')
+                                : t('common.favorite')
                             }
                             className={`p-1.5 rounded-lg transition-colors ${
                               liked
@@ -496,8 +544,8 @@ export function SpotifyHomeView() {
                           <button
                             type="button"
                             onClick={() => playNext(track.id, track)}
-                            aria-label={`Play ${track.title} next`}
-                            title="Play next"
+                            aria-label={t('common.playNext')}
+                            title={t('common.playNext')}
                             className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
                           >
                             <CornerDownRight className="w-3.5 h-3.5" />
@@ -505,8 +553,8 @@ export function SpotifyHomeView() {
                           <button
                             type="button"
                             onClick={() => addToQueue(track.id, track)}
-                            aria-label={`Add ${track.title} to queue`}
-                            title="Add to queue"
+                            aria-label={t('common.addToQueue')}
+                            title={t('common.addToQueue')}
                             className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
                           >
                             <ListPlus className="w-3.5 h-3.5" />
@@ -526,16 +574,14 @@ export function SpotifyHomeView() {
             {homeFeed.savedAlbums.length > 0 && (
               <section className="space-y-3">
                 <h2 className="font-display text-lg font-semibold text-white">
-                  Saved Albums
+                  {t('home.savedAlbums')}
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                   {homeFeed.savedAlbums.slice(0, 12).map((alb) => (
                     <button
                       key={alb.id}
                       type="button"
-                      onClick={() =>
-                        navigateTo('album', { albumId: alb.id })
-                      }
+                      onClick={() => navigateTo('album', { albumId: alb.id })}
                       className="group text-left vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-3 transition-all"
                     >
                       <div className="aspect-square rounded-xl overflow-hidden mb-2.5 bg-zinc-900">
@@ -549,7 +595,10 @@ export function SpotifyHomeView() {
                         {alb.title}
                       </p>
                       <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                        {alb.artistName} · {alb.releaseDate.slice(0, 4)}
+                        {alb.artistName}
+                        {alb.releaseDate
+                          ? ` · ${alb.releaseDate.slice(0, 4)}`
+                          : ''}
                       </p>
                     </button>
                   ))}
@@ -561,16 +610,14 @@ export function SpotifyHomeView() {
             {homeFeed.newReleases.length > 0 && (
               <section className="space-y-3">
                 <h2 className="font-display text-lg font-semibold text-white">
-                  New Releases
+                  {t('home.newReleases')}
                 </h2>
                 <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                   {homeFeed.newReleases.slice(0, 12).map((alb) => (
                     <button
                       key={alb.id}
                       type="button"
-                      onClick={() =>
-                        navigateTo('album', { albumId: alb.id })
-                      }
+                      onClick={() => navigateTo('album', { albumId: alb.id })}
                       className="group text-left vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-3 transition-all"
                     >
                       <div className="aspect-square rounded-xl overflow-hidden mb-2.5 bg-zinc-900">
@@ -584,7 +631,8 @@ export function SpotifyHomeView() {
                         {alb.title}
                       </p>
                       <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                        {alb.artistName} · {alb.primaryType}
+                        {alb.artistName} ·{' '}
+                        {translatePrimaryType(alb.primaryType)}
                       </p>
                     </button>
                   ))}

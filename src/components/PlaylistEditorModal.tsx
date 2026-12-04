@@ -10,6 +10,7 @@ import {
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import {
   createSpotifyPlaylist,
   SpotifyServiceError,
@@ -59,6 +60,7 @@ export function PlaylistEditorModal({
     updatePlaylistDetails,
     setMenuInteracting,
   } = useVybe();
+  const { t } = useTranslation();
 
   const [destination, setDestination] = useState<'local' | 'spotify'>(
     initial?.kind || 'local'
@@ -205,7 +207,7 @@ export function PlaylistEditorModal({
     e.preventDefault();
     const trimmedName = name.trim();
     if (!trimmedName) {
-      setError('Enter a playlist title.');
+      setError(t('playlist.enterTitleError'));
       return;
     }
 
@@ -270,9 +272,7 @@ export function PlaylistEditorModal({
         if (croppedDataUrl) {
           if (!canUploadSpotifyCover) {
             setSaving(false);
-            setError(
-              'Spotify playlist was created, but custom cover upload needs updated Spotify permissions (ugc-image-upload).'
-            );
+            setError(t('playlist.spotifyCoverScopeErr'));
             await refreshHomeFeed(true);
             onSaved?.({ kind: 'spotify', id: created.id });
             return;
@@ -326,7 +326,7 @@ export function PlaylistEditorModal({
         aria-modal="true"
         aria-labelledby="playlist-editor-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-xl max-h-[90vh] overflow-y-auto vybe-scroll rounded-3xl vybe-glass-strong border border-white/15 p-5 sm:p-6 shadow-2xl"
+        className="w-full max-w-[95vw] sm:max-w-xl max-h-[90vh] overflow-y-auto vybe-scroll rounded-3xl vybe-glass-strong border border-white/15 p-5 sm:p-6 shadow-2xl"
       >
         <div className="flex items-center justify-between gap-3 mb-5">
           <div>
@@ -334,19 +334,21 @@ export function PlaylistEditorModal({
               id="playlist-editor-title"
               className="text-lg font-semibold text-white tracking-tight"
             >
-              {mode === 'create' ? 'Create Playlist' : 'Edit Playlist Details'}
+              {mode === 'create'
+                ? t('playlist.modalCreateTitle')
+                : t('playlist.modalEditTitleFull')}
             </h2>
             <p className="text-xs text-zinc-400 mt-0.5">
               {destination === 'spotify'
-                ? 'Syncs directly with your Spotify account.'
-                : 'Stored locally in VYBE with custom artwork and flexible ordering.'}
+                ? t('playlist.syncsSpotifyNote')
+                : t('playlist.storedLocallyNote')}
             </p>
           </div>
           <button
             type="button"
             disabled={saving}
             onClick={onClose}
-            aria-label="Close modal"
+            aria-label={t('common.close')}
             className="w-8 h-8 rounded-full flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
           >
             <X className="w-4 h-4" />
@@ -365,7 +367,7 @@ export function PlaylistEditorModal({
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                VYBE Playlist
+                {t('playlist.vybePlaylist')}
               </button>
               <button
                 type="button"
@@ -376,7 +378,7 @@ export function PlaylistEditorModal({
                     : 'text-zinc-400 hover:text-white'
                 }`}
               >
-                Spotify Playlist
+                {t('playlist.spotifyPlaylist')}
               </button>
             </div>
           )}
@@ -385,8 +387,8 @@ export function PlaylistEditorModal({
             <div className="p-3.5 rounded-2xl bg-amber-500/10 border border-amber-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
               <p className="text-xs text-amber-100 leading-relaxed">
                 {spotifyStatus?.authenticated
-                  ? 'Reconnect Spotify to grant playlist creation and cover upload permissions.'
-                  : 'Connect your Spotify account to create or edit Spotify playlists.'}
+                  ? t('playlist.reconnectForModify')
+                  : t('playlist.connectToModify')}
               </p>
               <button
                 type="button"
@@ -395,10 +397,10 @@ export function PlaylistEditorModal({
                 className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 text-xs font-medium text-amber-100 shrink-0 transition-colors"
               >
                 {reconnecting
-                  ? 'Connecting...'
+                  ? t('sources.connecting')
                   : spotifyStatus?.authenticated
-                    ? 'Reconnect Spotify'
-                    : 'Connect Spotify'}
+                    ? t('home.reconnectSpotify')
+                    : t('nav.connectSpotify')}
               </button>
             </div>
           )}
@@ -463,7 +465,9 @@ export function PlaylistEditorModal({
                     className="w-full h-full flex flex-col items-center justify-center gap-2 text-zinc-400 hover:text-white hover:bg-white/5 transition-colors"
                   >
                     <ImagePlus className="w-7 h-7 opacity-75" />
-                    <span className="text-xs font-medium">Upload 1:1 Cover</span>
+                    <span className="text-xs font-medium">
+                      {t('playlist.uploadCover1x1')}
+                    </span>
                   </button>
                 )}
               </div>
@@ -479,12 +483,12 @@ export function PlaylistEditorModal({
                       step={0.05}
                       value={cropZoom}
                       onChange={(e) => setCropZoom(Number(e.target.value))}
-                      aria-label="Zoom cover crop"
+                      aria-label={t('playlist.coverLabel')}
                       className="w-full accent-white h-1"
                     />
                   </div>
                   <div className="flex items-center justify-between text-[11px] text-zinc-400">
-                    <span>Drag image to center</span>
+                    <span>{t('playlist.dragToCenter')}</span>
                     <button
                       type="button"
                       onClick={() => {
@@ -495,7 +499,7 @@ export function PlaylistEditorModal({
                       className="inline-flex items-center gap-1 text-zinc-300 hover:text-white"
                     >
                       <RotateCcw className="w-3 h-3" />
-                      Reset
+                      {t('common.reset')}
                     </button>
                   </div>
                 </div>
@@ -519,8 +523,8 @@ export function PlaylistEditorModal({
                   className="px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-zinc-200 hover:text-white transition-colors"
                 >
                   {cropImageEl || (existingArtwork && !removeCoverRequested)
-                    ? 'Change Image'
-                    : 'Choose Image'}
+                    ? t('playlist.changeImage')
+                    : t('playlist.chooseImage')}
                 </button>
                 {(cropImageEl ||
                   (destination === 'local' &&
@@ -530,7 +534,7 @@ export function PlaylistEditorModal({
                     type="button"
                     onClick={handleRemoveCover}
                     className="p-1.5 rounded-xl bg-white/5 hover:bg-rose-500/20 text-zinc-400 hover:text-rose-200 transition-colors"
-                    title="Remove custom cover"
+                    title={t('playlist.removeCover')}
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                   </button>
@@ -545,7 +549,7 @@ export function PlaylistEditorModal({
                   htmlFor="playlist-name-input"
                   className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
-                  Playlist Title
+                  {t('playlist.nameLabel')}
                 </label>
                 <input
                   id="playlist-name-input"
@@ -553,7 +557,7 @@ export function PlaylistEditorModal({
                   maxLength={100}
                   value={name}
                   onChange={(e) => setName(e.target.value)}
-                  placeholder="Late Night Vinyl, Focus Flow..."
+                  placeholder={t('playlist.namePlaceholder')}
                   autoFocus
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white/30"
                 />
@@ -564,7 +568,7 @@ export function PlaylistEditorModal({
                   htmlFor="playlist-desc-input"
                   className="block text-xs font-medium text-zinc-300 mb-1.5"
                 >
-                  Description
+                  {t('playlist.descLabel')}
                 </label>
                 <textarea
                   id="playlist-desc-input"
@@ -572,7 +576,7 @@ export function PlaylistEditorModal({
                   maxLength={300}
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
-                  placeholder="Optional mood notes, curation theme, or session vibe..."
+                  placeholder={t('playlist.descPlaceholder')}
                   className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white/30 resize-none"
                 />
               </div>
@@ -581,12 +585,12 @@ export function PlaylistEditorModal({
                 <label className="flex items-center justify-between px-3.5 py-2.5 rounded-xl bg-white/5 border border-white/10 cursor-pointer">
                   <div>
                     <span className="text-xs font-medium text-white block">
-                      Public on Spotify
+                      {t('playlist.publicOnSpotify')}
                     </span>
                     <span className="text-[11px] text-zinc-400">
                       {isPublic
-                        ? 'Visible on your Spotify profile'
-                        : 'Private to your Spotify account'}
+                        ? t('playlist.publicVisible')
+                        : t('playlist.publicPrivate')}
                     </span>
                   </div>
                   <input
@@ -614,7 +618,7 @@ export function PlaylistEditorModal({
               onClick={onClose}
               className="px-4 py-2 rounded-xl text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
             >
-              Cancel
+              {t('common.cancel')}
             </button>
             <button
               type="submit"
@@ -628,10 +632,10 @@ export function PlaylistEditorModal({
               {saving && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
               <span>
                 {saving
-                  ? 'Saving...'
+                  ? t('playlist.savingBtn')
                   : mode === 'create'
-                    ? 'Create Playlist'
-                    : 'Save Changes'}
+                    ? t('playlist.modalCreateTitle')
+                    : t('playlist.saveChangesBtn')}
               </span>
             </button>
           </div>

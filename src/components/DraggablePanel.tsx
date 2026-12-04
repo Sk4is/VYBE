@@ -2,6 +2,7 @@ import { GripHorizontal } from 'lucide-react';
 import React, { useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { MODULE_CONSTRAINTS } from '../data/layoutPresets';
+import { useTranslation } from '../i18n/useTranslation';
 import { LayoutModuleId } from '../types/music';
 import { useLayoutEditorContext } from './LayoutEditor';
 
@@ -33,11 +34,13 @@ export function DraggablePanel({
   } = useVybe();
 
   const editorCtx = useLayoutEditorContext();
+  const { t, moduleLabel } = useTranslation();
   const [dragging, setDragging] = useState(false);
   const [resizing, setResizing] = useState(false);
 
   const geom = getModuleGeometry(moduleId);
   const constraint = MODULE_CONSTRAINTS[moduleId];
+  const localizedLabel = moduleLabel(moduleId);
   const isSelected = isEditingLayout && selectedLayoutModule === moduleId;
   const overlapsWith = editorCtx?.collidingModules?.[moduleId] ?? [];
   const hasCollision = isEditingLayout && overlapsWith.length > 0;
@@ -238,7 +241,7 @@ export function DraggablePanel({
     <div
       data-layout-module={moduleId}
       role={isEditingLayout ? 'region' : undefined}
-      aria-label={isEditingLayout ? `${constraint.label} layout panel` : undefined}
+      aria-label={isEditingLayout ? localizedLabel : undefined}
       tabIndex={isEditingLayout ? 0 : undefined}
       onKeyDown={handleKeyDown}
       onPointerDown={startDrag}
@@ -294,10 +297,10 @@ export function DraggablePanel({
             <GripHorizontal
               className={`w-3 h-3 ${hasCollision ? 'text-rose-300' : 'text-amber-300'}`}
             />
-            <span>{constraint.label}</span>
+            <span>{localizedLabel}</span>
             {hasCollision && (
               <span className="text-rose-300 font-semibold">
-                · Overlaps {overlapsWith[0]}
+                · {t('layout.overlapsWith', { panel: overlapsWith[0] })}
               </span>
             )}
             {(dragging || resizing || isSelected) && !hasCollision && (
@@ -333,7 +336,7 @@ export function DraggablePanel({
                   key={h.dir}
                   type="button"
                   data-resize-handle="true"
-                  aria-label={`Resize ${constraint.label} ${h.dir}`}
+                  aria-label={`${localizedLabel} ${h.dir}`}
                   onPointerDown={(e) => startResize(h.dir, e)}
                   className={`absolute ${h.cls} w-3.5 h-3.5 rounded-full bg-white border-2 border-zinc-900 shadow-md hover:scale-125 transition-transform pointer-events-auto`}
                 />

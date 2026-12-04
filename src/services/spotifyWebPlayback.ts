@@ -33,6 +33,7 @@ export interface SpotifyWebPlayerState {
   durationSec: number;
   uri?: string;
   track?: SpotifySdkTrackSnapshot;
+  previousTrackUris?: string[];
 }
 
 interface SpotifySdkRawTrack {
@@ -62,6 +63,7 @@ interface SpotifySdkPlayerInstance {
     duration: number;
     track_window?: {
       current_track?: SpotifySdkRawTrack;
+      previous_tracks?: SpotifySdkRawTrack[];
     };
   } | null>;
 }
@@ -313,6 +315,8 @@ export class SpotifyWebPlaybackController {
   private statusMessage: string | null = null;
   private failureCode: SpotifySdkFailureCode = null;
   private pollTimer: number | null = null;
+  private destroyed = false;
+  private lastPollWasPlaying = false;
   private onState: (state: SpotifyWebPlayerState) => void;
   private onStatus: (
     status: SpotifySdkStatus,
@@ -349,6 +353,7 @@ export class SpotifyWebPlaybackController {
     message: string | null,
     failureCode: SpotifySdkFailureCode = null
   ) {
+    if (this.destroyed && status !== 'idle') return;
     this.status = status;
     this.statusMessage = message;
     this.failureCode = failureCode;
@@ -363,6 +368,7 @@ export class SpotifyWebPlaybackController {
   }
 
   async init(initialVolume = 0.75): Promise<boolean> {
+    this.destroyed = false;
     if (this.status === 'ready' && this.deviceId) return true;
     // Prevent repeated initialization loops once browser DRM/account incompatibility is confirmed
     if (this.status === 'initializing' || this.status === 'unsupported') {
@@ -370,6 +376,7 @@ export class SpotifyWebPlaybackController {
     }
 
     const compat = await probeDrmPlaybackCapabilities();
+    if (this.destroyed) return false;
     if (!compat.drmSupported) {
       this.setStatus('unsupported', compat.reason, 'EME_UNSUPPORTED');
       return false;
@@ -513,23 +520,32 @@ export class SpotifyWebPlaybackController {
         });
 
         player.addListener('player_state_changed', (payload) => {
+          if (this.destroyed) return;
           const st = payload as {
             paused?: boolean;
             position?: number;
             duration?: number;
-            track_window?: { current_track?: SpotifySdkRawTrack };
+            track_window?: {
+              current_track?: SpotifySdkRawTrack;
+              previous_tracks?: SpotifySdkRawTrack[];
+            };
           } | null;
           if (!st) return;
+          this.lastPollWasPlaying = !st.paused;
           const track = mapSdkTrackSnapshot(
             st.track_window?.current_track,
             st.duration
           );
+          const previousTrackUris = (st.track_window?.previous_tracks || [])
+            .map((t) => t?.uri)
+            .filter((u): u is string => Boolean(u));
           this.onState({
             isPlaying: !st.paused,
             positionSec: (st.position || 0) / 1000,
             durationSec: (st.duration || 0) / 1000,
             uri: st.track_window?.current_track?.uri,
             track,
+            previousTrackUris,
           });
         });
 
@@ -555,20 +571,27 @@ export class SpotifyWebPlaybackController {
   private startPolling() {
     if (this.pollTimer !== null) return;
     this.pollTimer = window.setInterval(async () => {
-      if (!this.player || this.status !== 'ready') return;
+      if (this.destroyed || !this.player || this.status !== 'ready') return;
       try {
         const st = await this.player.getCurrentState();
-        if (!st || st.paused) return;
+        if (this.destroyed || !st) return;
+        const pausedTransition = st.paused && this.lastPollWasPlaying;
+        if (st.paused && !pausedTransition) return;
+        this.lastPollWasPlaying = !st.paused;
         const track = mapSdkTrackSnapshot(
           st.track_window?.current_track,
           st.duration
         );
+        const previousTrackUris = (st.track_window?.previous_tracks || [])
+          .map((t) => t?.uri)
+          .filter((u): u is string => Boolean(u));
         this.onState({
-          isPlaying: true,
+          isPlaying: !st.paused,
           positionSec: (st.position || 0) / 1000,
           durationSec: (st.duration || 0) / 1000,
           uri: st.track_window?.current_track?.uri,
           track,
+          previousTrackUris,
         });
       } catch {
         // Ignore transient SDK state read errors
@@ -631,6 +654,8 @@ export class SpotifyWebPlaybackController {
   }
 
   destroy(): void {
+    this.destroyed = true;
+    this.lastPollWasPlaying = false;
     this.stopPolling();
     try {
       this.player?.disconnect();

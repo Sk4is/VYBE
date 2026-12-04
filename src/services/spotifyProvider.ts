@@ -7,6 +7,7 @@ import {
   SpotifyConnectDevice,
   SpotifyHomeFeed,
   SpotifyPlaylistDetailData,
+  SpotifyRecentlyPlayedResponse,
   SpotifySearchFilter,
   SpotifySearchResponse,
   SpotifyStatusInfo,
@@ -313,6 +314,24 @@ export async function fetchSpotifyHome(
     await setPersistentCache(cacheKey, 'home', data);
     return data;
   });
+}
+
+export async function fetchSpotifyRecentlyPlayed(
+  forceRefresh = false,
+  signal?: AbortSignal
+): Promise<SpotifyRecentlyPlayedResponse> {
+  const res = await fetch(
+    `/api/spotify/recently-played${forceRefresh ? '?refresh=1' : ''}`,
+    {
+      signal,
+      credentials: 'include',
+      cache: 'no-store',
+    }
+  );
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return (await res.json()) as SpotifyRecentlyPlayedResponse;
 }
 
 export async function searchSpotifyCatalog(

@@ -9,6 +9,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { formatTime } from '../services/musicProvider';
 import { SEARCH_DEBOUNCE_MS } from '../services/musicSearchService';
 import {
@@ -39,6 +40,7 @@ export function MusicHubPanels() {
     togglePlay,
     navigateTo,
   } = useVybe();
+  const { t } = useTranslation();
 
   const [loading, setLoading] = useState(false);
   const [warning, setWarning] = useState<string | null>(null);
@@ -147,7 +149,7 @@ export function MusicHubPanels() {
 
   return (
     <section
-      aria-label="Music Hub Explorer"
+      aria-label={t('panel.searchPanel')}
       className="w-full h-full vybe-glass-floating rounded-3xl p-4 flex flex-col gap-3 overflow-hidden"
     >
       {/* Search Bar */}
@@ -158,8 +160,8 @@ export function MusicHubPanels() {
             type="search"
             value={searchQuery}
             onChange={(e) => setSearchQuery(e.target.value)}
-            placeholder="Search Spotify songs, artists, albums..."
-            aria-label="Search Music Hub"
+            placeholder={t('hub.searchPlaceholder')}
+            aria-label={t('nav.search')}
             className="w-full pl-8 pr-3 py-2 rounded-xl text-xs text-white placeholder:text-zinc-400 bg-white/[0.07] border border-white/10 focus:outline-none focus:ring-1 focus:ring-white/30"
           />
         </div>
@@ -168,7 +170,7 @@ export function MusicHubPanels() {
           onClick={() => navigateTo('search')}
           className="px-3 py-2 rounded-xl text-[11px] font-medium vybe-glass-subtle text-zinc-200 hover:text-white hover:bg-white/15 shrink-0"
         >
-          Full View
+          {t('hub.fullView')}
         </button>
       </div>
 
@@ -183,7 +185,7 @@ export function MusicHubPanels() {
 
         {!spAuthenticated && (
           <div className="px-3 py-2.5 rounded-xl bg-emerald-500/10 border border-emerald-400/20 flex items-center justify-between gap-2 text-[11px] text-emerald-100">
-            <span>Connect Spotify to discover and stream music.</span>
+            <span>{t('hub.connectBanner')}</span>
             <button
               type="button"
               onClick={() =>
@@ -191,7 +193,7 @@ export function MusicHubPanels() {
               }
               className="px-2.5 py-1 rounded-lg bg-emerald-500 hover:bg-emerald-400 text-zinc-950 font-semibold shrink-0"
             >
-              Connect
+              {t('player.connectShort')}
             </button>
           </div>
         )}
@@ -199,7 +201,7 @@ export function MusicHubPanels() {
         {loading && (
           <div className="py-6 flex items-center justify-center gap-2 text-xs text-zinc-300">
             <Loader2 className="w-4 h-4 animate-spin" />
-            <span>Searching Spotify...</span>
+            <span>{t('search.searching')}</span>
           </div>
         )}
 
@@ -207,7 +209,7 @@ export function MusicHubPanels() {
         {displayedArtists.length > 0 && (
           <div>
             <h3 className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
-              {q ? 'Artists' : 'Your Top Artists'}
+              {q ? t('search.artists') : t('home.topArtists')}
             </h3>
             <div className="flex flex-wrap gap-1.5">
               {displayedArtists.slice(0, 6).map((a) => (
@@ -231,7 +233,7 @@ export function MusicHubPanels() {
         {displayedAlbums.length > 0 && (
           <div>
             <h3 className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
-              {q ? 'Albums, EPs & Singles' : 'Recommended Releases'}
+              {q ? t('search.albums') : t('hub.recommendedReleases')}
             </h3>
             <div className="grid grid-cols-2 sm:grid-cols-3 gap-2">
               {displayedAlbums.slice(0, 6).map((alb) => (
@@ -269,13 +271,13 @@ export function MusicHubPanels() {
         {/* Tracks */}
         <div>
           <h3 className="text-[11px] uppercase tracking-wider text-zinc-400 mb-2">
-            {q ? 'Songs' : 'Recently Played & Top Tracks'}
+            {q ? t('search.songs') : t('hub.recentAndTopTracks')}
           </h3>
           {displayedTracks.length === 0 ? (
             <p className="text-xs text-zinc-400 py-4 text-center">
               {spAuthenticated
-                ? 'Search Spotify above or open For You to load tracks.'
-                : 'No local or Spotify tracks loaded yet.'}
+                ? t('hub.emptyAuthenticated')
+                : t('hub.emptyUnauthenticated')}
             </p>
           ) : (
             <div className="space-y-1">

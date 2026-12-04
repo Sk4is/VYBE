@@ -159,6 +159,8 @@ export interface Track {
   metadataStatus?: 'pending' | 'verified' | 'unmatched' | 'manual';
   genre: string;
   sourceLabel: string;
+  playedAt?: string;
+  popularity?: number;
   lyrics: LyricLine[] | null;
   audioUrl?: string;
   videoUrl?: string;
@@ -275,6 +277,12 @@ export interface SpotifyHomeFeed {
   newReleases: SpotifyAlbumSummary[];
   needsScopeReconnect: boolean;
   grantedScopes: string[];
+}
+
+export interface SpotifyRecentlyPlayedResponse {
+  tracks: Track[];
+  needsScopeReconnect: boolean;
+  lastSyncedAt: number;
 }
 
 export type SpotifyArtistAlbumGroup =
@@ -535,7 +543,10 @@ export interface SpotifyPlaybackCompatibility {
   sdkFailureMessage: string | null;
 }
 
+export type AppLanguage = 'en' | 'es';
+
 export interface VybeSettings {
+  language: AppLanguage;
   visualMode: VisualMode;
   backgroundMode: BackgroundMode;
   visibilityMode: VisibilityMode;

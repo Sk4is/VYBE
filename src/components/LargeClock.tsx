@@ -1,6 +1,7 @@
 import { motion } from 'motion/react';
 import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { ClockConfig, ClockFontStyle } from '../types/music';
 
 interface LargeClockProps {
@@ -35,6 +36,7 @@ export function LargeClock({
   previewMode = false,
 }: LargeClockProps) {
   const { activeClockConfig, activePalette, settings } = useVybe();
+  const { locale, language } = useTranslation();
   const [now, setNow] = useState<Date>(() => new Date());
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [containerSize, setContainerSize] = useState<{
@@ -71,7 +73,7 @@ export function LargeClock({
     return null;
   }
 
-  const dateLabel = now.toLocaleDateString([], {
+  const dateLabel = now.toLocaleDateString(locale, {
     weekday: 'short',
     month: 'short',
     day: 'numeric',
@@ -163,7 +165,7 @@ export function LargeClock({
   const fontSizeCss =
     (embedded || previewMode) && containerSize
       ? `${effectivePx}px`
-      : `clamp(38px, ${(effectivePx * 0.068).toFixed(2)}vw, ${effectivePx}px)`;
+      : `clamp(28px, ${(effectivePx * 0.068).toFixed(2)}vw, ${effectivePx}px)`;
 
   const glassAlpha = cfg.glassPanel
     ? Math.max(0.03, ((100 - cfg.glassTransparency) / 100) * 0.24)
@@ -238,7 +240,11 @@ export function LargeClock({
         border: 'none',
         backdropFilter: 'none',
       }}
-      aria-label={`Current time ${timeString}`}
+      aria-label={
+        language === 'es'
+          ? `Hora actual ${timeString}`
+          : `Current time ${timeString}`
+      }
     >
       <div
         className={`relative inline-flex flex-col items-center justify-center transition-all duration-500 overflow-visible ${

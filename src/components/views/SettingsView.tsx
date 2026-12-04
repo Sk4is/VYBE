@@ -6,24 +6,34 @@ import {
   Database,
   ExternalLink,
   Eye,
+  Globe,
   MonitorSpeaker,
   Move,
   RefreshCw,
   RotateCcw,
+  Save,
   ShieldAlert,
   Sparkles,
   Trash2,
+  Undo2,
   Upload,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useRef, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import {
   CLOCK_FONT_STYLES,
   CLOCK_SIZE_PRESET_PX,
+  createDefaultClockConfig,
+  createDefaultPlaybackBarConfig,
+  createDefaultVisualizerConfig,
+  getModuleDefaultGeometry,
   LAYOUT_PRESETS,
+  MODULE_CONSTRAINTS,
   PLAYBACK_BAR_PRESETS,
 } from '../../data/layoutPresets';
+import { TranslationKey } from '../../i18n/translations';
+import { useTranslation } from '../../i18n/useTranslation';
 import { getRegisteredProviders } from '../../services/musicProvider';
 import { fetchDiagnosticsSnapshot } from '../../services/musicSearchService';
 import { clearAllPersistentCache } from '../../services/persistentCache';
@@ -33,6 +43,7 @@ import {
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import {
+  AppLanguage,
   BackgroundMode,
   ClockColorSource,
   ClockConfig,
@@ -58,6 +69,7 @@ import {
   VisualizerPresentation,
   VisualizerReducedMotionMode,
   VybeDiagnosticsSnapshot,
+  VybeSettings,
 } from '../../types/music';
 import { ImmersiveMusicCanvas } from '../ImmersiveMusicCanvas';
 import { LargeClock } from '../LargeClock';
@@ -81,41 +93,28 @@ type SettingsTabId =
   | 'background'
   | 'interface-audio';
 
-const SETTINGS_TABS: { id: SettingsTabId; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'layout', label: 'Layout' },
-  { id: 'playback-bar', label: 'Playback Bar' },
-  { id: 'clock', label: 'Clock' },
-  { id: 'lyrics', label: 'Lyrics' },
-  { id: 'visualizer', label: 'Visualizer' },
-  { id: 'background', label: 'Background' },
-  { id: 'interface-audio', label: 'Interface & Audio' },
+const SETTINGS_TABS: { id: SettingsTabId; labelKey: TranslationKey }[] = [
+  { id: 'all', labelKey: 'settings.tabAll' },
+  { id: 'layout', labelKey: 'settings.tabLayout' },
+  { id: 'playback-bar', labelKey: 'settings.tabPlaybackBar' },
+  { id: 'clock', labelKey: 'settings.tabClock' },
+  { id: 'lyrics', labelKey: 'settings.tabLyrics' },
+  { id: 'visualizer', labelKey: 'settings.tabVisualizer' },
+  { id: 'background', labelKey: 'settings.tabBackground' },
+  { id: 'interface-audio', labelKey: 'settings.tabInterfaceAudio' },
 ];
 
 export function SettingsView() {
   const {
-    settings,
-    updateSettings,
+    committedSettings,
+    setSettingsPreview,
+    replaceSettings,
+    resetAllSettings,
     setVisualMode,
-    setBackgroundMode,
-    setVisibilityMode,
     setHomeSurfaceMode,
-    setLayoutPreset,
     setPreviewLayoutPreset,
     setIsEditingLayout,
-    resetCurrentLayout,
-    resetAllLayouts,
-    activeClockConfig,
-    updateClockConfig,
-    resetClockForPreset,
-    activePlaybackBarConfig,
-    updatePlaybackBarConfig,
-    resetPlaybackBarForPreset,
-    activeVisualizerConfig,
-    updateVisualizerConfig,
-    resetVisualizerForPreset,
     navigateTo,
-    setVolume,
     audioAnalyserAvailable,
     spotifyStatus,
     spotifySdkReady,
@@ -134,9 +133,52 @@ export function SettingsView() {
     playLocalMediaFile,
   } = useVybe();
 
+  const { t, presetCopy, barPresetCopy, clockFontCopy, lyricStyleCopy } =
+    useTranslation();
+
+  // Single unified draft across all Settings controls with real-time live preview
+  const [draft, setDraft] = useState<VybeSettings>(() => committedSettings);
+  const lastCommittedRef = useRef<VybeSettings>(committedSettings);
+  const forceSyncNextCommitRef = useRef(false);
+
+  const isDirty = useMemo(
+    () => JSON.stringify(draft) !== JSON.stringify(committedSettings),
+    [draft, committedSettings]
+  );
+
+  // Sync draft when committedSettings changes externally (e.g. volume/mode/resetAll)
+  useEffect(() => {
+    const prevCommitted = lastCommittedRef.current;
+    if (prevCommitted === committedSettings) return;
+    lastCommittedRef.current = committedSettings;
+    setDraft((prevDraft) => {
+      if (
+        forceSyncNextCommitRef.current ||
+        JSON.stringify(prevDraft) === JSON.stringify(prevCommitted)
+      ) {
+        forceSyncNextCommitRef.current = false;
+        return committedSettings;
+      }
+      return prevDraft;
+    });
+  }, [committedSettings]);
+
+  // Apply live preview of draft across the entire app without committing until Save Changes
+  useEffect(() => {
+    setSettingsPreview(isDirty ? draft : null);
+  }, [draft, isDirty, setSettingsPreview]);
+
+  // Clear preview on unmount (discarding unsaved draft unless committed)
+  useEffect(() => {
+    return () => {
+      setSettingsPreview(null);
+    };
+  }, [setSettingsPreview]);
+
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTabId>('all');
-  const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [confirmResetAllLayouts, setConfirmResetAllLayouts] = useState(false);
+  const [confirmResetAllSettings, setConfirmResetAllSettings] = useState(false);
   const [spotifyBusy, setSpotifyBusy] = useState(false);
   const [spotifyActionMsg, setSpotifyActionMsg] = useState<string | null>(null);
   const [diagOpen, setDiagOpen] = useState(false);
@@ -146,11 +188,11 @@ export function SettingsView() {
   const [cacheClearedNote, setCacheClearedNote] = useState<string | null>(null);
 
   const [inspectedLayoutPreset, setInspectedLayoutPreset] =
-    useState<LayoutPresetId>(() => settings.layoutPreset);
+    useState<LayoutPresetId>(() => draft.layoutPreset);
 
   useEffect(() => {
-    setInspectedLayoutPreset(settings.layoutPreset);
-  }, [settings.layoutPreset]);
+    setInspectedLayoutPreset(draft.layoutPreset);
+  }, [draft.layoutPreset]);
 
   const showSection = (tab: Exclude<SettingsTabId, 'all'>) =>
     activeTab === 'all' || activeTab === tab;
@@ -160,7 +202,7 @@ export function SettingsView() {
   const loadDiagnostics = async () => {
     setDiagLoading(true);
     try {
-      const snap = await fetchDiagnosticsSnapshot(settings.activeMusicSource);
+      const snap = await fetchDiagnosticsSnapshot(draft.activeMusicSource);
       setDiagSnapshot(snap);
     } finally {
       setDiagLoading(false);
@@ -182,10 +224,10 @@ export function SettingsView() {
       const res = await startSpotifyAuthPopup();
       if (!res.ok) {
         setSpotifyActionMsg(
-          res.message || 'Spotify authorization did not complete.'
+          res.message || t('settings.spotifyAuthIncompleteMsg')
         );
       } else {
-        setSpotifyActionMsg(res.message || 'Spotify account connected.');
+        setSpotifyActionMsg(res.message || t('settings.spotifyConnectedMsg'));
       }
       await refreshSpotifyStatus();
     } finally {
@@ -200,7 +242,7 @@ export function SettingsView() {
     try {
       await disconnectSpotify();
       await refreshSpotifyStatus();
-      setSpotifyActionMsg('Spotify disconnected.');
+      setSpotifyActionMsg(t('settings.spotifyDisconnectedMsg'));
     } finally {
       setSpotifyBusy(false);
     }
@@ -215,136 +257,297 @@ export function SettingsView() {
       await refreshSpotifyStatus();
       setSpotifyActionMsg(
         ok
-          ? 'Spotify session refreshed.'
-          : 'Unable to refresh Spotify session; reconnect if expired.'
+          ? t('settings.spotifyRefreshedMsg')
+          : t('settings.spotifyRefreshFailMsg')
       );
     } finally {
       setSpotifyBusy(false);
     }
   };
 
-  // Draft state for Clock customization (live preview + Apply/Cancel/Reset)
-  const [draftClock, setDraftClock] = useState<ClockConfig>(
-    () => activeClockConfig
-  );
-  const savedClockSnapshotRef = useRef<ClockConfig>(activeClockConfig);
-  const lastPresetRef = useRef(settings.layoutPreset);
-  const resetRequestedRef = useRef(false);
+  // Unified draft mutation helpers (live preview immediately, commit on Save Changes)
+  const updateDraft = (patch: Partial<VybeSettings>) => {
+    setDraft((prev) => {
+      const next: VybeSettings = { ...prev, ...patch };
+      const preset = next.layoutPreset;
+      if (
+        patch.backgroundIntensity !== undefined ||
+        patch.borderEnabled !== undefined ||
+        patch.borderIntensity !== undefined ||
+        patch.borderGlowIntensity !== undefined
+      ) {
+        const baseVis: VisualizerConfig = {
+          ...createDefaultVisualizerConfig(preset),
+          ...(next.visualizerByPreset?.[preset] ?? next.visualizer ?? {}),
+        };
+        const syncedVis: VisualizerConfig = {
+          ...baseVis,
+          intensity: patch.backgroundIntensity ?? baseVis.intensity,
+          edgeWavesVisible: patch.borderEnabled ?? baseVis.edgeWavesVisible,
+          edgeWaveIntensity: patch.borderIntensity ?? baseVis.edgeWaveIntensity,
+          glowIntensity: patch.borderGlowIntensity ?? baseVis.glowIntensity,
+        };
+        next.visualizer = syncedVis;
+        next.visualizerByPreset = {
+          ...next.visualizerByPreset,
+          [preset]: syncedVis,
+        };
+      }
+      return next;
+    });
+  };
 
-  useEffect(() => {
-    if (
-      lastPresetRef.current !== settings.layoutPreset ||
-      resetRequestedRef.current
-    ) {
-      lastPresetRef.current = settings.layoutPreset;
-      resetRequestedRef.current = false;
-      setDraftClock(activeClockConfig);
-      savedClockSnapshotRef.current = activeClockConfig;
-    }
-  }, [settings.layoutPreset, activeClockConfig]);
+  const selectDraftLayoutPreset = (preset: LayoutPresetId) => {
+    setDraft((prev) => {
+      const presetClock =
+        prev.clockByPreset?.[preset] ?? createDefaultClockConfig(preset);
+      const presetVis: VisualizerConfig = {
+        ...createDefaultVisualizerConfig(preset),
+        ...(prev.visualizerByPreset?.[preset] ?? {}),
+      };
+      return {
+        ...prev,
+        layoutPreset: preset,
+        showClock: presetClock.visible,
+        clockFormat: presetClock.format,
+        clockOpacity: presetClock.opacity,
+        visualizer: presetVis,
+        backgroundIntensity: presetVis.intensity,
+        borderEnabled: presetVis.edgeWavesVisible,
+        borderIntensity: presetVis.edgeWaveIntensity,
+        borderGlowIntensity: presetVis.glowIntensity,
+      };
+    });
+    setInspectedLayoutPreset(preset);
+  };
+
+  const resetDraftCurrentLayout = () => {
+    setDraft((prev) => {
+      const nextLayouts = { ...prev.layoutsByPreset };
+      delete nextLayouts[prev.layoutPreset];
+      return {
+        ...prev,
+        layoutsByPreset: nextLayouts,
+      };
+    });
+  };
+
+  const resetDraftAllLayouts = () => {
+    setDraft((prev) => ({
+      ...prev,
+      layoutsByPreset: {},
+    }));
+  };
+
+  // Derived Clock config for active draft preset
+  const draftClock: ClockConfig = useMemo(() => {
+    const preset = draft.layoutPreset;
+    return (
+      draft.clockByPreset?.[preset] ?? {
+        ...createDefaultClockConfig(preset),
+        visible: draft.showClock,
+        format: draft.clockFormat,
+        opacity: draft.clockOpacity,
+      }
+    );
+  }, [
+    draft.layoutPreset,
+    draft.clockByPreset,
+    draft.showClock,
+    draft.clockFormat,
+    draft.clockOpacity,
+  ]);
 
   const updateDraftClock = (partial: Partial<ClockConfig>) => {
-    setDraftClock((prev) => ({ ...prev, ...partial }));
+    setDraft((prev) => {
+      const preset = prev.layoutPreset;
+      const current: ClockConfig = prev.clockByPreset?.[preset] ?? {
+        ...createDefaultClockConfig(preset),
+        visible: prev.showClock,
+        format: prev.clockFormat,
+        opacity: prev.clockOpacity,
+      };
+      const nextClock: ClockConfig = { ...current, ...partial };
+      return {
+        ...prev,
+        showClock: nextClock.visible,
+        clockFormat: nextClock.format,
+        clockOpacity: nextClock.opacity,
+        clockByPreset: {
+          ...prev.clockByPreset,
+          [preset]: nextClock,
+        },
+      };
+    });
   };
 
-  const clockHasChanges =
-    JSON.stringify(draftClock) !== JSON.stringify(activeClockConfig);
-
-  const handleApplyClock = () => {
-    updateClockConfig(draftClock);
-    savedClockSnapshotRef.current = draftClock;
+  const resetDraftClock = () => {
+    setDraft((prev) => {
+      const preset = prev.layoutPreset;
+      const nextClocks = { ...prev.clockByPreset };
+      delete nextClocks[preset];
+      const nextLayouts = { ...prev.layoutsByPreset };
+      if (nextLayouts[preset]) {
+        const modMap = { ...nextLayouts[preset] };
+        delete modMap.clock;
+        nextLayouts[preset] = modMap;
+      }
+      const freshClock = createDefaultClockConfig(preset);
+      return {
+        ...prev,
+        showClock: freshClock.visible,
+        clockFormat: freshClock.format,
+        clockOpacity: freshClock.opacity,
+        clockByPreset: nextClocks,
+        layoutsByPreset: nextLayouts,
+      };
+    });
   };
 
-  const handleCancelClock = () => {
-    setDraftClock(savedClockSnapshotRef.current);
-  };
-
-  const handleResetClock = () => {
-    resetRequestedRef.current = true;
-    resetClockForPreset();
-  };
-
-  // Draft state for Playback Bar customization (live preview + Apply/Cancel/Reset)
-  const [draftBar, setDraftBar] = useState<PlaybackBarConfig>(
-    () => activePlaybackBarConfig
-  );
-  const savedBarSnapshotRef = useRef<PlaybackBarConfig>(activePlaybackBarConfig);
-  const lastBarPresetRef = useRef(settings.layoutPreset);
-  const barResetRequestedRef = useRef(false);
-
-  useEffect(() => {
-    if (
-      lastBarPresetRef.current !== settings.layoutPreset ||
-      barResetRequestedRef.current
-    ) {
-      lastBarPresetRef.current = settings.layoutPreset;
-      barResetRequestedRef.current = false;
-      setDraftBar(activePlaybackBarConfig);
-      savedBarSnapshotRef.current = activePlaybackBarConfig;
-    }
-  }, [settings.layoutPreset, activePlaybackBarConfig]);
+  // Derived Playback Bar config for active draft preset
+  const draftBar: PlaybackBarConfig = useMemo(() => {
+    const preset = draft.layoutPreset;
+    return {
+      ...createDefaultPlaybackBarConfig(preset),
+      ...(draft.playbackBarByPreset?.[preset] ?? {}),
+    };
+  }, [draft.layoutPreset, draft.playbackBarByPreset]);
 
   const updateDraftBar = (partial: Partial<PlaybackBarConfig>) => {
-    setDraftBar((prev) => ({ ...prev, ...partial }));
+    setDraft((prev) => {
+      const preset = prev.layoutPreset;
+      const current: PlaybackBarConfig = {
+        ...createDefaultPlaybackBarConfig(preset),
+        ...(prev.playbackBarByPreset?.[preset] ?? {}),
+      };
+      const nextBar: PlaybackBarConfig = { ...current, ...partial };
+
+      const nextLayouts = { ...prev.layoutsByPreset };
+      if (partial.widthPct !== undefined || partial.heightPx !== undefined) {
+        const curControls =
+          nextLayouts[preset]?.controls ??
+          getModuleDefaultGeometry(preset, 'controls');
+        const c = MODULE_CONSTRAINTS.controls;
+        const rawW =
+          partial.widthPct !== undefined ? nextBar.widthPct : curControls.wPct ?? 64;
+        const rawH =
+          partial.heightPx !== undefined
+            ? Math.max(6.8, Math.min(13.5, (nextBar.heightPx + 14) / 8))
+            : curControls.hPct ?? 8.5;
+        const wPct = Number(Math.max(c.minW, Math.min(c.maxW, rawW)).toFixed(2));
+        const hPct = Number(Math.max(c.minH, Math.min(c.maxH, rawH)).toFixed(2));
+        nextLayouts[preset] = {
+          ...(nextLayouts[preset] ?? {}),
+          controls: {
+            ...curControls,
+            wPct,
+            hPct,
+          },
+        };
+      }
+
+      return {
+        ...prev,
+        playbackBarByPreset: {
+          ...prev.playbackBarByPreset,
+          [preset]: nextBar,
+        },
+        layoutsByPreset: nextLayouts,
+      };
+    });
   };
 
-  const barHasChanges =
-    JSON.stringify(draftBar) !== JSON.stringify(activePlaybackBarConfig);
-
-  const handleApplyBar = () => {
-    updatePlaybackBarConfig(draftBar);
-    savedBarSnapshotRef.current = draftBar;
+  const resetDraftBar = () => {
+    setDraft((prev) => {
+      const preset = prev.layoutPreset;
+      const nextBars = { ...prev.playbackBarByPreset };
+      delete nextBars[preset];
+      const nextLayouts = { ...prev.layoutsByPreset };
+      if (nextLayouts[preset]) {
+        const modMap = { ...nextLayouts[preset] };
+        delete modMap.controls;
+        nextLayouts[preset] = modMap;
+      }
+      return {
+        ...prev,
+        playbackBarByPreset: nextBars,
+        layoutsByPreset: nextLayouts,
+      };
+    });
   };
 
-  const handleCancelBar = () => {
-    setDraftBar(savedBarSnapshotRef.current);
-  };
-
-  const handleResetBar = () => {
-    barResetRequestedRef.current = true;
-    resetPlaybackBarForPreset();
-  };
-
-  // Draft state for Visualizer customization (live preview + Apply/Cancel/Reset)
-  const [draftVis, setDraftVis] = useState<VisualizerConfig>(
-    () => activeVisualizerConfig
-  );
-  const savedVisSnapshotRef = useRef<VisualizerConfig>(activeVisualizerConfig);
-  const lastVisPresetRef = useRef(settings.layoutPreset);
-  const visResetRequestedRef = useRef(false);
-
-  useEffect(() => {
-    if (
-      lastVisPresetRef.current !== settings.layoutPreset ||
-      visResetRequestedRef.current
-    ) {
-      lastVisPresetRef.current = settings.layoutPreset;
-      visResetRequestedRef.current = false;
-      setDraftVis(activeVisualizerConfig);
-      savedVisSnapshotRef.current = activeVisualizerConfig;
-    }
-  }, [settings.layoutPreset, activeVisualizerConfig]);
+  // Derived Visualizer config for active draft preset
+  const draftVis: VisualizerConfig = useMemo(() => {
+    const preset = draft.layoutPreset;
+    return {
+      ...createDefaultVisualizerConfig(preset),
+      ...(draft.visualizerByPreset?.[preset] ?? draft.visualizer ?? {}),
+    };
+  }, [draft.layoutPreset, draft.visualizerByPreset, draft.visualizer]);
 
   const updateDraftVis = (partial: Partial<VisualizerConfig>) => {
-    setDraftVis((prev) => ({ ...prev, ...partial }));
+    setDraft((prev) => {
+      const preset = prev.layoutPreset;
+      const current: VisualizerConfig = {
+        ...createDefaultVisualizerConfig(preset),
+        ...(prev.visualizerByPreset?.[preset] ?? prev.visualizer ?? {}),
+      };
+      const nextVis: VisualizerConfig = { ...current, ...partial };
+      return {
+        ...prev,
+        visualizer: nextVis,
+        visualizerByPreset: {
+          ...prev.visualizerByPreset,
+          [preset]: nextVis,
+        },
+        backgroundIntensity: nextVis.intensity,
+        borderEnabled: nextVis.edgeWavesVisible,
+        borderIntensity: nextVis.edgeWaveIntensity,
+        borderGlowIntensity: nextVis.glowIntensity,
+      };
+    });
   };
 
-  const visHasChanges =
-    JSON.stringify(draftVis) !== JSON.stringify(activeVisualizerConfig);
-
-  const handleApplyVis = () => {
-    updateVisualizerConfig(draftVis);
-    savedVisSnapshotRef.current = draftVis;
+  const resetDraftVis = () => {
+    setDraft((prev) => {
+      const preset = prev.layoutPreset;
+      const nextMap = { ...prev.visualizerByPreset };
+      delete nextMap[preset];
+      const freshVis = createDefaultVisualizerConfig(preset);
+      return {
+        ...prev,
+        visualizer: freshVis,
+        visualizerByPreset: nextMap,
+        backgroundIntensity: freshVis.intensity,
+        borderEnabled: freshVis.edgeWavesVisible,
+        borderIntensity: freshVis.edgeWaveIntensity,
+        borderGlowIntensity: freshVis.glowIntensity,
+      };
+    });
   };
 
-  const handleCancelVis = () => {
-    setDraftVis(savedVisSnapshotRef.current);
+  // Unified Action Bar handlers
+  const handleSaveChanges = () => {
+    replaceSettings(draft);
+    lastCommittedRef.current = draft;
+    setConfirmResetAllSettings(false);
   };
 
-  const handleResetVis = () => {
-    visResetRequestedRef.current = true;
-    resetVisualizerForPreset();
+  const handleDiscardChanges = () => {
+    setDraft(committedSettings);
+    setInspectedLayoutPreset(committedSettings.layoutPreset);
+    setConfirmResetAllSettings(false);
+    setConfirmResetAllLayouts(false);
   };
+
+  const handleResetAllSettingsConfirmed = () => {
+    forceSyncNextCommitRef.current = true;
+    resetAllSettings();
+    setConfirmResetAllSettings(false);
+    setConfirmResetAllLayouts(false);
+  };
+
+  const activePresetName = presetCopy(draft.layoutPreset).name;
 
   const backgroundModes: {
     id: BackgroundMode;
@@ -353,18 +556,18 @@ export function SettingsView() {
   }[] = [
     {
       id: 'visualizer',
-      title: 'VYBE Ambient Canvas (Default)',
-      desc: 'Fluid animated WebGL gradients driven by true song colors and playback rhythm behind the stage.',
+      title: t('bg.visualizer'),
+      desc: t('bg.visualizerDesc'),
     },
     {
       id: 'static-artwork',
-      title: 'Static Artwork Backdrop',
-      desc: 'Calm blurred still album artwork tinted by the song palette with zero animated shader GPU load.',
+      title: t('bg.staticArtwork'),
+      desc: t('bg.staticArtworkDesc'),
     },
     {
       id: 'video',
-      title: 'Local HTML5 Video Background',
-      desc: 'Edge-to-edge fullscreen <video> background for local HTML5 video files behind Clock, Lyrics & Queue.',
+      title: t('bg.video'),
+      desc: t('bg.videoDesc'),
     },
   ];
 
@@ -372,38 +575,19 @@ export function SettingsView() {
     id: LyricStylePreset;
     title: string;
     desc: string;
-  }[] = [
-    {
-      id: 'curved-carousel',
-      title: 'Curved 3D Cylinder',
-      desc: 'Arcing phrases rotating along a vertical 3D cylindrical drum with radial tilt and depth blur.',
-    },
-    {
-      id: 'cinematic-3d',
-      title: 'Depth Zoom',
-      desc: 'Bold rounded typography surging forward along the Z-axis as older lines recede into deep space.',
-    },
-    {
-      id: 'floating-depth',
-      title: 'Floating Cards',
-      desc: 'Frosted spatial glass phrase cards with subtle lateral drift and 3D depth separation.',
-    },
-    {
-      id: 'cinematic-reveal',
-      title: 'Cinematic Reveal',
-      desc: 'Crisp left-to-right mask reveal sweep accented by song luminance.',
-    },
-    {
-      id: 'smooth-flow',
-      title: 'Continuous Flow',
-      desc: 'Soft editorial typography with calm vertical glide and gentle depth blur on inactive lines.',
-    },
-    {
-      id: 'karaoke-glow',
-      title: 'Karaoke Neon',
-      desc: 'Energetic neon glow tinted by song accent colors with per-word timing highlight when available.',
-    },
-  ];
+  }[] = (
+    [
+      'curved-carousel',
+      'cinematic-3d',
+      'floating-depth',
+      'cinematic-reveal',
+      'smooth-flow',
+      'karaoke-glow',
+    ] as LyricStylePreset[]
+  ).map((id) => ({
+    id,
+    ...lyricStyleCopy(id),
+  }));
 
   const visibilityModes: {
     id: VisibilityMode;
@@ -412,23 +596,23 @@ export function SettingsView() {
   }[] = [
     {
       id: 'always',
-      title: 'Always Visible',
-      desc: 'Keep navigation, queue, and playback controls visible at all times.',
+      title: t('visibility.always'),
+      desc: t('visibility.alwaysDesc'),
     },
     {
       id: 'auto-3s',
-      title: 'Hide After 3s',
-      desc: 'Fade controls after 3 seconds of inactivity; keep background, borders & clock.',
+      title: t('visibility.auto3s'),
+      desc: t('visibility.auto3sDesc'),
     },
     {
       id: 'auto-5s',
-      title: 'Hide After 5s',
-      desc: 'Fade controls after 5 seconds of inactivity; restores on mouse move.',
+      title: t('visibility.auto5s'),
+      desc: t('visibility.auto5sDesc'),
     },
     {
       id: 'manual-immersive',
-      title: 'Manual Immersive',
-      desc: 'Hide nonessential panels until you choose to reveal them.',
+      title: t('visibility.manualImmersive'),
+      desc: t('visibility.manualImmersiveDesc'),
     },
   ];
 
@@ -436,36 +620,147 @@ export function SettingsView() {
     currentTrack?.sourceType === 'local' &&
     audioAnalyserAvailable &&
     isPlaying &&
-    settings.borderAudioReactive;
+    draft.borderAudioReactive;
 
   const visualizerReactivityLabel = isRealAnalysis
-    ? 'REAL AUDIO ANALYSIS'
+    ? t('settings.visRealAnalysisBadge')
     : isPlaying
-      ? 'PLAYBACK-SYNCED AMBIENT'
-      : 'AMBIENT MOTION';
+      ? t('settings.visPlaybackSyncedBadge')
+      : t('settings.visAmbientMotionBadge');
+
+  const intensityLevelLabel = (lvl: LyricIntensityLevel | LyricSizeLevel) => {
+    switch (lvl) {
+      case 'small':
+        return t('settings.levelSmall');
+      case 'large':
+        return t('settings.levelLarge');
+      case 'low':
+        return t('settings.levelLow');
+      case 'high':
+        return t('settings.levelHigh');
+      case 'medium':
+      default:
+        return t('settings.levelMedium');
+    }
+  };
 
   return (
     <motion.div
-      initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
+      initial={draft.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
-      <div className="max-w-4xl mx-auto vybe-glass-floating rounded-3xl p-6 sm:p-8 space-y-8">
-        {/* Header + Category Navigation Tabs */}
+      <div className="max-w-4xl mx-auto vybe-glass-floating rounded-3xl p-4 sm:p-8 space-y-7">
+        {/* Header + Sticky Unified Save / Discard / Reset Action Bar + Category Tabs */}
         <div className="border-b border-white/10 pb-5 space-y-4">
-          <div>
-            <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
-              Preferences
-            </h1>
-            <p className="text-xs sm:text-sm text-zinc-400 mt-1">
-              Customize interface layouts, playback bar styling, clock typography, lyrics motion, backgrounds, and Spotify sources.
-            </p>
+          <div className="flex flex-col gap-3">
+            <div>
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
+                {t('settings.title')}
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-400 mt-1">
+                {t('settings.subtitle')}
+              </p>
+            </div>
+
+            {/* Unified Action Bar */}
+            <div
+              data-testid="settings-unified-action-bar"
+              className={`sticky top-0 z-20 rounded-2xl p-3 sm:px-4 border backdrop-blur-xl transition-colors ${
+                isDirty
+                  ? 'bg-amber-500/12 border-amber-400/35 shadow-[0_8px_28px_rgba(0,0,0,0.45)]'
+                  : 'bg-zinc-950/65 border-white/10'
+              }`}
+            >
+              <div className="flex flex-wrap items-center justify-between gap-2.5">
+                <div className="flex items-center gap-2 min-w-0">
+                  <span
+                    className={`w-2 h-2 rounded-full shrink-0 ${
+                      isDirty
+                        ? 'bg-amber-300 animate-pulse'
+                        : 'bg-emerald-400/80'
+                    }`}
+                  />
+                  <span
+                    className={`text-xs font-medium truncate ${
+                      isDirty ? 'text-amber-100' : 'text-zinc-300'
+                    }`}
+                  >
+                    {isDirty
+                      ? t('settings.unsavedBanner')
+                      : t('settings.savedState')}
+                  </span>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2">
+                  <button
+                    type="button"
+                    data-testid="settings-discard-btn"
+                    onClick={handleDiscardChanges}
+                    disabled={!isDirty}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                  >
+                    <Undo2 className="w-3.5 h-3.5" />
+                    <span>{t('settings.discardChanges')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-save-btn"
+                    onClick={handleSaveChanges}
+                    disabled={!isDirty}
+                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors shadow"
+                  >
+                    <Save className="w-3.5 h-3.5" />
+                    <span>{t('settings.saveChanges')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    data-testid="settings-reset-all-btn"
+                    onClick={() => setConfirmResetAllSettings((v) => !v)}
+                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                    <span>{t('settings.resetAllButton')}</span>
+                  </button>
+                </div>
+              </div>
+
+              {confirmResetAllSettings && (
+                <div className="mt-3 pt-3 border-t border-rose-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-rose-500/10 p-3">
+                  <div className="min-w-0">
+                    <p className="text-xs font-semibold text-rose-100">
+                      {t('settings.resetAllConfirmTitle')}
+                    </p>
+                    <p className="text-[11px] text-rose-200/80 mt-0.5 leading-relaxed">
+                      {t('settings.resetAllConfirmBody')}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2 shrink-0">
+                    <button
+                      type="button"
+                      onClick={() => setConfirmResetAllSettings(false)}
+                      className="px-3 py-1.5 rounded-lg text-xs font-medium bg-white/10 hover:bg-white/20 text-zinc-100 transition-colors"
+                    >
+                      {t('common.cancel')}
+                    </button>
+                    <button
+                      type="button"
+                      data-testid="settings-reset-all-confirm-btn"
+                      onClick={handleResetAllSettingsConfirmed}
+                      className="px-3 py-1.5 rounded-lg text-xs font-semibold bg-rose-500 hover:bg-rose-400 text-white transition-colors"
+                    >
+                      {t('settings.resetAllConfirmYes')}
+                    </button>
+                  </div>
+                </div>
+              )}
+            </div>
           </div>
 
           <div
             role="tablist"
-            aria-label="Preferences categories"
+            aria-label={t('settings.title')}
             className="flex flex-wrap items-center gap-1.5"
           >
             {SETTINGS_TABS.map((tab) => {
@@ -483,12 +778,58 @@ export function SettingsView() {
                       : 'vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/10'
                   }`}
                 >
-                  {tab.label}
+                  {t(tab.labelKey)}
                 </button>
               );
             })}
           </div>
         </div>
+
+        {/* 0. Language Switcher (shown on All & Interface & Audio tabs) */}
+        {(activeTab === 'all' || activeTab === 'interface-audio') && (
+          <section className="vybe-glass-subtle rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/10">
+            <div className="flex items-start gap-3 min-w-0">
+              <div className="w-9 h-9 rounded-xl bg-white/10 flex items-center justify-center shrink-0 text-white">
+                <Globe className="w-4 h-4" />
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-semibold text-white">
+                  {t('settings.languageTitle')}
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                  {t('settings.languageSubtitle')}
+                </p>
+              </div>
+            </div>
+            <div
+              role="group"
+              aria-label={t('settings.languageTitle')}
+              className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0 self-start sm:self-center"
+            >
+              {(
+                [
+                  { id: 'en', label: t('settings.langEnglish') },
+                  { id: 'es', label: t('settings.langSpanish') },
+                ] as { id: AppLanguage; label: string }[]
+              ).map((langOpt) => (
+                <button
+                  key={langOpt.id}
+                  type="button"
+                  data-testid={`lang-btn-${langOpt.id}`}
+                  aria-pressed={draft.language === langOpt.id}
+                  onClick={() => updateDraft({ language: langOpt.id })}
+                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                    draft.language === langOpt.id
+                      ? 'bg-white text-zinc-950 font-semibold shadow'
+                      : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  {langOpt.label}
+                </button>
+              ))}
+            </div>
+          </section>
+        )}
 
         {/* 1. Interface Layout Presets & Live Preview */}
         {showSection('layout') && (
@@ -496,16 +837,20 @@ export function SettingsView() {
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
                 <h2 className="font-display text-base font-semibold text-white">
-                  Interface Layout
+                  {t('settings.layoutTitle')}
                 </h2>
                 <p className="text-xs text-zinc-400">
-                  Preview any spatial layout before applying, or enter Edit Layout mode to drag, snap, and resize panels per preset.
+                  {t('settings.layoutSubtitle')}
                 </p>
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
                   onClick={() => {
+                    if (isDirty) {
+                      replaceSettings(draft);
+                      lastCommittedRef.current = draft;
+                    }
                     setVisualMode('normal');
                     setHomeSurfaceMode('stage');
                     setIsEditingLayout(true);
@@ -514,43 +859,45 @@ export function SettingsView() {
                   className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 transition-colors"
                 >
                   <Move className="w-3.5 h-3.5" />
-                  <span>Edit Layout</span>
+                  <span>{t('settings.editLayoutOnStage')}</span>
                 </button>
                 <button
                   type="button"
-                  onClick={resetCurrentLayout}
+                  onClick={resetDraftCurrentLayout}
                   className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
                 >
                   <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Current Layout</span>
+                  <span>{t('settings.resetCurrentLayout')}</span>
                 </button>
-                {!confirmResetAll ? (
+                {!confirmResetAllLayouts ? (
                   <button
                     type="button"
-                    onClick={() => setConfirmResetAll(true)}
+                    onClick={() => setConfirmResetAllLayouts(true)}
                     className="px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors"
                   >
-                    Reset All Layouts
+                    {t('settings.resetAllLayouts')}
                   </button>
                 ) : (
                   <div className="flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-500/20 border border-rose-400/35">
-                    <span className="text-[11px] text-rose-100">Reset all?</span>
+                    <span className="text-[11px] text-rose-100">
+                      {t('settings.resetLayoutPresetQuestion')}
+                    </span>
                     <button
                       type="button"
                       onClick={() => {
-                        resetAllLayouts();
-                        setConfirmResetAll(false);
+                        resetDraftAllLayouts();
+                        setConfirmResetAllLayouts(false);
                       }}
                       className="px-2 py-0.5 rounded-lg bg-rose-500/80 text-white text-[11px] font-semibold"
                     >
-                      Confirm
+                      {t('common.confirm')}
                     </button>
                     <button
                       type="button"
-                      onClick={() => setConfirmResetAll(false)}
+                      onClick={() => setConfirmResetAllLayouts(false)}
                       className="px-1.5 py-0.5 rounded-lg text-[11px] text-zinc-200"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </button>
                   </div>
                 )}
@@ -560,9 +907,9 @@ export function SettingsView() {
             {/* Interactive Layout Preview Stage */}
             <InteractiveLayoutPreviewStage
               inspectedPresetId={inspectedLayoutPreset}
-              activePresetId={settings.layoutPreset}
-              onApply={(presetId) => setLayoutPreset(presetId)}
-              onCancel={() => setInspectedLayoutPreset(settings.layoutPreset)}
+              activePresetId={draft.layoutPreset}
+              onApply={(presetId) => selectDraftLayoutPreset(presetId)}
+              onCancel={() => setInspectedLayoutPreset(draft.layoutPreset)}
               onInspectFullStage={(presetId) => {
                 setPreviewLayoutPreset(presetId);
                 setVisualMode('normal');
@@ -574,8 +921,9 @@ export function SettingsView() {
             {/* Informative Layout Cards with Preview + Apply */}
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {LAYOUT_PRESETS.map((preset) => {
-                const active = settings.layoutPreset === preset.id;
+                const active = draft.layoutPreset === preset.id;
                 const inspected = inspectedLayoutPreset === preset.id;
+                const copy = presetCopy(preset.id);
                 return (
                   <div
                     key={preset.id}
@@ -592,27 +940,27 @@ export function SettingsView() {
                       <div>
                         <div className="flex items-center justify-between gap-2">
                           <p className="text-sm font-semibold text-white">
-                            {preset.name}
+                            {copy.name}
                           </p>
                           {active ? (
-                            <span className="text-[10px] font-semibold text-emerald-300">
-                              Active
+                            <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
+                              {t('common.active')}
                             </span>
                           ) : inspected ? (
-                            <span className="text-[10px] font-semibold text-amber-300">
-                              Previewing
+                            <span className="text-[10px] font-semibold text-amber-300 shrink-0">
+                              {t('settings.previewingBadge')}
                             </span>
                           ) : preset.recommended ? (
-                            <span className="text-[10px] font-medium text-amber-300/85">
-                              Recommended
+                            <span className="text-[10px] font-medium text-amber-300/85 shrink-0">
+                              {t('common.recommended')}
                             </span>
                           ) : null}
                         </div>
                         <p className="text-[11px] text-zinc-300/85 mt-0.5">
-                          {preset.tagline}
+                          {copy.tagline}
                         </p>
                         <p className="text-[11px] text-zinc-400 mt-1 leading-relaxed">
-                          {preset.subtitle}
+                          {copy.subtitle}
                         </p>
                       </div>
                     </div>
@@ -628,11 +976,11 @@ export function SettingsView() {
                         }`}
                       >
                         <Eye className="w-3 h-3" />
-                        <span>Preview</span>
+                        <span>{t('common.preview')}</span>
                       </button>
                       <button
                         type="button"
-                        onClick={() => setLayoutPreset(preset.id)}
+                        onClick={() => selectDraftLayoutPreset(preset.id)}
                         disabled={active}
                         className={`flex-1 flex items-center justify-center gap-1 px-2.5 py-1.5 rounded-xl text-[11px] font-semibold transition-colors ${
                           active
@@ -641,7 +989,9 @@ export function SettingsView() {
                         }`}
                       >
                         {active && <Check className="w-3 h-3" />}
-                        <span>{active ? 'Applied' : 'Apply'}</span>
+                        <span>
+                          {active ? t('common.applied') : t('common.apply')}
+                        </span>
                       </button>
                     </div>
                   </div>
@@ -649,35 +999,33 @@ export function SettingsView() {
               })}
             </div>
 
-            {(settings.layoutPreset === 'orbit-player' ||
+            {(draft.layoutPreset === 'orbit-player' ||
               inspectedLayoutPreset === 'orbit-player') && (
               <div className="vybe-glass-subtle rounded-2xl p-4 flex items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-white">
-                    Orbit circular playback progress ring
+                    {t('settings.orbitProgressRingTitle')}
                   </p>
                   <p className="text-xs text-zinc-400">
-                    Interactive radial scrubber surrounding the Orbit Player center artwork
+                    {t('settings.orbitProgressRingDesc')}
                   </p>
                 </div>
                 <button
                   type="button"
                   role="switch"
-                  aria-checked={settings.orbitProgressRing}
+                  aria-checked={draft.orbitProgressRing}
                   onClick={() =>
-                    updateSettings({
-                      orbitProgressRing: !settings.orbitProgressRing,
+                    updateDraft({
+                      orbitProgressRing: !draft.orbitProgressRing,
                     })
                   }
                   className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                    settings.orbitProgressRing ? 'bg-white/80' : 'bg-white/15'
+                    draft.orbitProgressRing ? 'bg-white/80' : 'bg-white/15'
                   }`}
                 >
                   <span
                     className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                      settings.orbitProgressRing
-                        ? 'translate-x-5'
-                        : 'translate-x-0'
+                      draft.orbitProgressRing ? 'translate-x-5' : 'translate-x-0'
                     }`}
                   />
                 </button>
@@ -686,59 +1034,28 @@ export function SettingsView() {
           </section>
         )}
 
-        {/* 2. Playback Bar Customization (Live Preview + Apply/Cancel/Reset per Preset) */}
+        {/* 2. Playback Bar Customization */}
         {showSection('playback-bar') && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="font-display text-base font-semibold text-white">
-                    Playback Bar Customization
-                  </h2>
-                  {barHasChanges && (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30">
-                      Unsaved changes
-                    </span>
-                  )}
-                </div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  {t('settings.playbackBarTitle')}
+                </h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Live preview &amp; per-layout defaults saved independently for{' '}
-                  <span className="text-zinc-200 font-medium">
-                    {
-                      LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset)
-                        ?.name
-                    }
-                  </span>
-                  .
+                  {t('settings.playbackBarSubtitle', {
+                    preset: activePresetName,
+                  })}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCancelBar}
-                  disabled={!barHasChanges}
-                  className="px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApplyBar}
-                  disabled={!barHasChanges}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Apply</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetBar}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Bar</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={resetDraftBar}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('settings.restoreBarDefaults')}</span>
+              </button>
             </div>
 
             {/* Live Interactive Playback Bar Stage Preview */}
@@ -759,7 +1076,8 @@ export function SettingsView() {
                 />
               )}
               <span className="absolute top-3 left-3 z-20 px-2 py-0.5 rounded-md text-[10px] font-medium bg-black/45 text-zinc-300 border border-white/10 backdrop-blur-md">
-                Live Playback Bar Preview · {Math.round(draftBar.widthPct)}% ×{' '}
+                {t('settings.liveBarPreview')} · {Math.round(draftBar.widthPct)}%
+                {' × '}
                 {draftBar.heightPx}px
               </span>
               <div className="relative z-10 w-full flex flex-col items-center gap-2 pt-6">
@@ -775,6 +1093,7 @@ export function SettingsView() {
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2.5">
               {PLAYBACK_BAR_PRESETS.map((barOpt) => {
                 const active = draftBar.preset === barOpt.id;
+                const copy = barPresetCopy(barOpt.id);
                 return (
                   <button
                     key={barOpt.id}
@@ -792,10 +1111,10 @@ export function SettingsView() {
                     }`}
                   >
                     <p className="text-xs font-semibold text-white">
-                      {barOpt.name}
+                      {copy.name}
                     </p>
                     <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
-                      {barOpt.desc}
+                      {copy.desc}
                     </p>
                   </button>
                 );
@@ -808,8 +1127,10 @@ export function SettingsView() {
               <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Bar width</span>
-                    <span className="font-mono-tabular">{draftBar.widthPct}%</span>
+                    <span>{t('settings.barWidth')}</span>
+                    <span className="font-mono-tabular">
+                      {draftBar.widthPct}%
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -825,8 +1146,10 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Bar height</span>
-                    <span className="font-mono-tabular">{draftBar.heightPx}px</span>
+                    <span>{t('settings.barHeight')}</span>
+                    <span className="font-mono-tabular">
+                      {draftBar.heightPx}px
+                    </span>
                   </div>
                   <input
                     type="range"
@@ -842,11 +1165,11 @@ export function SettingsView() {
 
                 <div className="space-y-1 text-xs text-zinc-300">
                   <div className="flex items-center justify-between">
-                    <span>Corner radius</span>
+                    <span>{t('settings.barCornerRadius')}</span>
                     <div className="flex items-center gap-1.5">
                       <span className="font-mono-tabular">
                         {draftBar.cornerRadius >= 100
-                          ? 'Pill'
+                          ? t('settings.barPill')
                           : `${draftBar.cornerRadius}px`}
                       </span>
                       <button
@@ -863,7 +1186,7 @@ export function SettingsView() {
                             : 'bg-white/10 text-zinc-300'
                         }`}
                       >
-                        Pill
+                        {t('settings.barPill')}
                       </button>
                     </div>
                   </div>
@@ -883,7 +1206,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Background transparency</span>
+                    <span>{t('settings.barTransparency')}</span>
                     <span className="font-mono-tabular">
                       {draftBar.transparency}%
                     </span>
@@ -902,7 +1225,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Glass blur intensity</span>
+                    <span>{t('settings.barGlass')}</span>
                     <span className="font-mono-tabular">
                       {draftBar.glassIntensity}%
                     </span>
@@ -921,7 +1244,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Shadow intensity</span>
+                    <span>{t('settings.barShadow')}</span>
                     <span className="font-mono-tabular">
                       {draftBar.shadowIntensity}%
                     </span>
@@ -942,7 +1265,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Accent glow intensity</span>
+                    <span>{t('settings.barGlow')}</span>
                     <span className="font-mono-tabular">
                       {draftBar.glowIntensity}%
                     </span>
@@ -962,40 +1285,53 @@ export function SettingsView() {
 
               {/* Layout, Spacing, Artwork Size, Info Alignment & Typography */}
               <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-white">
-                    Control spacing
+                    {t('settings.barSpacing')}
                   </span>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                     {(
-                      ['compact', 'balanced', 'spacious'] as PlaybackBarSpacing[]
+                      [
+                        {
+                          id: 'compact',
+                          label: t('settings.barSpacingCompact'),
+                        },
+                        {
+                          id: 'balanced',
+                          label: t('settings.barSpacingBalanced'),
+                        },
+                        {
+                          id: 'spacious',
+                          label: t('settings.barSpacingSpacious'),
+                        },
+                      ] as { id: PlaybackBarSpacing; label: string }[]
                     ).map((sp) => (
                       <button
-                        key={sp}
+                        key={sp.id}
                         type="button"
-                        onClick={() => updateDraftBar({ spacing: sp })}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium capitalize transition-colors ${
-                          draftBar.spacing === sp
+                        onClick={() => updateDraftBar({ spacing: sp.id })}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                          draftBar.spacing === sp.id
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {sp}
+                        {sp.label}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-white">
-                    Artwork thumbnail
+                    {t('settings.barArtwork')}
                   </span>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                     {(
                       [
-                        { id: 'sm', label: 'Small' },
-                        { id: 'md', label: 'Medium' },
-                        { id: 'lg', label: 'Large' },
+                        { id: 'sm', label: t('settings.barSizeSm') },
+                        { id: 'md', label: t('settings.barSizeMd') },
+                        { id: 'lg', label: t('settings.barSizeLg') },
                       ] as { id: PlaybackBarArtworkSize; label: string }[]
                     ).map((sz) => (
                       <button
@@ -1014,99 +1350,125 @@ export function SettingsView() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-white">
-                    Track info alignment
+                    {t('settings.barInfoAlign')}
                   </span>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
-                    {(['left', 'center'] as PlaybackBarInfoAlign[]).map(
-                      (al) => (
-                        <button
-                          key={al}
-                          type="button"
-                          onClick={() => updateDraftBar({ infoAlign: al })}
-                          className={`px-3 py-1 rounded-lg text-[11px] font-medium capitalize transition-colors ${
-                            draftBar.infoAlign === al
-                              ? 'bg-white/20 text-white'
-                              : 'text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {al}
-                        </button>
-                      )
-                    )}
-                  </div>
-                </div>
-
-                <div className="flex items-center justify-between gap-2">
-                  <span className="text-xs font-medium text-white">
-                    Typography
-                  </span>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                     {(
-                      ['modern', 'editorial', 'mono'] as PlaybackBarTypography[]
-                    ).map((typ) => (
+                      [
+                        { id: 'left', label: t('settings.barAlignLeft') },
+                        { id: 'center', label: t('settings.barAlignCenter') },
+                      ] as { id: PlaybackBarInfoAlign; label: string }[]
+                    ).map((al) => (
                       <button
-                        key={typ}
+                        key={al.id}
                         type="button"
-                        onClick={() => updateDraftBar({ typography: typ })}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium capitalize transition-colors ${
-                          draftBar.typography === typ
+                        onClick={() => updateDraftBar({ infoAlign: al.id })}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                          draftBar.infoAlign === al.id
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {typ}
+                        {al.label}
                       </button>
                     ))}
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-white">
-                    Bar density
+                    {t('settings.barTypography')}
                   </span>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
-                    {(['compact', 'expanded'] as PlaybackBarDensity[]).map(
-                      (den) => (
-                        <button
-                          key={den}
-                          type="button"
-                          onClick={() => updateDraftBar({ density: den })}
-                          className={`px-3 py-1 rounded-lg text-[11px] font-medium capitalize transition-colors ${
-                            draftBar.density === den
-                              ? 'bg-white/20 text-white'
-                              : 'text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {den}
-                        </button>
-                      )
-                    )}
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                    {(
+                      [
+                        { id: 'modern', label: t('settings.barTypoModern') },
+                        {
+                          id: 'editorial',
+                          label: t('settings.barTypoEditorial'),
+                        },
+                        { id: 'mono', label: t('settings.barTypoMono') },
+                      ] as { id: PlaybackBarTypography; label: string }[]
+                    ).map((typ) => (
+                      <button
+                        key={typ.id}
+                        type="button"
+                        onClick={() => updateDraftBar({ typography: typ.id })}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                          draftBar.typography === typ.id
+                            ? 'bg-white/20 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {typ.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-2">
+                <div className="flex flex-wrap items-center justify-between gap-2">
                   <span className="text-xs font-medium text-white">
-                    Button style
+                    {t('settings.barDensity')}
                   </span>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
-                    {(['soft', 'outlined', 'solid'] as PlaybackBarButtonStyle[]).map(
-                      (bs) => (
-                        <button
-                          key={bs}
-                          type="button"
-                          onClick={() => updateDraftBar({ buttonStyle: bs })}
-                          className={`px-2.5 py-1 rounded-lg text-[11px] font-medium capitalize transition-colors ${
-                            draftBar.buttonStyle === bs
-                              ? 'bg-white/20 text-white'
-                              : 'text-zinc-400 hover:text-white'
-                          }`}
-                        >
-                          {bs}
-                        </button>
-                      )
-                    )}
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                    {(
+                      [
+                        {
+                          id: 'compact',
+                          label: t('settings.barDensityCompact'),
+                        },
+                        {
+                          id: 'expanded',
+                          label: t('settings.barDensityExpanded'),
+                        },
+                      ] as { id: PlaybackBarDensity; label: string }[]
+                    ).map((den) => (
+                      <button
+                        key={den.id}
+                        type="button"
+                        onClick={() => updateDraftBar({ density: den.id })}
+                        className={`px-3 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                          draftBar.density === den.id
+                            ? 'bg-white/20 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {den.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <span className="text-xs font-medium text-white">
+                    {t('settings.barButtonStyle')}
+                  </span>
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                    {(
+                      [
+                        { id: 'soft', label: t('settings.barButtonSoft') },
+                        {
+                          id: 'outlined',
+                          label: t('settings.barButtonOutlined'),
+                        },
+                        { id: 'solid', label: t('settings.barButtonSolid') },
+                      ] as { id: PlaybackBarButtonStyle; label: string }[]
+                    ).map((bs) => (
+                      <button
+                        key={bs.id}
+                        type="button"
+                        onClick={() => updateDraftBar({ buttonStyle: bs.id })}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-medium transition-colors ${
+                          draftBar.buttonStyle === bs.id
+                            ? 'bg-white/20 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {bs.label}
+                      </button>
+                    ))}
                   </div>
                 </div>
               </div>
@@ -1115,14 +1477,20 @@ export function SettingsView() {
               <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-medium text-white mr-1">
-                    Progress bar style
+                    {t('settings.barProgressStyle')}
                   </span>
                   {(
                     [
-                      { id: 'line', label: 'Line' },
-                      { id: 'glow', label: 'Glow' },
-                      { id: 'segmented', label: 'Segmented' },
-                      { id: 'integrated', label: 'Integrated' },
+                      { id: 'line', label: t('settings.barProgressLine') },
+                      { id: 'glow', label: t('settings.barProgressGlow') },
+                      {
+                        id: 'segmented',
+                        label: t('settings.barProgressSegmented'),
+                      },
+                      {
+                        id: 'integrated',
+                        label: t('settings.barProgressIntegrated'),
+                      },
                     ] as { id: PlaybackBarProgressStyle; label: string }[]
                   ).map((ps) => (
                     <button
@@ -1142,13 +1510,13 @@ export function SettingsView() {
 
                 <div className="flex items-center gap-2 flex-wrap">
                   <span className="text-xs font-medium text-white mr-1">
-                    Accent color
+                    {t('settings.barAccentColor')}
                   </span>
                   {(
                     [
-                      { id: 'song', label: 'Song Theme' },
-                      { id: 'artwork', label: 'Artwork' },
-                      { id: 'custom', label: 'Custom' },
+                      { id: 'song', label: t('settings.accentSongTheme') },
+                      { id: 'artwork', label: t('settings.accentArtwork') },
+                      { id: 'custom', label: t('settings.accentCustom') },
                     ] as { id: PlaybackBarAccentSource; label: string }[]
                   ).map((ac) => (
                     <button
@@ -1167,7 +1535,7 @@ export function SettingsView() {
                   {draftBar.accentSource === 'custom' && (
                     <input
                       type="color"
-                      aria-label="Custom playback bar hex color"
+                      aria-label={t('settings.barAccentColor')}
                       value={draftBar.customAccentColor}
                       onChange={(e) =>
                         updateDraftBar({ customAccentColor: e.target.value })
@@ -1181,59 +1549,26 @@ export function SettingsView() {
           </section>
         )}
 
-        {/* 2b. Visualizer Customization (Live Preview + Apply/Cancel/Reset per Preset) */}
+        {/* 2b. Visualizer Environment */}
         {showSection('visualizer') && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="font-display text-base font-semibold text-white">
-                    Visualizer Environment
-                  </h2>
-                  {visHasChanges && (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30">
-                      Unsaved changes
-                    </span>
-                  )}
-                </div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  {t('settings.visTitle')}
+                </h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Live shader preview &amp; visual tuning saved per{' '}
-                  <span className="text-zinc-200 font-medium">
-                    {
-                      LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset)
-                        ?.name
-                    }
-                  </span>{' '}
-                  preset. Performance profiles affect shader rendering only, never Spotify audio quality.
+                  {t('settings.visSubtitle', { preset: activePresetName })}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCancelVis}
-                  disabled={!visHasChanges}
-                  className="px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApplyVis}
-                  disabled={!visHasChanges}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Apply</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetVis}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Visualizer</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={resetDraftVis}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('settings.restoreVisDefaults')}</span>
+              </button>
             </div>
 
             {/* Live Interactive Visualizer Preview Stage */}
@@ -1247,23 +1582,29 @@ export function SettingsView() {
                   <div className="vybe-glass-subtle px-3.5 py-2 rounded-xl border border-white/15 backdrop-blur-md">
                     <p className="text-xs font-semibold text-white">
                       {draftVis.presentation === 'centered'
-                        ? 'Centered 1:1 Visualizer Frame'
-                        : 'Fullscreen Immersive Canvas'}
+                        ? t('settings.visCenteredFrame')
+                        : t('settings.visFullscreenCanvas')}
                     </p>
                     <p className="text-[11px] text-zinc-300 mt-0.5">
                       {visualizerReactivityLabel} ·{' '}
-                      <span className="capitalize">{draftVis.performanceProfile}</span>{' '}
-                      profile
+                      {t('settings.visProfileWord', {
+                        profile:
+                          draftVis.performanceProfile === 'performance'
+                            ? t('settings.visProfilePerformance')
+                            : draftVis.performanceProfile === 'quality'
+                              ? t('settings.visProfileQuality')
+                              : t('settings.visProfileBalanced'),
+                      })}
                     </p>
                   </div>
                 ) : (
                   <div className="vybe-glass-subtle px-4 py-2.5 rounded-xl border border-white/15 text-xs text-zinc-300">
-                    Visualizer disabled — Obsidian backdrop active (zero shader GPU load)
+                    {t('settings.visDisabledNotice')}
                   </div>
                 )}
               </div>
               <span className="absolute top-3 left-3 z-20 px-2 py-0.5 rounded-md text-[10px] font-medium bg-black/50 text-zinc-200 border border-white/10 backdrop-blur-md">
-                Live Visualizer Preview
+                {t('settings.visPreviewBadge')}
               </span>
               <span
                 className={`absolute top-3 right-3 z-20 px-2 py-0.5 rounded-md text-[10px] font-mono-tabular font-semibold bg-black/50 border border-white/10 backdrop-blur-md ${
@@ -1278,12 +1619,12 @@ export function SettingsView() {
               {/* Enable + Presentation + Performance Profile */}
               <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex items-center justify-between gap-3">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Enable music visualizer
+                      {t('settings.visEnable')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Turn off for pure dark backdrop with zero shader GPU/CPU work
+                      {t('settings.visEnableDesc')}
                     </p>
                   </div>
                   <button
@@ -1305,20 +1646,26 @@ export function SettingsView() {
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Presentation layout
+                      {t('settings.visPresentation')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Fullscreen canvas or centered 1:1 visual frame
+                      {t('settings.visPresentationDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
                     {(
                       [
-                        { id: 'fullscreen', label: 'Fullscreen' },
-                        { id: 'centered', label: 'Centered 1:1' },
+                        {
+                          id: 'fullscreen',
+                          label: t('settings.visPresentationFullscreen'),
+                        },
+                        {
+                          id: 'centered',
+                          label: t('settings.visPresentationCentered'),
+                        },
                       ] as { id: VisualizerPresentation; label: string }[]
                     ).map((opt) => (
                       <button
@@ -1337,21 +1684,30 @@ export function SettingsView() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Performance profile
+                      {t('settings.visProfile')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Tunes shader resolution &amp; detail only (never audio bitrate)
+                      {t('settings.visProfileDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
                     {(
                       [
-                        { id: 'performance', label: 'Performance' },
-                        { id: 'balanced', label: 'Balanced' },
-                        { id: 'quality', label: 'Quality' },
+                        {
+                          id: 'performance',
+                          label: t('settings.visProfilePerformance'),
+                        },
+                        {
+                          id: 'balanced',
+                          label: t('settings.visProfileBalanced'),
+                        },
+                        {
+                          id: 'quality',
+                          label: t('settings.visProfileQuality'),
+                        },
                       ] as { id: VisualizerPerformanceProfile; label: string }[]
                     ).map((prof) => (
                       <button
@@ -1372,21 +1728,21 @@ export function SettingsView() {
                   </div>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
-                  <div>
+                <div className="flex flex-wrap items-center justify-between gap-3">
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Reduced motion
+                      {t('settings.visReducedMotion')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Follow OS preference or override visualizer motion
+                      {t('settings.visReducedMotionDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
                     {(
                       [
-                        { id: 'system', label: 'System' },
-                        { id: 'always', label: 'Always' },
-                        { id: 'off', label: 'Full' },
+                        { id: 'system', label: t('settings.visMotionSystem') },
+                        { id: 'always', label: t('settings.visMotionAlways') },
+                        { id: 'off', label: t('settings.visMotionFull') },
                       ] as { id: VisualizerReducedMotionMode; label: string }[]
                     ).map((rm) => (
                       <button
@@ -1408,12 +1764,12 @@ export function SettingsView() {
                 </div>
               </div>
 
-              {/* Centered Frame Tuning (shown when Centered 1:1 selected) */}
+              {/* Centered Frame Tuning */}
               {draftVis.presentation === 'centered' && (
                 <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 bg-white/[0.02]">
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Centered frame size</span>
+                      <span>{t('settings.visCenteredSize')}</span>
                       <span className="font-mono-tabular">
                         {draftVis.centeredSizePx}px
                       </span>
@@ -1434,7 +1790,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Corner radius</span>
+                      <span>{t('settings.visCenteredRadius')}</span>
                       <span className="font-mono-tabular">
                         {draftVis.centeredRadiusPx}px
                       </span>
@@ -1456,10 +1812,10 @@ export function SettingsView() {
                   <div className="flex items-center justify-between gap-3">
                     <div>
                       <p className="text-xs font-medium text-white">
-                        Glass frame border
+                        {t('settings.visGlassFrame')}
                       </p>
                       <p className="text-[11px] text-zinc-400">
-                        Subtle rim &amp; glow shadow
+                        {t('settings.visGlassFrameDesc')}
                       </p>
                     </div>
                     <button
@@ -1491,7 +1847,7 @@ export function SettingsView() {
               <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Animation intensity</span>
+                    <span>{t('settings.visIntensity')}</span>
                     <span className="font-mono-tabular">
                       {draftVis.intensity}%
                     </span>
@@ -1510,7 +1866,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Motion speed</span>
+                    <span>{t('settings.visSpeed')}</span>
                     <span className="font-mono-tabular">{draftVis.speed}%</span>
                   </div>
                   <input
@@ -1527,7 +1883,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Particle density</span>
+                    <span>{t('settings.visParticles')}</span>
                     <span className="font-mono-tabular">
                       {draftVis.particleDensity}%
                     </span>
@@ -1548,7 +1904,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Wave smoothness</span>
+                    <span>{t('settings.visSmoothness')}</span>
                     <span className="font-mono-tabular">
                       {draftVis.waveSmoothness}%
                     </span>
@@ -1569,7 +1925,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Glow intensity</span>
+                    <span>{t('settings.visGlow')}</span>
                     <span className="font-mono-tabular">
                       {draftVis.glowIntensity}%
                     </span>
@@ -1588,7 +1944,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Background blur</span>
+                    <span>{t('settings.visBlur')}</span>
                     <span className="font-mono-tabular">
                       {draftVis.blurPx}px
                     </span>
@@ -1611,10 +1967,10 @@ export function SettingsView() {
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-medium text-white">
-                      Artwork color adaptation
+                      {t('settings.visColorAdapt')}
                     </p>
                     <p className="text-[11px] text-zinc-400">
-                      Extract vivid theme hues from track artwork
+                      {t('settings.visColorAdaptDesc')}
                     </p>
                   </div>
                   <button
@@ -1646,10 +2002,10 @@ export function SettingsView() {
                 <div className="flex items-center justify-between gap-3">
                   <div>
                     <p className="text-xs font-medium text-white">
-                      Perimeter edge waves
+                      {t('settings.visEdgeWaves')}
                     </p>
                     <p className="text-[11px] text-zinc-400">
-                      Ultra-thin neon waveform border lines
+                      {t('settings.visEdgeWavesDesc')}
                     </p>
                   </div>
                   <button
@@ -1677,7 +2033,7 @@ export function SettingsView() {
 
                 <label className="space-y-1 text-xs text-zinc-300">
                   <div className="flex justify-between">
-                    <span>Edge-wave intensity</span>
+                    <span>{t('settings.visEdgeIntensity')}</span>
                     <span className="font-mono-tabular">
                       {draftVis.edgeWaveIntensity}%
                     </span>
@@ -1704,16 +2060,16 @@ export function SettingsView() {
         {showSection('background') && (
           <section className="space-y-3">
             <h2 className="font-display text-base font-semibold text-white">
-              Background Mode
+              {t('settings.backgroundTitle')}
             </h2>
             <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
               {backgroundModes.map((mode) => {
-                const active = settings.backgroundMode === mode.id;
+                const active = draft.backgroundMode === mode.id;
                 return (
                   <button
                     key={mode.id}
                     type="button"
-                    onClick={() => setBackgroundMode(mode.id)}
+                    onClick={() => updateDraft({ backgroundMode: mode.id })}
                     className={`p-4 rounded-2xl text-left transition-all border ${
                       active
                         ? 'bg-white/15 border-white/30'
@@ -1731,7 +2087,7 @@ export function SettingsView() {
               })}
             </div>
             <p className="text-[11px] text-zinc-400 leading-relaxed">
-              Spotify Canvas &amp; background architecture: Official Spotify Canvas looping track videos are not exposed by Spotify&apos;s public Web API, so VYBE pairs Spotify playback with its live artwork-adaptive Ambient Canvas, Centered 1:1 Visualizer Frame (in the Visualizer tab), Static Artwork Backdrop, or local HTML5 videos (.mp4, .webm, .mov).
+              {t('settings.backgroundArchNote')}
             </p>
           </section>
         )}
@@ -1741,21 +2097,21 @@ export function SettingsView() {
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-base font-semibold text-white">
-                Lyrics Appearance
+                {t('settings.lyricsTitle')}
               </h2>
               <span className="text-[11px] text-zinc-400">
-                Updates all lyric views immediately without interrupting playback
+                {t('settings.lyricsNote')}
               </span>
             </div>
 
             <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
               {lyricStyles.map((preset) => {
-                const active = settings.lyricsStyle === preset.id;
+                const active = draft.lyricsStyle === preset.id;
                 return (
                   <button
                     key={preset.id}
                     type="button"
-                    onClick={() => updateSettings({ lyricsStyle: preset.id })}
+                    onClick={() => updateDraft({ lyricsStyle: preset.id })}
                     className={`p-3 rounded-2xl text-left transition-all border flex flex-col gap-2.5 ${
                       active
                         ? 'bg-white/15 border-white/35 shadow-lg'
@@ -1770,7 +2126,7 @@ export function SettingsView() {
                         </p>
                         {active && (
                           <span className="text-[10px] font-semibold text-emerald-300">
-                            Active
+                            {t('common.active')}
                           </span>
                         )}
                       </div>
@@ -1785,44 +2141,48 @@ export function SettingsView() {
 
             {/* Live Selected Lyrics Style Preview */}
             <div className="rounded-2xl border border-white/10 p-4 space-y-2.5 bg-white/[0.03]">
-              <div className="flex items-center justify-between gap-2">
+              <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] uppercase tracking-widest text-zinc-400">
-                  Active Style Animation Preview ·{' '}
+                  {t('settings.lyricsPreviewLabel')} ·{' '}
                   <span className="text-white font-semibold">
-                    {lyricStyles.find((s) => s.id === settings.lyricsStyle)
-                      ?.title || settings.lyricsStyle}
+                    {lyricStyles.find((s) => s.id === draft.lyricsStyle)
+                      ?.title || draft.lyricsStyle}
                   </span>
                 </p>
                 <span className="text-[11px] text-zinc-400">
-                  Intensity: {settings.lyricsAnimationIntensity}
+                  {t('settings.profileNoteIntensity', {
+                    level: intensityLevelLabel(draft.lyricsAnimationIntensity),
+                  })}
                 </span>
               </div>
-              <LyricStyleAnimatedPreview styleId={settings.lyricsStyle} />
+              <LyricStyleAnimatedPreview styleId={draft.lyricsStyle} />
             </div>
 
             <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
               {/* Font Size */}
               <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
-                  <p className="text-sm font-medium text-white">Font size</p>
+                  <p className="text-sm font-medium text-white">
+                    {t('settings.lyricsFontSize')}
+                  </p>
                   <p className="text-xs text-zinc-400">
-                    Adapts base typography scale while preserving automatic long-phrase wrapping
+                    {t('settings.lyricsFontSizeDesc')}
                   </p>
                 </div>
-                <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                   {(['small', 'medium', 'large'] as LyricSizeLevel[]).map(
                     (sz) => (
                       <button
                         key={sz}
                         type="button"
-                        onClick={() => updateSettings({ lyricsFontSize: sz })}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium capitalize transition-colors ${
-                          settings.lyricsFontSize === sz
+                        onClick={() => updateDraft({ lyricsFontSize: sz })}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          draft.lyricsFontSize === sz
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {sz}
+                        {intensityLevelLabel(sz)}
                       </button>
                     )
                   )}
@@ -1833,28 +2193,28 @@ export function SettingsView() {
               <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-white">
-                    Animation intensity
+                    {t('settings.lyricsAnimation')}
                   </p>
                   <p className="text-xs text-zinc-400">
-                    Controls glide pacing and spring motion between active phrases
+                    {t('settings.lyricsAnimationDesc')}
                   </p>
                 </div>
-                <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                   {(['low', 'medium', 'high'] as LyricIntensityLevel[]).map(
                     (lvl) => (
                       <button
                         key={lvl}
                         type="button"
                         onClick={() =>
-                          updateSettings({ lyricsAnimationIntensity: lvl })
+                          updateDraft({ lyricsAnimationIntensity: lvl })
                         }
-                        className={`px-3 py-1 rounded-lg text-xs font-medium capitalize transition-colors ${
-                          settings.lyricsAnimationIntensity === lvl
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          draft.lyricsAnimationIntensity === lvl
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {lvl}
+                        {intensityLevelLabel(lvl)}
                       </button>
                     )
                   )}
@@ -1865,28 +2225,28 @@ export function SettingsView() {
               <div className="p-4 flex flex-wrap items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-white">
-                    Background contrast
+                    {t('settings.lyricsContrast')}
                   </p>
                   <p className="text-xs text-zinc-400">
-                    Soft radial scrim behind lyrics for crisp readability
+                    {t('settings.lyricsContrastDesc')}
                   </p>
                 </div>
-                <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                   {(['low', 'medium', 'high'] as LyricIntensityLevel[]).map(
                     (lvl) => (
                       <button
                         key={lvl}
                         type="button"
                         onClick={() =>
-                          updateSettings({ lyricsBackdropContrast: lvl })
+                          updateDraft({ lyricsBackdropContrast: lvl })
                         }
-                        className={`px-3 py-1 rounded-lg text-xs font-medium capitalize transition-colors ${
-                          settings.lyricsBackdropContrast === lvl
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          draft.lyricsBackdropContrast === lvl
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {lvl}
+                        {intensityLevelLabel(lvl)}
                       </button>
                     )
                   )}
@@ -1897,28 +2257,28 @@ export function SettingsView() {
               <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                 <div>
                   <p className="text-sm font-medium text-white">
-                    Inactive lyric opacity
+                    {t('settings.lyricsInactiveOpacity')}
                   </p>
                   <p className="text-xs text-zinc-400">
-                    Visibility of previous and upcoming lyric lines
+                    {t('settings.lyricsInactiveOpacityDesc')}
                   </p>
                 </div>
-                <div className="flex items-center gap-3 min-w-[200px]">
+                <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
                   <input
                     type="range"
                     min={15}
                     max={75}
-                    value={settings.lyricsInactiveOpacity}
+                    value={draft.lyricsInactiveOpacity}
                     onChange={(e) =>
-                      updateSettings({
+                      updateDraft({
                         lyricsInactiveOpacity: Number(e.target.value),
                       })
                     }
-                    aria-label="Inactive lyric opacity"
+                    aria-label={t('settings.lyricsInactiveOpacity')}
                     className="flex-1 accent-white"
                   />
                   <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                    {settings.lyricsInactiveOpacity}%
+                    {draft.lyricsInactiveOpacity}%
                   </span>
                 </div>
               </div>
@@ -1926,59 +2286,26 @@ export function SettingsView() {
           </section>
         )}
 
-        {/* 5. Clock Appearance (Live Preview + Apply/Cancel/Reset per Preset) */}
+        {/* 5. Clock Appearance */}
         {showSection('clock') && (
           <section className="space-y-4">
             <div className="flex flex-wrap items-center justify-between gap-3">
               <div>
-                <div className="flex items-center gap-2 flex-wrap">
-                  <h2 className="font-display text-base font-semibold text-white">
-                    Clock Appearance
-                  </h2>
-                  {clockHasChanges && (
-                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30">
-                      Unsaved changes
-                    </span>
-                  )}
-                </div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  {t('settings.clockTitle')}
+                </h2>
                 <p className="text-xs text-zinc-400 mt-0.5">
-                  Live preview &amp; customization saved independently for{' '}
-                  <span className="text-zinc-200 font-medium">
-                    {
-                      LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset)
-                        ?.name
-                    }
-                  </span>
-                  .
+                  {t('settings.clockSubtitle', { preset: activePresetName })}
                 </p>
               </div>
-              <div className="flex flex-wrap items-center gap-2">
-                <button
-                  type="button"
-                  onClick={handleCancelClock}
-                  disabled={!clockHasChanges}
-                  className="px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  Cancel
-                </button>
-                <button
-                  type="button"
-                  onClick={handleApplyClock}
-                  disabled={!clockHasChanges}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors"
-                >
-                  <Check className="w-3.5 h-3.5" />
-                  <span>Apply</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={handleResetClock}
-                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
-                >
-                  <RotateCcw className="w-3.5 h-3.5" />
-                  <span>Reset Clock</span>
-                </button>
-              </div>
+              <button
+                type="button"
+                onClick={resetDraftClock}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
+              >
+                <RotateCcw className="w-3.5 h-3.5" />
+                <span>{t('settings.restoreClockDefaults')}</span>
+              </button>
             </div>
 
             {/* Live Interactive Clock Stage Preview */}
@@ -2003,12 +2330,12 @@ export function SettingsView() {
                   <LargeClock configOverride={draftClock} previewMode />
                 ) : (
                   <div className="text-center py-8 text-xs text-zinc-400">
-                    Clock is hidden for this preset. Enable &ldquo;Show clock&rdquo; below to preview.
+                    {t('settings.clockHiddenNotice')}
                   </div>
                 )}
               </div>
               <span className="absolute top-3 left-3 z-20 px-2 py-0.5 rounded-md text-[10px] font-medium bg-black/45 text-zinc-300 border border-white/10 backdrop-blur-md">
-                Live Preview
+                {t('settings.clockLivePreview')}
               </span>
             </div>
 
@@ -2016,6 +2343,7 @@ export function SettingsView() {
             <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-6 gap-2">
               {CLOCK_FONT_STYLES.map((styleOpt) => {
                 const active = draftClock.fontStyle === styleOpt.id;
+                const copy = clockFontCopy(styleOpt.id);
                 return (
                   <button
                     key={styleOpt.id}
@@ -2028,10 +2356,10 @@ export function SettingsView() {
                     }`}
                   >
                     <p className="text-xs font-semibold text-white truncate">
-                      {styleOpt.name}
+                      {copy.name}
                     </p>
                     <p className="text-[10px] text-zinc-400 mt-0.5 leading-snug">
-                      {styleOpt.desc}
+                      {copy.desc}
                     </p>
                   </button>
                 );
@@ -2043,9 +2371,11 @@ export function SettingsView() {
               <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
                 <div className="flex items-center justify-between gap-3">
                   <div>
-                    <p className="text-sm font-medium text-white">Show clock</p>
+                    <p className="text-sm font-medium text-white">
+                      {t('settings.clockVisible')}
+                    </p>
                     <p className="text-xs text-zinc-400">
-                      Toggle clock visibility
+                      {t('settings.clockVisibleDesc')}
                     </p>
                   </div>
                   <button
@@ -2055,7 +2385,7 @@ export function SettingsView() {
                     onClick={() =>
                       updateDraftClock({ visible: !draftClock.visible })
                     }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                       draftClock.visible ? 'bg-white/80' : 'bg-white/15'
                     }`}
                   >
@@ -2067,9 +2397,9 @@ export function SettingsView() {
                   </button>
                 </div>
 
-                <div className="flex items-center justify-between gap-3">
+                <div className="flex flex-wrap items-center justify-between gap-3">
                   <span className="text-sm font-medium text-white">
-                    Time format
+                    {t('settings.clockFormat')}
                   </span>
                   <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                     {(['12h', '24h'] as ClockFormat[]).map((fmt) => (
@@ -2083,7 +2413,9 @@ export function SettingsView() {
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {fmt === '12h' ? '12-Hour' : '24-Hour'}
+                        {fmt === '12h'
+                          ? t('settings.clock12h')
+                          : t('settings.clock24h')}
                       </button>
                     ))}
                   </div>
@@ -2091,7 +2423,7 @@ export function SettingsView() {
 
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium text-white">
-                    Show seconds
+                    {t('settings.clockShowSeconds')}
                   </span>
                   <button
                     type="button"
@@ -2102,7 +2434,7 @@ export function SettingsView() {
                         showSeconds: !draftClock.showSeconds,
                       })
                     }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                       draftClock.showSeconds ? 'bg-white/80' : 'bg-white/15'
                     }`}
                   >
@@ -2118,7 +2450,7 @@ export function SettingsView() {
 
                 <div className="flex items-center justify-between gap-3">
                   <span className="text-sm font-medium text-white">
-                    Show date
+                    {t('settings.clockShowDate')}
                   </span>
                   <button
                     type="button"
@@ -2127,7 +2459,7 @@ export function SettingsView() {
                     onClick={() =>
                       updateDraftClock({ showDate: !draftClock.showDate })
                     }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
                       draftClock.showDate ? 'bg-white/80' : 'bg-white/15'
                     }`}
                   >
@@ -2143,27 +2475,34 @@ export function SettingsView() {
               {/* Size Presets & Proportions */}
               <div className="p-4 space-y-3">
                 <div className="flex flex-wrap items-center justify-between gap-3">
-                  <p className="text-sm font-medium text-white">Size presets</p>
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                  <p className="text-sm font-medium text-white">
+                    {t('settings.clockSizePresets')}
+                  </p>
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                     {(
-                      ['small', 'medium', 'large', 'xlarge'] as ClockSizePreset[]
+                      [
+                        { id: 'small', label: t('settings.levelSmall') },
+                        { id: 'medium', label: t('settings.levelMedium') },
+                        { id: 'large', label: t('settings.levelLarge') },
+                        { id: 'xlarge', label: t('settings.clockXLarge') },
+                      ] as { id: ClockSizePreset; label: string }[]
                     ).map((sz) => (
                       <button
-                        key={sz}
+                        key={sz.id}
                         type="button"
                         onClick={() =>
                           updateDraftClock({
-                            sizePreset: sz,
-                            fontSizePx: CLOCK_SIZE_PRESET_PX[sz],
+                            sizePreset: sz.id,
+                            fontSizePx: CLOCK_SIZE_PRESET_PX[sz.id],
                           })
                         }
-                        className={`px-3 py-1 rounded-lg text-xs font-medium capitalize transition-colors ${
-                          draftClock.sizePreset === sz
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          draftClock.sizePreset === sz.id
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
-                        {sz}
+                        {sz.label}
                       </button>
                     ))}
                   </div>
@@ -2172,7 +2511,7 @@ export function SettingsView() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4 pt-1">
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Font size</span>
+                      <span>{t('settings.clockFontSize')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.fontSizePx}px
                       </span>
@@ -2191,7 +2530,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Letter spacing</span>
+                      <span>{t('settings.clockLetterSpacing')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.letterSpacingEm.toFixed(2)}em
                       </span>
@@ -2213,7 +2552,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Line height</span>
+                      <span>{t('settings.clockLineHeight')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.lineHeight.toFixed(2)}
                       </span>
@@ -2233,7 +2572,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Horizontal scale</span>
+                      <span>{t('settings.clockScaleX')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.scaleX.toFixed(2)}×
                       </span>
@@ -2253,7 +2592,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Vertical scale</span>
+                      <span>{t('settings.clockScaleY')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.scaleY.toFixed(2)}×
                       </span>
@@ -2273,7 +2612,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Date size</span>
+                      <span>{t('settings.clockDateSize')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.dateSize}px
                       </span>
@@ -2297,13 +2636,13 @@ export function SettingsView() {
                 <div className="flex flex-wrap items-center justify-between gap-3">
                   <div className="flex items-center gap-2 flex-wrap">
                     <span className="text-sm font-medium text-white mr-1">
-                      Color source
+                      {t('settings.clockColorSource')}
                     </span>
                     {(
                       [
-                        { id: 'song', label: 'Song Theme' },
-                        { id: 'artwork', label: 'Artwork Palette' },
-                        { id: 'custom', label: 'Manual Color' },
+                        { id: 'song', label: t('settings.accentSongTheme') },
+                        { id: 'artwork', label: t('settings.accentArtwork') },
+                        { id: 'custom', label: t('settings.accentCustom') },
                       ] as { id: ClockColorSource; label: string }[]
                     ).map((cs) => (
                       <button
@@ -2322,7 +2661,7 @@ export function SettingsView() {
                     {draftClock.colorSource === 'custom' && (
                       <input
                         type="color"
-                        aria-label="Custom clock hex color"
+                        aria-label={t('settings.clockColorSource')}
                         value={draftClock.customColor}
                         onChange={(e) =>
                           updateDraftClock({ customColor: e.target.value })
@@ -2332,7 +2671,7 @@ export function SettingsView() {
                     )}
                   </div>
 
-                  <div className="flex items-center gap-4">
+                  <div className="flex flex-wrap items-center gap-4">
                     <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                       <input
                         type="checkbox"
@@ -2342,7 +2681,7 @@ export function SettingsView() {
                         }
                         className="accent-white rounded"
                       />
-                      <span>Gradient text</span>
+                      <span>{t('settings.clockGradientText')}</span>
                     </label>
                     <label className="flex items-center gap-2 text-xs text-zinc-200 cursor-pointer">
                       <input
@@ -2353,7 +2692,7 @@ export function SettingsView() {
                         }
                         className="accent-white rounded"
                       />
-                      <span>Glass backing panel</span>
+                      <span>{t('settings.clockGlassPanel')}</span>
                     </label>
                   </div>
                 </div>
@@ -2361,7 +2700,7 @@ export function SettingsView() {
                 <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Clock opacity</span>
+                      <span>{t('settings.clockOpacity')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.opacity}%
                       </span>
@@ -2380,7 +2719,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Soft glow</span>
+                      <span>{t('settings.clockGlow')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.glowIntensity}%
                       </span>
@@ -2401,7 +2740,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Shadow depth</span>
+                      <span>{t('settings.clockShadow')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.shadowDepth}%
                       </span>
@@ -2422,7 +2761,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>3D extrusion</span>
+                      <span>{t('settings.clockExtrusion')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.extrusion}%
                       </span>
@@ -2441,7 +2780,7 @@ export function SettingsView() {
 
                   <label className="space-y-1 text-xs text-zinc-300">
                     <div className="flex justify-between">
-                      <span>Mirror reflection</span>
+                      <span>{t('settings.clockReflection')}</span>
                       <span className="font-mono-tabular">
                         {draftClock.reflectionIntensity}%
                       </span>
@@ -2464,8 +2803,8 @@ export function SettingsView() {
                     <div className="flex justify-between">
                       <span>
                         {draftClock.glassPanel
-                          ? 'Glass transparency'
-                          : 'Backdrop contrast'}
+                          ? t('settings.clockGlassTransparency')
+                          : t('settings.clockBackdropContrast')}
                       </span>
                       <span className="font-mono-tabular">
                         {draftClock.glassPanel
@@ -2505,16 +2844,16 @@ export function SettingsView() {
             {/* Interface Auto-Hide */}
             <section className="space-y-3">
               <h2 className="font-display text-base font-semibold text-white">
-                Interface Visibility &amp; Auto-Hide
+                {t('settings.visibilityTitle')}
               </h2>
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
                 {visibilityModes.map((mode) => {
-                  const active = settings.visibilityMode === mode.id;
+                  const active = draft.visibilityMode === mode.id;
                   return (
                     <button
                       key={mode.id}
                       type="button"
-                      onClick={() => setVisibilityMode(mode.id)}
+                      onClick={() => updateDraft({ visibilityMode: mode.id })}
                       className={`p-4 rounded-2xl text-left transition-all border ${
                         active
                           ? 'bg-white/15 border-white/30'
@@ -2536,44 +2875,42 @@ export function SettingsView() {
             {/* Reactive Screen Borders & Atmosphere */}
             <section className="space-y-3">
               <h2 className="font-display text-base font-semibold text-white">
-                Audio-Reactive Edge Borders &amp; Motion
+                {t('settings.bordersTitle')}
               </h2>
               <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
                 <div className="p-4 flex items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Enable edge waveform borders
+                      {t('settings.borderEnabled')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Thin luminous neon perimeter lines tinted dynamically by the current song
+                      {t('settings.borderEnabledDesc')}
                     </p>
                   </div>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={settings.borderEnabled}
+                    aria-checked={draft.borderEnabled}
                     onClick={() =>
-                      updateSettings({ borderEnabled: !settings.borderEnabled })
+                      updateDraft({ borderEnabled: !draft.borderEnabled })
                     }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
-                      settings.borderEnabled ? 'bg-white/80' : 'bg-white/15'
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      draft.borderEnabled ? 'bg-white/80' : 'bg-white/15'
                     }`}
                   >
                     <span
                       className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                        settings.borderEnabled
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
+                        draft.borderEnabled ? 'translate-x-5' : 'translate-x-0'
                       }`}
                     />
                   </button>
                 </div>
 
                 <div className="p-4 flex items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <div className="flex flex-wrap items-center gap-2.5">
                       <p className="text-sm font-medium text-white">
-                        Real audio spectrum analysis
+                        {t('settings.borderAudioReactive')}
                       </p>
                       <span
                         className={`text-[11px] font-mono-tabular font-semibold tracking-wide ${
@@ -2585,30 +2922,28 @@ export function SettingsView() {
                     </div>
                     <p className="text-xs text-zinc-400 mt-0.5">
                       {currentTrack?.sourceType === 'spotify'
-                        ? 'Spotify Web Playback SDK uses protected DRM audio; edge waves run smooth motion synced cleanly to playback state without faking spectrum meters.'
+                        ? t('settings.borderAudioDescSpotify')
                         : isRealAnalysis
-                          ? 'Web Audio AnalyserNode active — driving bass displacement, mid/treble ripples, RMS glow, and transient pulses.'
-                          : 'Uses Web Audio AnalyserNode for local audio & HTML5 video playback; calm ambient motion during Spotify playback or pause.'}
+                          ? t('settings.borderAudioDescReal')
+                          : t('settings.borderAudioDescFallback')}
                     </p>
                   </div>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={settings.borderAudioReactive}
+                    aria-checked={draft.borderAudioReactive}
                     onClick={() =>
-                      updateSettings({
-                        borderAudioReactive: !settings.borderAudioReactive,
+                      updateDraft({
+                        borderAudioReactive: !draft.borderAudioReactive,
                       })
                     }
                     className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                      settings.borderAudioReactive
-                        ? 'bg-white/80'
-                        : 'bg-white/15'
+                      draft.borderAudioReactive ? 'bg-white/80' : 'bg-white/15'
                     }`}
                   >
                     <span
                       className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                        settings.borderAudioReactive
+                        draft.borderAudioReactive
                           ? 'translate-x-5'
                           : 'translate-x-0'
                       }`}
@@ -2617,148 +2952,146 @@ export function SettingsView() {
                 </div>
 
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Edge intensity
+                      {t('settings.borderIntensity')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Master visibility of the neon perimeter waveform
+                      {t('settings.borderIntensityDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 min-w-[200px]">
+                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
                     <input
                       type="range"
                       min={0}
                       max={100}
-                      value={settings.borderIntensity}
+                      value={draft.borderIntensity}
                       onChange={(e) =>
-                        updateSettings({
+                        updateDraft({
                           borderIntensity: Number(e.target.value),
                         })
                       }
-                      aria-label="Edge intensity"
+                      aria-label={t('settings.borderIntensity')}
                       className="flex-1 accent-white"
                     />
                     <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {settings.borderIntensity}%
+                      {draft.borderIntensity}%
                     </span>
                   </div>
                 </div>
 
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Real audio sensitivity
+                      {t('settings.borderSensitivity')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Scales AnalyserNode gain and transient onset responsiveness for accessible audio
+                      {t('settings.borderSensitivityDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 min-w-[200px]">
+                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
                     <input
                       type="range"
                       min={15}
                       max={100}
-                      value={settings.borderSensitivity}
+                      value={draft.borderSensitivity}
                       onChange={(e) =>
-                        updateSettings({
+                        updateDraft({
                           borderSensitivity: Number(e.target.value),
                         })
                       }
-                      aria-label="Edge sensitivity"
+                      aria-label={t('settings.borderSensitivity')}
                       className="flex-1 accent-white"
                     />
                     <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {settings.borderSensitivity}%
+                      {draft.borderSensitivity}%
                     </span>
                   </div>
                 </div>
 
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Glow intensity
+                      {t('settings.borderGlow')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Neon bloom radius and inner halo luminance
+                      {t('settings.borderGlowDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 min-w-[200px]">
+                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
                     <input
                       type="range"
                       min={0}
                       max={100}
-                      value={settings.borderGlowIntensity}
+                      value={draft.borderGlowIntensity}
                       onChange={(e) =>
-                        updateSettings({
+                        updateDraft({
                           borderGlowIntensity: Number(e.target.value),
                         })
                       }
-                      aria-label="Glow intensity"
+                      aria-label={t('settings.borderGlow')}
                       className="flex-1 accent-white"
                     />
                     <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {settings.borderGlowIntensity}%
+                      {draft.borderGlowIntensity}%
                     </span>
                   </div>
                 </div>
 
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Wave amplitude
+                      {t('settings.borderAmplitude')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Inward displacement depth of bass and harmonic peaks
+                      {t('settings.borderAmplitudeDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 min-w-[200px]">
+                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
                     <input
                       type="range"
                       min={10}
                       max={100}
-                      value={settings.borderWaveAmplitude}
+                      value={draft.borderWaveAmplitude}
                       onChange={(e) =>
-                        updateSettings({
+                        updateDraft({
                           borderWaveAmplitude: Number(e.target.value),
                         })
                       }
-                      aria-label="Wave amplitude"
+                      aria-label={t('settings.borderAmplitude')}
                       className="flex-1 accent-white"
                     />
                     <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {settings.borderWaveAmplitude}%
+                      {draft.borderWaveAmplitude}%
                     </span>
                   </div>
                 </div>
 
                 <div className="p-4 flex items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Show audio analysis diagnostic badge
+                      {t('settings.showDiagnostic')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Optional discreet indicator showing REAL AUDIO ANALYSIS vs AMBIENT FALLBACK
+                      {t('settings.showDiagnosticDesc')}
                     </p>
                   </div>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={settings.showAudioDiagnostic}
+                    aria-checked={draft.showAudioDiagnostic}
                     onClick={() =>
-                      updateSettings({
-                        showAudioDiagnostic: !settings.showAudioDiagnostic,
+                      updateDraft({
+                        showAudioDiagnostic: !draft.showAudioDiagnostic,
                       })
                     }
                     className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                      settings.showAudioDiagnostic
-                        ? 'bg-white/80'
-                        : 'bg-white/15'
+                      draft.showAudioDiagnostic ? 'bg-white/80' : 'bg-white/15'
                     }`}
                   >
                     <span
                       className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                        settings.showAudioDiagnostic
+                        draft.showAudioDiagnostic
                           ? 'translate-x-5'
                           : 'translate-x-0'
                       }`}
@@ -2767,85 +3100,90 @@ export function SettingsView() {
                 </div>
 
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Ambient canvas intensity
+                      {t('settings.bgCanvasIntensity')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Adjust parallax motion, brightness, and fluid shader vibrancy
+                      {t('settings.bgCanvasIntensityDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 min-w-[200px]">
+                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
                     <input
                       type="range"
                       min={0}
                       max={100}
-                      value={settings.backgroundIntensity}
+                      value={draft.backgroundIntensity}
                       onChange={(e) =>
-                        updateSettings({
+                        updateDraft({
                           backgroundIntensity: Number(e.target.value),
                         })
                       }
-                      aria-label="Background animation intensity"
+                      aria-label={t('settings.bgCanvasIntensity')}
                       className="flex-1 accent-white"
                     />
                     <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {settings.backgroundIntensity}%
+                      {draft.backgroundIntensity}%
                     </span>
                   </div>
                 </div>
 
                 <div className="p-4 flex items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Reduced motion
+                      {t('settings.reducedMotion')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Minimize drift, spring transitions, and color transition speed
+                      {t('settings.reducedMotionDesc')}
                     </p>
                   </div>
                   <button
                     type="button"
                     role="switch"
-                    aria-checked={settings.reducedMotion}
+                    aria-checked={draft.reducedMotion}
                     onClick={() =>
-                      updateSettings({ reducedMotion: !settings.reducedMotion })
+                      updateDraft({ reducedMotion: !draft.reducedMotion })
                     }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 ${
-                      settings.reducedMotion ? 'bg-white/80' : 'bg-white/15'
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      draft.reducedMotion ? 'bg-white/80' : 'bg-white/15'
                     }`}
                   >
                     <span
                       className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                        settings.reducedMotion
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
+                        draft.reducedMotion ? 'translate-x-5' : 'translate-x-0'
                       }`}
                     />
                   </button>
                 </div>
 
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div>
+                  <div className="min-w-0">
                     <p className="text-sm font-medium text-white">
-                      Master output volume
+                      {t('settings.masterVolume')}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Persisted playback gain level
+                      {t('settings.masterVolumeDesc')}
                     </p>
                   </div>
-                  <div className="flex items-center gap-3 min-w-[200px]">
+                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
                     <input
                       type="range"
                       min={0}
                       max={100}
-                      value={Math.round(settings.volume * 100)}
-                      onChange={(e) => setVolume(Number(e.target.value) / 100)}
-                      aria-label="Master volume"
+                      value={Math.round(draft.volume * 100)}
+                      onChange={(e) =>
+                        updateDraft({
+                          volume: Math.max(
+                            0,
+                            Math.min(1, Number(e.target.value) / 100)
+                          ),
+                        })
+                      }
+                      aria-label={t('settings.masterVolume')}
                       className="flex-1 accent-white"
                     />
                     <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {Math.round(settings.volume * 100)}%
+                      {Math.round(draft.volume * 100)}%
                     </span>
                   </div>
                 </div>
@@ -2857,29 +3195,32 @@ export function SettingsView() {
               <div className="flex flex-wrap items-center justify-between gap-3">
                 <div>
                   <h2 className="font-display text-base font-semibold text-white">
-                    Music Sources
+                    {t('settings.sourcesTitle')}
                   </h2>
                   <p className="text-xs text-zinc-400">
-                    Active search scope and connected streaming or local adapters.
+                    {t('settings.sourcesSubtitle')}
                   </p>
                 </div>
                 <div className="flex flex-wrap items-center gap-2">
-                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
                     {(
                       [
-                        { id: 'all', label: 'All' },
-                        { id: 'spotify', label: 'Spotify' },
-                        { id: 'local', label: 'Local Files' },
+                        { id: 'all', label: t('settings.musicSourceAll') },
+                        {
+                          id: 'spotify',
+                          label: t('settings.musicSourceSpotify'),
+                        },
+                        { id: 'local', label: t('settings.musicSourceLocal') },
                       ] as { id: MusicSourceFilter; label: string }[]
                     ).map((src) => (
                       <button
                         key={src.id}
                         type="button"
                         onClick={() =>
-                          updateSettings({ activeMusicSource: src.id })
+                          updateDraft({ activeMusicSource: src.id })
                         }
                         className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
-                          settings.activeMusicSource === src.id
+                          draft.activeMusicSource === src.id
                             ? 'bg-white/20 text-white'
                             : 'text-zinc-400 hover:text-white'
                         }`}
@@ -2907,19 +3248,20 @@ export function SettingsView() {
                     className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 transition-colors"
                   >
                     <Upload className="w-3.5 h-3.5" />
-                    <span>Load Local Audio / Video</span>
+                    <span>{t('sources.loadLocal')}</span>
                   </button>
                 </div>
               </div>
+
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
                 {providers.map((provider) => {
                   const capEntries = [
-                    { key: 'search', label: 'Search' },
-                    { key: 'metadata', label: 'Metadata' },
-                    { key: 'artwork', label: 'Artwork' },
-                    { key: 'artistProfiles', label: 'Artists' },
-                    { key: 'albumDiscovery', label: 'Albums' },
-                    { key: 'playback', label: 'Playback' },
+                    { key: 'search', label: t('settings.capSearch') },
+                    { key: 'metadata', label: t('settings.capMetadata') },
+                    { key: 'artwork', label: t('settings.capArtwork') },
+                    { key: 'artistProfiles', label: t('settings.capArtists') },
+                    { key: 'albumDiscovery', label: t('settings.capAlbums') },
+                    { key: 'playback', label: t('settings.capPlayback') },
                   ] as const;
 
                   return (
@@ -2942,10 +3284,10 @@ export function SettingsView() {
                             }`}
                           >
                             {provider.status === 'connected'
-                              ? 'Connected'
+                              ? t('sources.connected')
                               : provider.status === 'pending-configuration'
-                                ? 'Pending Config'
-                                : 'Not Configured'}
+                                ? t('sources.pendingConfig')
+                                : t('sources.notConfigured')}
                           </span>
                         </div>
                         <p className="text-xs text-zinc-400 leading-relaxed">
@@ -2966,12 +3308,16 @@ export function SettingsView() {
                             {spotifyStatus?.authenticated ? (
                               <div className="space-y-1.5">
                                 <p className="text-[11px] text-emerald-200/90">
-                                  Account:{' '}
-                                  {spotifyStatus.displayName || 'Spotify User'}{' '}
-                                  ·{' '}
-                                  {spotifyStatus.product === 'premium'
-                                    ? 'Premium'
-                                    : spotifyStatus.product || 'Free'}
+                                  {t('settings.spotifyAccountLabel', {
+                                    name:
+                                      spotifyStatus.displayName ||
+                                      t('settings.spotifyUserFallback'),
+                                    product:
+                                      spotifyStatus.product === 'premium'
+                                        ? 'Premium'
+                                        : spotifyStatus.product ||
+                                          t('settings.freeTier'),
+                                  })}
                                 </p>
                                 {spotifyStatus.needsScopeReconnect && (
                                   <button
@@ -2980,17 +3326,17 @@ export function SettingsView() {
                                     disabled={spotifyBusy}
                                     className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500 hover:bg-emerald-400 text-zinc-950 disabled:opacity-50 transition-colors"
                                   >
-                                    Reconnect for Full Discovery Scopes
+                                    {t('settings.spotifyReconnectScopes')}
                                   </button>
                                 )}
-                                <div className="flex items-center gap-1.5">
+                                <div className="flex flex-wrap items-center gap-1.5">
                                   <button
                                     type="button"
                                     onClick={handleSpotifyConnect}
                                     disabled={spotifyBusy}
                                     className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
                                   >
-                                    Reconnect
+                                    {t('settings.spotifyReconnect')}
                                   </button>
                                   <button
                                     type="button"
@@ -2998,7 +3344,7 @@ export function SettingsView() {
                                     disabled={spotifyBusy}
                                     className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
                                   >
-                                    Refresh
+                                    {t('common.refresh')}
                                   </button>
                                   <button
                                     type="button"
@@ -3006,7 +3352,9 @@ export function SettingsView() {
                                     disabled={spotifyBusy}
                                     className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-rose-500/20 text-zinc-100 hover:text-rose-100 disabled:opacity-50 transition-colors"
                                   >
-                                    {spotifyBusy ? 'Working...' : 'Disconnect'}
+                                    {spotifyBusy
+                                      ? t('settings.spotifyWorking')
+                                      : t('settings.spotifyDisconnect')}
                                   </button>
                                 </div>
                               </div>
@@ -3019,26 +3367,29 @@ export function SettingsView() {
                                 }
                                 title={
                                   spotifyStatus?.configured
-                                    ? 'Connect Spotify account via OAuth PKCE'
-                                    : `Missing server env vars: ${(
-                                        spotifyStatus?.missingEnvVars ||
-                                        spotifyStatus?.requiredEnvVars || [
-                                          'SPOTIFY_CLIENT_ID',
-                                          'SPOTIFY_REDIRECT_URI',
-                                        ]
-                                      ).join(', ')}`
+                                    ? t('settings.connectPkceTooltip')
+                                    : t('settings.missingEnvVarsList', {
+                                        vars: (
+                                          spotifyStatus?.missingEnvVars ||
+                                          spotifyStatus?.requiredEnvVars || [
+                                            'SPOTIFY_CLIENT_ID',
+                                            'SPOTIFY_REDIRECT_URI',
+                                          ]
+                                        ).join(', '),
+                                      })
                                 }
                                 className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 disabled:bg-white/[0.05] disabled:text-zinc-400 disabled:cursor-not-allowed transition-colors"
                               >
                                 {spotifyBusy
-                                  ? 'Opening Spotify...'
+                                  ? t('settings.spotifyOpening')
                                   : spotifyStatus?.configured
-                                    ? 'Connect Spotify'
-                                    : `Missing ${
-                                        spotifyStatus?.missingEnvVars?.join(
-                                          ' & '
-                                        ) || 'Server Config'
-                                      }`}
+                                    ? t('nav.connectSpotify')
+                                    : t('settings.missingServerConfig', {
+                                        vars:
+                                          spotifyStatus?.missingEnvVars?.join(
+                                            ' & '
+                                          ) || t('settings.serverConfigWord'),
+                                      })}
                               </button>
                             )}
                             {spotifyActionMsg && (
@@ -3067,7 +3418,9 @@ export function SettingsView() {
                           })}
                         </div>
                         <p className="text-[10px] text-zinc-400">
-                          Auth: {provider.authRequirement}
+                          {t('settings.authLabel', {
+                            req: provider.authRequirement,
+                          })}
                         </p>
                       </div>
                     </div>
@@ -3081,17 +3434,17 @@ export function SettingsView() {
                 className="vybe-glass-subtle rounded-2xl p-4 sm:p-5 space-y-4 border border-white/10"
               >
                 <div className="flex flex-wrap items-start justify-between gap-3">
-                  <div className="space-y-1">
+                  <div className="space-y-1 min-w-0">
                     <div className="flex items-center gap-2 flex-wrap">
                       <ShieldAlert
-                        className={`w-4 h-4 ${
+                        className={`w-4 h-4 shrink-0 ${
                           spotifyCompatibility.drmSupported
                             ? 'text-emerald-300'
                             : 'text-amber-300'
                         }`}
                       />
                       <h3 className="text-sm font-semibold text-white">
-                        Browser Playback Compatibility &amp; Spotify Connect
+                        {t('settings.drmTitle')}
                       </h3>
                       <span
                         className={`px-2 py-0.5 rounded-md text-[10px] font-mono-tabular font-semibold ${
@@ -3102,25 +3455,27 @@ export function SettingsView() {
                       >
                         {spotifyCompatibility.browserName} ·{' '}
                         {spotifyCompatibility.drmSupported
-                          ? 'Widevine EME Ready'
-                          : 'DRM Unavailable'}
+                          ? t('settings.drmReady')
+                          : t('settings.drmUnavailable')}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-300/90 leading-relaxed max-w-2xl">
                       {spotifyCompatibility.drmSupported
-                        ? 'Your browser supports Widevine Encrypted Media Extensions (EME) for direct Spotify Premium Web Playback, plus Spotify Connect remote device control.'
+                        ? t('settings.drmReadyDesc')
                         : spotifyCompatibility.reason ||
-                          `${spotifyCompatibility.browserName} cannot initialize DRM-protected Spotify Web Playback in-browser. Catalog search, playlists, lyrics, 30s previews, Spotify Connect, and Open in Spotify remain fully functional.`}
+                          t('settings.drmFallbackDesc', {
+                            browser: spotifyCompatibility.browserName,
+                          })}
                     </p>
                   </div>
-                  <div className="flex items-center gap-2">
+                  <div className="flex flex-wrap items-center gap-2">
                     <button
                       type="button"
                       onClick={() => void refreshSpotifyCompatibility()}
                       className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 transition-colors"
                     >
                       <RefreshCw className="w-3 h-3" />
-                      <span>Re-check DRM</span>
+                      <span>{t('settings.recheckDrm')}</span>
                     </button>
                     <a
                       href={
@@ -3130,7 +3485,7 @@ export function SettingsView() {
                       rel="noopener noreferrer"
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border border-emerald-400/25 transition-colors"
                     >
-                      <span>Open in Spotify</span>
+                      <span>{t('common.openInSpotify')}</span>
                       <ExternalLink className="w-3 h-3" />
                     </a>
                   </div>
@@ -3141,7 +3496,7 @@ export function SettingsView() {
                     <div className="flex flex-wrap items-center justify-between gap-2">
                       <div className="flex items-center gap-2 text-xs font-medium text-white">
                         <MonitorSpeaker className="w-4 h-4 text-zinc-300" />
-                        <span>Spotify Connect Devices</span>
+                        <span>{t('player.connectDevices')}</span>
                       </div>
                       <button
                         type="button"
@@ -3154,13 +3509,13 @@ export function SettingsView() {
                             spotifyDevicesLoading ? 'animate-spin' : ''
                           }`}
                         />
-                        <span>Refresh Devices</span>
+                        <span>{t('player.refreshDevices')}</span>
                       </button>
                     </div>
 
                     {spotifyDevices.length === 0 ? (
                       <p className="text-xs text-zinc-400">
-                        No active Spotify Connect devices found. Open Spotify on your desktop app, phone, or speaker once, then click Refresh Devices.
+                        {t('player.noDevicesFound')}
                       </p>
                     ) : (
                       <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
@@ -3181,8 +3536,12 @@ export function SettingsView() {
                                 </p>
                                 <p className="text-[10px] text-zinc-400">
                                   {dev.type}
-                                  {dev.isActive ? ' · Active' : ''}
-                                  {dev.isRestricted ? ' · Restricted' : ''}
+                                  {dev.isActive
+                                    ? ` · ${t('player.deviceActive')}`
+                                    : ''}
+                                  {dev.isRestricted
+                                    ? ` · ${t('player.deviceRestricted')}`
+                                    : ''}
                                 </p>
                               </div>
                               <button
@@ -3201,7 +3560,9 @@ export function SettingsView() {
                                 }}
                                 className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/15 hover:bg-white/25 text-white disabled:opacity-40 shrink-0 transition-colors"
                               >
-                                {currentTrack?.spotifyUri ? 'Play Here' : 'Use'}
+                                {currentTrack?.spotifyUri
+                                  ? t('player.playHere')
+                                  : t('player.useDevice')}
                               </button>
                             </div>
                           );
@@ -3221,18 +3582,18 @@ export function SettingsView() {
                 aria-expanded={diagOpen}
                 className="w-full flex items-center justify-between gap-3 py-1 text-left group"
               >
-                <div className="flex items-center gap-2.5">
-                  <Activity className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors" />
-                  <div>
+                <div className="flex items-center gap-2.5 min-w-0">
+                  <Activity className="w-4 h-4 text-zinc-400 group-hover:text-white transition-colors shrink-0" />
+                  <div className="min-w-0">
                     <h2 className="font-display text-base font-semibold text-white">
-                      Developer Diagnostics
+                      {t('settings.diagTitle')}
                     </h2>
                     <p className="text-xs text-zinc-400">
-                      API quota consumption, persistent cache efficiency, deduplication, and provider readiness (no secrets exposed).
+                      {t('settings.diagSubtitle')}
                     </p>
                   </div>
                 </div>
-                <span className="p-1.5 rounded-lg bg-white/[0.06] text-zinc-300">
+                <span className="p-1.5 rounded-lg bg-white/[0.06] text-zinc-300 shrink-0">
                   {diagOpen ? (
                     <ChevronUp className="w-4 h-4" />
                   ) : (
@@ -3245,12 +3606,12 @@ export function SettingsView() {
                 <div className="vybe-glass-subtle rounded-2xl p-4 space-y-4">
                   <div className="flex flex-wrap items-center justify-between gap-2">
                     <span className="text-xs text-zinc-300">
-                      Active Music Source:{' '}
+                      {t('settings.activeMusicSourceLabel')}{' '}
                       <strong className="text-white">
-                        {settings.activeMusicSource}
+                        {draft.activeMusicSource}
                       </strong>
                     </span>
-                    <div className="flex items-center gap-2">
+                    <div className="flex flex-wrap items-center gap-2">
                       <button
                         type="button"
                         onClick={loadDiagnostics}
@@ -3260,21 +3621,19 @@ export function SettingsView() {
                         <RefreshCw
                           className={`w-3.5 h-3.5 ${diagLoading ? 'animate-spin' : ''}`}
                         />
-                        <span>Refresh</span>
+                        <span>{t('common.refresh')}</span>
                       </button>
                       <button
                         type="button"
                         onClick={async () => {
                           await clearAllPersistentCache();
-                          setCacheClearedNote(
-                            'Local IndexedDB cache cleared.'
-                          );
+                          setCacheClearedNote(t('settings.cacheCleared'));
                           void loadDiagnostics();
                         }}
                         className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-xs font-medium bg-white/[0.07] hover:bg-rose-500/20 text-zinc-200 hover:text-rose-100 transition-colors"
                       >
                         <Trash2 className="w-3.5 h-3.5" />
-                        <span>Clear Local Cache</span>
+                        <span>{t('settings.clearCache')}</span>
                       </button>
                     </div>
                   </div>
@@ -3288,16 +3647,16 @@ export function SettingsView() {
                   {!diagSnapshot ? (
                     <p className="text-xs text-zinc-400">
                       {diagLoading
-                        ? 'Loading telemetry...'
-                        : 'Diagnostics unavailable right now.'}
+                        ? t('settings.diagLoading')
+                        : t('settings.diagUnavailable')}
                     </p>
                   ) : (
                     <div className="grid grid-cols-1 sm:grid-cols-2 gap-3 text-xs">
                       {/* Spotify OAuth & Permissions */}
                       <div className="rounded-xl bg-black/25 border border-white/10 p-3.5 space-y-2">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-semibold text-white">
-                            Spotify Integration
+                            {t('settings.diagSpotifyIntegration')}
                           </span>
                           <span
                             className={`px-2 py-0.5 rounded text-[10px] font-mono-tabular ${
@@ -3309,88 +3668,101 @@ export function SettingsView() {
                             }`}
                           >
                             {diagSnapshot.spotify.authenticated
-                              ? `AUTHENTICATED (${diagSnapshot.spotify.product || 'account'})`
+                              ? t('settings.diagAuthStatusAuth', {
+                                  product:
+                                    diagSnapshot.spotify.product || 'account',
+                                })
                               : diagSnapshot.spotify.configured
-                                ? 'READY FOR AUTH'
-                                : 'MISSING ENV CONFIG'}
+                                ? t('settings.diagAuthStatusReady')
+                                : t('settings.diagAuthStatusMissing')}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-y-1 text-[11px] text-zinc-300 font-mono-tabular">
                           <span className="text-zinc-400">
-                            Client ID / Redirect:
+                            {t('settings.diagClientRedirect')}
                           </span>
                           <span className="text-right">
                             {diagSnapshot.spotify.hasClientId
-                              ? 'Set'
-                              : 'Missing'}{' '}
+                              ? t('settings.diagSet')
+                              : t('settings.diagMissing')}{' '}
                             /{' '}
                             {diagSnapshot.spotify.hasRedirectUri
-                              ? 'Set'
-                              : 'Missing'}
+                              ? t('settings.diagSet')
+                              : t('settings.diagMissing')}
                           </span>
                           <span className="text-zinc-400">
-                            Personalization Scope:
+                            {t('settings.diagPersonalization')}
                           </span>
                           <span className="text-right">
                             {diagSnapshot.spotify.canPersonalize
-                              ? 'Granted'
-                              : 'Missing'}
+                              ? t('settings.diagGranted')
+                              : t('settings.diagMissing')}
                           </span>
                           <span className="text-zinc-400">
-                            Library / Follow:
+                            {t('settings.diagLibraryFollow')}
                           </span>
                           <span className="text-right">
                             {diagSnapshot.spotify.canModifyLibrary
-                              ? 'Yes'
-                              : 'No'}{' '}
+                              ? t('settings.diagYes')
+                              : t('settings.diagNo')}{' '}
                             /{' '}
-                            {diagSnapshot.spotify.canFollow ? 'Yes' : 'No'}
+                            {diagSnapshot.spotify.canFollow
+                              ? t('settings.diagYes')
+                              : t('settings.diagNo')}
                           </span>
                           <span className="text-zinc-400">
-                            Chrome Playback SDK:
+                            {t('settings.diagChromeSdk')}
                           </span>
                           <span className="text-right">
-                            {spotifySdkReady ? 'Ready' : 'Inactive'}
+                            {spotifySdkReady
+                              ? t('settings.diagReady')
+                              : t('settings.diagInactive')}
                           </span>
                         </div>
                         <p className="text-[10px] text-zinc-400 pt-1 border-t border-white/10 truncate">
-                          Callback: {diagSnapshot.spotify.callbackPath}
+                          {diagSnapshot.spotify.callbackPath}
                         </p>
                       </div>
 
                       {/* Server & Client Cache Efficiency */}
                       <div className="rounded-xl bg-black/25 border border-white/10 p-3.5 space-y-2">
-                        <div className="flex items-center justify-between">
+                        <div className="flex flex-wrap items-center justify-between gap-2">
                           <span className="font-semibold text-white flex items-center gap-1.5">
                             <Database className="w-3.5 h-3.5 text-zinc-400" />
-                            <span>Cache &amp; Deduplication</span>
+                            <span>{t('settings.diagCacheDedup')}</span>
                           </span>
                           <span className="text-[10px] font-mono-tabular text-zinc-400">
-                            {diagSnapshot.client.indexedDbEntries} IDB entries
+                            {t('settings.diagIdbEntries', {
+                              count: diagSnapshot.client.indexedDbEntries,
+                            })}
                           </span>
                         </div>
                         <div className="grid grid-cols-2 gap-y-1 text-[11px] text-zinc-300 font-mono-tabular">
                           <span className="text-zinc-400">
-                            Server Memory Cache:
+                            {t('settings.diagServerMem')}
                           </span>
                           <span className="text-right">
-                            {diagSnapshot.cache.memoryEntries} entries
+                            {t('settings.diagEntries', {
+                              count: diagSnapshot.cache.memoryEntries,
+                            })}
                           </span>
                           <span className="text-zinc-400">
-                            Server In-Flight:
+                            {t('settings.diagServerInflight')}
                           </span>
                           <span className="text-right">
-                            {diagSnapshot.cache.inflightRequests} active
+                            {t('settings.diagActiveCount', {
+                              count: diagSnapshot.cache.inflightRequests,
+                            })}
                           </span>
                           <span className="text-zinc-400">
-                            Client IDB Hits / Miss:
+                            {t('settings.diagClientIdb')}
                           </span>
                           <span className="text-right">
                             {diagSnapshot.client.cacheHits} /{' '}
                             {diagSnapshot.client.cacheMisses}
                           </span>
                           <span className="text-zinc-400">
-                            Client Deduplicated:
+                            {t('settings.diagClientDedup')}
                           </span>
                           <span className="text-right">
                             {diagSnapshot.client.duplicatesPrevented}
@@ -3398,7 +3770,8 @@ export function SettingsView() {
                         </div>
                         {diagSnapshot.client.lastError && (
                           <p className="text-[11px] text-amber-200 pt-1 border-t border-white/10 truncate">
-                            Last Client Notice: {diagSnapshot.client.lastError}
+                            {t('settings.diagLastError')}{' '}
+                            {diagSnapshot.client.lastError}
                           </p>
                         )}
                       </div>

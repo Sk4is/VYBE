@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Disc3, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { ArtworkImage } from './ArtworkImage';
 
 export function NocturneStage() {
@@ -15,6 +16,7 @@ export function NocturneStage() {
     navigateTo,
     settings,
   } = useVybe();
+  const { t } = useTranslation();
 
   const total = carouselEntries.length;
   const safeIndex =
@@ -27,9 +29,12 @@ export function NocturneStage() {
     focusedEntry?.artwork ||
     '';
 
-  const title = currentTrack?.title || focusedEntry?.title || 'Nocturne Stage';
+  const title =
+    currentTrack?.title || focusedEntry?.title || t('preset.nocturne.name');
   const artistName =
-    currentTrack?.artistName || focusedEntry?.subtitle || 'Spotify Catalog';
+    currentTrack?.artistName ||
+    focusedEntry?.subtitle ||
+    t('nocturne.connectPrompt');
   const albumTitle = currentTrack?.albumTitle || focusedEntry?.title || '';
   const releaseYear = currentTrack?.releaseDate
     ? currentTrack.releaseDate.slice(0, 4)
@@ -57,7 +62,7 @@ export function NocturneStage() {
 
   return (
     <section
-      aria-label="Nocturne architectural cinema stage"
+      aria-label={t('panel.nocturneStage')}
       className="w-full h-full flex flex-col items-center justify-center relative select-none px-4"
     >
       {/* Subtle architectural dark vignette halo */}
@@ -99,11 +104,11 @@ export function NocturneStage() {
           aria-label={
             currentTrack
               ? isPlaying
-                ? `Pause ${title}`
-                : `Play ${title}`
+                ? `${t('common.pause')} ${title}`
+                : `${t('common.play')} ${title}`
               : focusedEntry
-                ? `Open ${title}`
-                : 'Search Spotify'
+                ? title
+                : t('player.searchSpotifyCta')
           }
           className="group relative w-[min(276px,60vw,36vh)] h-[min(276px,60vw,36vh)] sm:w-[min(324px,33vw,39vh)] sm:h-[min(324px,33vw,39vh)] rounded-md overflow-hidden border border-white/15 bg-[#07080d] shadow-2xl block"
           style={{
@@ -125,7 +130,7 @@ export function NocturneStage() {
           {/* Architectural corner overlay controls */}
           <div className="absolute inset-0 bg-gradient-to-t from-black/75 via-transparent to-black/20 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-end justify-between p-3.5">
             <span className="font-clock-mono text-[10px] tracking-[0.2em] uppercase text-white/80">
-              {isPlaying ? 'Playing' : 'Paused'}
+              {isPlaying ? t('common.pause') : t('common.play')}
             </span>
             <span className="w-9 h-9 rounded-md bg-black/70 border border-white/25 flex items-center justify-center text-white">
               {currentTrack && isPlaying ? (
@@ -214,7 +219,7 @@ export function NocturneStage() {
               <button
                 type="button"
                 onClick={() => setCarouselIndex((safeIndex - 1 + total) % total)}
-                aria-label="Previous release"
+                aria-label={t('carousel.prevRelease')}
                 className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
@@ -227,7 +232,7 @@ export function NocturneStage() {
               <button
                 type="button"
                 onClick={() => setCarouselIndex((safeIndex + 1) % total)}
-                aria-label="Next release"
+                aria-label={t('carousel.nextRelease')}
                 className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
               >
                 <ChevronRight className="w-3.5 h-3.5" />

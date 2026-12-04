@@ -8,6 +8,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import {
   searchSpotifyCatalog,
   SpotifyServiceError,
@@ -34,6 +35,7 @@ export function PlaylistSongSearch({
   onClose,
 }: PlaylistSongSearchProps) {
   const { spotifyStatus, setMenuInteracting } = useVybe();
+  const { t } = useTranslation();
   const [query, setQuery] = useState('');
   const [results, setResults] = useState<Track[]>([]);
   const [loading, setLoading] = useState(false);
@@ -65,7 +67,7 @@ export function PlaylistSongSearch({
     }
 
     if (!spotifyStatus?.authenticated) {
-      setError('Connect Spotify in Settings to search catalog songs.');
+      setError(t('playlist.connectInSettings'));
       return;
     }
 
@@ -154,17 +156,17 @@ export function PlaylistSongSearch({
       <div className="flex items-center justify-between gap-3">
         <div>
           <h3 className="text-sm font-semibold text-white">
-            Add Songs to Playlist
+            {t('playlist.addSongsHeading')}
           </h3>
           <p className="text-xs text-zinc-400">
-            Search Spotify tracks and add them without interrupting playback.
+            {t('playlist.addSongsSub')}
           </p>
         </div>
         {onClose && (
           <button
             type="button"
             onClick={onClose}
-            aria-label="Close song search"
+            aria-label={t('common.close')}
             className="p-1.5 rounded-full text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
           >
             <X className="w-4 h-4" />
@@ -180,14 +182,14 @@ export function PlaylistSongSearch({
           onFocus={() => setMenuInteracting(true)}
           onBlur={() => setMenuInteracting(false)}
           onChange={(e) => setQuery(e.target.value)}
-          placeholder="Search songs, artists, or albums..."
+          placeholder={t('playlist.searchSongsInput')}
           className="w-full pl-10 pr-9 py-2.5 rounded-2xl bg-black/35 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white/25"
         />
         {query && (
           <button
             type="button"
             onClick={() => setQuery('')}
-            aria-label="Clear song search"
+            aria-label={t('search.clearQuery')}
             className="absolute right-2.5 top-1/2 -translate-y-1/2 p-1 rounded-full text-zinc-400 hover:text-white hover:bg-white/10"
           >
             <X className="w-3.5 h-3.5" />
@@ -205,7 +207,7 @@ export function PlaylistSongSearch({
       {loading ? (
         <div className="py-8 flex items-center justify-center gap-2 text-xs text-zinc-400">
           <Loader2 className="w-4 h-4 animate-spin" />
-          <span>Searching Spotify catalog...</span>
+          <span>{t('search.searching')}</span>
         </div>
       ) : results.length > 0 ? (
         <div className="max-h-80 overflow-y-auto vybe-scroll space-y-1 pr-1">
@@ -237,7 +239,9 @@ export function PlaylistSongSearch({
                 </span>
                 {count > 0 && (
                   <span className="text-[11px] font-medium text-emerald-300/90 shrink-0 tabular-nums">
-                    {count > 1 ? `In playlist (${count})` : 'In playlist'}
+                    {count > 1
+                      ? t('playlist.inPlaylistCount', { count })
+                      : t('playlist.inPlaylist')}
                   </span>
                 )}
                 <button
@@ -257,7 +261,9 @@ export function PlaylistSongSearch({
                   ) : (
                     <Plus className="w-3.5 h-3.5" />
                   )}
-                  <span>{justAdded ? 'Added' : 'Add'}</span>
+                  <span>
+                    {justAdded ? t('playlist.addedBadge') : t('playlist.addBtn')}
+                  </span>
                 </button>
               </div>
             );
@@ -271,14 +277,14 @@ export function PlaylistSongSearch({
                 onClick={() => void handleLoadMore()}
                 className="px-4 py-1.5 rounded-xl bg-white/10 hover:bg-white/15 text-xs font-medium text-zinc-200 transition-colors"
               >
-                {loadingMore ? 'Loading more...' : 'Load more results'}
+                {loadingMore ? t('search.loadingMore') : t('search.loadMore')}
               </button>
             </div>
           )}
         </div>
       ) : query.trim() ? (
         <p className="py-6 text-center text-xs text-zinc-500">
-          No matching tracks found for “{query.trim()}”.
+          {t('playlist.noTracksMatching', { query: query.trim() })}
         </p>
       ) : null}
     </section>

@@ -1,15 +1,10 @@
 import { Upload } from 'lucide-react';
 import { useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { getRegisteredProviders } from '../services/musicProvider';
 import { startSpotifyAuthPopup } from '../services/spotifyProvider';
 import { MusicSourceFilter } from '../types/music';
-
-const SOURCE_TABS: { id: MusicSourceFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'spotify', label: 'Spotify' },
-  { id: 'local', label: 'Local' },
-];
 
 export function MusicSourceSelector() {
   const {
@@ -23,6 +18,13 @@ export function MusicSourceSelector() {
     playTrack,
     currentTrack,
   } = useVybe();
+  const { t } = useTranslation();
+
+  const sourceTabs: { id: MusicSourceFilter; label: string }[] = [
+    { id: 'all', label: t('common.all') },
+    { id: 'spotify', label: t('common.spotify') },
+    { id: 'local', label: t('common.local') },
+  ];
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [connectingSpotify, setConnectingSpotify] = useState(false);
@@ -41,16 +43,16 @@ export function MusicSourceSelector() {
 
   return (
     <aside
-      aria-label="Music sources"
+      aria-label={t('sources.title')}
       className="w-full h-full vybe-glass-floating rounded-3xl p-3.5 flex flex-col gap-3 overflow-hidden"
     >
       <div className="flex items-center justify-between gap-2">
         <div>
           <h2 className="font-display text-xs font-semibold text-white tracking-wide">
-            Music Sources
+            {t('sources.title')}
           </h2>
           <p className="text-[11px] text-zinc-400">
-            Spotify streaming &amp; local media
+            {t('sources.subtitle')}
           </p>
         </div>
 
@@ -68,17 +70,17 @@ export function MusicSourceSelector() {
         <button
           type="button"
           onClick={() => fileInputRef.current?.click()}
-          title="Load local audio or video file"
+          title={t('sources.loadLocal')}
           className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 transition-colors shrink-0"
         >
           <Upload className="w-3 h-3" />
-          <span>Local</span>
+          <span>{t('common.local')}</span>
         </button>
       </div>
 
       {/* Active Source Filter */}
       <div className="grid grid-cols-3 gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
-        {SOURCE_TABS.map((tab) => {
+        {sourceTabs.map((tab) => {
           const active = settings.activeMusicSource === tab.id;
           return (
             <button
@@ -121,7 +123,9 @@ export function MusicSourceSelector() {
                     disabled={connectingSpotify}
                     className="px-2 py-0.5 rounded-md text-[10px] font-medium bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-200 disabled:opacity-50 transition-colors shrink-0"
                   >
-                    {connectingSpotify ? 'Connecting...' : 'Connect'}
+                    {connectingSpotify
+                      ? t('sources.connecting')
+                      : t('player.connectShort')}
                   </button>
                 ) : (
                   <span
@@ -134,10 +138,10 @@ export function MusicSourceSelector() {
                     }`}
                   >
                     {connected
-                      ? 'Active'
+                      ? t('common.active')
                       : provider.status === 'pending-configuration'
-                        ? 'Pending Config'
-                        : 'Not Connected'}
+                        ? t('sources.pendingConfig')
+                        : t('sources.notConnected')}
                   </span>
                 )}
               </div>
@@ -151,7 +155,7 @@ export function MusicSourceSelector() {
         {localAudioTracks.length > 0 && (
           <div className="pt-1 border-t border-white/10 space-y-1">
             <p className="text-[10px] uppercase tracking-wider text-zinc-400 px-1">
-              Uploaded Local Files
+              {t('sources.uploadedLocal')}
             </p>
             {localAudioTracks.map((tr) => (
               <button

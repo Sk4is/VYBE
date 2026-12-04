@@ -1,6 +1,7 @@
 import { ArrowLeft, EyeOff, Move, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 
 export function TopBar() {
   const {
@@ -18,6 +19,7 @@ export function TopBar() {
     cancelPreviewLayoutPreset,
     hideControlsManually,
   } = useVybe();
+  const { t, language } = useTranslation();
 
   const isUltraMinimal = effectiveLayoutPreset === 'ultra-minimal';
   const isVideoBgNormal = false;
@@ -67,7 +69,7 @@ export function TopBar() {
 
   return (
     <header
-      className={`w-full px-5 sm:px-7 pt-3.5 pb-1 flex items-center justify-between gap-4 z-30 transition-opacity duration-300 ${
+      className={`w-full px-3 sm:px-7 pt-3 sm:pt-3.5 pb-1 flex items-center justify-between gap-2 sm:gap-4 z-30 transition-opacity duration-300 ${
         isUltraMinimal ? 'bg-transparent' : ''
       }`}
       style={
@@ -77,13 +79,13 @@ export function TopBar() {
       }
     >
       {/* Left: Interactive VYBE Wordmark + Back + Accessible Primary Navigation */}
-      <div className="flex items-center gap-4 sm:gap-6 min-w-0">
+      <div className="flex items-center gap-2.5 sm:gap-6 min-w-0">
         <button
           type="button"
           onClick={handleReturnHomeStage}
-          aria-label="Return to VYBE Home Stage"
-          title="Return to Home Stage"
-          className={`font-display text-base sm:text-lg font-semibold tracking-[0.2em] hover:text-white hover:opacity-100 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-md px-1 cursor-pointer ${
+          aria-label={t('nav.returnHome')}
+          title={t('nav.returnHome')}
+          className={`font-display text-sm sm:text-lg font-semibold tracking-[0.18em] sm:tracking-[0.2em] hover:text-white hover:opacity-100 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-md px-1 cursor-pointer ${
             isUltraMinimal ? 'text-white/80' : 'text-white/95'
           }`}
         >
@@ -94,17 +96,17 @@ export function TopBar() {
           <button
             type="button"
             onClick={goBack}
-            className={`flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
-            aria-label="Go back"
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
+            aria-label={t('nav.back')}
           >
             <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">Back</span>
+            <span className="hidden sm:inline">{t('nav.back')}</span>
           </button>
         )}
 
         <nav
-          aria-label="Primary navigation"
-          className={`flex items-center gap-3.5 sm:gap-5 text-xs sm:text-sm font-medium overflow-x-auto vybe-scroll transition-opacity duration-300 ${
+          aria-label={t('nav.primaryNav')}
+          className={`flex items-center gap-2.5 sm:gap-5 text-xs sm:text-sm font-medium overflow-x-auto vybe-scroll transition-opacity duration-300 ${
             isUltraMinimal ? 'opacity-70 hover:opacity-100 focus-within:opacity-100' : ''
           }`}
         >
@@ -121,7 +123,7 @@ export function TopBar() {
                 : 'text-zinc-300/75 border-transparent hover:text-white'
             }`}
           >
-            Stage
+            {t('nav.stage')}
           </button>
           <button
             type="button"
@@ -137,7 +139,7 @@ export function TopBar() {
                 : 'text-zinc-300/75 border-transparent hover:text-white'
             }`}
           >
-            For You
+            {t('nav.forYou')}
           </button>
           <button
             type="button"
@@ -151,7 +153,7 @@ export function TopBar() {
                 : 'text-zinc-300/75 border-transparent hover:text-white'
             }`}
           >
-            Search
+            {t('nav.search')}
           </button>
           <button
             type="button"
@@ -165,20 +167,24 @@ export function TopBar() {
                 : 'text-zinc-300/75 border-transparent hover:text-white'
             }`}
           >
-            Library
+            {t('nav.library')}
           </button>
         </nav>
       </div>
 
       {/* Right: Optional Reserved Clock + Edit Layout + Immersive Hide + Settings */}
       <div
-        className={`flex items-center gap-2 sm:gap-2.5 shrink-0 transition-opacity duration-300 ${
+        className={`flex items-center gap-1.5 sm:gap-2.5 shrink-0 transition-opacity duration-300 ${
           isUltraMinimal ? 'opacity-75 hover:opacity-100 focus-within:opacity-100' : ''
         }`}
       >
         {isVideoBgNormal && activeClockConfig.visible && (
           <time
-            aria-label={`Current time ${compactTime}`}
+            aria-label={
+              language === 'es'
+                ? `Hora actual ${compactTime}`
+                : `Current time ${compactTime}`
+            }
             className="hidden sm:inline-block font-clock text-xl font-light tracking-wider text-zinc-100 tabular-nums px-2 select-none"
             style={{
               opacity: Math.max(0.35, activeClockConfig.opacity / 100),
@@ -194,8 +200,9 @@ export function TopBar() {
             type="button"
             onClick={() => setIsEditingLayout(!isEditingLayout)}
             aria-pressed={isEditingLayout}
-            title="Drag, snap, and resize layout panels"
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+            title={t('layout.editorSubtitle')}
+            aria-label={isEditingLayout ? t('nav.done') : t('nav.editLayout')}
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
               isEditingLayout
                 ? 'bg-white text-zinc-950 font-semibold shadow'
                 : ghostBtnClass
@@ -204,7 +211,7 @@ export function TopBar() {
             <Move className="w-3.5 h-3.5" />
             {!isUltraMinimal && (
               <span className="hidden lg:inline">
-                {isEditingLayout ? 'Done' : 'Edit Layout'}
+                {isEditingLayout ? t('nav.done') : t('nav.editLayout')}
               </span>
             )}
           </button>
@@ -214,12 +221,13 @@ export function TopBar() {
           <button
             type="button"
             onClick={hideControlsManually}
-            title="Hide interface controls (Immersive Mode)"
-            className={`flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
+            title={t('nav.hideControls')}
+            aria-label={t('nav.hideControls')}
+            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
           >
             <EyeOff className="w-3.5 h-3.5" />
             {!isUltraMinimal && (
-              <span className="hidden lg:inline">Hide UI</span>
+              <span className="hidden lg:inline">{t('nav.hideUi')}</span>
             )}
           </button>
         )}
@@ -231,7 +239,8 @@ export function TopBar() {
             cancelPreviewLayoutPreset();
             navigateTo(activeView === 'settings' ? 'home' : 'settings');
           }}
-          aria-label="Open settings"
+          aria-label={t('nav.settings')}
+          title={t('nav.settings')}
           className={`p-2 rounded-xl transition-colors shrink-0 ${
             activeView === 'settings'
               ? 'bg-white/20 text-white'

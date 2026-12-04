@@ -13,6 +13,7 @@ import {
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { searchManualLyrics } from '../services/lyricsService';
 import { formatTime } from '../services/musicProvider';
 import { LyricLine, LyricsCandidate, LyricStylePreset } from '../types/music';
@@ -39,6 +40,7 @@ export function LyricsEngine({
     clearManualLyricsSelection,
     updateTrackMetadataOverride,
   } = useVybe();
+  const { t } = useTranslation();
 
   const containerRef = useRef<HTMLDivElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
@@ -276,25 +278,28 @@ export function LyricsEngine({
 
   const handleManualSearch = async (e: React.FormEvent) => {
     e.preventDefault();
-    const t = searchTitle.trim();
-    const a = searchArtist.trim();
-    if (!t && !a) return;
+    const trimmedTitle = searchTitle.trim();
+    const trimmedArtist = searchArtist.trim();
+    if (!trimmedTitle && !trimmedArtist) return;
 
     setSearchingManual(true);
     setManualSearchError(null);
     try {
       const list = await searchManualLyrics({
-        trackName: t,
-        artistName: a,
-        q: a && t ? `${a} ${t}` : t || a,
+        trackName: trimmedTitle,
+        artistName: trimmedArtist,
+        q:
+          trimmedArtist && trimmedTitle
+            ? `${trimmedArtist} ${trimmedTitle}`
+            : trimmedTitle || trimmedArtist,
       });
       setManualResults(list);
       if (list.length === 0) {
-        setManualSearchError('No matching lyrics found on LRCLIB for that query.');
+        setManualSearchError(t('lyrics.noLrclibMatches'));
       }
     } catch (err) {
       setManualSearchError(
-        err instanceof Error ? err.message : 'Unable to search LRCLIB.'
+        err instanceof Error ? err.message : t('lyrics.providerUnavailable')
       );
     } finally {
       setSearchingManual(false);
@@ -380,7 +385,7 @@ export function LyricsEngine({
   };
 
   const renderUtilityControls = () => (
-    <div className="flex items-center gap-1.5 z-30">
+    <div className="flex flex-wrap items-center justify-center gap-1.5 z-30">
       {lyricsState.synced && (
         <button
           type="button"
@@ -395,13 +400,15 @@ export function LyricsEngine({
               ? 'bg-white/20 text-white'
               : 'vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/15'
           }`}
-          title="Adjust video intro / lyrics synchronization offset"
+          title={t('lyrics.timingSyncTitle')}
         >
           <Clock className="w-3 h-3" />
           <span>
             {lyricsOffset === 0
-              ? 'Sync'
-              : `Offset ${formatOffsetLabel(lyricsOffset)}`}
+              ? t('lyrics.syncButtonLabel')
+              : t('lyrics.offsetBadge', {
+                  offset: formatOffsetLabel(lyricsOffset),
+                })}
           </span>
         </button>
       )}
@@ -413,7 +420,7 @@ export function LyricsEngine({
           className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-[11px] font-medium vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
         >
           <SlidersHorizontal className="w-3 h-3" />
-          <span>Find different lyrics</span>
+          <span>{t('lyrics.findDifferent')}</span>
         </button>
       )}
     </div>
@@ -427,15 +434,19 @@ export function LyricsEngine({
       : 0;
 
     return (
-      <div className="absolute bottom-12 right-3 left-3 sm:left-auto sm:w-[376px] z-40 vybe-glass rounded-2xl p-3.5 space-y-3 shadow-2xl">
+      <div className="absolute bottom-12 right-2 left-2 sm:left-auto sm:right-3 sm:w-[376px] z-40 vybe-glass rounded-2xl p-3.5 space-y-3 shadow-2xl">
         <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
           <div>
             <p className="text-xs font-semibold text-white">
-              Lyrics Timing Sync
+              {t('lyrics.timingSyncTitle')}
             </p>
             <p className="text-[11px] text-zinc-400">
-              Video {formatTime(currentTime)} · Lyric{' '}
-              {effectiveTime >= 0 ? formatTime(effectiveTime) : 'Intro'} · Offset{' '}
+              {t('lyrics.timingSummaryVideo')} {formatTime(currentTime)} ·{' '}
+              {t('lyrics.timingSummaryLyric')}{' '}
+              {effectiveTime >= 0
+                ? formatTime(effectiveTime)
+                : t('lyrics.timingSummaryIntro')}{' '}
+              · {t('lyrics.offsetLabel')}{' '}
               <span className="font-mono-tabular text-zinc-200">
                 {formatOffsetLabel(lyricsOffset)}
               </span>
@@ -447,7 +458,7 @@ export function LyricsEngine({
               setOffsetOpen(false);
               setSyncPickMode(false);
             }}
-            aria-label="Close lyrics sync panel"
+            aria-label={t('common.close')}
             className="p-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
           >
             <X className="w-3.5 h-3.5" />
@@ -455,53 +466,53 @@ export function LyricsEngine({
         </div>
 
         {/* Fine (±0.5s) and Coarse (±5s) Controls */}
-        <div className="flex items-center justify-between gap-1.5">
+        <div className="flex flex-wrap items-center justify-between gap-1.5">
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => adjustLyricsOffset(-5)}
-              title="Shift lyrics 5 seconds earlier"
+              title={t('lyrics.offsetMuchEarlier')}
               className="px-2 py-1 rounded-lg text-[11px] font-mono-tabular bg-white/10 hover:bg-white/20 text-white"
             >
-              Earlier -5s
+              {t('lyrics.offsetMuchEarlier')}
             </button>
             <button
               type="button"
               onClick={() => adjustLyricsOffset(-0.5)}
-              title="Shift lyrics 0.5 seconds earlier"
+              title={t('lyrics.offsetEarlier')}
               className="px-2 py-1 rounded-lg text-[11px] font-mono-tabular bg-white/10 hover:bg-white/20 text-white"
             >
-              -0.5s
+              {t('lyrics.offsetEarlier')}
             </button>
           </div>
 
           <button
             type="button"
             onClick={() => setLyricsOffset(0)}
-            title="Reset offset to 0s"
-            aria-label="Reset lyrics offset"
+            title={t('lyrics.offsetReset')}
+            aria-label={t('lyrics.offsetReset')}
             className="flex items-center gap-1 px-2 py-1 rounded-lg text-[11px] text-zinc-300 hover:text-white hover:bg-white/10"
           >
             <RotateCcw className="w-3 h-3" />
-            <span>Reset</span>
+            <span>{t('lyrics.offsetReset')}</span>
           </button>
 
           <div className="flex items-center gap-1">
             <button
               type="button"
               onClick={() => adjustLyricsOffset(0.5)}
-              title="Delay lyrics 0.5 seconds later (longer video intro)"
+              title={t('lyrics.offsetLater')}
               className="px-2 py-1 rounded-lg text-[11px] font-mono-tabular bg-white/10 hover:bg-white/20 text-white"
             >
-              +0.5s
+              {t('lyrics.offsetLater')}
             </button>
             <button
               type="button"
               onClick={() => adjustLyricsOffset(5)}
-              title="Delay lyrics 5 seconds later (longer video intro)"
+              title={t('lyrics.offsetMuchLater')}
               className="px-2 py-1 rounded-lg text-[11px] font-mono-tabular bg-white/10 hover:bg-white/20 text-white"
             >
-              Later +5s
+              {t('lyrics.offsetMuchLater')}
             </button>
           </div>
         </div>
@@ -511,7 +522,7 @@ export function LyricsEngine({
           <div className="pt-2 border-t border-white/10 space-y-2">
             <div className="flex items-center justify-between gap-2">
               <span className="text-[11px] font-medium text-zinc-300">
-                Sync to current line
+                {t('lyrics.syncToCurrentLine')}
               </span>
               {variant === 'scrolling' && (
                 <button
@@ -523,7 +534,9 @@ export function LyricsEngine({
                       : 'text-zinc-300 hover:text-white hover:bg-white/10'
                   }`}
                 >
-                  {syncPickMode ? 'Picking in lyrics...' : 'Pick line from list'}
+                  {syncPickMode
+                    ? t('lyrics.pickingInLyrics')
+                    : t('lyrics.pickLineInLyrics')}
                 </button>
               )}
             </div>
@@ -531,7 +544,7 @@ export function LyricsEngine({
             <select
               value={selectedSyncLineIdx}
               onChange={(e) => setSelectedSyncLineIdx(Number(e.target.value))}
-              aria-label="Select lyric line to sync with current video moment"
+              aria-label={t('lyrics.syncToCurrentLine')}
               className="w-full px-2.5 py-1.5 rounded-xl bg-zinc-900/90 border border-white/10 text-[11px] text-zinc-100 focus:outline-none focus:ring-1 focus:ring-white/30"
             >
               {lines.map((l, idx) => (
@@ -549,7 +562,7 @@ export function LyricsEngine({
             >
               <Check className="w-3.5 h-3.5" />
               <span>
-                Confirm Current Moment ({formatOffsetLabel(previewOffset)})
+                {t('lyrics.confirmMoment')} ({formatOffsetLabel(previewOffset)})
               </span>
             </button>
           </div>
@@ -560,20 +573,20 @@ export function LyricsEngine({
 
   const renderPickerModal = () =>
     pickerOpen && (
-      <div className="absolute inset-2 sm:inset-4 z-40 vybe-glass rounded-2xl p-4 sm:p-5 flex flex-col gap-3 shadow-2xl overflow-hidden">
+      <div className="absolute inset-2 sm:inset-4 z-40 max-w-[95vw] mx-auto vybe-glass rounded-2xl p-4 sm:p-5 flex flex-col gap-3 shadow-2xl overflow-hidden">
         <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
           <div>
             <h3 className="font-display text-sm font-semibold text-white">
-              Find Different Lyrics &amp; Metadata
+              {t('lyrics.pickerModalTitle')}
             </h3>
             <p className="text-[11px] text-zinc-400">
-              Search LRCLIB manually or correct song title &amp; artist
+              {t('lyrics.pickerModalSub')}
             </p>
           </div>
           <button
             type="button"
             onClick={() => setPickerOpen(false)}
-            aria-label="Close lyrics search"
+            aria-label={t('common.close')}
             className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10"
           >
             <X className="w-4 h-4" />
@@ -586,16 +599,16 @@ export function LyricsEngine({
               type="text"
               value={searchTitle}
               onChange={(e) => setSearchTitle(e.target.value)}
-              placeholder="Song title"
-              aria-label="Song title"
+              placeholder={t('lyrics.metadataTrackTitle')}
+              aria-label={t('lyrics.metadataTrackTitle')}
               className="px-3 py-1.5 rounded-xl bg-white/10 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/30"
             />
             <input
               type="text"
               value={searchArtist}
               onChange={(e) => setSearchArtist(e.target.value)}
-              placeholder="Primary artist"
-              aria-label="Primary artist"
+              placeholder={t('lyrics.metadataArtist')}
+              aria-label={t('lyrics.metadataArtist')}
               className="px-3 py-1.5 rounded-xl bg-white/10 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/30"
             />
           </div>
@@ -608,7 +621,11 @@ export function LyricsEngine({
               style={{ backgroundColor: 'rgb(var(--vybe-primary))' }}
             >
               <Search className="w-3.5 h-3.5" />
-              <span>{searchingManual ? 'Searching...' : 'Search LRCLIB'}</span>
+              <span>
+                {searchingManual
+                  ? t('lyrics.searchingBtn')
+                  : t('lyrics.searchLrclib')}
+              </span>
             </button>
 
             <button
@@ -617,7 +634,7 @@ export function LyricsEngine({
               className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Save Artist &amp; Title</span>
+              <span>{t('lyrics.saveArtistTitle')}</span>
             </button>
 
             {lyricsState.isManualSelection && (
@@ -629,7 +646,7 @@ export function LyricsEngine({
                 }}
                 className="px-2.5 py-1.5 rounded-xl text-[11px] text-zinc-300 hover:text-white"
               >
-                Use automatic match
+                {t('lyrics.useAutoMatch')}
               </button>
             )}
           </div>
@@ -642,7 +659,7 @@ export function LyricsEngine({
         <div className="flex-1 min-h-0 overflow-y-auto vybe-scroll space-y-1.5 pr-1">
           {manualResults.length === 0 && !searchingManual ? (
             <p className="text-xs text-zinc-400 py-4 text-center">
-              Adjust the song title or artist above and click Search LRCLIB.
+              {t('lyrics.adjustPrompt')}
             </p>
           ) : (
             manualResults.map((cand) => (
@@ -665,7 +682,9 @@ export function LyricsEngine({
                   </p>
                 </div>
                 <div className="flex items-center gap-2 shrink-0 text-[11px] text-zinc-300">
-                  <span>{cand.synced ? 'Synced' : 'Plain'}</span>
+                  <span>
+                    {cand.synced ? t('lyrics.syncedWord') : t('lyrics.plainWord')}
+                  </span>
                   {cand.duration > 0 && (
                     <span className="font-mono-tabular text-zinc-400">
                       {formatTime(cand.duration)}
@@ -696,10 +715,10 @@ export function LyricsEngine({
         >
           <MicOff className="w-6 h-6 text-zinc-400" />
           <h3 className="font-display text-lg font-medium text-white">
-            No Song Playing
+            {t('lyrics.noSongTitle')}
           </h3>
           <p className="text-sm text-zinc-400 leading-relaxed">
-            Play any Spotify track to display live synchronized lyrics.
+            {t('lyrics.noSongBody')}
           </p>
         </div>
       </div>
@@ -721,7 +740,10 @@ export function LyricsEngine({
         >
           <Loader2 className="w-6 h-6 text-zinc-200 animate-spin" />
           <p className="text-sm text-zinc-200 font-medium">
-            Searching lyrics for {currentTrack.artistName} — {currentTrack.title}...
+            {t('lyrics.searchingFor', {
+              artist: currentTrack.artistName,
+              title: currentTrack.title,
+            })}
           </p>
         </div>
       </div>
@@ -743,10 +765,10 @@ export function LyricsEngine({
         >
           <AlertCircle className="w-6 h-6 text-amber-300" />
           <h3 className="font-display text-base font-semibold text-white">
-            Lyrics Temporarily Unavailable
+            {t('lyrics.tempUnavailable')}
           </h3>
           <p className="text-xs text-zinc-300 leading-relaxed">
-            {lyricsState.errorMessage || 'Could not reach lyrics provider.'}
+            {lyricsState.errorMessage || t('lyrics.providerUnavailable')}
           </p>
           {renderUtilityControls()}
         </div>
@@ -766,7 +788,7 @@ export function LyricsEngine({
       <div className="relative w-full h-full flex flex-col min-h-0">
         <div className="px-6 pt-2 pb-1 flex flex-wrap items-center justify-between gap-2">
           <span className="text-[11px] font-medium text-zinc-400">
-            Plain lyrics · No timestamps on {lyricsState.source || 'LRCLIB'}
+            {t('lyrics.plainHeader', { source: lyricsState.source || 'LRCLIB' })}
           </span>
           {renderUtilityControls()}
         </div>
@@ -800,12 +822,17 @@ export function LyricsEngine({
         >
           <MicOff className="w-6 h-6 text-zinc-400" />
           <h3 className="font-display text-lg font-medium text-white">
-            {lyricsState.instrumental ? 'Instrumental Track' : 'Lyrics Not Available'}
+            {lyricsState.instrumental
+              ? t('lyrics.instrumental')
+              : t('lyrics.notFound')}
           </h3>
           <p className="text-sm text-zinc-400 leading-relaxed">
             {lyricsState.instrumental
-              ? `${currentTrack.title} has no vocal lyrics.`
-              : `No reliable lyrics match found on LRCLIB for "${currentTrack.title}" by ${currentTrack.artistName}.`}
+              ? t('lyrics.instrumentalDesc', { title: currentTrack.title })
+              : t('lyrics.notAvailableDesc', {
+                  title: currentTrack.title,
+                  artist: currentTrack.artistName,
+                })}
           </p>
           <div className="pt-1">{renderUtilityControls()}</div>
         </div>
@@ -1332,13 +1359,13 @@ export function LyricsEngine({
     >
       {syncPickMode && (
         <div className="mx-4 mt-1 px-3 py-1.5 rounded-xl bg-white/15 text-xs text-white flex items-center justify-between gap-2">
-          <span>Click any lyric line below to select it for syncing</span>
+          <span>{t('lyrics.clickLinePrompt')}</span>
           <button
             type="button"
             onClick={() => setSyncPickMode(false)}
             className="text-zinc-300 hover:text-white"
           >
-            Cancel
+            {t('common.cancel')}
           </button>
         </div>
       )}
@@ -1460,7 +1487,7 @@ export function LyricsEngine({
               className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-medium text-white vybe-glass hover:bg-white/15 transition-colors shadow-lg whitespace-nowrap"
             >
               <LocateFixed className="w-3.5 h-3.5" />
-              <span>Follow Lyrics</span>
+              <span>{t('lyrics.followLyrics')}</span>
             </button>
           )}
         </div>
@@ -1472,7 +1499,7 @@ export function LyricsEngine({
 
       {metadataSavedToast && (
         <div className="absolute top-3 right-4 z-40 px-3 py-1.5 rounded-xl vybe-glass text-xs text-white">
-          Song metadata updated
+          {t('lyrics.metadataUpdatedShort')}
         </div>
       )}
 
@@ -1482,13 +1509,6 @@ export function LyricsEngine({
   );
 }
 
-const PREVIEW_SAMPLE_LINES = [
-  'Waves of golden static rising',
-  'Echoes drift across the night',
-  'Neon shadows hold the rhythm',
-  'Every pulse reveals the light',
-];
-
 export function LyricStyleAnimatedPreview({
   styleId,
   compact = false,
@@ -1497,7 +1517,15 @@ export function LyricStyleAnimatedPreview({
   compact?: boolean;
 }) {
   const { settings } = useVybe();
+  const { t } = useTranslation();
   const [step, setStep] = useState(0);
+
+  const previewSampleLines = [
+    t('lyrics.sample1'),
+    t('lyrics.sample2'),
+    t('lyrics.sample3'),
+    t('lyrics.sample4'),
+  ];
 
   useEffect(() => {
     if (settings.reducedMotion) return;
@@ -1508,7 +1536,7 @@ export function LyricStyleAnimatedPreview({
           ? 1350
           : 1700;
     const id = window.setInterval(() => {
-      setStep((s) => (s + 1) % PREVIEW_SAMPLE_LINES.length);
+      setStep((s) => (s + 1) % 4);
     }, ms);
     return () => window.clearInterval(id);
   }, [settings.reducedMotion, settings.lyricsAnimationIntensity]);
@@ -1539,10 +1567,10 @@ export function LyricStyleAnimatedPreview({
       >
         {[-1, 0, 1].map((offset) => {
           const idx =
-            (step + offset + PREVIEW_SAMPLE_LINES.length) %
-            PREVIEW_SAMPLE_LINES.length;
+            (step + offset + previewSampleLines.length) %
+            previewSampleLines.length;
           const isCenter = offset === 0;
-          const line = PREVIEW_SAMPLE_LINES[idx];
+          const line = previewSampleLines[idx];
 
           let y = offset * (compact ? 23 : 28);
           let z = 0;

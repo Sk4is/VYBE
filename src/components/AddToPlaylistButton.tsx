@@ -2,6 +2,7 @@ import { Check, ListPlus, Loader2, Plus } from 'lucide-react';
 import { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { addTracksToSpotifyPlaylist } from '../services/spotifyProvider';
 import { Track } from '../types/music';
 
@@ -27,6 +28,7 @@ export function AddToPlaylistButton({
     refreshHomeFeed,
     setMenuInteracting,
   } = useVybe();
+  const { t } = useTranslation();
 
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
@@ -176,14 +178,14 @@ export function AddToPlaylistButton({
           setSpError(null);
           setOpen((v) => !v);
         }}
-        aria-label="Add to playlist"
-        title="Add to playlist"
+        aria-label={t('common.addToPlaylist')}
+        title={t('common.addToPlaylist')}
         className={`flex items-center gap-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors ${
           compact ? 'p-1.5' : 'px-2.5 py-1.5 text-xs'
         }`}
       >
         <ListPlus className="w-4 h-4" />
-        {!compact && <span>Playlist</span>}
+        {!compact && <span>{t('playlist.playlistShort')}</span>}
       </button>
 
       {open &&
@@ -198,16 +200,16 @@ export function AddToPlaylistButton({
               top: `${coords.top}px`,
               transform: coords.openUpward ? 'translateY(-100%)' : 'none',
             }}
-            className="w-[260px] rounded-2xl vybe-glass-strong border border-white/15 p-2 z-[130] shadow-2xl"
+            className="w-[260px] max-w-[calc(100vw-24px)] rounded-2xl vybe-glass-strong border border-white/15 p-2 z-[130] shadow-2xl"
           >
             <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-400">
-              Add to playlist
+              {t('common.addToPlaylist')}
             </p>
 
             <div className="max-h-48 overflow-y-auto vybe-scroll space-y-0.5 mt-1">
               {playlists.length === 0 && editableSpotifyPlaylists.length === 0 && (
                 <p className="px-2.5 py-2 text-xs text-zinc-500">
-                  No playlists yet. Create one below.
+                  {t('playlist.noneYetHint')}
                 </p>
               )}
 
@@ -239,7 +241,7 @@ export function AddToPlaylistButton({
               {editableSpotifyPlaylists.length > 0 && (
                 <div className="pt-1.5 mt-1 border-t border-white/10">
                   <p className="px-2.5 py-1 text-[10px] font-medium uppercase tracking-wider text-emerald-300/80">
-                    Your Spotify Playlists
+                    {t('playlist.yourSpotifyPlaylists')}
                   </p>
                   {editableSpotifyPlaylists.map((pl) => {
                     const added = justAddedId === pl.id;
@@ -284,7 +286,7 @@ export function AddToPlaylistButton({
                     className="flex-1 flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium text-zinc-200 hover:bg-white/10 hover:text-white transition-colors"
                   >
                     <Plus className="w-3.5 h-3.5" />
-                    <span>New playlist</span>
+                    <span>{t('playlist.newPlaylistBtn')}</span>
                   </button>
                   {onOpenFullCreator && (
                     <button
@@ -295,7 +297,7 @@ export function AddToPlaylistButton({
                       }}
                       className="px-2 py-1.5 rounded-xl text-[11px] text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
                     >
-                      Custom
+                      {t('playlist.customBtn')}
                     </button>
                   )}
                 </div>
@@ -306,7 +308,7 @@ export function AddToPlaylistButton({
                     autoFocus
                     value={newName}
                     onChange={(e) => setNewName(e.target.value)}
-                    placeholder="Playlist name..."
+                    placeholder={t('playlist.nameInputShort')}
                     className="w-full px-2.5 py-1.5 rounded-lg bg-white/10 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/30"
                   />
                   <div className="flex justify-end gap-1.5">
@@ -315,13 +317,13 @@ export function AddToPlaylistButton({
                       onClick={() => setCreating(false)}
                       className="px-2 py-1 text-[11px] text-zinc-400 hover:text-white"
                     >
-                      Cancel
+                      {t('common.cancel')}
                     </button>
                     <button
                       type="submit"
                       className="px-2.5 py-1 rounded-md text-[11px] font-medium bg-white/20 text-white hover:bg-white/30"
                     >
-                      Create
+                      {t('common.create')}
                     </button>
                   </div>
                 </form>

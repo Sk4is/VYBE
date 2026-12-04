@@ -20,15 +20,17 @@ import {
 } from 'lucide-react';
 import { useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
+import { TranslationKey } from '../i18n/translations';
 import { formatTime } from '../services/musicProvider';
 import { PlaybackBarConfig, RGBTuple, ThemePalette, VisualMode } from '../types/music';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 
-const VISUAL_MODES: { id: VisualMode; label: string }[] = [
-  { id: 'normal', label: 'Normal' },
-  { id: 'canvas-lyrics', label: 'Canvas' },
-  { id: 'lyrics-only', label: 'Lyrics' },
+const VISUAL_MODES: { id: VisualMode; labelKey: TranslationKey }[] = [
+  { id: 'normal', labelKey: 'player.modeNormalShort' },
+  { id: 'canvas-lyrics', labelKey: 'player.modeCanvasShort' },
+  { id: 'lyrics-only', labelKey: 'player.modeLyricsShort' },
 ];
 
 function hexToRgbTuple(hex: string): RGBTuple {
@@ -81,6 +83,7 @@ export function PlaybackProgressBar({
     activePlaybackBarConfig,
     activePalette,
   } = useVybe();
+  const { t } = useTranslation();
 
   const cfg = configOverride ?? activePlaybackBarConfig;
   const rgb = resolveBarRgb(cfg, activePalette);
@@ -178,7 +181,7 @@ export function PlaybackProgressBar({
           value={safeTime}
           disabled={!currentTrack || safeDuration <= 0}
           onChange={(e) => seek(Number(e.target.value))}
-          aria-label="Playback progress"
+          aria-label={t('player.seek')}
           className="vybe-slider absolute inset-0 w-full h-full opacity-0 group-hover:opacity-100 focus:opacity-100 disabled:cursor-default"
         />
       </div>
@@ -237,6 +240,7 @@ export function PlaybackControlsCapsule({
     transferToConnectDevice,
     playOnConnectDevice,
   } = useVybe();
+  const { t } = useTranslation();
 
   const [connectOpen, setConnectOpen] = useState(false);
 
@@ -316,10 +320,10 @@ export function PlaybackControlsCapsule({
 
   const spacingClasses =
     cfg.spacing === 'spacious'
-      ? 'px-5 gap-3 sm:gap-5'
+      ? 'px-3 sm:px-5 gap-2 sm:gap-5'
       : cfg.spacing === 'compact'
-        ? 'px-3 gap-1.5 sm:gap-2'
-        : 'px-4 gap-2 sm:gap-3.5';
+        ? 'px-2 sm:px-3 gap-1 sm:gap-2'
+        : 'px-2.5 sm:px-4 gap-1.5 sm:gap-3.5';
 
   const maxThumbForHeight = cfg.heightPx < 50 ? 'w-7 h-7' : null;
   const thumbSizeClass =
@@ -443,7 +447,8 @@ export function PlaybackControlsCapsule({
         : 'hover:bg-white/12';
 
   const displayTitle =
-    currentTrack?.title || (previewMode ? 'Midnight Horizon' : 'Ready to Play');
+    currentTrack?.title ||
+    (previewMode ? 'Midnight Horizon' : t('player.readyToPlay'));
 
   return (
     <div
@@ -528,38 +533,38 @@ export function PlaybackControlsCapsule({
 
             {currentTrack && (
               <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    toggleFavoriteTrack(currentTrack.id, currentTrack)
-                  }
-                  aria-label={
-                    liked ? 'Remove from favorites' : 'Add to favorites'
-                  }
-                  className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
-                    liked
-                      ? 'text-rose-400 hover:bg-white/10'
-                      : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <Heart
-                    className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
-                  />
-                </button>
-
-                <AddToPlaylistButton
-                  trackId={currentTrack.id}
-                  trackObj={currentTrack}
-                  compact
+              <button
+                type="button"
+                onClick={() =>
+                  toggleFavoriteTrack(currentTrack.id, currentTrack)
+                }
+                aria-label={
+                  liked ? t('common.removeFavorite') : t('common.favorite')
+                }
+                className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
+                  liked
+                    ? 'text-rose-400 hover:bg-white/10'
+                    : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+                }`}
+              >
+                <Heart
+                  className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
                 />
-              </>
-            )}
-          </>
+              </button>
+
+              <AddToPlaylistButton
+                trackId={currentTrack.id}
+                trackObj={currentTrack}
+                compact
+              />
+            </>
+          )}
+        </>
         ) : (
           <button
             type="button"
             onClick={() => navigateTo('search')}
-            className={`flex items-center gap-2.5 min-w-0 group ${
+            className={`flex items-center gap-2 sm:gap-2.5 min-w-0 group ${
               cfg.infoAlign === 'center' ? 'text-center' : 'text-left'
             }`}
           >
@@ -571,10 +576,10 @@ export function PlaybackControlsCapsule({
             </div>
             <div className="min-w-0">
               <p className={`${titleFontClass} text-zinc-200 group-hover:text-white truncate`}>
-                Ready to Play
+                {t('player.readyToPlay')}
               </p>
-              <p className={`${subtitleFontClass} text-zinc-400 truncate`}>
-                Search Spotify to begin
+              <p className={`${subtitleFontClass} text-zinc-400 truncate hidden sm:block`}>
+                {t('player.selectTrackHint')}
               </p>
             </div>
           </button>
@@ -583,20 +588,21 @@ export function PlaybackControlsCapsule({
 
       {/* Center: Sculpted Transport Well */}
       <div
-        className={`${transportWellClass} ${playBtnRadius} px-2.5 py-1 flex items-center shrink-0 ${
+        className={`${transportWellClass} ${playBtnRadius} px-1.5 sm:px-2.5 py-1 flex items-center shrink-0 ${
           cfg.spacing === 'spacious'
-            ? 'gap-2 sm:gap-3'
+            ? 'gap-1 sm:gap-3'
             : cfg.spacing === 'compact'
-              ? 'gap-1 sm:gap-1.5'
-              : 'gap-1.5 sm:gap-2.5'
+              ? 'gap-0.5 sm:gap-1.5'
+              : 'gap-0.5 sm:gap-2.5'
         }`}
       >
         <button
           type="button"
           onClick={toggleShuffle}
-          aria-label="Toggle shuffle"
+          aria-label={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
+          title={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
           aria-pressed={shuffle}
-          className={`p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
+          className={`hidden sm:inline-flex p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
             shuffle
               ? 'bg-white/14'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -610,8 +616,9 @@ export function PlaybackControlsCapsule({
           type="button"
           onClick={prevTrack}
           disabled={!canPlayOrControl && !previewMode}
-          aria-label="Previous track"
-          className={`p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          aria-label={t('player.previous')}
+          title={t('player.previous')}
+          className={`p-1 sm:p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipBack className="w-4 h-4 fill-current" />
         </button>
@@ -620,9 +627,9 @@ export function PlaybackControlsCapsule({
           type="button"
           onClick={togglePlay}
           disabled={!canPlayOrControl && !previewMode}
-          aria-label={isPlaying ? 'Pause' : 'Play'}
+          aria-label={isPlaying ? t('common.pause') : t('common.play')}
           className={`${
-            cfg.density === 'expanded' ? 'w-10 h-10' : 'w-8 h-8 sm:w-9 sm:h-9'
+            cfg.density === 'expanded' ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-8 h-8 sm:w-9 sm:h-9'
           } ${playBtnRadius} flex items-center justify-center transition-transform active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none`}
           style={playButtonStyle}
         >
@@ -637,8 +644,9 @@ export function PlaybackControlsCapsule({
           type="button"
           onClick={nextTrack}
           disabled={!canPlayOrControl && !previewMode}
-          aria-label="Next track"
-          className={`p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          aria-label={t('player.next')}
+          title={t('player.next')}
+          className={`p-1 sm:p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipForward className="w-4 h-4 fill-current" />
         </button>
@@ -646,8 +654,21 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={cycleRepeat}
-          aria-label={`Repeat mode: ${repeat}`}
-          className={`p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
+          aria-label={
+            repeat === 'one'
+              ? t('player.repeatOne')
+              : repeat === 'all'
+                ? t('player.repeatAll')
+                : t('player.repeatOff')
+          }
+          title={
+            repeat === 'one'
+              ? t('player.repeatOne')
+              : repeat === 'all'
+                ? t('player.repeatAll')
+                : t('player.repeatOff')
+          }
+          className={`hidden sm:inline-flex p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
             repeat !== 'off'
               ? 'bg-white/14'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -665,12 +686,12 @@ export function PlaybackControlsCapsule({
       {/* Right: Mode Selector, Lyrics, Local Video Bg, Queue, Volume */}
       <div
         className={`flex items-center shrink-0 ${
-          cfg.spacing === 'spacious' ? 'gap-2 md:gap-2.5' : 'gap-1.5 md:gap-2'
+          cfg.spacing === 'spacious' ? 'gap-1 sm:gap-2.5' : 'gap-1 sm:gap-2'
         }`}
       >
         <div
           role="group"
-          aria-label="Visual mode selector"
+          aria-label={t('player.visualModeHeading')}
           className={`hidden sm:flex items-center p-0.5 rounded-full ${
             isTransparentFloat
               ? 'bg-transparent border border-transparent'
@@ -693,7 +714,7 @@ export function PlaybackControlsCapsule({
                     : 'text-zinc-300/75 hover:text-white'
                 }`}
               >
-                {mode.label}
+                {t(mode.labelKey)}
               </button>
             );
           })}
@@ -706,8 +727,8 @@ export function PlaybackControlsCapsule({
               settings.visualMode === 'normal' ? 'canvas-lyrics' : 'normal'
             )
           }
-          aria-label="Toggle synchronized lyrics"
-          title="Toggle Lyrics View"
+          aria-label={t('player.toggleLyrics')}
+          title={t('player.toggleLyrics')}
           className={`p-1.5 rounded-full transition-colors shrink-0 ${
             settings.visualMode !== 'normal'
               ? 'bg-white/20 text-white'
@@ -728,17 +749,17 @@ export function PlaybackControlsCapsule({
           }}
           aria-label={
             !hasLocalVideo
-              ? 'Ambient canvas active'
+              ? t('bg.visualizer')
               : settings.backgroundMode === 'video'
-                ? 'Switch to Ambient Canvas'
-                : 'Switch to Video Background'
+                ? t('bg.visualizer')
+                : t('bg.video')
           }
           title={
             !hasLocalVideo
-              ? 'Ambient Canvas active (load a local MP4/WebM file in Settings for Video Background)'
+              ? t('bg.visualizer')
               : settings.backgroundMode === 'video'
-                ? 'Switch to Ambient Canvas'
-                : 'Switch to Video Background'
+                ? t('bg.visualizer')
+                : t('bg.video')
           }
           className={`relative p-1.5 rounded-full transition-colors shrink-0 hidden md:flex ${
             !hasLocalVideo
@@ -764,13 +785,9 @@ export function PlaybackControlsCapsule({
                 setConnectOpen(next);
                 if (next) void refreshSpotifyDevices();
               }}
-              aria-label="Spotify Connect devices"
+              aria-label={t('player.connectDevices')}
               aria-expanded={connectOpen}
-              title={
-                spotifyCompatibility.drmSupported
-                  ? 'Spotify Connect Devices'
-                  : 'Spotify Connect Fallback (DRM unavailable in this browser)'
-              }
+              title={t('player.connectDevices')}
               className={`flex p-1.5 rounded-full transition-colors shrink-0 ${
                 connectOpen
                   ? 'bg-white/20 text-white'
@@ -785,12 +802,12 @@ export function PlaybackControlsCapsule({
             {connectOpen && (
               <div
                 role="dialog"
-                aria-label="Spotify Connect devices"
-                className="absolute bottom-full right-0 mb-3 w-72 rounded-2xl vybe-glass-floating border border-white/15 p-3 shadow-2xl z-50 space-y-2.5 text-left"
+                aria-label={t('player.connectDevices')}
+                className="absolute bottom-full right-0 mb-3 w-72 max-w-[calc(100vw-24px)] rounded-2xl vybe-glass-floating border border-white/15 p-3 shadow-2xl z-50 space-y-2.5 text-left"
               >
                 <div className="flex items-center justify-between gap-2">
                   <span className="text-xs font-semibold text-white">
-                    Spotify Connect
+                    {t('player.connectDevices')}
                   </span>
                   <button
                     type="button"
@@ -803,19 +820,21 @@ export function PlaybackControlsCapsule({
                         spotifyDevicesLoading ? 'animate-spin' : ''
                       }`}
                     />
-                    <span>Refresh</span>
+                    <span>{t('common.refresh')}</span>
                   </button>
                 </div>
 
                 {!spotifyCompatibility.drmSupported && (
                   <p className="text-[11px] text-amber-200/90 leading-snug">
-                    {spotifyCompatibility.browserName} lacks Widevine DRM for in-browser playback. Route audio to an open Spotify app below:
+                    {t('settings.drmFallbackDesc', {
+                      browser: spotifyCompatibility.browserName,
+                    })}
                   </p>
                 )}
 
                 {spotifyDevices.length === 0 ? (
                   <p className="text-[11px] text-zinc-400 leading-snug">
-                    No active devices detected. Open Spotify on desktop or mobile and click Refresh.
+                    {t('player.noDevicesFound')}
                   </p>
                 ) : (
                   <div className="space-y-1.5 max-h-44 overflow-y-auto vybe-scroll">
@@ -843,11 +862,13 @@ export function PlaybackControlsCapsule({
                           <p className="font-medium truncate">{dev.name}</p>
                           <p className="text-[10px] text-zinc-400">
                             {dev.type}
-                            {dev.isActive ? ' · Active' : ''}
+                            {dev.isActive ? ` · ${t('player.deviceActive')}` : ''}
                           </p>
                         </div>
                         <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
-                          {currentTrack?.spotifyUri ? 'Play' : 'Use'}
+                          {currentTrack?.spotifyUri
+                            ? t('player.playHere')
+                            : t('player.useDevice')}
                         </span>
                       </button>
                     ))}
@@ -860,7 +881,7 @@ export function PlaybackControlsCapsule({
                   rel="noopener noreferrer"
                   className="flex items-center justify-center gap-1.5 w-full px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-white transition-colors"
                 >
-                  <span>Open in Spotify App</span>
+                  <span>{t('common.openInSpotify')}</span>
                   <ExternalLink className="w-3 h-3" />
                 </a>
               </div>
@@ -871,9 +892,9 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={() => setIsQueueOpen(!isQueueOpen)}
-          aria-label="Toggle playback queue"
+          aria-label={t('player.toggleQueue')}
           aria-pressed={isQueueOpen}
-          title="Toggle Queue Panel"
+          title={t('player.toggleQueue')}
           className={`flex p-1.5 rounded-full transition-colors shrink-0 ${
             isQueueOpen && settings.visualMode !== 'lyrics-only'
               ? 'bg-white/20 text-white'
@@ -887,7 +908,7 @@ export function PlaybackControlsCapsule({
           <button
             type="button"
             onClick={toggleMute}
-            aria-label={isMuted ? 'Unmute' : 'Mute'}
+            aria-label={isMuted ? t('player.unmute') : t('player.mute')}
             className="p-1.5 rounded-full text-zinc-200/85 hover:text-white hover:bg-white/10 transition-colors shrink-0"
           >
             {isMuted || activeVol === 0 ? (
@@ -911,7 +932,7 @@ export function PlaybackControlsCapsule({
               step={0.01}
               value={activeVol}
               onChange={(e) => setVolume(Number(e.target.value))}
-              aria-label="Volume"
+              aria-label={t('player.volume')}
               className="vybe-slider absolute inset-0 w-full h-full opacity-0 hover:opacity-100 focus:opacity-100"
             />
           </div>

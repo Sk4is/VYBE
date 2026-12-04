@@ -1,6 +1,7 @@
 import { Check, Disc3, Eye, Sparkles } from 'lucide-react';
 import { useVybe } from '../context/VybeContext';
 import { LAYOUT_PRESETS, PLAYBACK_BAR_PRESETS } from '../data/layoutPresets';
+import { useTranslation } from '../i18n/useTranslation';
 import { LayoutPresetId } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -382,11 +383,14 @@ export function InteractiveLayoutPreviewStage({
   onCancel: () => void;
   onInspectFullStage: (presetId: LayoutPresetId) => void;
 }) {
+  const { t, presetCopy, barPresetCopy } = useTranslation();
   const meta =
     LAYOUT_PRESETS.find((p) => p.id === inspectedPresetId) ?? LAYOUT_PRESETS[0];
   const barMeta =
     PLAYBACK_BAR_PRESETS.find((b) => b.id === meta.defaultBarPreset) ??
     PLAYBACK_BAR_PRESETS[3];
+  const localizedPreset = presetCopy(meta.id);
+  const localizedBar = barPresetCopy(barMeta.id);
   const isAlreadyActive = inspectedPresetId === activePresetId;
 
   return (
@@ -398,23 +402,24 @@ export function InteractiveLayoutPreviewStage({
         <div>
           <div className="flex items-center gap-2 flex-wrap">
             <span className="text-[11px] uppercase tracking-widest text-zinc-400">
-              Layout Preview
+              {t('layout.previewTitle')}
             </span>
             <span className="text-sm font-semibold text-white">
-              {meta.name}
+              {localizedPreset.name}
             </span>
             {isAlreadyActive ? (
               <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-emerald-500/20 text-emerald-200 border border-emerald-400/30">
-                Active
+                {t('common.active')}
               </span>
             ) : (
               <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30">
-                Previewing
+                {t('nav.previewingPreset')}
               </span>
             )}
           </div>
           <p className="text-xs text-zinc-400 mt-0.5">
-            {meta.tagline} · Default bar: {barMeta.name}
+            {localizedPreset.tagline} ·{' '}
+            {t('layout.defaultBar', { bar: localizedBar.name })}
           </p>
         </div>
 
@@ -425,7 +430,7 @@ export function InteractiveLayoutPreviewStage({
             className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 transition-colors"
           >
             <Eye className="w-3.5 h-3.5" />
-            <span>Inspect Full Stage</span>
+            <span>{t('layout.inspectFullStage')}</span>
           </button>
 
           {!isAlreadyActive && (
@@ -435,7 +440,7 @@ export function InteractiveLayoutPreviewStage({
                 onClick={onCancel}
                 className="px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-300 hover:bg-white/15 transition-colors"
               >
-                Cancel
+                {t('common.cancel')}
               </button>
               <button
                 type="button"
@@ -443,7 +448,7 @@ export function InteractiveLayoutPreviewStage({
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 transition-colors"
               >
                 <Check className="w-3.5 h-3.5" />
-                <span>Apply Layout</span>
+                <span>{t('layout.applyPreset')}</span>
               </button>
             </>
           )}
@@ -455,7 +460,7 @@ export function InteractiveLayoutPreviewStage({
       <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400">
         <span className="flex items-center gap-1.5">
           <Sparkles className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-          <span>{meta.subtitle}</span>
+          <span>{localizedPreset.subtitle}</span>
         </span>
       </div>
     </div>

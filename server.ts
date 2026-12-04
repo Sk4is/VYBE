@@ -1634,6 +1634,7 @@ async function createServer() {
     if (sid) {
       const userKey = session?.userId || sid;
       deleteCachedByPrefix(`sp:home:${userKey}`);
+      deleteCachedByPrefix(`sp:recent:${userKey}`);
       spotifySessions.delete(sid);
       saveSpotifySessionStore();
     }
@@ -1963,7 +1964,8 @@ async function createServer() {
 
   function mapSpotifyTrack(
     t: SpotifyApiTrack,
-    albumFallback?: SpotifyApiAlbum
+    albumFallback?: SpotifyApiAlbum,
+    playedAt?: string
   ) {
     const rawArtists = (t.artists || []).filter((a) => Boolean(a?.name));
     const artists = rawArtists.map((a) => ({
@@ -2006,6 +2008,8 @@ async function createServer() {
       resolutionStatus: 'resolved' as const,
       metadataStatus: 'verified' as const,
       lyrics: null,
+      ...(playedAt ? { playedAt } : {}),
+      ...(typeof t.popularity === 'number' ? { popularity: t.popularity } : {}),
     };
   }
 
@@ -2031,8 +2035,10 @@ async function createServer() {
 
   function deduplicateSpotifyAlbums(rawAlbums: SpotifyApiAlbum[]): SpotifyApiAlbum[] {
     const seen = new Map<string, SpotifyApiAlbum>();
-    const editionNoiseReplaceRegex = /\s*[\(\[]\s*(?:deluxe|expanded|complete|super\s*deluxe|anniversary|collector'?s|bonus\s*track|special|platinum|remaster(?:ed)?|clean|explicit|edition|version)[^)\]]*[\)\]]/gi;
-    const editionNoiseTestRegex = /\s*[\(\[]\s*(?:deluxe|expanded|complete|super\s*deluxe|anniversary|collector'?s|bonus\s*track|special|platinum|remaster(?:ed)?|clean|explicit|edition|version)[^)\]]*[\)\]]/i;
+    const editionNoiseReplaceRegex =
+      /(?:\s*[\(\[]\s*(?:deluxe|expanded|complete|super\s*deluxe|anniversary|collector'?s|bonus\s*track|special|platinum|remaster(?:ed)?|clean|explicit|edition|version)[^)\]]*[\)\]]|\s+[-–—]\s*(?:\d{4}\s*)?(?:remaster(?:ed)?|deluxe|expanded|anniversary|special|bonus\s*track)(?:\s+(?:edition|version))?.*)$/gi;
+    const editionNoiseTestRegex =
+      /(?:[\(\[]\s*(?:deluxe|expanded|complete|super\s*deluxe|anniversary|collector'?s|bonus\s*track|special|platinum|remaster(?:ed)?|clean|explicit|edition|version)[^)\]]*[\)\]]|\s+[-–—]\s*(?:\d{4}\s*)?(?:remaster(?:ed)?|deluxe|expanded|anniversary|special|bonus\s*track)(?:\s+(?:edition|version))?.*)$/i;
 
     for (const alb of rawAlbums) {
       if (!alb.id || !alb.name) continue;
@@ -2138,14 +2144,19 @@ async function createServer() {
 
           const seenRecent = new Set<string>();
           const recentlyPlayed = (recentRes?.items || [])
-            .map((item) => item?.track)
-            .filter((t): t is SpotifyApiTrack => Boolean(t && t.id && t.name))
-            .filter((t) => {
-              if (seenRecent.has(t.id!)) return false;
-              seenRecent.add(t.id!);
+            .filter(
+              (
+                item
+              ): item is { track: SpotifyApiTrack; played_at?: string } =>
+                Boolean(item?.track && item.track.id && item.track.name)
+            )
+            .filter((item) => {
+              const tid = item.track.id!;
+              if (seenRecent.has(tid)) return false;
+              seenRecent.add(tid);
               return true;
             })
-            .map((t) => mapSpotifyTrack(t));
+            .map((item) => mapSpotifyTrack(item.track, undefined, item.played_at));
 
           const playlists = (playlistsRes?.items || [])
             .filter((pl): pl is SpotifyApiPlaylist => Boolean(pl && pl.id && pl.name))
@@ -2190,6 +2201,91 @@ async function createServer() {
             newReleases,
             needsScopeReconnect: statusInfo.needsScopeReconnect,
             grantedScopes: statusInfo.grantedScopes,
+          };
+        },
+        true
+      );
+
+      res.json(payload);
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Dedicated Spotify Listening History Endpoint
+  app.get('/api/spotify/recently-played', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { sid, session } = getSpotifySessionFromReq(req);
+    const token = await ensureFreshSpotifyToken(req);
+    if (!sid || !session || !token) {
+      res.status(401).json({
+        error: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'Connect a Spotify account to view your listening history.',
+      });
+      return;
+    }
+
+    const scopeSet = getSessionScopeSet(session);
+    if (!scopeSet.has('user-read-recently-played')) {
+      res.json({
+        tracks: [],
+        needsScopeReconnect: true,
+        lastSyncedAt: Date.now(),
+      });
+      return;
+    }
+
+    const userKey = session.userId || sid;
+    const forceRefresh = req.query.refresh === '1';
+    const cacheKey = `sp:recent:${userKey}`;
+    if (forceRefresh) {
+      deleteCachedByPrefix(cacheKey);
+    }
+
+    try {
+      const payload = await cachedFetch(
+        cacheKey,
+        15_000,
+        async () => {
+          const data = await fetchSpotifyWithAuth<{
+            items?: Array<{ track?: SpotifyApiTrack | null; played_at?: string }>;
+          }>(
+            req,
+            'https://api.spotify.com/v1/me/player/recently-played?limit=30'
+          );
+
+          const rawItems = (data?.items || []).filter(
+            (
+              entry
+            ): entry is { track: SpotifyApiTrack; played_at?: string } =>
+              Boolean(entry?.track && entry.track.id && entry.track.name)
+          );
+
+          // Deduplicate spurious back-to-back state glitches within 10s while preserving distinct plays
+          const filtered: ReturnType<typeof mapSpotifyTrack>[] = [];
+          const lastSeenMsByTrack = new Map<string, number>();
+
+          for (const entry of rawItems) {
+            const tid = entry.track.id!;
+            const playedMs = entry.played_at ? Date.parse(entry.played_at) : NaN;
+            const prevMs = lastSeenMsByTrack.get(tid);
+            if (
+              prevMs !== undefined &&
+              Number.isFinite(playedMs) &&
+              Math.abs(prevMs - playedMs) < 10_000
+            ) {
+              continue;
+            }
+            if (Number.isFinite(playedMs)) {
+              lastSeenMsByTrack.set(tid, playedMs);
+            }
+            filtered.push(mapSpotifyTrack(entry.track, undefined, entry.played_at));
+          }
+
+          return {
+            tracks: filtered,
+            needsScopeReconnect: false,
+            lastSyncedAt: Date.now(),
           };
         },
         true
@@ -2287,7 +2383,10 @@ async function createServer() {
             score: scoreSearchEntity(
               q,
               t.name || '',
-              t.artists?.[0]?.name || '',
+              (t.artists || [])
+                .map((a) => a?.name)
+                .filter(Boolean)
+                .join(' '),
               t.popularity || 0
             ),
           }))

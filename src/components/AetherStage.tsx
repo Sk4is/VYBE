@@ -1,6 +1,7 @@
 import { ChevronLeft, ChevronRight, Disc3, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { ArtworkImage } from './ArtworkImage';
 
 export function AetherStage() {
@@ -15,6 +16,7 @@ export function AetherStage() {
     navigateTo,
     settings,
   } = useVybe();
+  const { t } = useTranslation();
 
   const total = carouselEntries.length;
   const safeIndex =
@@ -27,7 +29,8 @@ export function AetherStage() {
     focusedEntry?.artwork ||
     '';
 
-  const title = currentTrack?.title || focusedEntry?.title || 'Ready to Play';
+  const title =
+    currentTrack?.title || focusedEntry?.title || t('player.readyToPlay');
   const artistName = currentTrack?.artistName || focusedEntry?.subtitle || '';
   const albumTitle = currentTrack?.albumTitle || '';
   const [r, g, b] = activePalette.glow;
@@ -45,7 +48,7 @@ export function AetherStage() {
 
   return (
     <section
-      aria-label="Aether minimalist stage"
+      aria-label={t('panel.aetherStage')}
       className="w-full h-full flex flex-col items-center justify-center relative select-none px-4"
     >
       {/* Luminous gallery mist halo behind artwork */}
@@ -63,7 +66,7 @@ export function AetherStage() {
           <button
             type="button"
             onClick={() => setCarouselIndex((safeIndex - 1 + total) % total)}
-            aria-label="Previous release"
+            aria-label={t('carousel.prevRelease')}
             className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors"
           >
             <ChevronLeft className="w-4 h-4" />
@@ -80,11 +83,11 @@ export function AetherStage() {
           aria-label={
             currentTrack
               ? isPlaying
-                ? `Pause ${title}`
-                : `Play ${title}`
+                ? `${t('common.pause')} ${title}`
+                : `${t('common.play')} ${title}`
               : focusedEntry
-                ? `Open ${title}`
-                : 'Search Spotify'
+                ? title
+                : t('player.searchSpotifyCta')
           }
           className="group relative w-[min(264px,58vw,34vh)] h-[min(264px,58vw,34vh)] sm:w-[min(308px,32vw,37vh)] sm:h-[min(308px,32vw,37vh)] rounded-2xl overflow-hidden ring-1 ring-white/20 bg-white/[0.03] shadow-2xl transition-transform duration-500 hover:scale-[1.015]"
           style={{
@@ -119,7 +122,7 @@ export function AetherStage() {
           <button
             type="button"
             onClick={() => setCarouselIndex((safeIndex + 1) % total)}
-            aria-label="Next release"
+            aria-label={t('carousel.nextRelease')}
             className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors"
           >
             <ChevronRight className="w-4 h-4" />
@@ -183,7 +186,7 @@ export function AetherStage() {
               onClick={() => navigateTo('search')}
               className="hover:text-white transition-colors truncate"
             >
-              {artistName || 'Search Spotify to begin'}
+              {artistName || t('aether.connectPrompt')}
             </button>
           )}
         </div>

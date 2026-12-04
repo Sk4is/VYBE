@@ -1,21 +1,27 @@
-import { useEffect, useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 
 /**
  * Fullscreen edge-to-edge HTML5 <video> background renderer strictly for
- * authorized local/HTML5 video files.
+ * authorized local/HTML5 video files or authorized video URLs.
  */
 export function AuthorizedHtml5VideoBackground() {
   const { currentTrack, settings, registerLocalVideoElement, activeView } =
     useVybe();
   const videoRef = useRef<HTMLVideoElement | null>(null);
+  const [videoError, setVideoError] = useState(false);
+
+  useEffect(() => {
+    setVideoError(false);
+  }, [currentTrack?.id, currentTrack?.videoUrl]);
 
   useEffect(() => {
     registerLocalVideoElement(videoRef.current);
     return () => registerLocalVideoElement(null);
   }, [registerLocalVideoElement]);
 
-  const hasAuthorizedVideo = Boolean(currentTrack?.videoUrl);
+  const hasAuthorizedVideo = Boolean(currentTrack?.videoUrl) && !videoError;
+  const isNonLocalStream = currentTrack?.sourceType !== 'local';
   const showFullscreenVideoBg =
     hasAuthorizedVideo &&
     activeView === 'home' &&
@@ -33,6 +39,9 @@ export function AuthorizedHtml5VideoBackground() {
         ref={videoRef}
         playsInline
         preload="auto"
+        loop={isNonLocalStream}
+        muted={isNonLocalStream}
+        onError={() => setVideoError(true)}
         className="w-full h-full object-cover"
       />
       <div

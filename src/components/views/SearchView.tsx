@@ -17,6 +17,7 @@ import {
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
+import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
 import {
   clearRecentSearches,
@@ -30,20 +31,13 @@ import {
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import {
+  SpotifyAlbumSummary,
   SpotifySearchFilter,
   SpotifySearchResponse,
   Track,
 } from '../../types/music';
 import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
-
-const FILTER_TABS: { id: SpotifySearchFilter; label: string }[] = [
-  { id: 'all', label: 'All' },
-  { id: 'songs', label: 'Songs' },
-  { id: 'artists', label: 'Artists' },
-  { id: 'albums', label: 'Albums' },
-  { id: 'playlists', label: 'Playlists' },
-];
 
 export function SearchView() {
   const {
@@ -65,6 +59,7 @@ export function SearchView() {
     navigateTo,
     settings,
   } = useVybe();
+  const { t } = useTranslation();
 
   const [filter, setFilter] = useState<SpotifySearchFilter>('all');
   const [loading, setLoading] = useState(false);
@@ -88,6 +83,27 @@ export function SearchView() {
 
   const q = searchQuery.trim();
   const spAuthenticated = Boolean(spotifyStatus?.authenticated);
+
+  const filterTabs: { id: SpotifySearchFilter; label: string }[] = [
+    { id: 'all', label: t('search.filterAll') },
+    { id: 'songs', label: t('search.filterSongs') },
+    { id: 'artists', label: t('search.filterArtists') },
+    { id: 'albums', label: t('search.filterAlbums') },
+    { id: 'playlists', label: t('search.filterPlaylists') },
+  ];
+
+  const translatePrimaryType = (type: SpotifyAlbumSummary['primaryType']) => {
+    switch (type) {
+      case 'Single':
+        return t('common.single');
+      case 'EP':
+        return t('common.ep');
+      case 'Compilation':
+        return t('common.compilation');
+      default:
+        return t('common.album');
+    }
+  };
 
   const quickSuggestions = useMemo(() => {
     const items: Array<{ label: string; kind: 'recent' | 'artist' | 'track' }> =
@@ -174,7 +190,10 @@ export function SearchView() {
       setError(null);
       try {
         const res = await searchSpotifyCatalog(q, filter, 0, controller.signal);
-        if (controller.signal.aborted || latestSearchIdRef.current !== searchId) {
+        if (
+          controller.signal.aborted ||
+          latestSearchIdRef.current !== searchId
+        ) {
           return;
         }
         if (res.tracks.length > 0) {
@@ -190,7 +209,10 @@ export function SearchView() {
           setRecentSearches(saveRecentSearch(q));
         }
       } catch (err) {
-        if (controller.signal.aborted || latestSearchIdRef.current !== searchId) {
+        if (
+          controller.signal.aborted ||
+          latestSearchIdRef.current !== searchId
+        ) {
           return;
         }
         if (err instanceof SpotifyServiceError) {
@@ -201,15 +223,14 @@ export function SearchView() {
             code: err.code,
             message: err.message,
             needsReconnect:
-              err.needsScopeReconnect || err.code === 'SPOTIFY_UNAUTHENTICATED',
+              err.needsScopeReconnect ||
+              err.code === 'SPOTIFY_UNAUTHENTICATED',
           });
         } else {
           setError({
             code: 'SPOTIFY_ERROR',
             message:
-              err instanceof Error
-                ? err.message
-                : 'Unable to search Spotify right now.',
+              err instanceof Error ? err.message : t('search.noticeTitle'),
             needsReconnect: false,
           });
         }
@@ -231,6 +252,7 @@ export function SearchView() {
     registerTracks,
     refreshSpotifyStatus,
     retryCounter,
+    t,
   ]);
 
   const handleLoadMore = async () => {
@@ -363,7 +385,7 @@ export function SearchView() {
             </div>
             <div className="min-w-0">
               <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
-                Artist
+                {t('common.artist')}
               </span>
               <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
                 {a.name}
@@ -376,9 +398,11 @@ export function SearchView() {
             </div>
           </div>
           <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
-            <span className="text-xs text-zinc-400">Open artist profile</span>
+            <span className="text-xs text-zinc-400">
+              {t('search.openArtistProfile')}
+            </span>
             <span className="px-3.5 py-1.5 rounded-full bg-white/15 group-hover:bg-white/25 text-xs font-medium text-white transition-colors">
-              View Artist
+              {t('search.viewArtist')}
             </span>
           </div>
         </div>
@@ -405,7 +429,7 @@ export function SearchView() {
             </div>
             <div className="min-w-0 flex-1">
               <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
-                Song
+                {t('common.track')}
               </span>
               <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
                 {tr.title}
@@ -438,12 +462,12 @@ export function SearchView() {
               {active && isPlaying ? (
                 <>
                   <Pause className="w-3.5 h-3.5 fill-current" />
-                  <span>Pause</span>
+                  <span>{t('common.pause')}</span>
                 </>
               ) : (
                 <>
                   <Play className="w-3.5 h-3.5 fill-current" />
-                  <span>Play</span>
+                  <span>{t('common.play')}</span>
                 </>
               )}
             </span>
@@ -454,6 +478,7 @@ export function SearchView() {
 
     if (top.type === 'album') {
       const alb = top.item;
+      const typeLabel = translatePrimaryType(alb.primaryType);
       return (
         <div
           onClick={() => navigateTo('album', { albumId: alb.id })}
@@ -469,7 +494,7 @@ export function SearchView() {
             </div>
             <div className="min-w-0">
               <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
-                {alb.primaryType}
+                {typeLabel}
               </span>
               <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
                 {alb.title}
@@ -482,10 +507,12 @@ export function SearchView() {
           </div>
           <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
             <span className="text-xs text-zinc-400">
-              {alb.totalTracks > 0 ? `${alb.totalTracks} tracks` : 'Release'}
+              {alb.totalTracks > 0
+                ? t('album.tracksCount', { count: alb.totalTracks })
+                : t('search.releaseLabel')}
             </span>
             <span className="px-3.5 py-1.5 rounded-full bg-white/15 group-hover:bg-white/25 text-xs font-medium text-white transition-colors">
-              Open {alb.primaryType}
+              {t('search.openRelease', { type: typeLabel })}
             </span>
           </div>
         </div>
@@ -508,20 +535,23 @@ export function SearchView() {
           </div>
           <div className="min-w-0">
             <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
-              Playlist
+              {t('common.playlist')}
             </span>
             <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
               {pl.title}
             </h3>
             <p className="text-xs text-zinc-400 truncate mt-1">
-              By {pl.ownerName} · {pl.trackCount} tracks
+              {t('playlist.byOwner', { owner: pl.ownerName })} ·{' '}
+              {t('album.tracksCount', { count: pl.trackCount })}
             </p>
           </div>
         </div>
         <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
-          <span className="text-xs text-zinc-400">Spotify playlist</span>
+          <span className="text-xs text-zinc-400">
+            {t('search.spotifyPlaylist')}
+          </span>
           <span className="px-3.5 py-1.5 rounded-full bg-white/15 group-hover:bg-white/25 text-xs font-medium text-white transition-colors">
-            Open Playlist
+            {t('search.openPlaylist')}
           </span>
         </div>
       </div>
@@ -537,24 +567,26 @@ export function SearchView() {
     >
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Atmospheric Search Header & Input */}
-        <div className="rounded-3xl bg-white/[0.04] backdrop-blur-2xl border border-white/[0.10] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)] p-5 sm:p-6 space-y-4">
+        <div className="rounded-3xl bg-white/[0.04] backdrop-blur-2xl border border-white/[0.10] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)] p-4 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
             <div>
               <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
-                {q ? `Results for “${q}”` : 'Discover Music'}
+                {q
+                  ? t('search.resultsFor', { query: q })
+                  : t('search.discoverMusic')}
               </h1>
               <p className="text-xs text-zinc-300/80 mt-0.5">
-                Songs, artists, albums, EPs, singles, and Spotify playlists
+                {t('search.discoverSubtitle')}
               </p>
             </div>
 
             {spAuthenticated && (
               <div
                 role="tablist"
-                aria-label="Search result filters"
-                className="flex items-center gap-1 p-1 rounded-full bg-white/[0.05] border border-white/10 self-start sm:self-auto"
+                aria-label={t('search.filterAria')}
+                className="flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-white/[0.05] border border-white/10 self-start sm:self-auto"
               >
-                {FILTER_TABS.map((tab) => {
+                {filterTabs.map((tab) => {
                   const active = filter === tab.id;
                   return (
                     <button
@@ -563,7 +595,7 @@ export function SearchView() {
                       role="tab"
                       aria-selected={active}
                       onClick={() => setFilter(tab.id)}
-                      className={`px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
                         active
                           ? 'bg-white text-zinc-950 shadow-sm'
                           : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -618,8 +650,8 @@ export function SearchView() {
                   }
                 }
               }}
-              placeholder="Search songs, artists, albums, or playlists..."
-              aria-label="Search Spotify songs, artists, albums, and playlists"
+              placeholder={t('search.placeholder')}
+              aria-label={t('search.inputAria')}
               aria-expanded={searchFocused && quickSuggestions.length > 0}
               aria-autocomplete="list"
               className="w-full pl-11 pr-20 py-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.11] border border-white/15 focus:border-white/35 text-sm text-white placeholder:text-zinc-400 focus:outline-none focus:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] transition-all backdrop-blur-xl"
@@ -627,7 +659,7 @@ export function SearchView() {
             <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 z-10">
               {loading && (
                 <Loader2
-                  aria-label="Searching"
+                  aria-label={t('search.searching')}
                   className="w-4 h-4 text-zinc-200 animate-spin"
                 />
               )}
@@ -638,7 +670,7 @@ export function SearchView() {
                     setSearchQuery('');
                     inputRef.current?.focus();
                   }}
-                  aria-label="Clear search query"
+                  aria-label={t('search.clearQuery')}
                   className="p-1.5 rounded-full text-zinc-300 hover:text-white hover:bg-white/15 transition-colors"
                 >
                   <X className="w-4 h-4" />
@@ -649,15 +681,23 @@ export function SearchView() {
             {spAuthenticated && searchFocused && quickSuggestions.length > 0 && (
               <div
                 role="listbox"
-                aria-label="Search suggestions"
+                aria-label={t('search.suggestionsTitle')}
                 className="absolute left-0 right-0 mt-2 rounded-2xl bg-[#0b0e17]/92 backdrop-blur-2xl border border-white/15 shadow-[0_24px_60px_rgba(0,0,0,0.75)] overflow-hidden py-1.5"
               >
                 <div className="px-3.5 py-1 flex items-center justify-between text-[10px] uppercase tracking-wider text-zinc-400">
-                  <span>{q ? 'Suggestions' : 'Recent & Quick Picks'}</span>
+                  <span>
+                    {q ? t('search.suggestionsTitle') : t('search.recentAndQuick')}
+                  </span>
                   <span className="text-zinc-500">↑↓ Enter</span>
                 </div>
                 {quickSuggestions.map((sug, idx) => {
                   const isHighlighted = idx === highlightedSuggestionIdx;
+                  const kindLabel =
+                    sug.kind === 'recent'
+                      ? t('search.suggestionRecent')
+                      : sug.kind === 'artist'
+                        ? t('search.suggestionArtist')
+                        : t('search.suggestionTrack');
                   return (
                     <button
                       key={`${sug.kind}-${sug.label}`}
@@ -683,8 +723,8 @@ export function SearchView() {
                         )}
                         <span className="truncate">{sug.label}</span>
                       </span>
-                      <span className="text-[10px] text-zinc-400 capitalize shrink-0">
-                        {sug.kind === 'recent' ? 'Recent' : sug.kind}
+                      <span className="text-[10px] text-zinc-400 shrink-0">
+                        {kindLabel}
                       </span>
                     </button>
                   );
@@ -702,18 +742,15 @@ export function SearchView() {
             </div>
             <div className="space-y-1.5">
               <h2 className="font-display text-xl font-semibold text-white">
-                Connect Spotify to Search
+                {t('search.connectTitle')}
               </h2>
               <p className="text-sm text-zinc-300 max-w-md mx-auto leading-relaxed">
-                Sign in with your Spotify account to unlock instant catalog
-                search, artist discographies, album pages, and Chrome Premium
-                playback.
+                {t('search.connectBody')}
               </p>
             </div>
             {spotifyStatus && !spotifyStatus.configured ? (
               <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-400/25 rounded-2xl px-4 py-3 max-w-md mx-auto">
-                Spotify client configuration is required on the server
-                (SPOTIFY_CLIENT_ID).
+                {t('search.serverConfigRequired')}
               </p>
             ) : (
               <button
@@ -722,7 +759,9 @@ export function SearchView() {
                 disabled={connecting}
                 className="px-6 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold transition-colors disabled:opacity-60"
               >
-                {connecting ? 'Opening Spotify...' : 'Connect Spotify'}
+                {connecting
+                  ? t('settings.spotifyOpening')
+                  : t('nav.connectSpotify')}
               </button>
             )}
           </div>
@@ -735,7 +774,7 @@ export function SearchView() {
                   <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
                   <div>
                     <p className="font-semibold text-amber-200">
-                      Spotify Search Notice
+                      {t('search.noticeTitle')}
                     </p>
                     <p className="mt-0.5 text-amber-100/90">{error.message}</p>
                   </div>
@@ -747,7 +786,7 @@ export function SearchView() {
                       onClick={() => void handleConnectSpotify()}
                       className="px-3.5 py-1.5 rounded-xl bg-emerald-500 text-zinc-950 font-semibold hover:bg-emerald-400 transition-colors"
                     >
-                      Reconnect Spotify
+                      {t('home.reconnectSpotify')}
                     </button>
                   )}
                   <button
@@ -755,7 +794,7 @@ export function SearchView() {
                     onClick={() => setRetryCounter((c) => c + 1)}
                     className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white font-medium transition-colors"
                   >
-                    Retry
+                    {t('common.retry')}
                   </button>
                 </div>
               </div>
@@ -770,7 +809,7 @@ export function SearchView() {
                       <div className="flex items-center gap-2">
                         <Clock className="w-4 h-4 text-zinc-400" />
                         <h2 className="font-display text-sm font-semibold text-white">
-                          Recent Searches
+                          {t('search.recentSearches')}
                         </h2>
                       </div>
                       <button
@@ -778,7 +817,7 @@ export function SearchView() {
                         onClick={() => setRecentSearches(clearRecentSearches())}
                         className="text-xs text-zinc-400 hover:text-white transition-colors"
                       >
-                        Clear
+                        {t('search.clearRecent')}
                       </button>
                     </div>
                     <div className="flex flex-wrap gap-2">
@@ -799,7 +838,7 @@ export function SearchView() {
                 {homeFeed && homeFeed.topArtists.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="font-display text-lg font-semibold text-white">
-                      Your Top Artists
+                      {t('home.topArtists')}
                     </h2>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-6 gap-3">
                       {homeFeed.topArtists.slice(0, 6).map((artist) => (
@@ -834,7 +873,7 @@ export function SearchView() {
                 {homeFeed && homeFeed.recentlyPlayed.length > 0 && (
                   <section className="space-y-3">
                     <h2 className="font-display text-lg font-semibold text-white">
-                      Jump Back In
+                      {t('search.jumpBackIn')}
                     </h2>
                     <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/[0.06]">
                       {homeFeed.recentlyPlayed.slice(0, 6).map((track, idx) => {
@@ -883,11 +922,10 @@ export function SearchView() {
                     <div className="vybe-glass-subtle rounded-3xl py-16 px-6 text-center text-zinc-400 space-y-2">
                       <SearchIcon className="w-8 h-8 mx-auto opacity-55" />
                       <p className="text-base font-medium text-zinc-200">
-                        Explore the Spotify catalog
+                        {t('search.emptyPromptTitle')}
                       </p>
                       <p className="text-xs text-zinc-400 max-w-md mx-auto">
-                        Type a song title, artist name, album, or playlist above
-                        to start discovering music.
+                        {t('search.emptyPromptBody')}
                       </p>
                     </div>
                   )}
@@ -921,7 +959,7 @@ export function SearchView() {
                       {results.topResult && (
                         <section className="lg:col-span-5 space-y-3">
                           <h2 className="font-display text-lg font-semibold text-white">
-                            Top Result
+                            {t('search.topResult')}
                           </h2>
                           {renderTopResult()}
                         </section>
@@ -937,14 +975,14 @@ export function SearchView() {
                         >
                           <div className="flex items-center justify-between">
                             <h2 className="font-display text-lg font-semibold text-white">
-                              Songs
+                              {t('search.songs')}
                             </h2>
                             <button
                               type="button"
                               onClick={() => setFilter('songs')}
                               className="text-xs text-zinc-400 hover:text-white transition-colors"
                             >
-                              See all songs
+                              {t('search.seeAllSongs')}
                             </button>
                           </div>
 
@@ -962,7 +1000,7 @@ export function SearchView() {
                                     if (isActive) togglePlay();
                                     else playTrackList(results.tracks, idx);
                                   }}
-                                  className={`group flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
+                                  className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-3.5 py-2.5 transition-colors ${
                                     playable
                                       ? 'cursor-pointer'
                                       : 'opacity-50 cursor-not-allowed'
@@ -1018,11 +1056,15 @@ export function SearchView() {
                                       onClick={() =>
                                         toggleFavoriteTrack(track.id, track)
                                       }
-                                      aria-label="Favorite track"
+                                      aria-label={
+                                        liked
+                                          ? t('common.removeFavorite')
+                                          : t('common.favorite')
+                                      }
                                       className={`p-1.5 rounded-lg transition-colors ${
                                         liked
                                           ? 'text-rose-400'
-                                          : 'text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white'
+                                          : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
                                       }`}
                                     >
                                       <Heart
@@ -1032,29 +1074,29 @@ export function SearchView() {
                                     <button
                                       type="button"
                                       onClick={() => playNext(track.id, track)}
-                                      aria-label={`Play ${track.title} next`}
-                                      title="Play next"
-                                      className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                      aria-label={t('common.playNext')}
+                                      title={t('common.playNext')}
+                                      className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                                     >
                                       <CornerDownRight className="w-3.5 h-3.5" />
                                     </button>
                                     <button
                                       type="button"
                                       onClick={() => addToQueue(track.id, track)}
-                                      aria-label={`Add ${track.title} to queue`}
-                                      title="Add to queue"
-                                      className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                      aria-label={t('common.addToQueue')}
+                                      title={t('common.addToQueue')}
+                                      className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                                     >
                                       <ListPlus className="w-3.5 h-3.5" />
                                     </button>
-                                    <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                                    <div className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100">
                                       <AddToPlaylistButton
                                         trackId={track.id}
                                         trackObj={track}
                                         compact
                                       />
                                     </div>
-                                    <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right">
+                                    <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                                       {formatTime(track.duration)}
                                     </span>
                                   </div>
@@ -1071,7 +1113,7 @@ export function SearchView() {
                 {filter === 'songs' && showSongsSection && (
                   <section className="space-y-3">
                     <h2 className="font-display text-lg font-semibold text-white">
-                      Songs
+                      {t('search.songs')}
                     </h2>
                     <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
                       {results.tracks.map((track, idx) => {
@@ -1087,7 +1129,7 @@ export function SearchView() {
                               if (isActive) togglePlay();
                               else playTrackList(results.tracks, idx);
                             }}
-                            className={`group flex items-center justify-between gap-3 px-4 py-2.5 transition-colors ${
+                            className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors ${
                               playable
                                 ? 'cursor-pointer'
                                 : 'opacity-50 cursor-not-allowed'
@@ -1129,7 +1171,7 @@ export function SearchView() {
                                   )}
                                   {!playable && (
                                     <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-zinc-400 shrink-0">
-                                      Unavailable
+                                      {t('common.unplayable')}
                                     </span>
                                   )}
                                 </div>
@@ -1166,11 +1208,15 @@ export function SearchView() {
                                 onClick={() =>
                                   toggleFavoriteTrack(track.id, track)
                                 }
-                                aria-label="Favorite track"
+                                aria-label={
+                                  liked
+                                    ? t('common.removeFavorite')
+                                    : t('common.favorite')
+                                }
                                 className={`p-1.5 rounded-lg ${
                                   liked
                                     ? 'text-rose-400'
-                                    : 'text-zinc-400 opacity-0 group-hover:opacity-100 hover:text-white'
+                                    : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
                                 }`}
                               >
                                 <Heart
@@ -1180,29 +1226,29 @@ export function SearchView() {
                               <button
                                 type="button"
                                 onClick={() => playNext(track.id, track)}
-                                aria-label={`Play ${track.title} next`}
-                                title="Play next"
-                                className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                aria-label={t('common.playNext')}
+                                title={t('common.playNext')}
+                                className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                               >
                                 <CornerDownRight className="w-4 h-4" />
                               </button>
                               <button
                                 type="button"
                                 onClick={() => addToQueue(track.id, track)}
-                                aria-label={`Add ${track.title} to queue`}
-                                title="Add to queue"
-                                className="p-1.5 rounded-lg text-zinc-400 opacity-0 group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                aria-label={t('common.addToQueue')}
+                                title={t('common.addToQueue')}
+                                className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                               >
                                 <ListPlus className="w-4 h-4" />
                               </button>
-                              <div className="opacity-0 group-hover:opacity-100 focus-within:opacity-100">
+                              <div className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100">
                                 <AddToPlaylistButton
                                   trackId={track.id}
                                   trackObj={track}
                                   compact
                                 />
                               </div>
-                              <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right">
+                              <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right hidden sm:inline-block">
                                 {formatTime(track.duration)}
                               </span>
                             </div>
@@ -1217,7 +1263,7 @@ export function SearchView() {
                 {showArtistsSection && (
                   <section className="space-y-3">
                     <h2 className="font-display text-lg font-semibold text-white">
-                      Artists
+                      {t('search.artists')}
                     </h2>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                       {results.artists.map((artist) => (
@@ -1248,7 +1294,7 @@ export function SearchView() {
                             {artist.name}
                           </p>
                           <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                            {artist.genres[0] || 'Artist'}
+                            {artist.genres[0] || t('common.artist')}
                           </p>
                         </button>
                       ))}
@@ -1260,7 +1306,7 @@ export function SearchView() {
                 {showAlbumsSection && (
                   <section className="space-y-3">
                     <h2 className="font-display text-lg font-semibold text-white">
-                      Albums, EPs &amp; Singles
+                      {t('search.albums')}
                     </h2>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                       {results.albums.map((alb) => (
@@ -1287,8 +1333,11 @@ export function SearchView() {
                             {alb.title}
                           </p>
                           <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                            {alb.releaseDate ? `${alb.releaseDate.slice(0, 4)} · ` : ''}
-                            {alb.primaryType} · {alb.artistName}
+                            {alb.releaseDate
+                              ? `${alb.releaseDate.slice(0, 4)} · `
+                              : ''}
+                            {translatePrimaryType(alb.primaryType)} ·{' '}
+                            {alb.artistName}
                           </p>
                         </button>
                       ))}
@@ -1300,7 +1349,7 @@ export function SearchView() {
                 {showPlaylistsSection && (
                   <section className="space-y-3">
                     <h2 className="font-display text-lg font-semibold text-white">
-                      Playlists
+                      {t('search.playlists')}
                     </h2>
                     <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
                       {results.playlists.map((pl) => (
@@ -1327,7 +1376,8 @@ export function SearchView() {
                             {pl.title}
                           </p>
                           <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                            {pl.ownerName} · {pl.trackCount} tracks
+                            {pl.ownerName} ·{' '}
+                            {t('album.tracksCount', { count: pl.trackCount })}
                           </p>
                         </button>
                       ))}
@@ -1340,11 +1390,10 @@ export function SearchView() {
                   <div className="vybe-glass-subtle rounded-3xl py-16 px-6 text-center text-zinc-400 space-y-2">
                     <SearchIcon className="w-8 h-8 mx-auto opacity-60" />
                     <p className="text-base font-medium text-zinc-200">
-                      No Spotify matches found for &ldquo;{q}&rdquo;
+                      {t('search.noResultsTitle', { query: q })}
                     </p>
                     <p className="text-xs text-zinc-400">
-                      Try checking the spelling or switching to another filter
-                      tab.
+                      {t('search.noResultsBody')}
                     </p>
                   </div>
                 )}
@@ -1358,7 +1407,9 @@ export function SearchView() {
                       disabled={loadingMore}
                       className="px-5 py-2.5 rounded-xl text-xs font-medium text-white vybe-glass-subtle hover:bg-white/15 disabled:opacity-50 transition-colors"
                     >
-                      {loadingMore ? 'Loading more...' : 'Load More Results'}
+                      {loadingMore
+                        ? t('search.loadingMore')
+                        : t('search.loadMore')}
                     </button>
                   </div>
                 )}

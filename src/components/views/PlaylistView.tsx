@@ -22,6 +22,7 @@ import {
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
+import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime, formatTotalDuration } from '../../services/musicProvider';
 import {
   addTracksToSpotifyPlaylist,
@@ -32,11 +33,11 @@ import {
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import { SpotifyPlaylistDetailData, Track } from '../../types/music';
-import { AddToPlaylistButton } from '../../components/AddToPlaylistButton';
-import { ArtworkImage } from '../../components/ArtworkImage';
-import { PlaylistArtwork } from '../../components/PlaylistArtwork';
-import { PlaylistEditorModal } from '../../components/PlaylistEditorModal';
-import { PlaylistSongSearch } from '../../components/PlaylistSongSearch';
+import { AddToPlaylistButton } from '../AddToPlaylistButton';
+import { ArtworkImage } from '../ArtworkImage';
+import { PlaylistArtwork } from '../PlaylistArtwork';
+import { PlaylistEditorModal } from '../PlaylistEditorModal';
+import { PlaylistSongSearch } from '../PlaylistSongSearch';
 
 export function PlaylistView() {
   const {
@@ -66,6 +67,7 @@ export function PlaylistView() {
     goBack,
     settings,
   } = useVybe();
+  const { t } = useTranslation();
 
   const isSpotifyPlaylist = Boolean(selectedPlaylistId?.startsWith('sp-pl-'));
   const spAuthenticated = Boolean(spotifyStatus?.authenticated);
@@ -113,14 +115,12 @@ export function PlaylistView() {
           setSpError({
             message: err.message,
             needsReconnect:
-              err.needsScopeReconnect || err.code === 'SPOTIFY_UNAUTHENTICATED',
+              err.needsScopeReconnect ||
+              err.code === 'SPOTIFY_UNAUTHENTICATED',
           });
         } else {
           setSpError({
-            message:
-              err instanceof Error
-                ? err.message
-                : 'Unable to load Spotify playlist right now.',
+            message: err instanceof Error ? err.message : t('playlist.error'),
             needsReconnect: false,
           });
         }
@@ -134,6 +134,7 @@ export function PlaylistView() {
       spAuthenticated,
       registerTracks,
       refreshSpotifyStatus,
+      t,
     ]
   );
 
@@ -200,7 +201,8 @@ export function PlaylistView() {
       if (!spPlaylist) return;
       const created = createPlaylist(
         spPlaylist.title,
-        spPlaylist.description || `Copied from ${spPlaylist.ownerName}`
+        spPlaylist.description ||
+          t('playlist.byOwner', { owner: spPlaylist.ownerName })
       );
       if (spPlaylist.tracks.length > 0) {
         addTracksToPlaylist(created.id, spPlaylist.tracks);
@@ -214,7 +216,7 @@ export function PlaylistView() {
         track.spotifyUri ||
         (track.spotifyId ? `spotify:track:${track.spotifyId}` : '');
       if (!uri) {
-        throw new Error('This track does not have a valid Spotify URI.');
+        throw new Error(t('playlist.error'));
       }
       await addTracksToSpotifyPlaylist(spPlaylist.spotifyId, [uri]);
       await loadSpotifyPlaylist();
@@ -234,7 +236,6 @@ export function PlaylistView() {
       }
       setSpActionError(null);
       const insertBefore = toIdx > fromIdx ? toIdx + 1 : toIdx;
-      // Optimistic UI reorder, reverted cleanly on failure
       const snapshotPrev = spPlaylist;
       const reordered = [...spPlaylist.tracks];
       const [moved] = reordered.splice(fromIdx, 1);
@@ -256,9 +257,7 @@ export function PlaylistView() {
       } catch (err) {
         setSpPlaylist(snapshotPrev);
         setSpActionError(
-          err instanceof Error
-            ? err.message
-            : 'Could not reorder Spotify playlist tracks.'
+          err instanceof Error ? err.message : t('playlist.error')
         );
       }
     };
@@ -277,7 +276,7 @@ export function PlaylistView() {
         ...spPlaylist,
         tracks: remaining,
         totalTracks: Math.max(0, spPlaylist.totalTracks - 1),
-        totalDurationSec: remaining.reduce((s, t) => s + t.duration, 0),
+        totalDurationSec: remaining.reduce((s, tr) => s + tr.duration, 0),
       });
 
       try {
@@ -295,9 +294,7 @@ export function PlaylistView() {
       } catch (err) {
         setSpPlaylist(snapshotPrev);
         setSpActionError(
-          err instanceof Error
-            ? err.message
-            : 'Could not remove track from Spotify playlist.'
+          err instanceof Error ? err.message : t('playlist.error')
         );
       }
     };
@@ -309,7 +306,7 @@ export function PlaylistView() {
         transition={{ duration: 0.3 }}
         className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
       >
-        <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-6">
+        <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-6">
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -317,14 +314,14 @@ export function PlaylistView() {
               className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15 transition-colors"
             >
               <ArrowLeft className="w-4 h-4" />
-              <span>Back</span>
+              <span>{t('nav.back')}</span>
             </button>
           </div>
 
           {!spAuthenticated ? (
             <div className="py-14 text-center space-y-4">
               <p className="text-sm text-zinc-300">
-                Connect your Spotify account to view and play this playlist.
+                {t('playlist.connectToView')}
               </p>
               <button
                 type="button"
@@ -333,19 +330,19 @@ export function PlaylistView() {
                 }
                 className="px-6 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-sm font-semibold"
               >
-                Connect Spotify
+                {t('nav.connectSpotify')}
               </button>
             </div>
           ) : spLoading && !spPlaylist ? (
             <div className="py-20 flex flex-col items-center gap-3 text-zinc-300">
               <Loader2 className="w-6 h-6 animate-spin" />
-              <p className="text-sm">Loading Spotify playlist...</p>
+              <p className="text-sm">{t('playlist.loading')}</p>
             </div>
           ) : spError || !spPlaylist ? (
             <div className="py-14 flex flex-col items-center gap-3 text-center text-zinc-300">
               <AlertTriangle className="w-6 h-6 text-amber-300" />
               <p className="text-sm">
-                {spError?.message || 'Unable to load this Spotify playlist.'}
+                {spError?.message || t('playlist.error')}
               </p>
               {spError?.needsReconnect && (
                 <button
@@ -357,17 +354,17 @@ export function PlaylistView() {
                   }
                   className="px-4 py-2 rounded-xl bg-emerald-500 text-zinc-950 text-xs font-semibold"
                 >
-                  Reconnect Spotify
+                  {t('home.reconnectSpotify')}
                 </button>
               )}
             </div>
           ) : (
             <>
               <div className="flex flex-col md:flex-row gap-6 items-start md:items-end border-b border-white/10 pb-6">
-                <div className="relative group w-40 h-40 sm:w-48 sm:h-48 rounded-2xl overflow-hidden bg-white/10 shrink-0 ring-1 ring-white/20 shadow-2xl">
+                <div className="relative group w-36 h-36 sm:w-48 sm:h-48 rounded-2xl overflow-hidden bg-white/10 shrink-0 ring-1 ring-white/20 shadow-2xl">
                   <PlaylistArtwork
                     fallbackUrl={spPlaylist.artwork}
-                    trackArtworks={spPlaylist.tracks.map((t) => t.artwork)}
+                    trackArtworks={spPlaylist.tracks.map((tr) => tr.artwork)}
                     alt={spPlaylist.title}
                     className="w-full h-full"
                   />
@@ -375,26 +372,26 @@ export function PlaylistView() {
                     <button
                       type="button"
                       onClick={() => setEditorOpen(true)}
-                      className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 text-white text-xs font-medium"
+                      className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 text-white text-xs font-medium"
                     >
                       <Camera className="w-5 h-5" />
-                      <span>Edit Cover</span>
+                      <span>{t('playlist.editCover')}</span>
                     </button>
                   )}
                 </div>
 
-                <div className="flex-1 min-w-0">
+                <div className="flex-1 min-w-0 w-full">
                   <p className="text-xs font-medium text-zinc-400">
-                    Spotify Playlist
+                    {t('playlist.spotifyBadge')}
                     {spPlaylist.collaborative
-                      ? ' · Collaborative'
+                      ? ` · ${t('playlist.collaborative')}`
                       : spPlaylist.public === false
-                        ? ' · Private'
+                        ? ` · ${t('playlist.privateBadge')}`
                         : spPlaylist.public === true
-                          ? ' · Public'
+                          ? ` · ${t('playlist.publicBadge')}`
                           : ''}
                   </p>
-                  <h1 className="font-display text-3xl sm:text-4xl font-semibold text-white mt-1 tracking-tight text-balance">
+                  <h1 className="font-display text-2xl sm:text-4xl font-semibold text-white mt-1 tracking-tight text-balance">
                     {spPlaylist.title}
                   </h1>
                   {spPlaylist.description && (
@@ -403,16 +400,16 @@ export function PlaylistView() {
                     </p>
                   )}
                   <p className="text-xs text-zinc-400 mt-2 tabular-nums">
-                    By {spPlaylist.ownerName} · {spPlaylist.tracks.length} tracks ·{' '}
-                    {formatTotalDuration(spPlaylist.totalDurationSec)}
+                    {t('playlist.byOwner', { owner: spPlaylist.ownerName })} ·{' '}
+                    {t('album.tracksCount', {
+                      count: spPlaylist.tracks.length,
+                    })}{' '}
+                    · {formatTotalDuration(spPlaylist.totalDurationSec)}
                   </p>
 
                   {ownerNeedsScopeUpgrade && (
                     <div className="mt-3 p-3 rounded-2xl bg-amber-500/10 border border-amber-400/25 flex flex-wrap items-center justify-between gap-2.5 text-xs text-amber-100">
-                      <span>
-                        Reconnect Spotify to edit tracks, title, or cover art
-                        directly on Spotify, or save a local copy in VYBE.
-                      </span>
+                      <span>{t('playlist.ownerScopeBanner')}</span>
                       <button
                         type="button"
                         onClick={() =>
@@ -422,7 +419,7 @@ export function PlaylistView() {
                         }
                         className="px-3 py-1.5 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 font-semibold text-amber-50"
                       >
-                        Reconnect Spotify
+                        {t('home.reconnectSpotify')}
                       </button>
                     </div>
                   )}
@@ -435,11 +432,12 @@ export function PlaylistView() {
                       className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white disabled:opacity-40 transition-transform active:scale-95"
                       style={{
                         backgroundColor: 'rgb(var(--vybe-primary))',
-                        boxShadow: '0 8px 24px -4px rgba(var(--vybe-glow), 0.45)',
+                        boxShadow:
+                          '0 8px 24px -4px rgba(var(--vybe-glow), 0.45)',
                       }}
                     >
                       <Play className="w-4 h-4 fill-white" />
-                      <span>Play Playlist</span>
+                      <span>{t('playlist.playPlaylist')}</span>
                     </button>
 
                     <button
@@ -449,7 +447,7 @@ export function PlaylistView() {
                       className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
                     >
                       <Shuffle className="w-3.5 h-3.5" />
-                      <span>Shuffle</span>
+                      <span>{t('common.shuffle')}</span>
                     </button>
 
                     <button
@@ -463,7 +461,7 @@ export function PlaylistView() {
                       className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
                     >
                       <ListPlus className="w-3.5 h-3.5" />
-                      <span>Queue All</span>
+                      <span>{t('playlist.queueAll')}</span>
                     </button>
 
                     {canWriteSpotify && (
@@ -475,7 +473,9 @@ export function PlaylistView() {
                         >
                           <Plus className="w-3.5 h-3.5" />
                           <span>
-                            {showAddSongs ? 'Done Adding' : 'Add Songs'}
+                            {showAddSongs
+                              ? t('playlist.doneAdding')
+                              : t('playlist.addSongs')}
                           </span>
                         </button>
 
@@ -485,7 +485,7 @@ export function PlaylistView() {
                           className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15"
                         >
                           <Edit3 className="w-3.5 h-3.5" />
-                          <span>Edit Details</span>
+                          <span>{t('playlist.editDetails')}</span>
                         </button>
                       </>
                     )}
@@ -499,12 +499,12 @@ export function PlaylistView() {
                       {copiedNotice ? (
                         <>
                           <Check className="w-3.5 h-3.5 text-emerald-300" />
-                          <span>Saved Local Copy</span>
+                          <span>{t('playlist.savedLocalCopy')}</span>
                         </>
                       ) : (
                         <>
                           <Copy className="w-3.5 h-3.5" />
-                          <span>Save Local Copy</span>
+                          <span>{t('playlist.saveLocalCopy')}</span>
                         </>
                       )}
                     </button>
@@ -521,7 +521,7 @@ export function PlaylistView() {
 
               {showAddSongs && canWriteSpotify && (
                 <PlaylistSongSearch
-                  existingTrackIds={spPlaylist.tracks.map((t) => t.id)}
+                  existingTrackIds={spPlaylist.tracks.map((tr) => tr.id)}
                   onAddTrack={handleSpotifyAddTrack}
                   onClose={() => setShowAddSongs(false)}
                 />
@@ -529,7 +529,7 @@ export function PlaylistView() {
 
               {spPlaylist.tracks.length === 0 ? (
                 <div className="py-12 text-center text-zinc-400 text-sm">
-                  No tracks in this Spotify playlist yet.
+                  {t('playlist.emptySpotifyHint')}
                 </div>
               ) : (
                 <div className="space-y-1">
@@ -574,7 +574,7 @@ export function PlaylistView() {
                           if (isActive) togglePlay();
                           else playTrackList(spPlaylist.tracks, idx);
                         }}
-                        className={`group flex items-center justify-between gap-4 px-3 py-2.5 rounded-xl transition-colors ${
+                        className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors ${
                           playable
                             ? 'cursor-pointer'
                             : 'opacity-50 cursor-not-allowed'
@@ -588,10 +588,10 @@ export function PlaylistView() {
                                 : 'hover:bg-white/[0.06]'
                         }`}
                       >
-                        <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                           {canWriteSpotify && (
                             <span
-                              title="Drag to reorder"
+                              title={t('playlist.dragToReorder')}
                               onClick={(e) => e.stopPropagation()}
                               className="text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
                             >
@@ -647,7 +647,11 @@ export function PlaylistView() {
                           <button
                             type="button"
                             onClick={() => toggleFavoriteTrack(track.id, track)}
-                            aria-label="Favorite track"
+                            aria-label={
+                              liked
+                                ? t('common.removeFavorite')
+                                : t('common.favorite')
+                            }
                             className={`p-1.5 rounded-lg ${
                               liked
                                 ? 'text-rose-400'
@@ -661,8 +665,8 @@ export function PlaylistView() {
                           <button
                             type="button"
                             onClick={() => playNext(track.id, track)}
-                            title="Play next"
-                            aria-label={`Play ${track.title} next`}
+                            title={t('common.playNext')}
+                            aria-label={t('common.playNext')}
                             className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                           >
                             <CornerDownRight className="w-4 h-4" />
@@ -670,8 +674,8 @@ export function PlaylistView() {
                           <button
                             type="button"
                             onClick={() => addToQueue(track.id, track)}
-                            title="Add to queue"
-                            aria-label={`Add ${track.title} to queue`}
+                            title={t('common.addToQueue')}
+                            aria-label={t('common.addToQueue')}
                             className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                           >
                             <ListPlus className="w-4 h-4" />
@@ -689,7 +693,7 @@ export function PlaylistView() {
                                   void handleSpotifyMoveTrack(idx, idx - 1)
                                 }
                                 disabled={idx === 0}
-                                aria-label="Move track up"
+                                aria-label={t('common.moveUp')}
                                 className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
                               >
                                 <ChevronUp className="w-3.5 h-3.5" />
@@ -700,7 +704,7 @@ export function PlaylistView() {
                                   void handleSpotifyMoveTrack(idx, idx + 1)
                                 }
                                 disabled={idx === spPlaylist.tracks.length - 1}
-                                aria-label="Move track down"
+                                aria-label={t('common.moveDown')}
                                 className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
                               >
                                 <ChevronDown className="w-3.5 h-3.5" />
@@ -710,14 +714,14 @@ export function PlaylistView() {
                                 onClick={() =>
                                   void handleSpotifyRemoveTrack(idx, track)
                                 }
-                                aria-label="Remove track from Spotify playlist"
+                                aria-label={t('common.remove')}
                                 className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-white/10"
                               >
                                 <X className="w-3.5 h-3.5" />
                               </button>
                             </>
                           )}
-                          <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right">
+                          <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                             {formatTime(track.duration)}
                           </span>
                         </div>
@@ -755,13 +759,13 @@ export function PlaylistView() {
     return (
       <div className="flex-1 flex items-center justify-center p-6">
         <div className="vybe-glass rounded-2xl p-8 text-center">
-          <p className="text-zinc-300 mb-3">No playlists found.</p>
+          <p className="text-zinc-300 mb-3">{t('playlist.noneFound')}</p>
           <button
             type="button"
             onClick={() => navigateTo('library')}
             className="px-4 py-2 rounded-xl bg-white/15 text-sm text-white"
           >
-            Go to Library
+            {t('playlist.goToLibrary')}
           </button>
         </div>
       </div>
@@ -770,9 +774,9 @@ export function PlaylistView() {
 
   const playlistTracks = localPlaylist.trackIds
     .map((id) => getTrackById(id))
-    .filter((t): t is Track => Boolean(t));
+    .filter((tr): tr is Track => Boolean(tr));
 
-  const totalDuration = playlistTracks.reduce((acc, t) => acc + t.duration, 0);
+  const totalDuration = playlistTracks.reduce((acc, tr) => acc + tr.duration, 0);
 
   return (
     <motion.div
@@ -781,7 +785,7 @@ export function PlaylistView() {
       transition={{ duration: 0.3 }}
       className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
-      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-6 sm:p-8 space-y-6">
+      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-6">
         <div className="flex items-center justify-between">
           <button
             type="button"
@@ -789,32 +793,34 @@ export function PlaylistView() {
             className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15 transition-colors"
           >
             <ArrowLeft className="w-4 h-4" />
-            <span>Back</span>
+            <span>{t('nav.back')}</span>
           </button>
         </div>
 
         {/* Header */}
         <div className="flex flex-col md:flex-row gap-6 items-start md:items-end border-b border-white/10 pb-6">
-          <div className="relative group w-40 h-40 sm:w-48 sm:h-48 rounded-2xl overflow-hidden bg-white/10 shrink-0 ring-1 ring-white/20 shadow-2xl">
+          <div className="relative group w-36 h-36 sm:w-48 sm:h-48 rounded-2xl overflow-hidden bg-white/10 shrink-0 ring-1 ring-white/20 shadow-2xl">
             <PlaylistArtwork
               customArtwork={localPlaylist.customArtwork}
-              trackArtworks={playlistTracks.map((t) => t.artwork)}
+              trackArtworks={playlistTracks.map((tr) => tr.artwork)}
               alt={localPlaylist.name}
               className="w-full h-full"
             />
             <button
               type="button"
               onClick={() => setEditorOpen(true)}
-              className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 text-white text-xs font-medium"
+              className="absolute inset-0 bg-black/55 opacity-0 group-hover:opacity-100 focus-visible:opacity-100 transition-opacity flex flex-col items-center justify-center gap-1.5 text-white text-xs font-medium"
             >
               <Camera className="w-5 h-5" />
-              <span>Edit Cover</span>
+              <span>{t('playlist.editCover')}</span>
             </button>
           </div>
 
           <div className="flex-1 min-w-0 w-full">
-            <p className="text-xs font-medium text-zinc-400">Custom Playlist</p>
-            <h1 className="font-display text-3xl sm:text-4xl font-semibold text-white mt-1 tracking-tight text-balance">
+            <p className="text-xs font-medium text-zinc-400">
+              {t('playlist.customPlaylistLabel')}
+            </p>
+            <h1 className="font-display text-2xl sm:text-4xl font-semibold text-white mt-1 tracking-tight text-balance">
               {localPlaylist.name}
             </h1>
             {localPlaylist.description && (
@@ -823,7 +829,8 @@ export function PlaylistView() {
               </p>
             )}
             <p className="text-xs text-zinc-400 mt-2 tabular-nums">
-              {playlistTracks.length} tracks · {formatTotalDuration(totalDuration)}
+              {t('album.tracksCount', { count: playlistTracks.length })} ·{' '}
+              {formatTotalDuration(totalDuration)}
             </p>
 
             <div className="mt-5 flex flex-wrap items-center gap-2.5">
@@ -838,7 +845,7 @@ export function PlaylistView() {
                 }}
               >
                 <Play className="w-4 h-4 fill-white" />
-                <span>Play Playlist</span>
+                <span>{t('playlist.playPlaylist')}</span>
               </button>
 
               <button
@@ -848,7 +855,7 @@ export function PlaylistView() {
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
               >
                 <Shuffle className="w-3.5 h-3.5" />
-                <span>Shuffle</span>
+                <span>{t('common.shuffle')}</span>
               </button>
 
               <button
@@ -862,7 +869,7 @@ export function PlaylistView() {
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
               >
                 <ListPlus className="w-3.5 h-3.5" />
-                <span>Queue All</span>
+                <span>{t('playlist.queueAll')}</span>
               </button>
 
               <button
@@ -871,7 +878,11 @@ export function PlaylistView() {
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>{showAddSongs ? 'Done Adding' : 'Add Songs'}</span>
+                <span>
+                  {showAddSongs
+                    ? t('playlist.doneAdding')
+                    : t('playlist.addSongs')}
+                </span>
               </button>
 
               <button
@@ -880,7 +891,7 @@ export function PlaylistView() {
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15"
               >
                 <Edit3 className="w-3.5 h-3.5" />
-                <span>Edit Details</span>
+                <span>{t('playlist.editDetails')}</span>
               </button>
 
               {!confirmDelete ? (
@@ -890,24 +901,26 @@ export function PlaylistView() {
                   className="flex items-center gap-1.5 px-3.5 py-2.5 rounded-xl text-xs font-medium text-zinc-300 hover:text-rose-300 vybe-glass-subtle hover:bg-white/10"
                 >
                   <Trash2 className="w-3.5 h-3.5" />
-                  <span>Delete</span>
+                  <span>{t('common.delete')}</span>
                 </button>
               ) : (
                 <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/30">
-                  <span className="text-xs text-rose-200">Delete playlist?</span>
+                  <span className="text-xs text-rose-200">
+                    {t('playlist.deleteQuestion')}
+                  </span>
                   <button
                     type="button"
                     onClick={() => deletePlaylist(localPlaylist.id)}
                     className="px-2.5 py-1 rounded-lg text-xs font-semibold bg-rose-500 text-white"
                   >
-                    Confirm
+                    {t('common.confirm')}
                   </button>
                   <button
                     type="button"
                     onClick={() => setConfirmDelete(false)}
                     className="px-2 py-1 text-xs text-zinc-300 hover:text-white"
                   >
-                    Cancel
+                    {t('common.cancel')}
                   </button>
                 </div>
               )}
@@ -929,10 +942,7 @@ export function PlaylistView() {
         {/* Playlist Tracks with Drag-and-Drop & Accessible Reordering */}
         {playlistTracks.length === 0 ? (
           <div className="py-12 text-center text-zinc-400 text-sm space-y-3">
-            <p>
-              This playlist is empty. Search Spotify songs directly here to
-              build your mix.
-            </p>
+            <p>{t('playlist.emptyLocalHint')}</p>
             {!showAddSongs && (
               <button
                 type="button"
@@ -940,7 +950,7 @@ export function PlaylistView() {
                 className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white"
               >
                 <Plus className="w-3.5 h-3.5" />
-                <span>Add Songs</span>
+                <span>{t('playlist.addSongs')}</span>
               </button>
             )}
           </div>
@@ -983,7 +993,7 @@ export function PlaylistView() {
                       ? togglePlay()
                       : playPlaylist(localPlaylist.id, idx)
                   }
-                  className={`group flex items-center justify-between gap-4 px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
+                  className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl cursor-pointer transition-colors ${
                     isDragging
                       ? 'opacity-45 bg-white/10'
                       : isDragOver
@@ -993,9 +1003,9 @@ export function PlaylistView() {
                           : 'hover:bg-white/[0.06]'
                   }`}
                 >
-                  <div className="flex items-center gap-3 min-w-0 flex-1">
+                  <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
                     <span
-                      title="Drag to reorder"
+                      title={t('playlist.dragToReorder')}
                       onClick={(e) => e.stopPropagation()}
                       className="text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
                     >
@@ -1036,7 +1046,9 @@ export function PlaylistView() {
                                 {track.albumTitle}
                               </button>
                             ) : (
-                              <span className="truncate">{track.albumTitle}</span>
+                              <span className="truncate">
+                                {track.albumTitle}
+                              </span>
                             )}
                           </>
                         )}
@@ -1051,7 +1063,11 @@ export function PlaylistView() {
                     <button
                       type="button"
                       onClick={() => toggleFavoriteTrack(track.id, track)}
-                      aria-label="Favorite track"
+                      aria-label={
+                        liked
+                          ? t('common.removeFavorite')
+                          : t('common.favorite')
+                      }
                       className={`p-1.5 rounded-lg ${
                         liked
                           ? 'text-rose-400'
@@ -1065,8 +1081,8 @@ export function PlaylistView() {
                     <button
                       type="button"
                       onClick={() => playNext(track.id, track)}
-                      title="Play next"
-                      aria-label={`Play ${track.title} next`}
+                      title={t('common.playNext')}
+                      aria-label={t('common.playNext')}
                       className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                     >
                       <CornerDownRight className="w-4 h-4" />
@@ -1074,8 +1090,8 @@ export function PlaylistView() {
                     <button
                       type="button"
                       onClick={() => addToQueue(track.id, track)}
-                      title="Add to queue"
-                      aria-label={`Add ${track.title} to queue`}
+                      title={t('common.addToQueue')}
+                      aria-label={t('common.addToQueue')}
                       className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                     >
                       <ListPlus className="w-4 h-4" />
@@ -1086,7 +1102,7 @@ export function PlaylistView() {
                         movePlaylistTrack(localPlaylist.id, idx, idx - 1)
                       }
                       disabled={idx === 0}
-                      aria-label="Move track up"
+                      aria-label={t('common.moveUp')}
                       className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
                     >
                       <ChevronUp className="w-3.5 h-3.5" />
@@ -1097,7 +1113,7 @@ export function PlaylistView() {
                         movePlaylistTrack(localPlaylist.id, idx, idx + 1)
                       }
                       disabled={idx === playlistTracks.length - 1}
-                      aria-label="Move track down"
+                      aria-label={t('common.moveDown')}
                       className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
                     >
                       <ChevronDown className="w-3.5 h-3.5" />
@@ -1107,12 +1123,12 @@ export function PlaylistView() {
                       onClick={() =>
                         removeTrackFromPlaylist(localPlaylist.id, idx)
                       }
-                      aria-label="Remove track from playlist"
+                      aria-label={t('common.remove')}
                       className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-white/10"
                     >
                       <X className="w-3.5 h-3.5" />
                     </button>
-                    <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right">
+                    <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                       {formatTime(track.duration)}
                     </span>
                   </div>

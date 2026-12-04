@@ -2,6 +2,7 @@ import { Disc3, Pause, Play } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import {
   fetchSpotifyAlbum,
   fetchSpotifyArtistProfile,
@@ -38,6 +39,7 @@ export function OrbitPlayer() {
     navigateTo,
     settings,
   } = useVybe();
+  const { t } = useTranslation();
 
   const [albumContextTracks, setAlbumContextTracks] = useState<Track[]>([]);
   const [artistContextTracks, setArtistContextTracks] = useState<Track[]>([]);
@@ -205,10 +207,10 @@ export function OrbitPlayer() {
       const merged: Track[] = resolvedQueueTracks.map((r) => r.track);
       const label =
         lastPlaylistContext?.title
-          ? `Playing · ${lastPlaylistContext.title}`
+          ? `${t('nowPlaying.title')} · ${lastPlaylistContext.title}`
           : currentTrack?.albumTitle
-            ? `Queue · ${currentTrack.albumTitle}`
-            : 'Playback Queue';
+            ? `${t('nav.queue')} · ${currentTrack.albumTitle}`
+            : t('queue.title');
       return { contextTracks: merged, contextLabel: label };
     }
 
@@ -217,10 +219,10 @@ export function OrbitPlayer() {
       const plTitle =
         lastPlaylistContext?.title ||
         playlists.find((p) => p.id === lastPlaylistContext?.id)?.name ||
-        'Playlist';
+        t('common.playlist');
       return {
         contextTracks: activePlaylist,
-        contextLabel: `Playlist · ${plTitle}`,
+        contextLabel: `${t('common.playlist')} · ${plTitle}`,
       };
     }
 
@@ -246,7 +248,7 @@ export function OrbitPlayer() {
           contextLabel:
             albumContextTracks.length >= 2 && currentTrack.albumTitle
               ? currentTrack.albumTitle
-              : `${currentTrack.artistName} Radio`,
+              : currentTrack.artistName,
         };
       }
       return {
@@ -265,12 +267,12 @@ export function OrbitPlayer() {
         contextTracks: feedTracks,
         contextLabel:
           homeFeed?.recentlyPlayed && homeFeed.recentlyPlayed.length > 0
-            ? 'Recently Played on Spotify'
-            : 'Your Top Spotify Tracks',
+            ? t('home.recentlyPlayed')
+            : t('home.topTracks'),
       };
     }
 
-    return { contextTracks: [] as Track[], contextLabel: 'Spotify Music Wheel' };
+    return { contextTracks: [] as Track[], contextLabel: t('orbit.emptyTitle') };
   }, [
     resolvedQueueTracks,
     lastPlaylistContext,
@@ -282,6 +284,7 @@ export function OrbitPlayer() {
     artistContextTracks,
     homeFeed?.recentlyPlayed,
     homeFeed?.topTracks,
+    t,
   ]);
 
   // Select center track + up to 8 surrounding orbit nodes with zero overlap
@@ -397,7 +400,7 @@ export function OrbitPlayer() {
 
   const centerArtwork =
     centerTrack?.officialArtwork || centerTrack?.artwork || '';
-  const centerTitle = centerTrack?.title || 'Ready to Play';
+  const centerTitle = centerTrack?.title || t('player.readyToPlay');
   const radiusPx = Math.max(122, Math.min(176, fieldSizePx * 0.39));
   const [r, g, b] = activePalette.glow;
 
@@ -409,7 +412,7 @@ export function OrbitPlayer() {
 
   return (
     <section
-      aria-label="Orbit Player radial music wheel"
+      aria-label={t('orbit.emptyTitle')}
       tabIndex={0}
       onKeyDown={handleWheelKeyDown}
       className="w-full h-full flex flex-col items-center justify-center relative select-none px-4 overflow-visible focus:outline-none"
@@ -420,7 +423,7 @@ export function OrbitPlayer() {
         style={{ textShadow: '0 2px 8px rgba(0,0,0,0.8)' }}
       >
         {hoveredNode
-          ? `Up Next · ${hoveredNode.track.title}`
+          ? `${t('queue.upNext')} · ${hoveredNode.track.title}`
           : contextLabel}
       </p>
 
@@ -570,7 +573,7 @@ export function OrbitPlayer() {
               viewBox="0 0 200 200"
               onClick={handleRingClick}
               role="slider"
-              aria-label="Circular playback progress"
+              aria-label={t('orbit.dragScrub')}
               aria-valuemin={0}
               aria-valuemax={Math.round(duration)}
               aria-valuenow={Math.round(currentTime)}
@@ -616,11 +619,11 @@ export function OrbitPlayer() {
             aria-label={
               currentTrack
                 ? isPlaying
-                  ? 'Pause track'
-                  : 'Play track'
+                  ? t('orbit.centerPause')
+                  : t('orbit.centerPlay')
                 : centerTrack
-                  ? `Play ${centerTrack.title}`
-                  : 'Search Spotify'
+                  ? `${t('common.play')} ${centerTrack.title}`
+                  : t('player.searchSpotifyCta')
             }
             className="group relative w-36 h-36 sm:w-42 sm:h-42 rounded-full overflow-hidden ring-2 ring-white/35 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center cursor-pointer"
             style={{
@@ -711,7 +714,7 @@ export function OrbitPlayer() {
               onClick={() => navigateTo('search')}
               className="hover:text-white hover:underline underline-offset-2 truncate"
             >
-              Search Spotify to load your wheel
+              {t('orbit.emptyBody')}
             </button>
           )}
           {centerTrack?.albumTitle && (

@@ -1,6 +1,7 @@
 import { Disc3, Eye, EyeOff, Search } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { ArtworkImage } from './ArtworkImage';
 import { LargeClock } from './LargeClock';
 import { LyricsEngine } from './LyricsEngine';
@@ -14,6 +15,7 @@ export function VisualModesStage() {
     setHomeSurfaceMode,
     isUiHidden,
   } = useVybe();
+  const { t } = useTranslation();
 
   const isHtml5VideoActive =
     Boolean(currentTrack?.videoUrl) && settings.backgroundMode === 'video';
@@ -29,11 +31,10 @@ export function VisualModesStage() {
           </div>
           <div className="vybe-glass-subtle rounded-2xl px-6 py-4 max-w-sm space-y-2.5">
             <p className="text-sm font-medium text-white">
-              Waiting for a track
+              {t('player.noTrackSelected')}
             </p>
             <p className="text-xs text-zinc-300/80">
-              Play a Spotify song or local audio file to unlock synchronized
-              lyrics.
+              {t('player.selectTrackHint')}
             </p>
             <div className="flex items-center justify-center gap-2 pt-1">
               <button
@@ -42,7 +43,7 @@ export function VisualModesStage() {
                 className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
               >
                 <Search className="w-3.5 h-3.5" />
-                <span>Search Spotify</span>
+                <span>{t('player.searchSpotifyCta')}</span>
               </button>
               <button
                 type="button"
@@ -52,7 +53,7 @@ export function VisualModesStage() {
                 }}
                 className="px-3.5 py-1.5 rounded-xl vybe-glass-subtle hover:bg-white/15 text-xs text-zinc-200 transition-colors"
               >
-                For You
+                {t('nav.forYou')}
               </button>
             </div>
           </div>
@@ -65,11 +66,10 @@ export function VisualModesStage() {
         <div className="vybe-glass-floating rounded-3xl p-8 max-w-sm text-center space-y-3">
           <Disc3 className="w-9 h-9 text-zinc-400 mx-auto" />
           <h2 className="font-display text-lg font-semibold text-white">
-            No Active Track
+            {t('player.noTrackSelected')}
           </h2>
           <p className="text-xs text-zinc-300/80 leading-relaxed">
-            Choose a track from Spotify Search or For You to view synchronized
-            lyrics and artwork.
+            {t('player.selectTrackHint')}
           </p>
           <button
             type="button"
@@ -77,7 +77,7 @@ export function VisualModesStage() {
             className="inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
           >
             <Search className="w-3.5 h-3.5" />
-            <span>Search Spotify</span>
+            <span>{t('player.searchSpotifyCta')}</span>
           </button>
         </div>
       </div>
@@ -124,18 +124,18 @@ export function VisualModesStage() {
         updateSettings({ lyricsHiddenInLyricsMode: !lyricsHidden })
       }
       aria-pressed={lyricsHidden}
-      aria-label={lyricsHidden ? 'Show Lyrics' : 'Hide Lyrics'}
-      className="absolute top-[max(64px,8vh)] right-5 sm:right-8 z-30 pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-colors shadow-lg"
+      aria-label={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+      className="absolute top-[max(60px,7.5vh)] right-3 sm:right-8 z-30 pointer-events-auto flex items-center gap-1.5 px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-colors shadow-lg"
     >
       {lyricsHidden ? (
         <>
           <Eye className="w-3.5 h-3.5 text-white shrink-0" />
-          <span>Show Lyrics</span>
+          <span>{t('lyrics.showOverlay')}</span>
         </>
       ) : (
         <>
           <EyeOff className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-          <span>Hide Lyrics</span>
+          <span>{t('lyrics.hideOverlay')}</span>
         </>
       )}
     </button>

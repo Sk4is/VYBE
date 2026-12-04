@@ -23,6 +23,8 @@ import {
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
+import { TranslationKey } from '../i18n/translations';
 import { formatTime } from '../services/musicProvider';
 import {
   fetchSpotifyAlbum,
@@ -44,11 +46,11 @@ interface QueuePanelProps {
   embedded?: boolean;
 }
 
-const MODE_TABS: { id: LeftPanelMode; label: string }[] = [
-  { id: 'album', label: 'Album' },
-  { id: 'artist', label: 'Artist' },
-  { id: 'playlist', label: 'Playlist' },
-  { id: 'queue', label: 'Queue' },
+const MODE_TABS: { id: LeftPanelMode; labelKey: TranslationKey }[] = [
+  { id: 'album', labelKey: 'common.album' },
+  { id: 'artist', labelKey: 'common.artist' },
+  { id: 'playlist', labelKey: 'common.playlist' },
+  { id: 'queue', labelKey: 'nav.queue' },
 ];
 
 function formatArtistNames(track: Track): string {
@@ -95,6 +97,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     updateSettings,
     setMenuInteracting,
   } = useVybe();
+  const { t } = useTranslation();
 
   const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
   const [dragOverQueueIdx, setDragOverQueueIdx] = useState<number | null>(null);
@@ -400,9 +403,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     setContextRow(null);
     const ok = await enqueueOnSpotifyDevice(track);
     setSpotifyQueueToast(
-      ok
-        ? `Sent "${track.title}" to Spotify queue`
-        : 'Open Spotify playback device first to push directly'
+      ok ? t('queue.sentToSpotify') : t('queue.failedSpotifyEnqueue')
     );
     window.setTimeout(() => setSpotifyQueueToast(null), 2400);
   };
@@ -411,23 +412,27 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
   if (collapsed) {
     return (
       <aside
-        aria-label="Music panel collapsed"
+        aria-label={t('queue.expand')}
         className="w-full h-full pointer-events-none flex items-start"
       >
         <div className="w-full h-11 rounded-2xl vybe-glass-curved-panel px-3 flex items-center justify-between gap-2 pointer-events-auto shadow-lg">
           <div className="flex items-center gap-2 min-w-0">
             <ListMusic className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-            <span className="text-xs font-medium text-white truncate capitalize">
+            <span className="text-xs font-medium text-white truncate">
               {activeMode === 'queue'
-                ? `Queue (${upcomingEntries.length})`
-                : `${activeMode} Panel`}
+                ? `${t('nav.queue')} (${upcomingEntries.length})`
+                : activeMode === 'album'
+                  ? t('common.album')
+                  : activeMode === 'artist'
+                    ? t('common.artist')
+                    : t('common.playlist')}
             </span>
           </div>
           <button
             type="button"
             onClick={handleToggleCollapse}
-            title="Expand panel"
-            aria-label="Expand music panel"
+            title={t('queue.expand')}
+            aria-label={t('queue.expand')}
             className="p-1.5 rounded-lg text-zinc-300 hover:text-white hover:bg-white/15 transition-colors shrink-0"
           >
             <ChevronRight className="w-3.5 h-3.5" />
@@ -450,11 +455,11 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   return (
     <aside
-      aria-label="Music and Queue panel"
+      aria-label={t('queue.title')}
       className={
         embedded
           ? 'w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto'
-          : 'fixed left-4 sm:left-5 top-1/2 -translate-y-1/2 z-30 flex flex-col w-72 xl:w-80 max-h-[56vh] rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto'
+          : 'fixed inset-x-3 sm:inset-x-auto sm:left-5 top-[72px] sm:top-1/2 sm:-translate-y-1/2 z-30 flex flex-col sm:w-72 xl:w-80 max-h-[68vh] sm:max-h-[56vh] rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto'
       }
     >
       {/* Top Header */}
@@ -462,21 +467,21 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         <div className="min-w-0">
           <h2 className="font-display text-xs font-semibold text-white/95 tracking-wide drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
             {activeMode === 'album'
-              ? 'Album Tracks'
+              ? t('common.album')
               : activeMode === 'artist'
-                ? 'Artist Tracks'
+                ? t('common.artist')
                 : activeMode === 'playlist'
-                  ? 'Playlist View'
-                  : 'Playback Queue'}
+                  ? t('common.playlist')
+                  : t('queue.title')}
           </h2>
           <p className="text-[11px] text-zinc-300/75 truncate">
             {activeMode === 'queue'
               ? currentTrack
-                ? `${upcomingEntries.length} up next`
-                : `${queue.length} queued`
+                ? t('queue.subtitleUpNext', { count: upcomingEntries.length })
+                : t('queue.subtitleCount', { count: queue.length })
               : currentTrack
                 ? currentTrack.artistName
-                : 'Spotify Discovery'}
+                : t('nav.spotifyHome')}
           </p>
         </div>
 
@@ -484,8 +489,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
           <button
             type="button"
             onClick={() => navigateTo('search')}
-            title="Search Spotify"
-            aria-label="Search Spotify"
+            title={t('player.searchSpotifyCta')}
+            aria-label={t('player.searchSpotifyCta')}
             className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
           >
             <Search className="w-3.5 h-3.5" />
@@ -494,8 +499,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             <button
               type="button"
               onClick={handleToggleCollapse}
-              title="Collapse panel"
-              aria-label="Collapse music panel"
+              title={t('queue.collapse')}
+              aria-label={t('queue.collapse')}
               className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
             >
               <ChevronLeft className="w-3.5 h-3.5" />
@@ -504,7 +509,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             <button
               type="button"
               onClick={() => setIsQueueOpen(false)}
-              aria-label="Close queue"
+              aria-label={t('common.close')}
               className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
             >
               <X className="w-3.5 h-3.5" />
@@ -518,25 +523,25 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         <div className="px-2.5 pt-2 pb-1.5 shrink-0">
           <div
             role="tablist"
-            aria-label="Left panel view mode"
+            aria-label={t('queue.title')}
             className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/30 border border-white/[0.08]"
           >
-            {MODE_TABS.map((t) => {
-              const selected = activeMode === t.id;
+            {MODE_TABS.map((tab) => {
+              const selected = activeMode === tab.id;
               return (
                 <button
-                  key={t.id}
+                  key={tab.id}
                   type="button"
                   role="tab"
                   aria-selected={selected}
-                  onClick={() => handleSetMode(t.id)}
+                  onClick={() => handleSetMode(tab.id)}
                   className={`py-1 rounded-lg text-[10px] font-medium transition-all truncate ${
                     selected
                       ? 'bg-white/18 text-white shadow-sm'
                       : 'text-zinc-400 hover:text-white'
                   }`}
                 >
-                  {t.label}
+                  {t(tab.labelKey)}
                 </button>
               );
             })}
@@ -560,7 +565,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             {currentTrack && (
               <div className="space-y-1">
                 <p className="px-1.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Now Playing
+                  {t('queue.nowPlaying')}
                 </p>
                 <div
                   onClick={togglePlay}
@@ -620,7 +625,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             <div className="space-y-1">
               <div className="px-1.5 pt-1 flex items-center justify-between gap-2">
                 <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  Up Next ({upcomingEntries.length})
+                  {t('queue.upNext')} ({upcomingEntries.length})
                 </span>
                 {upcomingEntries.length > 0 && (
                   <button
@@ -629,14 +634,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                     className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-400 hover:text-rose-300 transition-colors"
                   >
                     <Trash2 className="w-2.5 h-2.5" />
-                    <span>Clear</span>
+                    <span>{t('queue.clearUpcoming')}</span>
                   </button>
                 )}
               </div>
 
               {queue.length === 0 ? (
                 <div className="py-8 flex flex-col items-center justify-center text-center px-3 text-zinc-300 text-xs space-y-2.5">
-                  <p className="text-zinc-300/85">Queue is empty.</p>
+                  <p className="text-zinc-300/85">{t('queue.emptyTitle')}</p>
                   {starterTracks.length > 0 ? (
                     <button
                       type="button"
@@ -644,7 +649,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
                     >
                       <Sparkles className="w-3.5 h-3.5" />
-                      <span>Queue Recent Tracks</span>
+                      <span>{t('home.recentlyPlayed')}</span>
                     </button>
                   ) : (
                     <button
@@ -652,13 +657,13 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       onClick={() => navigateTo('search')}
                       className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
                     >
-                      Search Spotify
+                      {t('player.searchSpotifyCta')}
                     </button>
                   )}
                 </div>
               ) : upcomingEntries.length === 0 ? (
                 <div className="py-5 px-3 text-center text-[11px] text-zinc-400">
-                  End of queue. Add tracks with Play Next or Queue from anywhere.
+                  {t('queue.noUpcoming')} {t('queue.addHint')}
                 </div>
               ) : (
                 upcomingEntries.map(({ track, queueIdx }, offsetIdx) => {
@@ -704,7 +709,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       }`}
                     >
                       <span
-                        title="Drag to reorder"
+                        title={t('queue.dragToReorder')}
                         className="text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
@@ -739,8 +744,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           type="button"
                           onClick={() => moveQueueItem(queueIdx, queueIdx - 1)}
                           disabled={queueIdx <= minMovableIdx}
-                          aria-label={`Move ${track.title} up`}
-                          className="hidden group-hover:inline-flex p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15 disabled:opacity-20"
+                          aria-label={`${t('common.moveUp')}: ${track.title}`}
+                          className="inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15 disabled:opacity-20"
                         >
                           <ChevronUp className="w-3 h-3" />
                         </button>
@@ -748,15 +753,15 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           type="button"
                           onClick={() => moveQueueItem(queueIdx, queueIdx + 1)}
                           disabled={offsetIdx === upcomingEntries.length - 1}
-                          aria-label={`Move ${track.title} down`}
-                          className="hidden group-hover:inline-flex p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15 disabled:opacity-20"
+                          aria-label={`${t('common.moveDown')}: ${track.title}`}
+                          className="inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15 disabled:opacity-20"
                         >
                           <ChevronDown className="w-3 h-3" />
                         </button>
                         <button
                           type="button"
                           onClick={(e) => openRowContextMenu(e, queueIdx, track)}
-                          aria-label={`Queue actions for ${track.title}`}
+                          aria-label={`${t('queue.itemActions')}: ${track.title}`}
                           className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15"
                         >
                           <MoreHorizontal className="w-3.5 h-3.5" />
@@ -764,8 +769,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                         <button
                           type="button"
                           onClick={() => removeFromQueue(queueIdx)}
-                          aria-label={`Remove ${track.title} from queue`}
-                          className="hidden group-hover:inline-flex p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15"
+                          aria-label={`${t('queue.removeFromQueue')}: ${track.title}`}
+                          className="inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -783,17 +788,16 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
           <div className="space-y-2 pt-1">
             {!spotifyStatus?.authenticated ? (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
-                Connect Spotify in Settings to inspect album tracklists.
+                {t('home.connectCardBody')}
               </p>
             ) : !targetAlbumId ? (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
-                Play a Spotify song or highlight an album on the 3D carousel to
-                view its tracklist here.
+                {t('player.selectTrackHint')}
               </p>
             ) : albumLoadingId === targetAlbumId && !albumData ? (
               <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-300">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Loading album tracks...</span>
+                <span>{t('album.loading')}</span>
               </div>
             ) : albumData ? (
               <>
@@ -814,7 +818,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       {albumData.title}
                     </button>
                     <p className="text-[11px] text-zinc-400 truncate">
-                      {albumData.artistName} · {albumData.tracks.length} tracks
+                      {albumData.artistName} · {t('album.tracksCount', { count: albumData.tracks.length })}
                     </p>
                   </div>
                   <button
@@ -858,14 +862,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           </p>
                         </div>
                         <div
-                          className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
+                          className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
                             onClick={() => playNext(tr.id, tr)}
-                            title="Play next"
-                            aria-label={`Play ${tr.title} next`}
+                            title={t('common.playNext')}
+                            aria-label={`${t('common.playNext')}: ${tr.title}`}
                             className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <CornerDownRight className="w-3 h-3" />
@@ -873,8 +877,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           <button
                             type="button"
                             onClick={() => addToQueue(tr.id, tr)}
-                            title="Add to queue"
-                            aria-label={`Add ${tr.title} to queue`}
+                            title={t('common.addToQueue')}
+                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
                             className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <ListPlus className="w-3 h-3" />
@@ -892,7 +896,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               </>
             ) : (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
-                Could not load album tracklist right now.
+                {t('album.error')}
               </p>
             )}
           </div>
@@ -903,16 +907,16 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
           <div className="space-y-2 pt-1">
             {!spotifyStatus?.authenticated ? (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
-                Connect Spotify in Settings to explore artist top tracks.
+                {t('home.connectCardBody')}
               </p>
             ) : !targetArtistKey ? (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
-                Play a track or browse an album to explore artist tracks.
+                {t('hub.noArtistSelected')}
               </p>
             ) : artistLoadingKey === targetArtistKey && !artistData ? (
               <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-300">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Loading artist top tracks...</span>
+                <span>{t('artist.loading')}</span>
               </div>
             ) : artistData ? (
               <>
@@ -938,7 +942,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       {artistData.name}
                     </button>
                     <p className="text-[11px] text-zinc-400 truncate">
-                      Popular Tracks · {artistData.popularTracks.length} songs
+                      {t('artist.popularTracks')} · {t('common.songsCount', { count: artistData.popularTracks.length })}
                     </p>
                   </div>
                   {artistData.popularTracks.length > 0 && (
@@ -947,7 +951,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       onClick={() =>
                         playTrackList(artistData.popularTracks, 0)
                       }
-                      aria-label={`Play ${artistData.name} popular tracks`}
+                      aria-label={`${t('common.play')} ${artistData.name}`}
                       className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                     >
                       <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
@@ -984,14 +988,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           </p>
                         </div>
                         <div
-                          className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
+                          className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
                             onClick={() => playNext(tr.id, tr)}
-                            title="Play next"
-                            aria-label={`Play ${tr.title} next`}
+                            title={t('common.playNext')}
+                            aria-label={`${t('common.playNext')}: ${tr.title}`}
                             className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <CornerDownRight className="w-3 h-3" />
@@ -999,8 +1003,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           <button
                             type="button"
                             onClick={() => addToQueue(tr.id, tr)}
-                            title="Add to queue"
-                            aria-label={`Add ${tr.title} to queue`}
+                            title={t('common.addToQueue')}
+                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
                             className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <ListPlus className="w-3 h-3" />
@@ -1018,7 +1022,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               </>
             ) : (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
-                Could not load artist tracks right now.
+                {t('artist.error')}
               </p>
             )}
           </div>
@@ -1071,14 +1075,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               <div className="py-8 px-3 text-center space-y-2.5">
                 <Music2 className="w-6 h-6 text-zinc-500 mx-auto" />
                 <p className="text-xs text-zinc-400">
-                  No playlists available yet. Create one in Library.
+                  {t('library.playlistsEmptyTitle')}
                 </p>
                 <button
                   type="button"
                   onClick={() => navigateTo('library')}
                   className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs text-white"
                 >
-                  Open Library
+                  {t('nav.library')}
                 </button>
               </div>
             ) : resolvedPlaylistCtx.kind === 'local' && activeLocalPlaylist ? (
@@ -1110,7 +1114,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           {activeLocalPlaylist.name}
                         </button>
                         <p className="text-[11px] text-zinc-400 truncate">
-                          {tracksInPl.length} tracks
+                          {t('common.songsCount', { count: tracksInPl.length })}
                         </p>
                       </div>
                       {tracksInPl.length > 0 && (
@@ -1119,7 +1123,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           onClick={() =>
                             playPlaylist(activeLocalPlaylist.id, 0)
                           }
-                          aria-label={`Play ${activeLocalPlaylist.name}`}
+                          aria-label={`${t('common.play')} ${activeLocalPlaylist.name}`}
                           className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                         >
                           <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
@@ -1130,7 +1134,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                     <div className="space-y-0.5">
                       {tracksInPl.length === 0 ? (
                         <p className="py-5 text-center text-[11px] text-zinc-400">
-                          Playlist is empty. Open it to add songs.
+                          {t('playlist.emptyTitle')}
                         </p>
                       ) : (
                         tracksInPl.map((tr, idx) => {
@@ -1163,13 +1167,13 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                                 </p>
                               </div>
                               <div
-                                className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                                className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <button
                                   type="button"
                                   onClick={() => playNext(tr.id, tr)}
-                                  title="Play next"
+                                  title={t('common.playNext')}
                                   className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                                 >
                                   <CornerDownRight className="w-3 h-3" />
@@ -1177,7 +1181,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                                 <button
                                   type="button"
                                   onClick={() => addToQueue(tr.id, tr)}
-                                  title="Add to queue"
+                                  title={t('common.addToQueue')}
                                   className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                                 >
                                   <ListPlus className="w-3 h-3" />
@@ -1195,7 +1199,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               !activeSpotifyPlaylist ? (
               <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-300">
                 <Loader2 className="w-4 h-4 animate-spin" />
-                <span>Loading Spotify playlist...</span>
+                <span>{t('playlist.loading')}</span>
               </div>
             ) : activeSpotifyPlaylist ? (
               <>
@@ -1219,7 +1223,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                     </button>
                     <p className="text-[11px] text-zinc-400 truncate">
                       {activeSpotifyPlaylist.ownerName} ·{' '}
-                      {activeSpotifyPlaylist.tracks.length} tracks
+                      {t('common.songsCount', { count: activeSpotifyPlaylist.tracks.length })}
                     </p>
                   </div>
                   {activeSpotifyPlaylist.tracks.length > 0 && (
@@ -1228,7 +1232,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       onClick={() =>
                         playTrackList(activeSpotifyPlaylist.tracks, 0)
                       }
-                      aria-label={`Play ${activeSpotifyPlaylist.title}`}
+                      aria-label={`${t('common.play')} ${activeSpotifyPlaylist.title}`}
                       className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                     >
                       <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
@@ -1265,13 +1269,13 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           </p>
                         </div>
                         <div
-                          className="flex items-center gap-0.5 opacity-0 group-hover:opacity-100 transition-opacity shrink-0"
+                          className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
                             onClick={() => playNext(tr.id, tr)}
-                            title="Play next"
+                            title={t('common.playNext')}
                             className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <CornerDownRight className="w-3 h-3" />
@@ -1279,7 +1283,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           <button
                             type="button"
                             onClick={() => addToQueue(tr.id, tr)}
-                            title="Add to queue"
+                            title={t('common.addToQueue')}
                             className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <ListPlus className="w-3 h-3" />
@@ -1320,7 +1324,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
             >
               <CornerDownRight className="w-3.5 h-3.5" />
-              <span>Move to Play Next</span>
+              <span>{t('common.playNext')}</span>
             </button>
 
             {spotifyStatus?.authenticated &&
@@ -1331,7 +1335,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                   className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
                 >
                   <Radio className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>Send to Spotify Queue</span>
+                  <span>{t('queue.spotifyEnqueue')}</span>
                 </button>
               )}
 
@@ -1345,7 +1349,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
               >
                 <Disc3 className="w-3.5 h-3.5" />
-                <span>Open Album</span>
+                <span>{t('queue.goToAlbum')}</span>
               </button>
             )}
 
@@ -1361,7 +1365,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
             >
               <User className="w-3.5 h-3.5" />
-              <span>Go to Artist</span>
+              <span>{t('queue.goToArtist')}</span>
             </button>
 
             <div className="pt-0.5 mt-0.5 border-t border-white/10">
@@ -1374,7 +1378,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-rose-300 hover:bg-rose-500/15 text-left"
               >
                 <Trash2 className="w-3.5 h-3.5" />
-                <span>Remove from Queue</span>
+                <span>{t('queue.removeFromQueue')}</span>
               </button>
             </div>
           </div>,

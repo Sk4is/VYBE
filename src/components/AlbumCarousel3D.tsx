@@ -2,6 +2,7 @@ import { ChevronLeft, ChevronRight, Disc3, Loader2, Search, Sparkles } from 'luc
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
 import { startSpotifyAuthPopup } from '../services/spotifyProvider';
 import { ArtworkImage } from './ArtworkImage';
 
@@ -32,6 +33,7 @@ export function AlbumCarousel3D({
     togglePlay,
     settings,
   } = useVybe();
+  const { t } = useTranslation();
 
   const total = carouselEntries.length;
   const safeIndex = total > 0 ? carouselIndex % total : 0;
@@ -93,15 +95,15 @@ export function AlbumCarousel3D({
   if (artistReleasesLoading && total <= 1) {
     return (
       <section
-        aria-label="Loading artist discography"
+        aria-label={t('carousel.loadingReleases')}
         className={`relative flex flex-col items-center justify-center w-full ${
           embedded ? 'h-full' : 'py-6'
         }`}
       >
-        <div className="w-[186px] h-[186px] xl:w-[200px] xl:h-[200px] rounded-xl vybe-glass-subtle flex flex-col items-center justify-center gap-2.5">
+        <div className="w-[172px] h-[172px] sm:w-[186px] sm:h-[186px] xl:w-[200px] xl:h-[200px] rounded-xl vybe-glass-subtle flex flex-col items-center justify-center gap-2.5">
           <Loader2 className="w-6 h-6 text-zinc-200 animate-spin" />
           <span className="text-[11px] text-zinc-300 px-3 text-center">
-            Loading {currentTrack?.artistName || 'Spotify'} releases...
+            {t('carousel.loadingReleases')}
           </span>
         </div>
       </section>
@@ -111,7 +113,7 @@ export function AlbumCarousel3D({
   if (total === 0) {
     return (
       <section
-        aria-label="Spotify Stage Prompt"
+        aria-label={t('carousel.emptyTitle')}
         className={`relative flex flex-col items-center justify-center w-full ${
           embedded ? 'h-full' : 'py-6'
         }`}
@@ -124,11 +126,10 @@ export function AlbumCarousel3D({
               </div>
               <div className="space-y-1">
                 <p className="font-display text-sm font-semibold text-white">
-                  Connect Spotify
+                  {t('nav.connectSpotify')}
                 </p>
                 <p className="text-[11px] text-zinc-300/85 leading-relaxed">
-                  Sign in with Spotify to unlock your album stage, search, and
-                  playback.
+                  {t('carousel.emptyBody')}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 pt-1">
@@ -141,21 +142,21 @@ export function AlbumCarousel3D({
                   }}
                   className="px-4 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors"
                 >
-                  Connect
+                  {t('nav.connectSpotify')}
                 </button>
                 <button
                   type="button"
                   onClick={() => navigateTo('settings')}
                   className="px-3.5 py-1.5 rounded-full vybe-glass-subtle hover:bg-white/15 text-zinc-200 text-xs font-medium transition-colors"
                 >
-                  Settings
+                  {t('nav.settings')}
                 </button>
               </div>
             </>
           ) : homeFeedLoading ? (
             <div className="flex flex-col items-center gap-2 py-4">
               <Loader2 className="w-5 h-5 text-zinc-200 animate-spin" />
-              <p className="text-xs text-zinc-300">Loading Spotify albums...</p>
+              <p className="text-xs text-zinc-300">{t('common.loading')}</p>
             </div>
           ) : (
             <>
@@ -164,11 +165,10 @@ export function AlbumCarousel3D({
               </div>
               <div className="space-y-1">
                 <p className="font-display text-sm font-semibold text-white">
-                  Explore Spotify
+                  {t('carousel.emptyTitle')}
                 </p>
                 <p className="text-[11px] text-zinc-300/85 leading-relaxed">
-                  Search any artist or album, or open your For You discovery
-                  feed.
+                  {t('carousel.emptyBody')}
                 </p>
               </div>
               <div className="flex items-center justify-center gap-2 pt-1">
@@ -178,14 +178,14 @@ export function AlbumCarousel3D({
                   className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
                 >
                   <Search className="w-3.5 h-3.5" />
-                  <span>Search</span>
+                  <span>{t('nav.search')}</span>
                 </button>
                 <button
                   type="button"
                   onClick={() => setHomeSurfaceMode('feed')}
                   className="px-3.5 py-1.5 rounded-full vybe-glass-subtle hover:bg-white/15 text-zinc-200 text-xs font-medium transition-colors"
                 >
-                  For You
+                  {t('nav.forYou')}
                 </button>
               </div>
             </>
@@ -207,7 +207,7 @@ export function AlbumCarousel3D({
 
   return (
     <section
-      aria-label="Curved 3D artist album carousel"
+      aria-label={t('panel.carousel')}
       onWheel={handleWheel}
       className={`relative flex flex-col items-center justify-center w-full select-none ${
         embedded ? 'h-full' : 'py-1'
@@ -336,7 +336,7 @@ export function AlbumCarousel3D({
             >
               {/* Exact Square Cover with Clipped Rounded Frame */}
               <div
-                className={`relative aspect-square w-[176px] h-[176px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl overflow-hidden isolate transition-shadow duration-500 ${
+                className={`relative aspect-square w-[154px] h-[154px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl overflow-hidden isolate transition-shadow duration-500 ${
                   entry.isCurrentRelease
                     ? 'ring-2 ring-white/60'
                     : isCenter
@@ -379,7 +379,7 @@ export function AlbumCarousel3D({
                   {isCenter && entry.kind === 'spotify-album' && (
                     <div className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] font-medium text-white border border-white/20 flex items-center gap-1.5">
                       <Disc3 className="w-3.5 h-3.5" />
-                      <span>Tracklist</span>
+                      <span>{t('carousel.openAlbum')}</span>
                     </div>
                   )}
                 </div>
@@ -394,7 +394,7 @@ export function AlbumCarousel3D({
             <button
               type="button"
               onClick={() => stepCarousel(-1)}
-              aria-label="Previous cover in carousel"
+              aria-label={t('carousel.prevRelease')}
               className="absolute left-1 sm:left-3 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-75 hover:opacity-100"
             >
               <ChevronLeft className="w-4 h-4" />
@@ -402,7 +402,7 @@ export function AlbumCarousel3D({
             <button
               type="button"
               onClick={() => stepCarousel(1)}
-              aria-label="Next cover in carousel"
+              aria-label={t('carousel.nextRelease')}
               className="absolute right-1 sm:right-3 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-75 hover:opacity-100"
             >
               <ChevronRight className="w-4 h-4" />

@@ -10,7 +10,8 @@ import {
 } from 'lucide-react';
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import { LAYOUT_PRESETS, MODULE_CONSTRAINTS } from '../data/layoutPresets';
+import { LAYOUT_PRESETS } from '../data/layoutPresets';
+import { useTranslation } from '../i18n/useTranslation';
 import { LayoutModuleId } from '../types/music';
 
 export interface ActiveSnapGuides {
@@ -85,6 +86,7 @@ export function LayoutEditorStage({
     resetAllLayouts,
     navigateTo,
   } = useVybe();
+  const { t, moduleLabel, presetCopy } = useTranslation();
 
   const [guides, setGuides] = useState<ActiveSnapGuides>({
     verticalLinesPct: [],
@@ -111,7 +113,7 @@ export function LayoutEditorStage({
       const h = g.hPct ?? 20;
       rects.push({
         id,
-        label: MODULE_CONSTRAINTS[id]?.label || id,
+        label: moduleLabel(id),
         left: g.xPct - w / 2,
         right: g.xPct + w / 2,
         top: g.yPct - h / 2,
@@ -119,7 +121,7 @@ export function LayoutEditorStage({
       });
     }
     return rects;
-  }, [activeModules, getModuleGeometry]);
+  }, [activeModules, getModuleGeometry, moduleLabel]);
 
   const collidingModules = useMemo(() => {
     const result: Partial<Record<LayoutModuleId, string[]>> = {};
@@ -204,7 +206,7 @@ export function LayoutEditorStage({
         const oh = og.hPct ?? 20;
         siblingRects.push({
           id: otherId,
-          label: MODULE_CONSTRAINTS[otherId]?.label || otherId,
+          label: moduleLabel(otherId),
           left: og.xPct - ow / 2,
           right: og.xPct + ow / 2,
           top: og.yPct - oh / 2,
@@ -246,7 +248,9 @@ export function LayoutEditorStage({
             const candidateRightOfSecond = sortedX[i + 1].right + gap + halfW;
             if (Math.abs(x - candidateRightOfSecond) <= threshold) {
               x = candidateRightOfSecond;
-              equalSpacingHint = `Equal horizontal gap (${gap.toFixed(1)}%)`;
+              equalSpacingHint = t('layout.equalHorizontalGap', {
+                gap: gap.toFixed(1),
+              });
               break;
             }
           }
@@ -329,12 +333,13 @@ export function LayoutEditorStage({
         yPct: Math.max(halfH + 6.5, Math.min(99.2 - halfH, y)),
       };
     },
-    [activeModules, getModuleGeometry, snapToGrid, preventLayoutOverlap]
+    [activeModules, getModuleGeometry, snapToGrid, preventLayoutOverlap, moduleLabel, t]
   );
 
   const activePresetMeta =
     LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset) ??
     LAYOUT_PRESETS[0];
+  const localizedPreset = presetCopy(activePresetMeta.id);
 
   return (
     <LayoutEditorContext.Provider
@@ -418,17 +423,17 @@ export function LayoutEditorStage({
         {isEditingLayout && (
           <div
             role="region"
-            aria-label="Layout editor toolbar"
-            className="fixed top-[62px] left-1/2 -translate-x-1/2 z-[60] pointer-events-auto vybe-glass-floating rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-center gap-2 border border-white/25 shadow-2xl max-w-[95vw]"
+            aria-label={t('layout.editorTitle')}
+            className="fixed top-[62px] left-1/2 -translate-x-1/2 z-[60] pointer-events-auto vybe-glass-floating rounded-2xl px-3 sm:px-3.5 py-2 flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 border border-white/25 shadow-2xl max-w-[calc(100vw-24px)]"
           >
             <div className="flex items-center gap-1.5 pr-2 border-r border-white/15">
-              <Move className="w-3.5 h-3.5 text-amber-300" />
+              <Move className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span className="text-xs font-semibold text-white whitespace-nowrap">
-                Edit Layout · {activePresetMeta.name}
+                {t('nav.editLayout')} · {localizedPreset.name}
               </span>
               {selectedLayoutModule && (
                 <span className="text-[11px] text-zinc-300 whitespace-nowrap">
-                  · {MODULE_CONSTRAINTS[selectedLayoutModule].label}
+                  · {moduleLabel(selectedLayoutModule)}
                 </span>
               )}
             </div>
@@ -440,7 +445,9 @@ export function LayoutEditorStage({
               >
                 <AlertTriangle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                 <span>
-                  {collisionCount} {collisionCount === 1 ? 'panel overlaps' : 'panels overlap'}
+                  {collisionCount === 1
+                    ? t('layout.panelsOverlapOne')
+                    : t('layout.panelsOverlapMany', { count: collisionCount })}
                 </span>
               </div>
             )}
@@ -456,14 +463,14 @@ export function LayoutEditorStage({
               }`}
             >
               <Grid className="w-3 h-3" />
-              <span>Grid Snap</span>
+              <span>{t('layout.snapGrid')}</span>
             </button>
 
             <button
               type="button"
               onClick={() => setPreventLayoutOverlap(!preventLayoutOverlap)}
               aria-pressed={preventLayoutOverlap}
-              title="Automatically prevent panels from overlapping while dragging"
+              title={t('layout.preventOverlap')}
               className={`flex items-center gap-1.5 px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors ${
                 preventLayoutOverlap
                   ? 'bg-emerald-500/25 text-emerald-100 border border-emerald-400/40'
@@ -471,7 +478,7 @@ export function LayoutEditorStage({
               }`}
             >
               <ShieldAlert className="w-3 h-3" />
-              <span>Prevent Overlap</span>
+              <span>{t('layout.preventOverlap')}</span>
             </button>
 
             <button
@@ -481,7 +488,7 @@ export function LayoutEditorStage({
               className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium text-zinc-200 hover:text-white hover:bg-white/10 disabled:opacity-35 transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>Reset Selected</span>
+              <span>{t('layout.resetSelected')}</span>
             </button>
 
             <button
@@ -490,7 +497,7 @@ export function LayoutEditorStage({
               className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium text-zinc-200 hover:text-white hover:bg-white/10 transition-colors"
             >
               <RotateCcw className="w-3 h-3" />
-              <span>Reset Layout</span>
+              <span>{t('layout.resetPreset')}</span>
             </button>
 
             {!confirmResetAll ? (
@@ -500,11 +507,13 @@ export function LayoutEditorStage({
                 className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium text-zinc-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors"
               >
                 <Trash2 className="w-3 h-3" />
-                <span>Reset All</span>
+                <span>{t('layout.resetAll')}</span>
               </button>
             ) : (
               <div className="flex items-center gap-1 px-2 py-0.5 rounded-xl bg-rose-500/20 border border-rose-400/35">
-                <span className="text-[11px] text-rose-100">Reset all?</span>
+                <span className="text-[11px] text-rose-100">
+                  {t('layout.resetAllQuestion')}
+                </span>
                 <button
                   type="button"
                   onClick={() => {
@@ -513,14 +522,14 @@ export function LayoutEditorStage({
                   }}
                   className="px-2 py-0.5 rounded-lg bg-rose-500/80 text-white text-[11px] font-semibold hover:bg-rose-500"
                 >
-                  Confirm
+                  {t('common.confirm')}
                 </button>
                 <button
                   type="button"
                   onClick={() => setConfirmResetAll(false)}
                   className="px-1.5 py-0.5 rounded-lg text-[11px] text-zinc-200 hover:bg-white/10"
                 >
-                  Cancel
+                  {t('common.cancel')}
                 </button>
               </div>
             )}
@@ -534,7 +543,7 @@ export function LayoutEditorStage({
               className="flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium text-zinc-200 hover:text-white hover:bg-white/10 transition-colors"
             >
               <SlidersHorizontal className="w-3 h-3" />
-              <span>Presets &amp; Clock</span>
+              <span>{t('layout.presetsAndClock')}</span>
             </button>
 
             <button
@@ -546,7 +555,7 @@ export function LayoutEditorStage({
               className="flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] font-semibold text-zinc-950 bg-white hover:bg-zinc-200 transition-colors"
             >
               <Check className="w-3.5 h-3.5" />
-              <span>Done</span>
+              <span>{t('layout.doneEditing')}</span>
             </button>
           </div>
         )}
