@@ -23,6 +23,8 @@ export function SpotifyCanvasBackground() {
     setPlayingUrl(null);
     if (!trackId || settings.backgroundMode !== 'video') return;
     const controller = new AbortController();
+    // Avoid hanging forever when an authorized provider is unreachable.
+    const requestTimeout = window.setTimeout(() => controller.abort(), 8000);
     lookupAuthorizedCanvas({
       trackId,
       title: currentTrack?.title ?? '',
@@ -31,8 +33,8 @@ export function SpotifyCanvasBackground() {
       durationMs: currentTrack?.duration ? currentTrack.duration * 1000 : undefined,
     }, controller.signal).then((url) => {
       if (!controller.signal.aborted && url) setCanvas({ id: trackId, url });
-    });
-    return () => controller.abort();
+    }).finally(() => window.clearTimeout(requestTimeout));
+    return () => { window.clearTimeout(requestTimeout); controller.abort(); };
   }, [trackId, currentTrack?.title, currentTrack?.artistName, currentTrack?.albumTitle,
       currentTrack?.duration, settings.backgroundMode]);
 
