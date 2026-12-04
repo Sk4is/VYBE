@@ -62,7 +62,8 @@ export async function lookupAuthorizedCanvas(
     ? query.trackId : undefined;
   const key = [trackId, query.isrc, normalize(query.title),
     normalize(query.artist), normalize(query.album)].join('|');
-  if (signal?.aborted) return null;\n  if (cache.has(key)) return cache.get(key)!;
+  if (signal?.aborted) return null;
+  if (cache.has(key)) return cache.get(key)!;
 
   const endpoint = (import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT || '/api/canvas/lookup') as string;
   if (!endpoint) return null;
@@ -82,7 +83,8 @@ export async function lookupAuthorizedCanvas(
   try {
     const response = await fetch(url.toString(), { signal, credentials: 'omit' });
     if (signal?.aborted || !response.ok) return null;
-    const payload: unknown = await response.json();\n    if (signal?.aborted) return null;
+    const payload: unknown = await response.json();
+    if (signal?.aborted) return null;
     if (!payload || typeof payload !== 'object') return null;
     const body = payload as { videoUrl?: unknown; candidates?: unknown };
     // Legacy exact-ID provider contract: only trust when a valid ID was requested.
