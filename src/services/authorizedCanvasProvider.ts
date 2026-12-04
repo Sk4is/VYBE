@@ -43,7 +43,7 @@ export function scoreCanvasCandidate(candidate: CanvasCandidate, query: CanvasTr
   return 80 + (query.album && candidate.album ? 10 : 0);
 }
 
-function safeVideoUrl(raw: unknown): string | null {
+export function safeCanvasVideoUrl(raw: unknown): string | null {
   if (typeof raw !== 'string') return null;
   try {
     const url = new URL(raw);
@@ -82,7 +82,7 @@ export async function lookupAuthorizedCanvas(
     if (!payload || typeof payload !== 'object') return null;
     const body = payload as { videoUrl?: unknown; candidates?: unknown };
     // Legacy exact-ID provider contract: only trust when a valid ID was requested.
-    const direct = trackId ? safeVideoUrl(body.videoUrl) : null;
+    const direct = trackId ? safeCanvasVideoUrl(body.videoUrl) : null;
     if (direct) {
       cache.set(key, direct);
       return direct;
@@ -91,10 +91,10 @@ export async function lookupAuthorizedCanvas(
     const matches = body.candidates
       .filter((c): c is CanvasCandidate => Boolean(c && typeof c === 'object'))
       .map(c => ({ candidate: c, rank: scoreCanvasCandidate(c, { ...query, trackId }) }))
-      .filter(x => x.rank >= 80 && safeVideoUrl(x.candidate.videoUrl))
+      .filter(x => x.rank >= 80 && safeCanvasVideoUrl(x.candidate.videoUrl))
       .sort((a, b) => b.rank - a.rank);
     if (!matches.length || (matches.length > 1 && matches[0].rank === matches[1].rank)) return null;
-    const selected = safeVideoUrl(matches[0].candidate.videoUrl);
+    const selected = safeCanvasVideoUrl(matches[0].candidate.videoUrl);
     if (selected) cache.set(key, selected);
     return selected;
   } catch { return null; }
