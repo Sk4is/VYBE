@@ -103,3 +103,19 @@ export async function lookupAuthorizedCanvas(
     return selected;
   } catch { return null; }
 }
+
+/** Accept the Spotify track ID, Spotify URI or Spotify URL; reject internal IDs. */
+export function extractSpotifyTrackId(value: unknown): string | null {
+  if (typeof value !== 'string') return null;
+  const raw = value.trim();
+  if (spotifyIdPattern.test(raw)) return raw;
+  const uri = /^spotify:track:([a-zA-Z0-9]{22})$/.exec(raw);
+  if (uri) return uri[1];
+  try {
+    const url = new URL(raw);
+    if (url.protocol !== 'https:' ||
+        !['open.spotify.com', 'play.spotify.com'].includes(url.hostname)) return null;
+    const match = /^\/(?:intl-[a-z]{2}\/)?track\/([a-zA-Z0-9]{22})\/?$/.exec(url.pathname);
+    return match?.[1] ?? null;
+  } catch { return null; }
+}
