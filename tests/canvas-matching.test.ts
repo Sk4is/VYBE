@@ -62,3 +62,9 @@ test('Apple Music discovery accepts only the requested ISRC and never exposes pr
   assert.equal(result[0].hasPreview, true);
   assert.equal('videoUrl' in result[0], false);
 });
+
+test('exact Spotify ID or ISRC cannot override conflicting duration', () => {
+  const query = { trackId: '0123456789012345678901', isrc: 'USAAA1234567', title: 'Song', artist: 'Artist', durationMs: 180000 };
+  const candidate = { videoUrl: 'https://cdn.example.com/clip.mp4', trackId: query.trackId, isrc: query.isrc, title: query.title, artist: query.artist, durationMs: 240000 };
+  assert.equal(scoreCanvasCandidate(candidate, query), -1);
+});
