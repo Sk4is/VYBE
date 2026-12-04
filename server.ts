@@ -904,32 +904,72 @@ async function createServer() {
 
   // Curated, authorized music-video catalogue. Only add clips with permission
   // to reproduce as a muted looping background; no scraping or third-party previews.
-  app.get('/api/canvas/lookup', (_req: Request, res: Response) => {
-    const trackId = String(_req.query.trackId || '').trim();
-    const isrc = String(_req.query.isrc || '').trim().toUpperCase();
-    const title = String(_req.query.title || '').trim();
-    const artist = String(_req.query.artist || '').trim();
-    if (!title || !artist || title.length > 220 || artist.length > 220) {
+  app.get('/api/canvas/lookup', async (req: Request, res: Response) => {
+    const trackId = String(req.query.trackId || '').trim();
+    const isrc = String(req.query.isrc || '').trim().toUpperCase();
+    const title = String(req.query.title || '').trim();
+    const artist = String(req.query.artist || '').trim();
+    const album = String(req.query.album || '').trim();
+    if (!title || !artist || title.length > 220 || artist.length > 220 ||
+        album.length > 220 || (trackId && !/^[a-zA-Z0-9]{22}$/.test(trackId)) ||
+        (isrc && !/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc))) {
       res.status(400).json({ candidates: [] });
       return;
     }
+    const normalized = (value: string) => value.normalize('NFKD')
+      .replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const matches = (entry: unknown): boolean => {
+      if (!entry || typeof entry !== 'object') return false;
+      const item = entry as Record<string, unknown>;
+      if (typeof item.videoUrl !== 'string') return false;
+      try { if (new URL(item.videoUrl).protocol !== 'https:') return false; }
+      catch { return false; }
+      // Never trust a provider's ID alone when its available metadata contradicts the song.
+      if (typeof item.title === 'string' && normalized(item.title) !== normalized(title)) return false;
+      if (typeof item.artist === 'string' && normalized(item.artist) !== normalized(artist)) return false;
+      if (album && typeof item.album === 'string' && normalized(item.album) !== normalized(album)) return false;
+      return Boolean((trackId && item.trackId === trackId) ||
+        (isrc && typeof item.isrc === 'string' && item.isrc.toUpperCase() === isrc) ||
+        (typeof item.title === 'string' && typeof item.artist === 'string' &&
+          normalized(item.title) === normalized(title) && normalized(item.artist) === normalized(artist)));
+    };
+    const candidates: unknown[] = [];
     try {
       const file = path.resolve(__dirname, 'data/authorized-canvas-catalog.json');
       const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
-      const entries = Array.isArray(parsed) ? parsed : [];
-      const candidates = entries.filter((entry: unknown) => {
-        if (!entry || typeof entry !== 'object') return false;
-        const item = entry as Record<string, unknown>;
-        if (typeof item.videoUrl !== 'string' || !item.videoUrl.startsWith('https://')) return false;
-        return Boolean((trackId && item.trackId === trackId) ||
-          (isrc && typeof item.isrc === 'string' && item.isrc.toUpperCase() === isrc) ||
-          (item.title === title && item.artist === artist));
-      });
-      res.setHeader('Cache-Control', 'private, max-age=60');
-      res.json({ candidates });
-    } catch {
-      res.json({ candidates: [] });
+      if (Array.isArray(parsed)) candidates.push(...parsed.filter(matches).slice(0, 20));
+    } catch { /* Optional local catalogue */ }
+
+    // Optional licensed partner endpoint. Server-side only: no partner token in the browser.
+    // Configure only with a provider contract permitting ambient background video playback.
+    const providerUrl = process.env.VYBE_LICENSED_VIDEO_LOOKUP_URL;
+    const providerToken = process.env.VYBE_LICENSED_VIDEO_API_TOKEN;
+    if (providerUrl) {
+      try {
+        const upstream = new URL(providerUrl);
+        if (upstream.protocol === 'https:') {
+          if (trackId) upstream.searchParams.set('trackId', trackId);
+          if (isrc) upstream.searchParams.set('isrc', isrc);
+          upstream.searchParams.set('title', title);
+          upstream.searchParams.set('artist', artist);
+          if (album) upstream.searchParams.set('album', album);
+          const response = await fetch(upstream, {
+            headers: providerToken ? { Authorization: `Bearer ${providerToken}` } : {},
+            signal: AbortSignal.timeout(6000),
+            redirect: 'error',
+          });
+          if (response.ok) {
+            const payload: unknown = await response.json();
+            const body = payload as { candidates?: unknown };
+            if (body && Array.isArray(body.candidates)) {
+              candidates.push(...body.candidates.filter(matches).slice(0, 20));
+            }
+          }
+        }
+      } catch { /* Unavailable provider: preserve animated artwork fallback */ }
     }
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.json({ candidates: candidates.slice(0, 20) });
   });
 
   // Health & configuration status (never exposes secret values)
