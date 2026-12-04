@@ -61,6 +61,7 @@ export function PlaylistView() {
     togglePlay,
     playNext,
     addToQueue,
+    addTracksToQueue,
     setLastPlaylistContext,
     isFavoriteTrack,
     toggleFavoriteTrack,
@@ -536,9 +537,7 @@ export function PlaylistView() {
                       type="button"
                       disabled={spDisplayedTracks.length === 0}
                       onClick={() => {
-                        for (const tr of spDisplayedTracks) {
-                          if (tr.isPlayable !== false) addToQueue(tr.id, tr);
-                        }
+                        void addTracksToQueue(spDisplayedTracks);
                       }}
                       className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
                     >
@@ -989,9 +988,7 @@ export function PlaylistView() {
                 type="button"
                 disabled={localDisplayedTracks.length === 0}
                 onClick={() => {
-                  for (const tr of localDisplayedTracks) {
-                    if (tr.isPlayable !== false) addToQueue(tr.id, tr);
-                  }
+                  void addTracksToQueue(localDisplayedTracks);
                 }}
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
               >

@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Check, ExternalLink, Eye, MonitorSpeaker, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ExternalLink, Eye, Info, MonitorSpeaker, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect } from 'react';
 import { AetherStage } from './components/AetherStage';
@@ -220,6 +220,8 @@ function VybeShell() {
     togglePlay,
     playbackError,
     clearPlaybackError,
+    queueNotice,
+    dismissQueueNotice,
     currentTrack,
     spotifyCompatibility,
   } = useVybe();
@@ -509,6 +511,44 @@ function VybeShell() {
           </>
         )}
       </LayoutEditorStage>
+
+      {/* Queue Action Toast Notice (Add to Queue / Play Next / Errors / Remote Info) */}
+      <AnimatePresence>
+        {queueNotice && (
+          <motion.div
+            key={queueNotice.id}
+            role={queueNotice.type === 'error' ? 'alert' : 'status'}
+            initial={settings.reducedMotion ? false : { opacity: 0, y: -8, scale: 0.98 }}
+            animate={{ opacity: 1, y: 0, scale: 1 }}
+            exit={settings.reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
+            transition={{ duration: 0.2, ease: 'easeOut' }}
+            className={`fixed top-[62px] right-3 sm:right-7 z-[130] max-w-[min(360px,calc(100vw-24px))] px-3.5 py-2.5 rounded-2xl vybe-glass-strong flex items-center gap-2.5 text-xs shadow-2xl pointer-events-auto ${
+              queueNotice.type === 'error'
+                ? 'border border-rose-400/35 text-rose-100'
+                : queueNotice.type === 'success'
+                  ? 'border border-emerald-400/30 text-emerald-50'
+                  : 'border border-white/20 text-zinc-100'
+            }`}
+          >
+            {queueNotice.type === 'error' ? (
+              <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
+            ) : queueNotice.type === 'success' ? (
+              <CheckCircle2 className="w-4 h-4 text-emerald-400 shrink-0" />
+            ) : (
+              <Info className="w-4 h-4 text-amber-300 shrink-0" />
+            )}
+            <span className="flex-1 min-w-0 leading-snug">{queueNotice.text}</span>
+            <button
+              type="button"
+              onClick={dismissQueueNotice}
+              aria-label={t('common.close')}
+              className="p-1 rounded-lg hover:bg-white/12 text-zinc-300 hover:text-white shrink-0 transition-colors"
+            >
+              <X className="w-3.5 h-3.5" />
+            </button>
+          </motion.div>
+        )}
+      </AnimatePresence>
 
       {/* Dismissible Playback Notice (e.g. Spotify DRM / Free account / Spotify Connect fallback) */}
       {playbackError && (

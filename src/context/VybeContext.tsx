@@ -2738,9 +2738,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
         const now = Date.now();
         const effectiveDur = st.durationSec || prev.dur || active.duration || 180;
+        const maxElapsedCapMs = Math.max(300_000, (effectiveDur + 30) * 1000);
         const elapsedSincePlayMs =
           prev.wasPlaying && prev.lastPlayingWallMs > 0
-            ? Math.max(0, Math.min(300_000, now - prev.lastPlayingWallMs))
+            ? Math.max(0, Math.min(maxElapsedCapMs, now - prev.lastPlayingWallMs))
             : 0;
         const projectedPos = prev.wasPlaying
           ? prev.pos + elapsedSincePlayMs / 1000
@@ -2956,12 +2957,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const st = spLastStateRef.current;
       if (!st.wasPlaying || st.trackId !== currentTrack.id) return;
       const now = Date.now();
-      const elapsedSec =
-        st.lastPlayingWallMs > 0
-          ? Math.max(0, Math.min(300, (now - st.lastPlayingWallMs) / 1000))
-          : 0;
       const cap =
         st.dur > 0 ? st.dur : duration > 0 ? duration : currentTrack.duration || 180;
+      const maxElapsedCapSec = Math.max(300, cap + 30);
+      const elapsedSec =
+        st.lastPlayingWallMs > 0
+          ? Math.max(0, Math.min(maxElapsedCapSec, (now - st.lastPlayingWallMs) / 1000))
+          : 0;
       const projected = Math.min(cap, st.pos + elapsedSec);
       if (elapsedSec > 0.25) {
         setCurrentTime(projected);
@@ -3040,9 +3042,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                 endedTrackId: null,
               };
         const trackDur = st.track?.duration || prev.dur || duration || 180;
+        const maxElapsedCapSec = Math.max(300, trackDur + 30);
         const projectedPos =
           prev.wasPlaying && prev.lastPlayingWallMs > 0
-            ? prev.pos + Math.max(0, Math.min(300, (now - prev.lastPlayingWallMs) / 1000))
+            ? prev.pos +
+              Math.max(0, Math.min(maxElapsedCapSec, (now - prev.lastPlayingWallMs) / 1000))
             : prev.pos;
         const userPausedRecently = Boolean(
           userPausedRef.current &&
@@ -3308,6 +3312,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           };
           void setSpotifyConnectVolume(connectPct, targetDevice).catch(() => {});
         }
+        void refreshSpotifyRemoteQueue();
         return true;
       } catch (err) {
         pendingSpotifyTargetRef.current = null;
@@ -3319,7 +3324,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return false;
       }
     },
-    [clearSdkNearEndTimer]
+    [clearSdkNearEndTimer, refreshSpotifyRemoteQueue]
   );
 
   const startSpotifyPlayback = useCallback(
@@ -3414,6 +3419,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             }
             if (played) {
               spotifyActiveModeRef.current = 'sdk';
+              setSpotifyRemoteQueue([]);
               void sdk.setVolume(
                 toPerceptualGain(
                   isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
@@ -3607,6 +3613,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         previewAudio.pause();
       }
       spotifyActiveModeRef.current = 'none';
+      setSpotifyRemoteQueue([]);
     }
 
     if (currentTrack.sourceType === 'spotify') {
@@ -3860,7 +3867,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const nextTarget = getTrackById(step.nextTrackId);
+    const nextTarget =
+      allTracksMapRef.current.get(step.nextTrackId) ??
+      liveRegisteredTracksRef.current.get(step.nextTrackId) ??
+      getTrackById(step.nextTrackId);
     if (!nextTarget) return;
 
     if (step.action === 'play-manual') {
@@ -4508,10 +4518,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     async (trackId: string, trackObj?: Track): Promise<QueueActionResult> => {
       const lang = languageRef.current;
       if (trackObj) registerTracks([trackObj]);
-      const target = trackObj ?? getTrackById(trackId);
+      const target =
+        trackObj ??
+        allTracksMapRef.current.get(trackId) ??
+        liveRegisteredTracksRef.current.get(trackId) ??
+        getTrackById(trackId);
       const title = target?.title || 'Track';
 
-      if (target && target.isPlayable === false) {
+      if (!target) {
+        const msg = translate(lang, 'queue.addFailed', { title });
+        showQueueNotice('error', msg);
+        return { ok: false, addedCount: 0, syncedRemote: false, message: msg };
+      }
+
+      if (target.isPlayable === false) {
         const msg = translate(lang, 'queue.addFailedUnavailable', { title });
         showQueueNotice('error', msg);
         return { ok: false, addedCount: 0, syncedRemote: false, message: msg };
@@ -5832,7 +5852,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (isVideoFile) {
         setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
       }
-      setQueue((prev) => [trackId, ...prev]);
+      const nextLocalQ = [trackId, ...queueRef.current];
+      queueRef.current = nextLocalQ;
+      queueIndexRef.current = 0;
+      setQueue(nextLocalQ);
       setQueueIndex(0);
       setCurrentTrackId(trackId);
     },

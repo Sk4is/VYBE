@@ -704,8 +704,8 @@ export class SpotifyWebPlaybackController {
           }, 180);
           return true;
         }
-        // Retry once on transient dormant-device 404 or Spotify 5xx
-        if ((res.status === 404 || res.status >= 500) && attempt === 0) {
+        // Retry once on transient token expiry (401), dormant-device (404), or Spotify 5xx
+        if ((res.status === 401 || res.status === 404 || res.status >= 500) && attempt === 0) {
           await new Promise((r) => window.setTimeout(r, 320));
           continue;
         }

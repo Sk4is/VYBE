@@ -1,4 +1,6 @@
 import {
+  ArrowUpToLine,
+  Check,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -20,27 +22,41 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useRef, useState } from 'react';
+import React, {
+  useCallback,
+  useEffect,
+  useId,
+  useMemo,
+  useRef,
+  useState,
+} from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
-import { useTranslation } from '../i18n/useTranslation';
 import { TranslationKey } from '../i18n/translations';
+import { useTranslation } from '../i18n/useTranslation';
 import { formatTime } from '../services/musicProvider';
 import {
+  addTracksToSpotifyPlaylist,
   fetchSpotifyAlbum,
   fetchSpotifyArtistProfile,
   fetchSpotifyPlaylist,
 } from '../services/spotifyProvider';
 import {
   LeftPanelMode,
+  ManualQueueItem,
   SpotifyAlbumDetailData,
   SpotifyArtistProfileData,
   SpotifyPlaylistDetailData,
   Track,
 } from '../types/music';
-import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 import { PlaylistArtwork } from './PlaylistArtwork';
+import { PlaylistSelector, PlaylistSelectorItem } from './PlaylistSelector';
+import {
+  useMenuCoordination,
+  usePortalDismissal,
+  useViewportPortalPosition,
+} from './PortalMenu';
 
 interface QueuePanelProps {
   embedded?: boolean;
@@ -49,9 +65,24 @@ interface QueuePanelProps {
 const MODE_TABS: { id: LeftPanelMode; labelKey: TranslationKey }[] = [
   { id: 'album', labelKey: 'common.album' },
   { id: 'artist', labelKey: 'common.artist' },
-  { id: 'playlist', labelKey: 'common.playlist' },
+  { id: 'playlist', labelKey: 'queue.tabPlaylists' },
   { id: 'queue', labelKey: 'nav.queue' },
 ];
+
+type QueueRowKind = 'manual' | 'context' | 'track' | 'remote';
+
+interface ContextMenuTarget {
+  key: string;
+  kind: QueueRowKind;
+  track: Track;
+  anchorEl: HTMLElement;
+  manualItem?: ManualQueueItem;
+  manualIndex?: number;
+  contextQueueIdx?: number;
+  isFirstMovableContext?: boolean;
+  isLastMovableContext?: boolean;
+  onPlayNow?: () => void;
+}
 
 function formatArtistNames(track: Track): string {
   if (
@@ -67,22 +98,33 @@ function formatArtistNames(track: Track): string {
 
 export function QueuePanel({ embedded = false }: QueuePanelProps) {
   const {
+    manualQueue,
     queue,
     queueIndex,
+    queueContextLabel,
+    spotifyRemoteQueue,
     getTrackById,
     registerTracks,
     currentTrack,
     isPlaying,
+    playTrack,
     playTrackList,
     playPlaylist,
     playQueueIndex,
+    playManualQueueItem,
     togglePlay,
     playNext,
     addToQueue,
+    removeManualQueueItem,
+    moveManualQueueItem,
+    clearManualQueue,
     removeFromQueue,
     moveQueueItem,
     clearUpcomingQueue,
     enqueueOnSpotifyDevice,
+    addTrackToPlaylist,
+    refreshHomeFeed,
+    showQueueNotice,
     homeFeed,
     playlists,
     lastPlaylistContext,
@@ -99,17 +141,19 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
   } = useVybe();
   const { t } = useTranslation();
 
-  const [dragQueueIdx, setDragQueueIdx] = useState<number | null>(null);
-  const [dragOverQueueIdx, setDragOverQueueIdx] = useState<number | null>(null);
-  const [contextRow, setContextRow] = useState<{
-    queueIdx: number;
-    track: Track;
-    top: number;
-    left: number;
-  } | null>(null);
-  const [spotifyQueueToast, setSpotifyQueueToast] = useState<string | null>(
+  // Manual queue drag & drop state
+  const [dragManualIdx, setDragManualIdx] = useState<number | null>(null);
+  const [dragOverManualIdx, setDragOverManualIdx] = useState<number | null>(
     null
   );
+
+  // Unified Portal Context Menu state
+  const menuId = `queue-panel-menu-${useId()}`;
+  const [menuTarget, setMenuTarget] = useState<ContextMenuTarget | null>(null);
+  const [playlistSubOpen, setPlaylistSubOpen] = useState(false);
+  const [addedPlaylistId, setAddedPlaylistId] = useState<string | null>(null);
+  const [busySpotifyPlId, setBusySpotifyPlId] = useState<string | null>(null);
+  const [playlistSubError, setPlaylistSubError] = useState<string | null>(null);
   const contextMenuRef = useRef<HTMLDivElement | null>(null);
 
   // Contextual Album / Artist / Playlist data caches
@@ -130,30 +174,46 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     null
   );
 
-  const activeMode: LeftPanelMode = embedded
-    ? settings.leftPanelMode
-    : 'queue';
+  const activeMode: LeftPanelMode = settings.leftPanelMode;
   const collapsed = embedded && settings.leftPanelCollapsed;
 
-  // Close context menu on outside click / escape
+  const closeContextMenu = useCallback(() => {
+    setMenuTarget(null);
+    setPlaylistSubOpen(false);
+    setAddedPlaylistId(null);
+    setBusySpotifyPlId(null);
+    setPlaylistSubError(null);
+  }, []);
+
   useEffect(() => {
-    setMenuInteracting(Boolean(contextRow));
-    if (!contextRow) return;
-    const onDown = (e: MouseEvent) => {
-      if (contextMenuRef.current?.contains(e.target as Node)) return;
-      setContextRow(null);
-    };
-    const onKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setContextRow(null);
-    };
-    window.addEventListener('mousedown', onDown);
-    window.addEventListener('keydown', onKey);
-    return () => {
-      setMenuInteracting(false);
-      window.removeEventListener('mousedown', onDown);
-      window.removeEventListener('keydown', onKey);
-    };
-  }, [contextRow, setMenuInteracting]);
+    setMenuInteracting(Boolean(menuTarget));
+    return () => setMenuInteracting(false);
+  }, [menuTarget, setMenuInteracting]);
+
+  useMenuCoordination(menuId, Boolean(menuTarget), closeContextMenu);
+  usePortalDismissal({
+    open: Boolean(menuTarget),
+    anchorEl: menuTarget?.anchorEl ?? null,
+    menuRef: contextMenuRef,
+    onDismiss: closeContextMenu,
+  });
+
+  const menuCoords = useViewportPortalPosition({
+    open: Boolean(menuTarget),
+    anchorEl: menuTarget?.anchorEl ?? null,
+    menuRef: contextMenuRef,
+    preferredWidth: 232,
+    estimatedHeight: 320,
+    align: 'right',
+    recalcKey: `${menuTarget?.key ?? ''}-${playlistSubOpen}-${playlists.length}-${homeFeed?.playlists?.length ?? 0}-${playlistSubError ?? ''}`,
+  });
+
+  // Close menu cleanly if panel collapses or closes
+  useEffect(() => {
+    if (!isQueueOpen || collapsed) {
+      closeContextMenu();
+    }
+  }, [isQueueOpen, collapsed, closeContextMenu]);
 
   const activeCarouselEntry = carouselEntries[carouselIndex] || null;
 
@@ -340,7 +400,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     registerTracks,
   ]);
 
-  // Resolve deterministic current slot inside queue (must run unconditionally before early return)
+  // Resolve deterministic current slot inside playback context queue
   const activeQueueIdx = useMemo(() => {
     if (queue.length === 0) return -1;
     if (
@@ -356,6 +416,29 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     return -1;
   }, [queue, queueIndex, currentTrack]);
 
+  // User's manually queued tracks (always distinct from context tracks)
+  const manualEntries = useMemo(() => {
+    const out: Array<{
+      item: ManualQueueItem;
+      manualIdx: number;
+      track: Track;
+    }> = [];
+    for (let i = 0; i < manualQueue.length; i++) {
+      const item = manualQueue[i];
+      const tr = getTrackById(item.trackId);
+      if (tr) {
+        out.push({ item, manualIdx: i, track: tr });
+      }
+    }
+    return out;
+  }, [manualQueue, getTrackById]);
+
+  const localManualCount = useMemo(
+    () => manualEntries.filter((e) => !e.item.syncedRemote).length,
+    [manualEntries]
+  );
+
+  // Upcoming tracks in the current playback context (after active slot)
   const upcomingEntries = useMemo(() => {
     const startAt = activeQueueIdx >= 0 ? activeQueueIdx + 1 : 0;
     const out: Array<{ track: Track; queueIdx: number }> = [];
@@ -365,6 +448,53 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     }
     return out;
   }, [queue, activeQueueIdx, getTrackById]);
+
+  // Selector options for PlaylistSelector
+  const personalSelectorItems = useMemo<PlaylistSelectorItem[]>(
+    () =>
+      playlists.map((pl) => {
+        const artworks = pl.trackIds
+          .slice(0, 4)
+          .map((id) => getTrackById(id)?.artwork || '')
+          .filter(Boolean);
+        return {
+          kind: 'local',
+          id: pl.id,
+          title: pl.name,
+          subtitle: 'VYBE',
+          trackCount: pl.trackIds.length,
+          localCustomArtwork: pl.customArtwork,
+          localTrackArtworks: artworks,
+        };
+      }),
+    [playlists, getTrackById]
+  );
+
+  const spotifySelectorItems = useMemo<PlaylistSelectorItem[]>(
+    () =>
+      (homeFeed?.playlists || []).map((pl) => ({
+        kind: 'spotify',
+        id: pl.id,
+        title: pl.title,
+        subtitle: pl.ownerName || 'Spotify',
+        trackCount: pl.trackCount,
+        artwork: pl.artwork,
+      })),
+    [homeFeed?.playlists]
+  );
+
+  const totalUpcomingCount = manualEntries.length + upcomingEntries.length;
+
+  const albumData = targetAlbumId ? albumCache[targetAlbumId] : undefined;
+  const artistData = targetArtistKey ? artistCache[targetArtistKey] : undefined;
+  const activeLocalPlaylist =
+    resolvedPlaylistCtx?.kind === 'local'
+      ? playlists.find((p) => p.id === resolvedPlaylistCtx.id)
+      : undefined;
+  const activeSpotifyPlaylist =
+    resolvedPlaylistCtx?.kind === 'spotify'
+      ? spPlaylistCache[resolvedPlaylistCtx.id]
+      : undefined;
 
   if (!isQueueOpen) {
     return null;
@@ -376,39 +506,66 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
       : homeFeed?.topTracks ?? [];
 
   const handleSetMode = (mode: LeftPanelMode) => {
+    closeContextMenu();
     updateSettings({ leftPanelMode: mode, leftPanelCollapsed: false });
   };
 
   const handleToggleCollapse = () => {
+    closeContextMenu();
     updateSettings({ leftPanelCollapsed: !settings.leftPanelCollapsed });
   };
 
-  const openRowContextMenu = (
+  const openTrackMenu = (
     e: React.MouseEvent<HTMLButtonElement>,
-    queueIdx: number,
-    track: Track
+    target: Omit<ContextMenuTarget, 'anchorEl'>
   ) => {
     e.stopPropagation();
-    const rect = e.currentTarget.getBoundingClientRect();
-    const width = 200;
-    const left = Math.max(
-      12,
-      Math.min(window.innerWidth - width - 12, rect.right - width)
-    );
-    const top = Math.min(window.innerHeight - 210, rect.bottom + 6);
-    setContextRow({ queueIdx, track, top, left });
+    const anchorEl = e.currentTarget;
+    if (menuTarget?.key === target.key) {
+      closeContextMenu();
+      return;
+    }
+    setPlaylistSubOpen(false);
+    setAddedPlaylistId(null);
+    setPlaylistSubError(null);
+    setMenuTarget({ ...target, anchorEl });
   };
 
   const handleSendToSpotifyQueue = async (track: Track) => {
-    setContextRow(null);
+    closeContextMenu();
     const ok = await enqueueOnSpotifyDevice(track);
-    setSpotifyQueueToast(
+    showQueueNotice(
+      ok ? 'success' : 'error',
       ok ? t('queue.sentToSpotify') : t('queue.failedSpotifyEnqueue')
     );
-    window.setTimeout(() => setSpotifyQueueToast(null), 2400);
   };
 
-  // Collapsed slim header card (keeps center stage & carousel unobstructed)
+  const headerSubtitle = (() => {
+    if (activeMode === 'album') {
+      return albumData?.title || currentTrack?.albumTitle || t('nav.spotifyHome');
+    }
+    if (activeMode === 'artist') {
+      return (
+        artistData?.name ||
+        targetArtistRef.name ||
+        currentTrack?.artistName ||
+        t('nav.spotifyHome')
+      );
+    }
+    if (activeMode === 'playlist') {
+      return (
+        activeLocalPlaylist?.name ||
+        activeSpotifyPlaylist?.title ||
+        resolvedPlaylistCtx?.title ||
+        t('queue.selectPlaylist')
+      );
+    }
+    return currentTrack
+      ? t('queue.subtitleUpNext', { count: totalUpcomingCount })
+      : t('queue.subtitleCount', { count: totalUpcomingCount });
+  })();
+
+  // Collapsed slim header card
   if (collapsed) {
     return (
       <aside
@@ -418,14 +575,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         <div className="w-full h-11 rounded-2xl vybe-glass-curved-panel px-3 flex items-center justify-between gap-2 pointer-events-auto shadow-lg">
           <div className="flex items-center gap-2 min-w-0">
             <ListMusic className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-            <span className="text-xs font-medium text-white truncate">
+            <span className="text-xs font-medium text-white truncate tabular-nums">
               {activeMode === 'queue'
-                ? `${t('nav.queue')} (${upcomingEntries.length})`
+                ? `${t('nav.queue')} (${totalUpcomingCount})`
                 : activeMode === 'album'
                   ? t('common.album')
                   : activeMode === 'artist'
                     ? t('common.artist')
-                    : t('common.playlist')}
+                    : t('queue.tabPlaylists')}
             </span>
           </div>
           <button
@@ -442,53 +599,53 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     );
   }
 
-  const albumData = targetAlbumId ? albumCache[targetAlbumId] : undefined;
-  const artistData = targetArtistKey ? artistCache[targetArtistKey] : undefined;
-  const activeLocalPlaylist =
-    resolvedPlaylistCtx?.kind === 'local'
-      ? playlists.find((p) => p.id === resolvedPlaylistCtx.id)
-      : undefined;
-  const activeSpotifyPlaylist =
-    resolvedPlaylistCtx?.kind === 'spotify'
-      ? spPlaylistCache[resolvedPlaylistCtx.id]
-      : undefined;
+  const editableSpotifyPlaylists =
+    spotifyStatus?.authenticated && spotifyStatus?.canModifyPlaylists
+      ? (homeFeed?.playlists || []).filter((pl) => pl.canEdit)
+      : [];
 
-  return (
+  const menuTrackUri = menuTarget
+    ? menuTarget.track.spotifyUri ||
+      (menuTarget.track.spotifyId
+        ? `spotify:track:${menuTarget.track.spotifyId}`
+        : menuTarget.track.id.startsWith('sp-trk-')
+          ? `spotify:track:${menuTarget.track.id.replace(/^sp-trk-/, '')}`
+          : '')
+    : '';
+
+  const minMovableContextIdx = activeQueueIdx >= 0 ? activeQueueIdx + 1 : 0;
+
+  const panelCard = (
     <aside
       aria-label={t('queue.title')}
-      className={
-        embedded
-          ? 'w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto'
-          : 'fixed inset-x-3 sm:inset-x-auto sm:left-5 top-[72px] sm:top-1/2 sm:-translate-y-1/2 z-30 flex flex-col sm:w-72 xl:w-80 max-h-[68vh] sm:max-h-[56vh] rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto'
-      }
+      className={`@container w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto min-w-0 ${
+        embedded ? '' : 'max-h-[68vh] sm:max-h-[60vh]'
+      }`}
     >
-      {/* Top Header */}
-      <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-white/[0.08] shrink-0">
-        <div className="min-w-0">
-          <h2 className="font-display text-xs font-semibold text-white/95 tracking-wide drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
+      {/* Clean Header */}
+      <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-white/[0.08] shrink-0 min-w-0">
+        <div className="min-w-0 flex-1">
+          <h2 className="font-display text-xs font-semibold text-white/95 tracking-wide truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
             {activeMode === 'album'
               ? t('common.album')
               : activeMode === 'artist'
                 ? t('common.artist')
                 : activeMode === 'playlist'
-                  ? t('common.playlist')
+                  ? t('queue.tabPlaylists')
                   : t('queue.title')}
           </h2>
-          <p className="text-[11px] text-zinc-300/75 truncate">
-            {activeMode === 'queue'
-              ? currentTrack
-                ? t('queue.subtitleUpNext', { count: upcomingEntries.length })
-                : t('queue.subtitleCount', { count: queue.length })
-              : currentTrack
-                ? currentTrack.artistName
-                : t('nav.spotifyHome')}
+          <p className="text-[11px] text-zinc-300/75 truncate tabular-nums">
+            {headerSubtitle}
           </p>
         </div>
 
         <div className="flex items-center gap-1 shrink-0">
           <button
             type="button"
-            onClick={() => navigateTo('search')}
+            onClick={() => {
+              closeContextMenu();
+              navigateTo('search');
+            }}
             title={t('player.searchSpotifyCta')}
             aria-label={t('player.searchSpotifyCta')}
             className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
@@ -508,7 +665,11 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
           ) : (
             <button
               type="button"
-              onClick={() => setIsQueueOpen(false)}
+              onClick={() => {
+                closeContextMenu();
+                setIsQueueOpen(false);
+              }}
+              title={t('common.close')}
               aria-label={t('common.close')}
               className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
             >
@@ -518,50 +679,41 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         </div>
       </div>
 
-      {/* Mode Switcher Tabs (Normal Mode Customizable Panel) */}
-      {embedded && (
-        <div className="px-2.5 pt-2 pb-1.5 shrink-0">
-          <div
-            role="tablist"
-            aria-label={t('queue.title')}
-            className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/30 border border-white/[0.08]"
-          >
-            {MODE_TABS.map((tab) => {
-              const selected = activeMode === tab.id;
-              return (
-                <button
-                  key={tab.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={selected}
-                  onClick={() => handleSetMode(tab.id)}
-                  className={`py-1 rounded-lg text-[10px] font-medium transition-all truncate ${
-                    selected
-                      ? 'bg-white/18 text-white shadow-sm'
-                      : 'text-zinc-400 hover:text-white'
-                  }`}
-                >
-                  {t(tab.labelKey)}
-                </button>
-              );
-            })}
-          </div>
+      {/* 4-Section Navigation Bar */}
+      <div className="px-2.5 pt-2 pb-1.5 shrink-0">
+        <div
+          role="tablist"
+          aria-label={t('queue.title')}
+          className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/30 border border-white/[0.08]"
+        >
+          {MODE_TABS.map((tab) => {
+            const selected = activeMode === tab.id;
+            return (
+              <button
+                key={tab.id}
+                type="button"
+                role="tab"
+                aria-selected={selected}
+                onClick={() => handleSetMode(tab.id)}
+                className={`py-1.5 px-1 rounded-lg text-[10px] font-medium transition-all truncate min-w-0 ${
+                  selected
+                    ? 'bg-white/18 text-white shadow-sm'
+                    : 'text-zinc-400 hover:text-white'
+                }`}
+              >
+                {t(tab.labelKey)}
+              </button>
+            );
+          })}
         </div>
-      )}
+      </div>
 
-      {/* Optional Toast Notice */}
-      {spotifyQueueToast && (
-        <div className="mx-2.5 mt-1 px-2.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/25 text-[11px] text-emerald-100 shrink-0">
-          {spotifyQueueToast}
-        </div>
-      )}
-
-      {/* Scrollable Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto vybe-scroll px-2 pb-2.5 pt-1 space-y-2">
+      {/* Scrollable Panel Body */}
+      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden vybe-scroll px-2 pb-2.5 pt-1 space-y-2.5">
         {/* ======================== TAB: QUEUE ======================== */}
         {activeMode === 'queue' && (
           <>
-            {/* Now Playing */}
+            {/* Now Playing Card */}
             {currentTrack && (
               <div className="space-y-1">
                 <p className="px-1.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
@@ -569,7 +721,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 </p>
                 <div
                   onClick={togglePlay}
-                  className="group flex items-center gap-2.5 px-2.5 py-2 rounded-2xl cursor-pointer ring-1 ring-white/25 transition-all"
+                  className="group flex items-center gap-2.5 px-2.5 py-2 rounded-2xl cursor-pointer ring-1 ring-white/25 transition-all min-w-0"
                   style={{
                     background:
                       'linear-gradient(135deg, rgba(var(--vybe-primary), 0.36) 0%, rgba(var(--vybe-secondary), 0.30) 100%)',
@@ -607,115 +759,249 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       {formatArtistNames(currentTrack)}
                     </button>
                   </div>
-                  <div
-                    className="shrink-0"
-                    onClick={(e) => e.stopPropagation()}
+                  <button
+                    type="button"
+                    onClick={(e) =>
+                      openTrackMenu(e, {
+                        key: `now-${currentTrack.id}`,
+                        kind: 'track',
+                        track: currentTrack,
+                        onPlayNow: togglePlay,
+                      })
+                    }
+                    aria-label={`${t('queue.itemActions')}: ${currentTrack.title}`}
+                    className="p-1.5 rounded-lg text-zinc-200/85 hover:text-white hover:bg-white/15 transition-colors shrink-0"
                   >
-                    <AddToPlaylistButton
-                      trackId={currentTrack.id}
-                      trackObj={currentTrack}
-                      compact
-                    />
-                  </div>
+                    <MoreHorizontal className="w-3.5 h-3.5" />
+                  </button>
                 </div>
               </div>
             )}
 
-            {/* Up Next */}
-            <div className="space-y-1">
-              <div className="px-1.5 pt-1 flex items-center justify-between gap-2">
-                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  {t('queue.upNext')} ({upcomingEntries.length})
-                </span>
-                {upcomingEntries.length > 0 && (
+            {/* Section 1: Manually Queued Tracks (Never Auto-Polluted) */}
+            {(manualEntries.length > 0 || totalUpcomingCount === 0) && (
+              <div className="space-y-1">
+                <div className="px-1.5 pt-0.5 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-300 truncate tabular-nums">
+                    {t('queue.manualSection')} ({manualEntries.length})
+                  </span>
+                  {manualEntries.length > 0 && (
+                    <button
+                      type="button"
+                      onClick={clearManualQueue}
+                      title={t('queue.clearManual')}
+                      className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-400 hover:text-rose-300 transition-colors shrink-0"
+                    >
+                      <Trash2 className="w-2.5 h-2.5" />
+                      <span>
+                        {localManualCount > 0
+                          ? t('queue.clearManual')
+                          : t('queue.clearUpcoming')}
+                      </span>
+                    </button>
+                  )}
+                </div>
+
+                {manualEntries.length === 0 && totalUpcomingCount === 0 ? (
+                  <div className="py-6 flex flex-col items-center justify-center text-center px-3 text-zinc-300 text-xs space-y-2.5">
+                    <p className="text-zinc-300/85 font-medium">
+                      {t('queue.emptyTitle')}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 leading-relaxed">
+                      {t('queue.addHint')}
+                    </p>
+                    {starterTracks.length > 0 ? (
+                      <button
+                        type="button"
+                        onClick={() => playTrackList(starterTracks, 0)}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
+                      >
+                        <Sparkles className="w-3.5 h-3.5" />
+                        <span>{t('home.recentlyPlayed')}</span>
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => navigateTo('search')}
+                        className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
+                      >
+                        {t('player.searchSpotifyCta')}
+                      </button>
+                    )}
+                  </div>
+                ) : (
+                  manualEntries.map(({ item, manualIdx, track }) => {
+                    const isRemote = Boolean(item.syncedRemote);
+                    const isDragging = dragManualIdx === manualIdx;
+                    const isDragOver =
+                      dragOverManualIdx === manualIdx &&
+                      dragManualIdx !== manualIdx;
+                    const menuKey = `manual-${item.uid}`;
+                    const menuOpen = menuTarget?.key === menuKey;
+
+                    return (
+                      <div
+                        key={item.uid}
+                        draggable={!isRemote}
+                        onDragStart={(e) => {
+                          if (isRemote) return;
+                          setDragManualIdx(manualIdx);
+                          e.dataTransfer.effectAllowed = 'move';
+                          e.dataTransfer.setData('text/plain', item.uid);
+                        }}
+                        onDragOver={(e) => {
+                          if (isRemote || dragManualIdx === null) return;
+                          e.preventDefault();
+                          if (dragOverManualIdx !== manualIdx) {
+                            setDragOverManualIdx(manualIdx);
+                          }
+                        }}
+                        onDrop={(e) => {
+                          e.preventDefault();
+                          if (
+                            !isRemote &&
+                            dragManualIdx !== null &&
+                            dragManualIdx !== manualIdx
+                          ) {
+                            moveManualQueueItem(dragManualIdx, manualIdx);
+                          }
+                          setDragManualIdx(null);
+                          setDragOverManualIdx(null);
+                        }}
+                        onDragEnd={() => {
+                          setDragManualIdx(null);
+                          setDragOverManualIdx(null);
+                        }}
+                        onClick={() => playManualQueueItem(item.uid)}
+                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-all min-w-0 ${
+                          isDragging
+                            ? 'opacity-45 bg-white/10'
+                            : isDragOver
+                              ? 'bg-white/15 ring-1 ring-white/40'
+                              : menuOpen
+                                ? 'bg-white/12 ring-1 ring-white/20'
+                                : 'bg-white/[0.04] hover:bg-white/[0.09]'
+                        }`}
+                      >
+                        {isRemote ? (
+                          <span
+                            title={t('queue.spotifyRemoteReadOnly')}
+                            className="text-emerald-400 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <Radio className="w-3.5 h-3.5" />
+                          </span>
+                        ) : (
+                          <span
+                            title={t('queue.dragToReorder')}
+                            className="hidden @[220px]:inline-flex text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
+                            onClick={(e) => e.stopPropagation()}
+                          >
+                            <GripVertical className="w-3.5 h-3.5" />
+                          </span>
+                        )}
+
+                        <div className="relative w-8 h-8 rounded-lg overflow-hidden shrink-0 bg-zinc-900/80">
+                          <ArtworkImage
+                            src={track.artwork}
+                            alt={track.title}
+                            className="w-full h-full object-cover"
+                          />
+                          <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
+                            <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+                          </div>
+                        </div>
+
+                        <div className="flex-1 min-w-0">
+                          <p className="text-xs font-medium text-white truncate">
+                            {track.title}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {formatArtistNames(track)}
+                          </p>
+                        </div>
+
+                        <div
+                          className="flex items-center gap-0.5 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
+                        >
+                          {!isRemote && (
+                            <button
+                              type="button"
+                              onClick={() => removeManualQueueItem(item.uid)}
+                              title={t('queue.removeFromQueue')}
+                              aria-label={`${t('queue.removeFromQueue')}: ${track.title}`}
+                              className="hidden @[265px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={(e) =>
+                              openTrackMenu(e, {
+                                key: menuKey,
+                                kind: 'manual',
+                                track,
+                                manualItem: item,
+                                manualIndex: manualIdx,
+                                onPlayNow: () => playManualQueueItem(item.uid),
+                              })
+                            }
+                            aria-label={`${t('queue.itemActions')}: ${track.title}`}
+                            aria-expanded={menuOpen}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              menuOpen
+                                ? 'bg-white/18 text-white'
+                                : 'text-zinc-400 hover:text-white hover:bg-white/15'
+                            }`}
+                          >
+                            <MoreHorizontal className="w-3.5 h-3.5" />
+                          </button>
+                        </div>
+                      </div>
+                    );
+                  })
+                )}
+              </div>
+            )}
+
+            {/* Section 2: Up Next Context Queue (Album / Playlist / Search) */}
+            {upcomingEntries.length > 0 && (
+              <div className="space-y-1 pt-1 border-t border-white/[0.08]">
+                <div className="px-1.5 pt-0.5 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 truncate tabular-nums">
+                    {queueContextLabel
+                      ? t('queue.upNextContext', { source: queueContextLabel })
+                      : t('queue.upNext')}{' '}
+                    ({upcomingEntries.length})
+                  </span>
                   <button
                     type="button"
                     onClick={clearUpcomingQueue}
-                    className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-400 hover:text-rose-300 transition-colors"
+                    className="inline-flex items-center gap-1 text-[10px] font-medium text-zinc-400 hover:text-rose-300 transition-colors shrink-0"
                   >
                     <Trash2 className="w-2.5 h-2.5" />
                     <span>{t('queue.clearUpcoming')}</span>
                   </button>
-                )}
-              </div>
+                </div>
 
-              {queue.length === 0 ? (
-                <div className="py-8 flex flex-col items-center justify-center text-center px-3 text-zinc-300 text-xs space-y-2.5">
-                  <p className="text-zinc-300/85">{t('queue.emptyTitle')}</p>
-                  {starterTracks.length > 0 ? (
-                    <button
-                      type="button"
-                      onClick={() => playTrackList(starterTracks, 0)}
-                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
-                    >
-                      <Sparkles className="w-3.5 h-3.5" />
-                      <span>{t('home.recentlyPlayed')}</span>
-                    </button>
-                  ) : (
-                    <button
-                      type="button"
-                      onClick={() => navigateTo('search')}
-                      className="px-3 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-white transition-colors"
-                    >
-                      {t('player.searchSpotifyCta')}
-                    </button>
-                  )}
-                </div>
-              ) : upcomingEntries.length === 0 ? (
-                <div className="py-5 px-3 text-center text-[11px] text-zinc-400">
-                  {t('queue.noUpcoming')} {t('queue.addHint')}
-                </div>
-              ) : (
-                upcomingEntries.map(({ track, queueIdx }, offsetIdx) => {
-                  const isDragging = dragQueueIdx === queueIdx;
-                  const isDragOver =
-                    dragOverQueueIdx === queueIdx && dragQueueIdx !== queueIdx;
-                  const minMovableIdx = activeQueueIdx >= 0 ? activeQueueIdx + 1 : 0;
+                {upcomingEntries.map(({ track, queueIdx }, offsetIdx) => {
+                  const menuKey = `ctx-${track.id}-${queueIdx}`;
+                  const menuOpen = menuTarget?.key === menuKey;
+                  const isFirst = queueIdx <= minMovableContextIdx;
+                  const isLast = offsetIdx === upcomingEntries.length - 1;
 
                   return (
                     <div
                       key={`${track.id}-${queueIdx}`}
-                      draggable
-                      onDragStart={(e) => {
-                        setDragQueueIdx(queueIdx);
-                        e.dataTransfer.effectAllowed = 'move';
-                        e.dataTransfer.setData('text/plain', String(queueIdx));
-                      }}
-                      onDragOver={(e) => {
-                        e.preventDefault();
-                        if (dragQueueIdx !== null && dragOverQueueIdx !== queueIdx) {
-                          setDragOverQueueIdx(queueIdx);
-                        }
-                      }}
-                      onDrop={(e) => {
-                        e.preventDefault();
-                        if (dragQueueIdx !== null && dragQueueIdx !== queueIdx) {
-                          moveQueueItem(dragQueueIdx, queueIdx);
-                        }
-                        setDragQueueIdx(null);
-                        setDragOverQueueIdx(null);
-                      }}
-                      onDragEnd={() => {
-                        setDragQueueIdx(null);
-                        setDragOverQueueIdx(null);
-                      }}
                       onClick={() => playQueueIndex(queueIdx)}
-                      className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-all ${
-                        isDragging
-                          ? 'opacity-45 bg-white/10'
-                          : isDragOver
-                            ? 'bg-white/15 ring-1 ring-white/40'
-                            : 'hover:bg-white/[0.08]'
+                      className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                        menuOpen
+                          ? 'bg-white/12 ring-1 ring-white/20'
+                          : 'hover:bg-white/[0.08]'
                       }`}
                     >
-                      <span
-                        title={t('queue.dragToReorder')}
-                        className="text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
-                        onClick={(e) => e.stopPropagation()}
-                      >
-                        <GripVertical className="w-3.5 h-3.5" />
-                      </span>
-
                       <div className="relative w-8 h-8 rounded-lg overflow-hidden shrink-0 bg-zinc-900/80">
                         <ArtworkImage
                           src={track.artwork}
@@ -742,50 +1028,117 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       >
                         <button
                           type="button"
-                          onClick={() => moveQueueItem(queueIdx, queueIdx - 1)}
-                          disabled={queueIdx <= minMovableIdx}
-                          aria-label={`${t('common.moveUp')}: ${track.title}`}
-                          className="inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15 disabled:opacity-20"
-                        >
-                          <ChevronUp className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => moveQueueItem(queueIdx, queueIdx + 1)}
-                          disabled={offsetIdx === upcomingEntries.length - 1}
-                          aria-label={`${t('common.moveDown')}: ${track.title}`}
-                          className="inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15 disabled:opacity-20"
-                        >
-                          <ChevronDown className="w-3 h-3" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={(e) => openRowContextMenu(e, queueIdx, track)}
-                          aria-label={`${t('queue.itemActions')}: ${track.title}`}
-                          className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/15"
-                        >
-                          <MoreHorizontal className="w-3.5 h-3.5" />
-                        </button>
-                        <button
-                          type="button"
                           onClick={() => removeFromQueue(queueIdx)}
+                          title={t('queue.removeFromQueue')}
                           aria-label={`${t('queue.removeFromQueue')}: ${track.title}`}
-                          className="inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15"
+                          className="hidden @[265px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
                         >
                           <X className="w-3 h-3" />
+                        </button>
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            openTrackMenu(e, {
+                              key: menuKey,
+                              kind: 'context',
+                              track,
+                              contextQueueIdx: queueIdx,
+                              isFirstMovableContext: isFirst,
+                              isLastMovableContext: isLast,
+                              onPlayNow: () => playQueueIndex(queueIdx),
+                            })
+                          }
+                          aria-label={`${t('queue.itemActions')}: ${track.title}`}
+                          aria-expanded={menuOpen}
+                          className={`p-1.5 rounded-lg transition-colors ${
+                            menuOpen
+                              ? 'bg-white/18 text-white'
+                              : 'text-zinc-400 hover:text-white hover:bg-white/15'
+                          }`}
+                        >
+                          <MoreHorizontal className="w-3.5 h-3.5" />
                         </button>
                       </div>
                     </div>
                   );
-                })
-              )}
-            </div>
+                })}
+              </div>
+            )}
+
+            {/* Section 3: Read-only Spotify Device Queue (when Connect remote queue is active) */}
+            {spotifyRemoteQueue.length > 0 && (
+              <div className="space-y-1 pt-1 border-t border-white/[0.08]">
+                <div className="px-1.5 pt-0.5 flex items-center justify-between gap-2">
+                  <span className="text-[10px] font-semibold uppercase tracking-wider text-emerald-300/90 flex items-center gap-1 truncate tabular-nums">
+                    <Radio className="w-3 h-3 shrink-0" />
+                    <span className="truncate">
+                      {t('queue.spotifyRemoteSection')} (
+                      {spotifyRemoteQueue.length})
+                    </span>
+                  </span>
+                </div>
+                <p className="px-1.5 text-[10px] text-zinc-400 leading-snug">
+                  {t('queue.spotifyRemoteReadOnly')}
+                </p>
+
+                {spotifyRemoteQueue.slice(0, 12).map((tr, idx) => {
+                  const menuKey = `remote-${tr.id}-${idx}`;
+                  const menuOpen = menuTarget?.key === menuKey;
+                  return (
+                    <div
+                      key={`${tr.id}-remote-${idx}`}
+                      onClick={() => playTrack(tr.id, undefined, tr)}
+                      className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                        menuOpen
+                          ? 'bg-white/12 ring-1 ring-white/20'
+                          : 'hover:bg-white/[0.08]'
+                      }`}
+                    >
+                      <ArtworkImage
+                        src={tr.artwork}
+                        alt={tr.title}
+                        className="w-8 h-8 rounded-lg object-cover shrink-0 bg-zinc-900/80"
+                      />
+                      <div className="flex-1 min-w-0">
+                        <p className="text-xs font-medium text-zinc-100 truncate">
+                          {tr.title}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 truncate">
+                          {formatArtistNames(tr)}
+                        </p>
+                      </div>
+                      <div
+                        className="shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={(e) =>
+                            openTrackMenu(e, {
+                              key: menuKey,
+                              kind: 'remote',
+                              track: tr,
+                              onPlayNow: () => playTrack(tr.id, undefined, tr),
+                            })
+                          }
+                          aria-label={`${t('queue.itemActions')}: ${tr.title}`}
+                          aria-expanded={menuOpen}
+                          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/15 transition-colors"
+                        >
+                          <MoreHorizontal className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            )}
           </>
         )}
 
         {/* ======================== TAB: ALBUM TRACKS ======================== */}
         {activeMode === 'album' && (
-          <div className="space-y-2 pt-1">
+          <div className="space-y-2 pt-0.5">
             {!spotifyStatus?.authenticated ? (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
                 {t('home.connectCardBody')}
@@ -801,7 +1154,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               </div>
             ) : albumData ? (
               <>
-                <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10">
+                <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10 min-w-0">
                   <ArtworkImage
                     src={albumData.artwork}
                     alt={albumData.title}
@@ -817,14 +1170,24 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                     >
                       {albumData.title}
                     </button>
-                    <p className="text-[11px] text-zinc-400 truncate">
-                      {albumData.artistName} · {t('album.tracksCount', { count: albumData.tracks.length })}
+                    <p className="text-[11px] text-zinc-400 truncate tabular-nums">
+                      {albumData.artistName} ·{' '}
+                      {t('album.tracksCount', {
+                        count: albumData.tracks.length,
+                      })}
                     </p>
                   </div>
                   <button
                     type="button"
-                    onClick={() => playTrackList(albumData.tracks, 0)}
-                    aria-label={`Play ${albumData.title}`}
+                    onClick={() =>
+                      playTrackList(
+                        albumData.tracks,
+                        0,
+                        false,
+                        albumData.title
+                      )
+                    }
+                    aria-label={`${t('common.play')} ${albumData.title}`}
                     className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                   >
                     <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
@@ -834,16 +1197,27 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 <div className="space-y-0.5">
                   {albumData.tracks.map((tr, idx) => {
                     const isActive = currentTrack?.id === tr.id;
+                    const menuKey = `album-${tr.id}-${idx}`;
+                    const menuOpen = menuTarget?.key === menuKey;
                     return (
                       <div
                         key={tr.id}
                         onClick={() =>
                           isActive
                             ? togglePlay()
-                            : playTrackList(albumData.tracks, idx)
+                            : playTrackList(
+                                albumData.tracks,
+                                idx,
+                                false,
+                                albumData.title
+                              )
                         }
-                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors ${
-                          isActive ? 'bg-white/15' : 'hover:bg-white/[0.08]'
+                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                          isActive
+                            ? 'bg-white/15'
+                            : menuOpen
+                              ? 'bg-white/10'
+                              : 'hover:bg-white/[0.08]'
                         }`}
                       >
                         <span className="w-5 text-center text-[11px] font-mono-tabular text-zinc-400 shrink-0">
@@ -857,37 +1231,49 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           <p className="text-xs font-medium text-white truncate">
                             {tr.title}
                           </p>
-                          <p className="text-[10px] text-zinc-400 truncate">
+                          <p className="text-[10px] text-zinc-400 truncate tabular-nums">
                             {formatTime(tr.duration)}
                           </p>
                         </div>
                         <div
-                          className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
+                          className="flex items-center gap-0.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
-                            onClick={() => playNext(tr.id, tr)}
-                            title={t('common.playNext')}
-                            aria-label={`${t('common.playNext')}: ${tr.title}`}
-                            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            onClick={() => void addToQueue(tr.id, tr)}
+                            title={t('common.addToQueue')}
+                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
+                            className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
-                            <CornerDownRight className="w-3 h-3" />
+                            <ListPlus className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => addToQueue(tr.id, tr)}
-                            title={t('common.addToQueue')}
-                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            onClick={(e) =>
+                              openTrackMenu(e, {
+                                key: menuKey,
+                                kind: 'track',
+                                track: tr,
+                                onPlayNow: () =>
+                                  playTrackList(
+                                    albumData.tracks,
+                                    idx,
+                                    false,
+                                    albumData.title
+                                  ),
+                              })
+                            }
+                            aria-label={`${t('queue.itemActions')}: ${tr.title}`}
+                            aria-expanded={menuOpen}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              menuOpen
+                                ? 'bg-white/18 text-white'
+                                : 'text-zinc-400 hover:text-white hover:bg-white/15'
+                            }`}
                           >
-                            <ListPlus className="w-3 h-3" />
+                            <MoreHorizontal className="w-3.5 h-3.5" />
                           </button>
-                          <AddToPlaylistButton
-                            trackId={tr.id}
-                            trackObj={tr}
-                            compact
-                          />
                         </div>
                       </div>
                     );
@@ -904,7 +1290,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
         {/* ======================== TAB: ARTIST TRACKS ======================== */}
         {activeMode === 'artist' && (
-          <div className="space-y-2 pt-1">
+          <div className="space-y-2 pt-0.5">
             {!spotifyStatus?.authenticated ? (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
                 {t('home.connectCardBody')}
@@ -920,7 +1306,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               </div>
             ) : artistData ? (
               <>
-                <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10">
+                <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10 min-w-0">
                   <div className="w-10 h-10 rounded-full overflow-hidden shrink-0 bg-zinc-900">
                     <ArtworkImage
                       src={artistData.artwork}
@@ -941,15 +1327,23 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                     >
                       {artistData.name}
                     </button>
-                    <p className="text-[11px] text-zinc-400 truncate">
-                      {t('artist.popularTracks')} · {t('common.songsCount', { count: artistData.popularTracks.length })}
+                    <p className="text-[11px] text-zinc-400 truncate tabular-nums">
+                      {t('artist.popularTracks')} ·{' '}
+                      {t('common.songsCount', {
+                        count: artistData.popularTracks.length,
+                      })}
                     </p>
                   </div>
                   {artistData.popularTracks.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
-                        playTrackList(artistData.popularTracks, 0)
+                        playTrackList(
+                          artistData.popularTracks,
+                          0,
+                          false,
+                          artistData.name
+                        )
                       }
                       aria-label={`${t('common.play')} ${artistData.name}`}
                       className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
@@ -962,16 +1356,27 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 <div className="space-y-0.5">
                   {artistData.popularTracks.map((tr, idx) => {
                     const isActive = currentTrack?.id === tr.id;
+                    const menuKey = `artist-${tr.id}-${idx}`;
+                    const menuOpen = menuTarget?.key === menuKey;
                     return (
                       <div
                         key={tr.id}
                         onClick={() =>
                           isActive
                             ? togglePlay()
-                            : playTrackList(artistData.popularTracks, idx)
+                            : playTrackList(
+                                artistData.popularTracks,
+                                idx,
+                                false,
+                                artistData.name
+                              )
                         }
-                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors ${
-                          isActive ? 'bg-white/15' : 'hover:bg-white/[0.08]'
+                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                          isActive
+                            ? 'bg-white/15'
+                            : menuOpen
+                              ? 'bg-white/10'
+                              : 'hover:bg-white/[0.08]'
                         }`}
                       >
                         <ArtworkImage
@@ -988,32 +1393,44 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           </p>
                         </div>
                         <div
-                          className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
+                          className="flex items-center gap-0.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
-                            onClick={() => playNext(tr.id, tr)}
-                            title={t('common.playNext')}
-                            aria-label={`${t('common.playNext')}: ${tr.title}`}
-                            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            onClick={() => void addToQueue(tr.id, tr)}
+                            title={t('common.addToQueue')}
+                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
+                            className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
-                            <CornerDownRight className="w-3 h-3" />
+                            <ListPlus className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => addToQueue(tr.id, tr)}
-                            title={t('common.addToQueue')}
-                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            onClick={(e) =>
+                              openTrackMenu(e, {
+                                key: menuKey,
+                                kind: 'track',
+                                track: tr,
+                                onPlayNow: () =>
+                                  playTrackList(
+                                    artistData.popularTracks,
+                                    idx,
+                                    false,
+                                    artistData.name
+                                  ),
+                              })
+                            }
+                            aria-label={`${t('queue.itemActions')}: ${tr.title}`}
+                            aria-expanded={menuOpen}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              menuOpen
+                                ? 'bg-white/18 text-white'
+                                : 'text-zinc-400 hover:text-white hover:bg-white/15'
+                            }`}
                           >
-                            <ListPlus className="w-3 h-3" />
+                            <MoreHorizontal className="w-3.5 h-3.5" />
                           </button>
-                          <AddToPlaylistButton
-                            trackId={tr.id}
-                            trackObj={tr}
-                            compact
-                          />
                         </div>
                       </div>
                     );
@@ -1028,48 +1445,18 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
           </div>
         )}
 
-        {/* ======================== TAB: CONTEXTUAL PLAYLIST ======================== */}
+        {/* ======================== TAB: PLAYLISTS (CUSTOM GLASS SELECTOR) ======================== */}
         {activeMode === 'playlist' && (
-          <div className="space-y-2 pt-1">
-            {(playlists.length > 0 || (homeFeed?.playlists?.length ?? 0) > 0) && (
-              <select
-                aria-label="Select playlist in left panel"
-                value={
-                  resolvedPlaylistCtx
-                    ? `${resolvedPlaylistCtx.kind}:${resolvedPlaylistCtx.id}`
-                    : ''
-                }
-                onChange={(e) => {
-                  const [kind, ...rest] = e.target.value.split(':');
-                  const id = rest.join(':');
-                  if (!id) return;
-                  setLastPlaylistContext({
-                    kind: kind === 'spotify' ? 'spotify' : 'local',
-                    id,
-                  });
-                }}
-                className="w-full px-2.5 py-1.5 rounded-xl bg-black/40 border border-white/10 text-xs text-zinc-100 focus:outline-none focus:ring-1 focus:ring-white/30"
-              >
-                {playlists.length > 0 && (
-                  <optgroup label="VYBE Playlists">
-                    {playlists.map((pl) => (
-                      <option key={pl.id} value={`local:${pl.id}`}>
-                        {pl.name} ({pl.trackIds.length})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-                {(homeFeed?.playlists?.length ?? 0) > 0 && (
-                  <optgroup label="Spotify Playlists">
-                    {homeFeed!.playlists.map((pl) => (
-                      <option key={pl.id} value={`spotify:${pl.id}`}>
-                        {pl.title} ({pl.trackCount})
-                      </option>
-                    ))}
-                  </optgroup>
-                )}
-              </select>
-            )}
+          <div className="space-y-2 pt-0.5">
+            <PlaylistSelector
+              personalPlaylists={personalSelectorItems}
+              spotifyPlaylists={spotifySelectorItems}
+              selected={resolvedPlaylistCtx}
+              onSelect={(next) => {
+                closeContextMenu();
+                setLastPlaylistContext(next);
+              }}
+            />
 
             {!resolvedPlaylistCtx ? (
               <div className="py-8 px-3 text-center space-y-2.5">
@@ -1089,14 +1476,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               (() => {
                 const tracksInPl = activeLocalPlaylist.trackIds
                   .map((id) => getTrackById(id))
-                  .filter((t): t is Track => Boolean(t));
+                  .filter((tr): tr is Track => Boolean(tr));
                 return (
                   <>
-                    <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10">
+                    <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10 min-w-0">
                       <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0">
                         <PlaylistArtwork
                           customArtwork={activeLocalPlaylist.customArtwork}
-                          trackArtworks={tracksInPl.map((t) => t.artwork)}
+                          trackArtworks={tracksInPl.map((tr) => tr.artwork)}
                           alt={activeLocalPlaylist.name}
                           className="w-full h-full"
                         />
@@ -1113,16 +1500,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                         >
                           {activeLocalPlaylist.name}
                         </button>
-                        <p className="text-[11px] text-zinc-400 truncate">
+                        <p className="text-[11px] text-zinc-400 truncate tabular-nums">
                           {t('common.songsCount', { count: tracksInPl.length })}
                         </p>
                       </div>
                       {tracksInPl.length > 0 && (
                         <button
                           type="button"
-                          onClick={() =>
-                            playPlaylist(activeLocalPlaylist.id, 0)
-                          }
+                          onClick={() => playPlaylist(activeLocalPlaylist.id, 0)}
                           aria-label={`${t('common.play')} ${activeLocalPlaylist.name}`}
                           className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                         >
@@ -1139,6 +1524,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       ) : (
                         tracksInPl.map((tr, idx) => {
                           const isActive = currentTrack?.id === tr.id;
+                          const menuKey = `pl-local-${tr.id}-${idx}`;
+                          const menuOpen = menuTarget?.key === menuKey;
                           return (
                             <div
                               key={`${tr.id}-${idx}`}
@@ -1147,10 +1534,12 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                                   ? togglePlay()
                                   : playPlaylist(activeLocalPlaylist.id, idx)
                               }
-                              className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors ${
+                              className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
                                 isActive
                                   ? 'bg-white/15'
-                                  : 'hover:bg-white/[0.08]'
+                                  : menuOpen
+                                    ? 'bg-white/10'
+                                    : 'hover:bg-white/[0.08]'
                               }`}
                             >
                               <ArtworkImage
@@ -1167,24 +1556,41 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                                 </p>
                               </div>
                               <div
-                                className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
+                                className="flex items-center gap-0.5 shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                               >
                                 <button
                                   type="button"
-                                  onClick={() => playNext(tr.id, tr)}
-                                  title={t('common.playNext')}
-                                  className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                                  onClick={() => void addToQueue(tr.id, tr)}
+                                  title={t('common.addToQueue')}
+                                  aria-label={`${t('common.addToQueue')}: ${tr.title}`}
+                                  className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                                 >
-                                  <CornerDownRight className="w-3 h-3" />
+                                  <ListPlus className="w-3.5 h-3.5" />
                                 </button>
                                 <button
                                   type="button"
-                                  onClick={() => addToQueue(tr.id, tr)}
-                                  title={t('common.addToQueue')}
-                                  className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                                  onClick={(e) =>
+                                    openTrackMenu(e, {
+                                      key: menuKey,
+                                      kind: 'track',
+                                      track: tr,
+                                      onPlayNow: () =>
+                                        playPlaylist(
+                                          activeLocalPlaylist.id,
+                                          idx
+                                        ),
+                                    })
+                                  }
+                                  aria-label={`${t('queue.itemActions')}: ${tr.title}`}
+                                  aria-expanded={menuOpen}
+                                  className={`p-1.5 rounded-lg transition-colors ${
+                                    menuOpen
+                                      ? 'bg-white/18 text-white'
+                                      : 'text-zinc-400 hover:text-white hover:bg-white/15'
+                                  }`}
                                 >
-                                  <ListPlus className="w-3 h-3" />
+                                  <MoreHorizontal className="w-3.5 h-3.5" />
                                 </button>
                               </div>
                             </div>
@@ -1203,7 +1609,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               </div>
             ) : activeSpotifyPlaylist ? (
               <>
-                <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10">
+                <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10 min-w-0">
                   <ArtworkImage
                     src={activeSpotifyPlaylist.artwork}
                     alt={activeSpotifyPlaylist.title}
@@ -1221,16 +1627,23 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                     >
                       {activeSpotifyPlaylist.title}
                     </button>
-                    <p className="text-[11px] text-zinc-400 truncate">
+                    <p className="text-[11px] text-zinc-400 truncate tabular-nums">
                       {activeSpotifyPlaylist.ownerName} ·{' '}
-                      {t('common.songsCount', { count: activeSpotifyPlaylist.tracks.length })}
+                      {t('common.songsCount', {
+                        count: activeSpotifyPlaylist.tracks.length,
+                      })}
                     </p>
                   </div>
                   {activeSpotifyPlaylist.tracks.length > 0 && (
                     <button
                       type="button"
                       onClick={() =>
-                        playTrackList(activeSpotifyPlaylist.tracks, 0)
+                        playTrackList(
+                          activeSpotifyPlaylist.tracks,
+                          0,
+                          false,
+                          activeSpotifyPlaylist.title
+                        )
                       }
                       aria-label={`${t('common.play')} ${activeSpotifyPlaylist.title}`}
                       className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
@@ -1243,16 +1656,27 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 <div className="space-y-0.5">
                   {activeSpotifyPlaylist.tracks.map((tr, idx) => {
                     const isActive = currentTrack?.id === tr.id;
+                    const menuKey = `pl-sp-${tr.id}-${idx}`;
+                    const menuOpen = menuTarget?.key === menuKey;
                     return (
                       <div
                         key={`${tr.id}-${idx}`}
                         onClick={() =>
                           isActive
                             ? togglePlay()
-                            : playTrackList(activeSpotifyPlaylist.tracks, idx)
+                            : playTrackList(
+                                activeSpotifyPlaylist.tracks,
+                                idx,
+                                false,
+                                activeSpotifyPlaylist.title
+                              )
                         }
-                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors ${
-                          isActive ? 'bg-white/15' : 'hover:bg-white/[0.08]'
+                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                          isActive
+                            ? 'bg-white/15'
+                            : menuOpen
+                              ? 'bg-white/10'
+                              : 'hover:bg-white/[0.08]'
                         }`}
                       >
                         <ArtworkImage
@@ -1269,24 +1693,43 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           </p>
                         </div>
                         <div
-                          className="flex items-center gap-0.5 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity shrink-0"
+                          className="flex items-center gap-0.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           <button
                             type="button"
-                            onClick={() => playNext(tr.id, tr)}
-                            title={t('common.playNext')}
-                            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            onClick={() => void addToQueue(tr.id, tr)}
+                            title={t('common.addToQueue')}
+                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
+                            className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
-                            <CornerDownRight className="w-3 h-3" />
+                            <ListPlus className="w-3.5 h-3.5" />
                           </button>
                           <button
                             type="button"
-                            onClick={() => addToQueue(tr.id, tr)}
-                            title={t('common.addToQueue')}
-                            className="p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            onClick={(e) =>
+                              openTrackMenu(e, {
+                                key: menuKey,
+                                kind: 'track',
+                                track: tr,
+                                onPlayNow: () =>
+                                  playTrackList(
+                                    activeSpotifyPlaylist.tracks,
+                                    idx,
+                                    false,
+                                    activeSpotifyPlaylist.title
+                                  ),
+                              })
+                            }
+                            aria-label={`${t('queue.itemActions')}: ${tr.title}`}
+                            aria-expanded={menuOpen}
+                            className={`p-1.5 rounded-lg transition-colors ${
+                              menuOpen
+                                ? 'bg-white/18 text-white'
+                                : 'text-zinc-400 hover:text-white hover:bg-white/15'
+                            }`}
                           >
-                            <ListPlus className="w-3 h-3" />
+                            <MoreHorizontal className="w-3.5 h-3.5" />
                           </button>
                         </div>
                       </div>
@@ -1299,91 +1742,441 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         )}
       </div>
 
-      {/* Portal Context Menu for Queue Items */}
-      {contextRow &&
+      {/* Unified High-Contrast Viewport-Clamped Portal Context Menu */}
+      {menuTarget &&
+        menuCoords &&
         createPortal(
           <div
             ref={contextMenuRef}
+            role="menu"
+            aria-label={t('queue.itemActions')}
             onClick={(e) => e.stopPropagation()}
             style={{
               position: 'fixed',
-              left: `${contextRow.left}px`,
-              top: `${contextRow.top}px`,
+              left: `${menuCoords.left}px`,
+              top: `${menuCoords.top}px`,
+              width: `${menuCoords.width}px`,
+              maxHeight: `${menuCoords.maxHeight}px`,
             }}
-            className="w-[200px] rounded-2xl vybe-glass-strong border border-white/15 p-1.5 z-[140] shadow-2xl space-y-0.5 text-xs"
+            className="flex flex-col rounded-2xl vybe-glass-strong border border-white/18 p-1.5 z-[155] shadow-2xl overflow-y-auto vybe-scroll text-xs"
           >
-            <button
-              type="button"
-              onClick={() => {
-                const targetPos = activeQueueIdx >= 0 ? activeQueueIdx + 1 : 0;
-                if (contextRow.queueIdx !== targetPos) {
-                  moveQueueItem(contextRow.queueIdx, targetPos);
-                }
-                setContextRow(null);
-              }}
-              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
-            >
-              <CornerDownRight className="w-3.5 h-3.5" />
-              <span>{t('common.playNext')}</span>
-            </button>
+            {/* Track Summary Header */}
+            <div className="flex items-center gap-2 px-2 py-1.5 mb-1 border-b border-white/10 min-w-0">
+              <ArtworkImage
+                src={menuTarget.track.artwork}
+                alt={menuTarget.track.title}
+                className="w-7 h-7 rounded-md object-cover shrink-0 bg-zinc-900"
+              />
+              <div className="min-w-0 flex-1">
+                <p className="text-[11px] font-semibold text-white truncate">
+                  {menuTarget.track.title}
+                </p>
+                <p className="text-[10px] text-zinc-400 truncate">
+                  {menuTarget.track.artistName}
+                </p>
+              </div>
+            </div>
 
-            {spotifyStatus?.authenticated &&
-              contextRow.track.sourceType === 'spotify' && (
+            {menuTarget.onPlayNow && (
+              <button
+                type="button"
+                role="menuitem"
+                onClick={() => {
+                  const fn = menuTarget.onPlayNow;
+                  closeContextMenu();
+                  fn?.();
+                }}
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-100 hover:text-white hover:bg-white/12 text-left transition-colors"
+              >
+                <Play className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{t('queue.playThisTrack')}</span>
+              </button>
+            )}
+
+            {/* Queue Ordering & Insertion Actions */}
+            {menuTarget.kind === 'manual' &&
+              menuTarget.manualItem &&
+              !menuTarget.manualItem.syncedRemote &&
+              typeof menuTarget.manualIndex === 'number' && (
+                <>
+                  {menuTarget.manualIndex > 0 && (
+                    <button
+                      type="button"
+                      role="menuitem"
+                      onClick={() => {
+                        moveManualQueueItem(menuTarget.manualIndex!, 0);
+                        closeContextMenu();
+                      }}
+                      className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
+                    >
+                      <ArrowUpToLine className="w-3.5 h-3.5 shrink-0" />
+                      <span className="truncate">{t('queue.moveToTop')}</span>
+                    </button>
+                  )}
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={menuTarget.manualIndex <= 0}
+                    onClick={() => {
+                      moveManualQueueItem(
+                        menuTarget.manualIndex!,
+                        menuTarget.manualIndex! - 1
+                      );
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 disabled:opacity-35 disabled:pointer-events-none text-left transition-colors"
+                  >
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('common.moveUp')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={
+                      menuTarget.manualIndex >= manualEntries.length - 1
+                    }
+                    onClick={() => {
+                      moveManualQueueItem(
+                        menuTarget.manualIndex!,
+                        menuTarget.manualIndex! + 1
+                      );
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 disabled:opacity-35 disabled:pointer-events-none text-left transition-colors"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('common.moveDown')}</span>
+                  </button>
+                </>
+              )}
+
+            {menuTarget.kind === 'context' &&
+              typeof menuTarget.contextQueueIdx === 'number' && (
+                <>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void playNext(menuTarget.track.id, menuTarget.track);
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
+                  >
+                    <CornerDownRight className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('common.playNext')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      void addToQueue(menuTarget.track.id, menuTarget.track);
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
+                  >
+                    <ListPlus className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('common.addToQueue')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={menuTarget.isFirstMovableContext}
+                    onClick={() => {
+                      moveQueueItem(
+                        menuTarget.contextQueueIdx!,
+                        menuTarget.contextQueueIdx! - 1
+                      );
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 disabled:opacity-35 disabled:pointer-events-none text-left transition-colors"
+                  >
+                    <ChevronUp className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('common.moveUp')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    role="menuitem"
+                    disabled={menuTarget.isLastMovableContext}
+                    onClick={() => {
+                      moveQueueItem(
+                        menuTarget.contextQueueIdx!,
+                        menuTarget.contextQueueIdx! + 1
+                      );
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 disabled:opacity-35 disabled:pointer-events-none text-left transition-colors"
+                  >
+                    <ChevronDown className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('common.moveDown')}</span>
+                  </button>
+                </>
+              )}
+
+            {(menuTarget.kind === 'track' || menuTarget.kind === 'remote') && (
+              <>
                 <button
                   type="button"
-                  onClick={() => void handleSendToSpotifyQueue(contextRow.track)}
-                  className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
+                  role="menuitem"
+                  onClick={() => {
+                    void playNext(menuTarget.track.id, menuTarget.track);
+                    closeContextMenu();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
                 >
-                  <Radio className="w-3.5 h-3.5 text-emerald-400" />
-                  <span>{t('queue.spotifyEnqueue')}</span>
+                  <CornerDownRight className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t('common.playNext')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => {
+                    void addToQueue(menuTarget.track.id, menuTarget.track);
+                    closeContextMenu();
+                  }}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
+                >
+                  <ListPlus className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t('common.addToQueue')}</span>
+                </button>
+              </>
+            )}
+
+            {/* Inline Expandable Add to Playlist Submenu */}
+            <button
+              type="button"
+              role="menuitem"
+              aria-expanded={playlistSubOpen}
+              onClick={() => setPlaylistSubOpen((v) => !v)}
+              className="w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
+            >
+              <span className="flex items-center gap-2.5 min-w-0">
+                <ListMusic className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{t('common.addToPlaylist')}</span>
+              </span>
+              <ChevronRight
+                className={`w-3.5 h-3.5 shrink-0 transition-transform ${
+                  playlistSubOpen ? 'rotate-90 text-white' : ''
+                }`}
+              />
+            </button>
+
+            {playlistSubOpen && (
+              <div className="mx-1 mb-1 p-1 rounded-xl bg-black/35 border border-white/10 max-h-40 overflow-y-auto vybe-scroll space-y-0.5">
+                {playlists.length === 0 &&
+                editableSpotifyPlaylists.length === 0 ? (
+                  <p className="px-2 py-1.5 text-[11px] text-zinc-400">
+                    {t('playlist.noneYetHint')}
+                  </p>
+                ) : (
+                  <>
+                    {playlists.map((pl) => {
+                      const justAdded = addedPlaylistId === pl.id;
+                      const alreadyIn = pl.trackIds.includes(
+                        menuTarget.track.id
+                      );
+                      return (
+                        <button
+                          key={pl.id}
+                          type="button"
+                          onClick={() => {
+                            addTrackToPlaylist(
+                              pl.id,
+                              menuTarget.track.id,
+                              menuTarget.track
+                            );
+                            setAddedPlaylistId(pl.id);
+                            window.setTimeout(() => closeContextMenu(), 420);
+                          }}
+                          className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] text-zinc-200 hover:text-white hover:bg-white/10 text-left"
+                        >
+                          <span className="truncate">{pl.name}</span>
+                          {justAdded || alreadyIn ? (
+                            <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                          ) : (
+                            <span className="text-[10px] text-zinc-400 tabular-nums shrink-0">
+                              {pl.trackIds.length}
+                            </span>
+                          )}
+                        </button>
+                      );
+                    })}
+
+                    {editableSpotifyPlaylists.length > 0 &&
+                      Boolean(menuTrackUri) && (
+                        <div className="pt-1 mt-1 border-t border-white/10 space-y-0.5">
+                          <p className="px-2 py-0.5 text-[9px] uppercase tracking-wider text-emerald-300/80">
+                            {t('queue.spotifyPlaylistsGroup')}
+                          </p>
+                          {editableSpotifyPlaylists.map((pl) => {
+                            const justAdded = addedPlaylistId === pl.id;
+                            const busy = busySpotifyPlId === pl.id;
+                            return (
+                              <button
+                                key={pl.id}
+                                type="button"
+                                disabled={Boolean(busySpotifyPlId)}
+                                onClick={async () => {
+                                  if (!menuTrackUri) return;
+                                  setBusySpotifyPlId(pl.id);
+                                  setPlaylistSubError(null);
+                                  try {
+                                    await addTracksToSpotifyPlaylist(pl.id, [
+                                      menuTrackUri,
+                                    ]);
+                                    setAddedPlaylistId(pl.id);
+                                    void refreshHomeFeed(true);
+                                    window.setTimeout(
+                                      () => closeContextMenu(),
+                                      480
+                                    );
+                                  } catch (err) {
+                                    setPlaylistSubError(
+                                      err instanceof Error
+                                        ? err.message
+                                        : 'Failed to add to Spotify playlist.'
+                                    );
+                                  } finally {
+                                    setBusySpotifyPlId(null);
+                                  }
+                                }}
+                                className="w-full flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg text-[11px] text-zinc-200 hover:text-white hover:bg-emerald-500/15 text-left"
+                              >
+                                <span className="truncate">{pl.title}</span>
+                                {busy ? (
+                                  <Loader2 className="w-3 h-3 animate-spin text-emerald-300 shrink-0" />
+                                ) : justAdded ? (
+                                  <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                                ) : (
+                                  <span className="text-[10px] text-zinc-400 tabular-nums shrink-0">
+                                    {pl.trackCount}
+                                  </span>
+                                )}
+                              </button>
+                            );
+                          })}
+                        </div>
+                      )}
+                  </>
+                )}
+                {playlistSubError && (
+                  <p className="px-2 py-1 text-[10px] text-rose-300 leading-snug">
+                    {playlistSubError}
+                  </p>
+                )}
+              </div>
+            )}
+
+            {spotifyStatus?.authenticated &&
+              menuTarget.track.sourceType === 'spotify' &&
+              !menuTarget.manualItem?.syncedRemote &&
+              menuTarget.kind !== 'remote' && (
+                <button
+                  type="button"
+                  role="menuitem"
+                  onClick={() => void handleSendToSpotifyQueue(menuTarget.track)}
+                  className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
+                >
+                  <Radio className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                  <span className="truncate">{t('queue.spotifyEnqueue')}</span>
                 </button>
               )}
 
-            {contextRow.track.albumId?.startsWith('sp-alb-') && (
+            {menuTarget.track.albumId?.startsWith('sp-alb-') && (
               <button
                 type="button"
+                role="menuitem"
                 onClick={() => {
-                  navigateTo('album', { albumId: contextRow.track.albumId });
-                  setContextRow(null);
+                  const albId = menuTarget.track.albumId;
+                  closeContextMenu();
+                  navigateTo('album', { albumId: albId });
                 }}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
+                className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
               >
-                <Disc3 className="w-3.5 h-3.5" />
-                <span>{t('queue.goToAlbum')}</span>
+                <Disc3 className="w-3.5 h-3.5 shrink-0" />
+                <span className="truncate">{t('queue.goToAlbum')}</span>
               </button>
             )}
 
             <button
               type="button"
+              role="menuitem"
               onClick={() => {
-                navigateTo('artist', {
-                  artistId: contextRow.track.artistId || undefined,
-                  artistName: contextRow.track.artistName,
-                });
-                setContextRow(null);
+                const aId = menuTarget.track.artistId || undefined;
+                const aName = menuTarget.track.artistName;
+                closeContextMenu();
+                navigateTo('artist', { artistId: aId, artistName: aName });
               }}
-              className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/10 text-left"
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
             >
-              <User className="w-3.5 h-3.5" />
-              <span>{t('queue.goToArtist')}</span>
+              <User className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t('queue.goToArtist')}</span>
             </button>
 
-            <div className="pt-0.5 mt-0.5 border-t border-white/10">
-              <button
-                type="button"
-                onClick={() => {
-                  removeFromQueue(contextRow.queueIdx);
-                  setContextRow(null);
-                }}
-                className="w-full flex items-center gap-2 px-2.5 py-2 rounded-xl text-rose-300 hover:bg-rose-500/15 text-left"
-              >
-                <Trash2 className="w-3.5 h-3.5" />
-                <span>{t('queue.removeFromQueue')}</span>
-              </button>
-            </div>
+            {/* Queue Removal Section */}
+            {menuTarget.kind === 'manual' && menuTarget.manualItem && (
+              <div className="pt-1 mt-1 border-t border-white/10">
+                {menuTarget.manualItem.syncedRemote ? (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      removeManualQueueItem(menuTarget.manualItem!.uid);
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-start gap-2 px-2.5 py-2 rounded-xl text-zinc-400 hover:text-zinc-200 hover:bg-white/10 text-left transition-colors"
+                  >
+                    <Radio className="w-3.5 h-3.5 text-emerald-400 shrink-0 mt-0.5" />
+                    <span className="text-[11px] leading-snug">
+                      {t('queue.spotifyRemoteReadOnly')}
+                    </span>
+                  </button>
+                ) : (
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      removeManualQueueItem(menuTarget.manualItem!.uid);
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-rose-300 hover:bg-rose-500/18 text-left transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('queue.removeFromQueue')}</span>
+                  </button>
+                )}
+              </div>
+            )}
+
+            {menuTarget.kind === 'context' &&
+              typeof menuTarget.contextQueueIdx === 'number' && (
+                <div className="pt-1 mt-1 border-t border-white/10">
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      removeFromQueue(menuTarget.contextQueueIdx!);
+                      closeContextMenu();
+                    }}
+                    className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-rose-300 hover:bg-rose-500/18 text-left transition-colors"
+                  >
+                    <Trash2 className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('queue.removeFromQueue')}</span>
+                  </button>
+                </div>
+              )}
           </div>,
           document.body
         )}
     </aside>
+  );
+
+  if (embedded) {
+    return panelCard;
+  }
+
+  return (
+    <div className="fixed inset-x-3 sm:inset-x-auto sm:left-5 top-[72px] sm:top-1/2 sm:-translate-y-1/2 z-30 sm:w-72 xl:w-80 h-[min(68vh,540px)] sm:h-[min(60vh,560px)] pointer-events-auto">
+      {panelCard}
+    </div>
   );
 }

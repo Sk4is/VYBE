@@ -158,7 +158,7 @@ export function isNearEndPauseCandidate(params: {
   } = params;
   if (!hasStartedPlayback || isPlaying || userPausedRecently) return false;
   if (durSec <= 2) return false;
-  const threshold = durSec > 12 ? 3.5 : 2.6;
+  const threshold = durSec > 12 ? 5.2 : 2.8;
   const effectivePos = Math.max(posSec, projectedPosSec ?? 0);
   return effectivePos >= durSec - threshold && posSec >= durSec - threshold;
 }

@@ -289,6 +289,12 @@ export const EN_TRANSLATIONS = {
   'queue.artistsTab': 'Artists',
   'queue.albumsTab': 'Albums',
   'queue.sourcesTab': 'Sources',
+  'queue.tabPlaylists': 'Playlists',
+  'queue.moveToTop': 'Move to top',
+  'queue.syncedRemoteBadge': 'Spotify Device',
+  'queue.openAlbum': 'Open album',
+  'queue.openArtist': 'Open artist',
+  'queue.openPlaylist': 'Open playlist',
 
   // Lyrics Engine
   'lyrics.synced': 'Synced Lyrics',
@@ -1376,6 +1382,12 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'queue.artistsTab': 'Artistas',
   'queue.albumsTab': 'Álbumes',
   'queue.sourcesTab': 'Fuentes',
+  'queue.tabPlaylists': 'Playlists',
+  'queue.moveToTop': 'Mover al inicio',
+  'queue.syncedRemoteBadge': 'Dispositivo Spotify',
+  'queue.openAlbum': 'Abrir álbum',
+  'queue.openArtist': 'Abrir artista',
+  'queue.openPlaylist': 'Abrir playlist',
 
   // Lyrics Engine
   'lyrics.synced': 'Letras sincronizadas',

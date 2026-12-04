@@ -41,6 +41,7 @@ export function AlbumDetailsView() {
     togglePlay,
     playNext,
     addToQueue,
+    addTracksToQueue,
     isAlbumSaved,
     toggleSaveAlbum,
     isFavoriteTrack,
@@ -191,14 +192,14 @@ export function AlbumDetailsView() {
     }
   };
 
-  const handleAddAllToQueue = () => {
+  const handleAddAllToQueue = async () => {
     if (!album) return;
-    for (const tr of album.tracks) {
-      if (tr.isPlayable !== false) {
-        addToQueue(tr.id, tr);
-      }
+    const res = await addTracksToQueue(album.tracks);
+    if (res.ok) {
+      setSaveNotice(res.message || t('album.addedAllQueue'));
+    } else if (res.message) {
+      setSaveNotice(res.message);
     }
-    setSaveNotice(t('album.addedAllQueue'));
   };
 
   const renderArtists = (
