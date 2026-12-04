@@ -66,7 +66,7 @@ export async function lookupAuthorizedCanvas(
   let url: URL;
   try {
     url = new URL(endpoint);
-    if (url.protocol !== 'https:' && url.hostname !== 'localhost') return null;
+    if (url.protocol !== 'https:' && !(url.protocol === 'http:' && url.hostname === 'localhost')) return null;
     if (trackId) url.searchParams.set('trackId', trackId);
     if (query.isrc) url.searchParams.set('isrc', query.isrc);
     url.searchParams.set('title', query.title);
