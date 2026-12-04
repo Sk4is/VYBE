@@ -47,7 +47,7 @@ export function SpotifyCanvasBackground() {
     activeView === 'home' && settings.backgroundMode === 'video');
   const videoUrl = canvas?.id === trackId ? canvas.url : null;
   const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
-  const artwork = currentTrack?.artwork || currentTrack?.officialArtwork || null;
+  const artwork = currentTrack?.officialArtwork || currentTrack?.artwork || null;
 
   return (
     <div
