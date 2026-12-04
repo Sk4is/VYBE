@@ -1,22 +1,60 @@
 /**
- * Optional, authorized Canvas lookup adapter.
- * No Spotify private API, session cookies or third-party scraping is used here.
- * An operator must provide an endpoint they are authorized to call.
+ * Authorized video matching. Matching metadata never grants rights to a video.
+ * The configured endpoint must serve a licensed catalogue, not Spotify private APIs.
  */
-export interface CanvasLookupResult {
-  trackId: string;
+export interface CanvasTrackQuery {
+  trackId?: string;
+  isrc?: string;
+  title: string;
+  artist: string;
+  album?: string;
+  durationMs?: number;
+}
+export interface CanvasCandidate {
   videoUrl: string;
+  trackId?: string;
+  isrc?: string;
+  title?: string;
+  artist?: string;
+  album?: string;
+  durationMs?: number;
+}
+const cache = new Map<string, string>();
+const spotifyIdPattern = /^[A-Za-z0-9]{22}$/;
+const normalize = (value?: string) => (value ?? '')
+  .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
+  .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+
+function score(candidate: CanvasCandidate, query: CanvasTrackQuery): number {
+  if (query.trackId && candidate.trackId === query.trackId) return 100;
+  if (query.isrc && candidate.isrc?.toUpperCase() === query.isrc.toUpperCase()) return 95;
+  if (!candidate.title || !candidate.artist) return -1;
+  if (normalize(candidate.title) !== normalize(query.title)) return -1;
+  if (normalize(candidate.artist) !== normalize(query.artist)) return -1;
+  if (query.durationMs && candidate.durationMs &&
+      Math.abs(query.durationMs - candidate.durationMs) > 4000) return -1;
+  if (query.album && candidate.album &&
+      normalize(candidate.album) !== normalize(query.album)) return -1;
+  return 80 + (query.album && candidate.album ? 10 : 0);
 }
 
-const cache = new Map<string, string | null>();
-const spotifyIdPattern = /^[A-Za-z0-9]{22}$/;
+function safeVideoUrl(raw: unknown): string | null {
+  if (typeof raw !== 'string') return null;
+  try {
+    const url = new URL(raw);
+    return url.protocol === 'https:' ? url.toString() : null;
+  } catch { return null; }
+}
 
 export async function lookupAuthorizedCanvas(
-  trackId: string,
+  query: CanvasTrackQuery,
   signal?: AbortSignal,
 ): Promise<string | null> {
-  if (!spotifyIdPattern.test(trackId)) return null;
-  if (cache.has(trackId)) return cache.get(trackId) ?? null;
+  const trackId = query.trackId && spotifyIdPattern.test(query.trackId)
+    ? query.trackId : undefined;
+  const key = [trackId, query.isrc, normalize(query.title),
+    normalize(query.artist), normalize(query.album)].join('|');
+  if (cache.has(key)) return cache.get(key)!;
 
   const endpoint = import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT as string | undefined;
   if (!endpoint) return null;
@@ -24,23 +62,35 @@ export async function lookupAuthorizedCanvas(
   try {
     url = new URL(endpoint);
     if (url.protocol !== 'https:' && url.hostname !== 'localhost') return null;
-    url.searchParams.set('trackId', trackId);
-  } catch {
-    return null;
-  }
+    if (trackId) url.searchParams.set('trackId', trackId);
+    if (query.isrc) url.searchParams.set('isrc', query.isrc);
+    url.searchParams.set('title', query.title);
+    url.searchParams.set('artist', query.artist);
+    if (query.album) url.searchParams.set('album', query.album);
+    if (query.durationMs) url.searchParams.set('durationMs', String(query.durationMs));
+  } catch { return null; }
 
   try {
     const response = await fetch(url.toString(), { signal, credentials: 'omit' });
     if (!response.ok) return null;
     const payload: unknown = await response.json();
     if (!payload || typeof payload !== 'object') return null;
-    const candidate = (payload as { videoUrl?: unknown }).videoUrl;
-    if (typeof candidate !== 'string') return null;
-    const video = new URL(candidate);
-    if (video.protocol !== 'https:') return null;
-    cache.set(trackId, video.toString());
-    return video.toString();
-  } catch {
-    return null;
-  }
+    const body = payload as { videoUrl?: unknown; candidates?: unknown };
+    // Legacy exact-ID provider contract: only trust when a valid ID was requested.
+    const direct = trackId ? safeVideoUrl(body.videoUrl) : null;
+    if (direct) {
+      cache.set(key, direct);
+      return direct;
+    }
+    if (!Array.isArray(body.candidates)) return null;
+    const matches = body.candidates
+      .filter((c): c is CanvasCandidate => Boolean(c && typeof c === 'object'))
+      .map(c => ({ candidate: c, rank: score(c, { ...query, trackId }) }))
+      .filter(x => x.rank >= 80 && safeVideoUrl(x.candidate.videoUrl))
+      .sort((a, b) => b.rank - a.rank);
+    if (!matches.length || (matches.length > 1 && matches[0].rank === matches[1].rank)) return null;
+    const selected = safeVideoUrl(matches[0].candidate.videoUrl);
+    if (selected) cache.set(key, selected);
+    return selected;
+  } catch { return null; }
 }
