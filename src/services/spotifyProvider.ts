@@ -3,6 +3,7 @@ import {
   SpotifyAlbumSummary,
   SpotifyArtistAlbumGroup,
   SpotifyArtistProfileData,
+  SpotifyConnectDevice,
   SpotifyHomeFeed,
   SpotifyPlaylistDetailData,
   SpotifySearchFilter,
@@ -670,5 +671,57 @@ export async function fetchSpotifyPlayerState(signal?: AbortSignal): Promise<{
   } catch {
     return null;
   }
+}
+
+export async function fetchSpotifyDevices(
+  signal?: AbortSignal
+): Promise<SpotifyConnectDevice[]> {
+  const res = await fetch('/api/spotify/player/devices', {
+    signal,
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  const data = (await res.json()) as { devices?: SpotifyConnectDevice[] };
+  return Array.isArray(data.devices) ? data.devices : [];
+}
+
+export async function transferSpotifyPlayback(
+  deviceId: string,
+  play = false
+): Promise<{ ok: boolean; deviceId: string }> {
+  const res = await fetch('/api/spotify/player/transfer', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({ deviceId, play }),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
+}
+
+export async function playSpotifyOnDevice(
+  uri: string,
+  deviceId?: string | null,
+  positionMs?: number
+): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/spotify/player/play', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({
+      uri,
+      ...(deviceId ? { deviceId } : {}),
+      ...(typeof positionMs === 'number' ? { positionMs } : {}),
+    }),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
 }
 

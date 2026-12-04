@@ -7,6 +7,7 @@ import {
   PanelGeometry,
   PlaybackBarConfig,
   PlaybackBarPresetId,
+  VisualizerConfig,
 } from '../types/music';
 
 export interface LayoutPresetMeta {
@@ -542,4 +543,76 @@ export function getModuleDefaultGeometry(
       visible: true,
     }
   );
+}
+
+export function createDefaultVisualizerConfig(
+  preset: LayoutPresetId = 'cinematic-minimal'
+): VisualizerConfig {
+  const base: VisualizerConfig = {
+    enabled: true,
+    presentation: 'fullscreen',
+    centeredSizePx: 380,
+    centeredRadiusPx: 28,
+    centeredGlassFrame: true,
+    performanceProfile: 'balanced',
+    intensity: 85,
+    speed: 100,
+    particleDensity: 65,
+    waveSmoothness: 76,
+    glowIntensity: 72,
+    blurPx: 0,
+    artworkColorAdaptation: true,
+    edgeWavesVisible: true,
+    edgeWaveIntensity: 72,
+    reducedMotionMode: 'system',
+  };
+
+  if (preset === 'aether') {
+    return {
+      ...base,
+      intensity: 76,
+      speed: 88,
+      particleDensity: 45,
+      waveSmoothness: 88,
+      glowIntensity: 56,
+      blurPx: 4,
+      edgeWaveIntensity: 54,
+    };
+  }
+
+  if (preset === 'nocturne') {
+    return {
+      ...base,
+      intensity: 82,
+      speed: 82,
+      particleDensity: 52,
+      waveSmoothness: 84,
+      glowIntensity: 64,
+      centeredRadiusPx: 14,
+      edgeWaveIntensity: 68,
+    };
+  }
+
+  if (preset === 'orbit-player') {
+    return {
+      ...base,
+      intensity: 88,
+      speed: 105,
+      particleDensity: 78,
+      glowIntensity: 82,
+      edgeWaveIntensity: 78,
+    };
+  }
+
+  if (preset === 'music-hub') {
+    return {
+      ...base,
+      intensity: 74,
+      particleDensity: 48,
+      blurPx: 6,
+      edgeWaveIntensity: 58,
+    };
+  }
+
+  return base;
 }

@@ -1,6 +1,7 @@
 import { RGBTuple, ThemePalette } from '../types/music';
 
 const paletteCache = new Map<string, ThemePalette>();
+const albumPaletteCache = new Map<string, ThemePalette>();
 
 export const DEFAULT_OBSIDIAN_PALETTE: ThemePalette = {
   primary: [110, 128, 165],
@@ -136,7 +137,7 @@ function harmonizePaletteFromColors(
       accentLum = Math.max(0.62, Math.min(0.78, tl + 0.14));
     }
   }
-  const accent = hslToRgb(accentSourceHue, accentSat, accentLum);
+  const accent = hslToRgb(accentSourceHue, accentSat, Math.max(0.58, accentLum));
   const glow = hslToRgb(
     ph,
     isNeutral ? 0.14 : Math.min(0.94, primarySat + 0.08),
@@ -146,8 +147,8 @@ function harmonizePaletteFromColors(
   const [secH, secS] = rgbToHsl(secondary[0], secondary[1], secondary[2]);
   const deep = hslToRgb(
     secH,
-    isNeutral ? 0.12 : Math.max(0.28, Math.min(0.72, secS)),
-    0.09
+    isNeutral ? 0.12 : Math.max(0.24, Math.min(0.65, secS)),
+    0.085
   );
 
   return {
@@ -386,12 +387,19 @@ async function extractSingleArtworkPalette(
 
 /**
  * Extracts a vivid, coherent 5-color palette from official album artwork
- * via the allowlisted server thumbnail proxy.
+ * via the allowlisted server thumbnail proxy, with URL & album-ID caching.
  */
 export async function extractPaletteFromArtwork(
   artworkSources: string | string[],
-  fallback: ThemePalette
+  fallback: ThemePalette,
+  albumCacheKey?: string
 ): Promise<ThemePalette> {
+  const cleanAlbumKey = albumCacheKey?.trim() || '';
+  if (cleanAlbumKey) {
+    const albumHit = albumPaletteCache.get(cleanAlbumKey);
+    if (albumHit) return albumHit;
+  }
+
   const candidates = Array.from(
     new Set(
       (Array.isArray(artworkSources) ? artworkSources : [artworkSources])
@@ -402,7 +410,16 @@ export async function extractPaletteFromArtwork(
 
   for (const url of candidates) {
     const palette = await extractSingleArtworkPalette(url);
-    if (palette) return palette;
+    if (palette) {
+      if (cleanAlbumKey) {
+        if (albumPaletteCache.size > 400) {
+          const oldest = albumPaletteCache.keys().next().value;
+          if (oldest) albumPaletteCache.delete(oldest);
+        }
+        albumPaletteCache.set(cleanAlbumKey, palette);
+      }
+      return palette;
+    }
   }
 
   return fallback;

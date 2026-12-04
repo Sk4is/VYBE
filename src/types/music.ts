@@ -464,6 +464,65 @@ export interface VideoWindowState {
 
 export type LeftPanelMode = 'album' | 'artist' | 'playlist' | 'queue';
 
+export type VisualizerPresentation = 'fullscreen' | 'centered';
+
+export type VisualizerPerformanceProfile =
+  | 'performance'
+  | 'balanced'
+  | 'quality';
+
+export type VisualizerReducedMotionMode = 'system' | 'always' | 'off';
+
+export type VisualizerAudioMode = 'real-audio' | 'playback-sync' | 'ambient';
+
+export interface VisualizerConfig {
+  enabled: boolean;
+  presentation: VisualizerPresentation;
+  centeredSizePx: number;
+  centeredRadiusPx: number;
+  centeredGlassFrame: boolean;
+  performanceProfile: VisualizerPerformanceProfile;
+  intensity: number; // 0..100
+  speed: number; // 15..160 (%)
+  particleDensity: number; // 0..100
+  waveSmoothness: number; // 0..100
+  glowIntensity: number; // 0..100
+  blurPx: number; // 0..24
+  artworkColorAdaptation: boolean;
+  edgeWavesVisible: boolean;
+  edgeWaveIntensity: number; // 0..100
+  reducedMotionMode: VisualizerReducedMotionMode;
+}
+
+export interface SpotifyConnectDevice {
+  id: string;
+  name: string;
+  type: string;
+  isActive: boolean;
+  isPrivateSession: boolean;
+  isRestricted: boolean;
+  volumePercent: number | null;
+  supportsVolume: boolean;
+}
+
+export interface SpotifyPlaybackCompatibility {
+  checked: boolean;
+  drmSupported: boolean;
+  emeAvailable: boolean;
+  widevineSupported: boolean;
+  secureContext: boolean;
+  browserName: string;
+  isLikelyUnsupportedBrowser: boolean;
+  reason: string | null;
+  sdkFailureCode:
+    | 'EME_UNSUPPORTED'
+    | 'ACCOUNT_NOT_PREMIUM'
+    | 'TIMEOUT'
+    | 'AUTH_ERROR'
+    | null;
+  sdkFailureMessage: string | null;
+}
+
 export interface VybeSettings {
   visualMode: VisualMode;
   backgroundMode: BackgroundMode;
@@ -474,6 +533,9 @@ export interface VybeSettings {
   >;
   clockByPreset: Partial<Record<LayoutPresetId, ClockConfig>>;
   playbackBarByPreset: Partial<Record<LayoutPresetId, PlaybackBarConfig>>;
+  visualizer: VisualizerConfig;
+  visualizerByPreset: Partial<Record<LayoutPresetId, VisualizerConfig>>;
+  lyricsHiddenInLyricsMode: boolean;
   videoWindow: VideoWindowState;
   activeMusicSource: MusicSourceFilter;
   leftPanelMode: LeftPanelMode;

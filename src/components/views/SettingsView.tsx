@@ -4,10 +4,14 @@ import {
   ChevronDown,
   ChevronUp,
   Database,
+  ExternalLink,
   Eye,
+  MonitorSpeaker,
   Move,
   RefreshCw,
   RotateCcw,
+  ShieldAlert,
+  Sparkles,
   Trash2,
   Upload,
 } from 'lucide-react';
@@ -49,8 +53,13 @@ import {
   PlaybackBarSpacing,
   PlaybackBarTypography,
   VisibilityMode,
+  VisualizerConfig,
+  VisualizerPerformanceProfile,
+  VisualizerPresentation,
+  VisualizerReducedMotionMode,
   VybeDiagnosticsSnapshot,
 } from '../../types/music';
+import { ImmersiveMusicCanvas } from '../ImmersiveMusicCanvas';
 import { LargeClock } from '../LargeClock';
 import {
   InteractiveLayoutPreviewStage,
@@ -68,6 +77,7 @@ type SettingsTabId =
   | 'playback-bar'
   | 'clock'
   | 'lyrics'
+  | 'visualizer'
   | 'background'
   | 'interface-audio';
 
@@ -77,6 +87,7 @@ const SETTINGS_TABS: { id: SettingsTabId; label: string }[] = [
   { id: 'playback-bar', label: 'Playback Bar' },
   { id: 'clock', label: 'Clock' },
   { id: 'lyrics', label: 'Lyrics' },
+  { id: 'visualizer', label: 'Visualizer' },
   { id: 'background', label: 'Background' },
   { id: 'interface-audio', label: 'Interface & Audio' },
 ];
@@ -100,11 +111,23 @@ export function SettingsView() {
     activePlaybackBarConfig,
     updatePlaybackBarConfig,
     resetPlaybackBarForPreset,
+    activeVisualizerConfig,
+    updateVisualizerConfig,
+    resetVisualizerForPreset,
     navigateTo,
     setVolume,
     audioAnalyserAvailable,
     spotifyStatus,
     spotifySdkReady,
+    spotifyCompatibility,
+    refreshSpotifyCompatibility,
+    spotifyDevices,
+    spotifyDevicesLoading,
+    selectedConnectDeviceId,
+    setSelectedConnectDeviceId,
+    refreshSpotifyDevices,
+    transferToConnectDevice,
+    playOnConnectDevice,
     refreshSpotifyStatus,
     currentTrack,
     isPlaying,
@@ -282,6 +305,47 @@ export function SettingsView() {
     resetPlaybackBarForPreset();
   };
 
+  // Draft state for Visualizer customization (live preview + Apply/Cancel/Reset)
+  const [draftVis, setDraftVis] = useState<VisualizerConfig>(
+    () => activeVisualizerConfig
+  );
+  const savedVisSnapshotRef = useRef<VisualizerConfig>(activeVisualizerConfig);
+  const lastVisPresetRef = useRef(settings.layoutPreset);
+  const visResetRequestedRef = useRef(false);
+
+  useEffect(() => {
+    if (
+      lastVisPresetRef.current !== settings.layoutPreset ||
+      visResetRequestedRef.current
+    ) {
+      lastVisPresetRef.current = settings.layoutPreset;
+      visResetRequestedRef.current = false;
+      setDraftVis(activeVisualizerConfig);
+      savedVisSnapshotRef.current = activeVisualizerConfig;
+    }
+  }, [settings.layoutPreset, activeVisualizerConfig]);
+
+  const updateDraftVis = (partial: Partial<VisualizerConfig>) => {
+    setDraftVis((prev) => ({ ...prev, ...partial }));
+  };
+
+  const visHasChanges =
+    JSON.stringify(draftVis) !== JSON.stringify(activeVisualizerConfig);
+
+  const handleApplyVis = () => {
+    updateVisualizerConfig(draftVis);
+    savedVisSnapshotRef.current = draftVis;
+  };
+
+  const handleCancelVis = () => {
+    setDraftVis(savedVisSnapshotRef.current);
+  };
+
+  const handleResetVis = () => {
+    visResetRequestedRef.current = true;
+    resetVisualizerForPreset();
+  };
+
   const backgroundModes: {
     id: BackgroundMode;
     title: string;
@@ -368,6 +432,12 @@ export function SettingsView() {
     audioAnalyserAvailable &&
     isPlaying &&
     settings.borderAudioReactive;
+
+  const visualizerReactivityLabel = isRealAnalysis
+    ? 'REAL AUDIO ANALYSIS'
+    : isPlaying
+      ? 'PLAYBACK-SYNCED AMBIENT'
+      : 'AMBIENT MOTION';
 
   return (
     <motion.div
@@ -1101,6 +1171,525 @@ export function SettingsView() {
                     />
                   )}
                 </div>
+              </div>
+            </div>
+          </section>
+        )}
+
+        {/* 2b. Visualizer Customization (Live Preview + Apply/Cancel/Reset per Preset) */}
+        {showSection('visualizer') && (
+          <section className="space-y-4">
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div>
+                <div className="flex items-center gap-2 flex-wrap">
+                  <h2 className="font-display text-base font-semibold text-white">
+                    Visualizer Environment
+                  </h2>
+                  {visHasChanges && (
+                    <span className="px-2 py-0.5 rounded-md text-[10px] font-semibold bg-amber-500/20 text-amber-200 border border-amber-400/30">
+                      Unsaved changes
+                    </span>
+                  )}
+                </div>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  Live shader preview &amp; visual tuning saved per{' '}
+                  <span className="text-zinc-200 font-medium">
+                    {
+                      LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset)
+                        ?.name
+                    }
+                  </span>{' '}
+                  preset. Performance profiles affect shader rendering only, never Spotify audio quality.
+                </p>
+              </div>
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={handleCancelVis}
+                  disabled={!visHasChanges}
+                  className="px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                >
+                  Cancel
+                </button>
+                <button
+                  type="button"
+                  onClick={handleApplyVis}
+                  disabled={!visHasChanges}
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                >
+                  <Check className="w-3.5 h-3.5" />
+                  <span>Apply</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={handleResetVis}
+                  className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>Reset Visualizer</span>
+                </button>
+              </div>
+            </div>
+
+            {/* Live Interactive Visualizer Preview Stage */}
+            <div
+              data-testid="live-visualizer-preview"
+              className="relative rounded-2xl border border-white/15 overflow-hidden min-h-[230px] flex items-center justify-center bg-[#040509]"
+            >
+              <ImmersiveMusicCanvas configOverride={draftVis} previewMode />
+              <div className="relative z-10 pointer-events-none flex flex-col items-center text-center px-4">
+                {draftVis.enabled ? (
+                  <div className="vybe-glass-subtle px-3.5 py-2 rounded-xl border border-white/15 backdrop-blur-md">
+                    <p className="text-xs font-semibold text-white">
+                      {draftVis.presentation === 'centered'
+                        ? 'Centered 1:1 Visualizer Frame'
+                        : 'Fullscreen Immersive Canvas'}
+                    </p>
+                    <p className="text-[11px] text-zinc-300 mt-0.5">
+                      {visualizerReactivityLabel} ·{' '}
+                      <span className="capitalize">{draftVis.performanceProfile}</span>{' '}
+                      profile
+                    </p>
+                  </div>
+                ) : (
+                  <div className="vybe-glass-subtle px-4 py-2.5 rounded-xl border border-white/15 text-xs text-zinc-300">
+                    Visualizer disabled — Obsidian backdrop active (zero shader GPU load)
+                  </div>
+                )}
+              </div>
+              <span className="absolute top-3 left-3 z-20 px-2 py-0.5 rounded-md text-[10px] font-medium bg-black/50 text-zinc-200 border border-white/10 backdrop-blur-md">
+                Live Visualizer Preview
+              </span>
+              <span
+                className={`absolute top-3 right-3 z-20 px-2 py-0.5 rounded-md text-[10px] font-mono-tabular font-semibold bg-black/50 border border-white/10 backdrop-blur-md ${
+                  isRealAnalysis ? 'text-emerald-300' : 'text-amber-200'
+                }`}
+              >
+                {visualizerReactivityLabel}
+              </span>
+            </div>
+
+            <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
+              {/* Enable + Presentation + Performance Profile */}
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      Enable music visualizer
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Turn off for pure dark backdrop with zero shader GPU/CPU work
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draftVis.enabled}
+                    onClick={() =>
+                      updateDraftVis({ enabled: !draftVis.enabled })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      draftVis.enabled ? 'bg-white/80' : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                        draftVis.enabled ? 'translate-x-5' : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      Presentation layout
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Fullscreen canvas or centered 1:1 visual frame
+                    </p>
+                  </div>
+                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
+                    {(
+                      [
+                        { id: 'fullscreen', label: 'Fullscreen' },
+                        { id: 'centered', label: 'Centered 1:1' },
+                      ] as { id: VisualizerPresentation; label: string }[]
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateDraftVis({ presentation: opt.id })}
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                          draftVis.presentation === opt.id
+                            ? 'bg-white/20 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      Performance profile
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Tunes shader resolution &amp; detail only (never audio bitrate)
+                    </p>
+                  </div>
+                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
+                    {(
+                      [
+                        { id: 'performance', label: 'Performance' },
+                        { id: 'balanced', label: 'Balanced' },
+                        { id: 'quality', label: 'Quality' },
+                      ] as { id: VisualizerPerformanceProfile; label: string }[]
+                    ).map((prof) => (
+                      <button
+                        key={prof.id}
+                        type="button"
+                        onClick={() =>
+                          updateDraftVis({ performanceProfile: prof.id })
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          draftVis.performanceProfile === prof.id
+                            ? 'bg-white/20 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {prof.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      Reduced motion
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      Follow OS preference or override visualizer motion
+                    </p>
+                  </div>
+                  <div className="flex items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
+                    {(
+                      [
+                        { id: 'system', label: 'System' },
+                        { id: 'always', label: 'Always' },
+                        { id: 'off', label: 'Full' },
+                      ] as { id: VisualizerReducedMotionMode; label: string }[]
+                    ).map((rm) => (
+                      <button
+                        key={rm.id}
+                        type="button"
+                        onClick={() =>
+                          updateDraftVis({ reducedMotionMode: rm.id })
+                        }
+                        className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          draftVis.reducedMotionMode === rm.id
+                            ? 'bg-white/20 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {rm.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+              </div>
+
+              {/* Centered Frame Tuning (shown when Centered 1:1 selected) */}
+              {draftVis.presentation === 'centered' && (
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 bg-white/[0.02]">
+                  <label className="space-y-1 text-xs text-zinc-300">
+                    <div className="flex justify-between">
+                      <span>Centered frame size</span>
+                      <span className="font-mono-tabular">
+                        {draftVis.centeredSizePx}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={240}
+                      max={560}
+                      value={draftVis.centeredSizePx}
+                      onChange={(e) =>
+                        updateDraftVis({
+                          centeredSizePx: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-white"
+                    />
+                  </label>
+
+                  <label className="space-y-1 text-xs text-zinc-300">
+                    <div className="flex justify-between">
+                      <span>Corner radius</span>
+                      <span className="font-mono-tabular">
+                        {draftVis.centeredRadiusPx}px
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={64}
+                      value={draftVis.centeredRadiusPx}
+                      onChange={(e) =>
+                        updateDraftVis({
+                          centeredRadiusPx: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-white"
+                    />
+                  </label>
+
+                  <div className="flex items-center justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-medium text-white">
+                        Glass frame border
+                      </p>
+                      <p className="text-[11px] text-zinc-400">
+                        Subtle rim &amp; glow shadow
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={draftVis.centeredGlassFrame}
+                      onClick={() =>
+                        updateDraftVis({
+                          centeredGlassFrame: !draftVis.centeredGlassFrame,
+                        })
+                      }
+                      className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+                        draftVis.centeredGlassFrame ? 'bg-white/80' : 'bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`block w-4 h-4 rounded-full bg-zinc-950 transition-transform ${
+                          draftVis.centeredGlassFrame
+                            ? 'translate-x-5'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+                </div>
+              )}
+
+              {/* Fluid Shader, Particle & Color Tuning */}
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Animation intensity</span>
+                    <span className="font-mono-tabular">
+                      {draftVis.intensity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={draftVis.intensity}
+                    onChange={(e) =>
+                      updateDraftVis({ intensity: Number(e.target.value) })
+                    }
+                    className="w-full accent-white"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Motion speed</span>
+                    <span className="font-mono-tabular">{draftVis.speed}%</span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={160}
+                    value={draftVis.speed}
+                    onChange={(e) =>
+                      updateDraftVis({ speed: Number(e.target.value) })
+                    }
+                    className="w-full accent-white"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Particle density</span>
+                    <span className="font-mono-tabular">
+                      {draftVis.particleDensity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={draftVis.particleDensity}
+                    onChange={(e) =>
+                      updateDraftVis({
+                        particleDensity: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-white"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Wave smoothness</span>
+                    <span className="font-mono-tabular">
+                      {draftVis.waveSmoothness}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={draftVis.waveSmoothness}
+                    onChange={(e) =>
+                      updateDraftVis({
+                        waveSmoothness: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-white"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Glow intensity</span>
+                    <span className="font-mono-tabular">
+                      {draftVis.glowIntensity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={draftVis.glowIntensity}
+                    onChange={(e) =>
+                      updateDraftVis({ glowIntensity: Number(e.target.value) })
+                    }
+                    className="w-full accent-white"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Background blur</span>
+                    <span className="font-mono-tabular">
+                      {draftVis.blurPx}px
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={24}
+                    value={draftVis.blurPx}
+                    onChange={(e) =>
+                      updateDraftVis({ blurPx: Number(e.target.value) })
+                    }
+                    className="w-full accent-white"
+                  />
+                </label>
+              </div>
+
+              {/* Artwork Palette Adaptation & Edge Waves */}
+              <div className="p-4 grid grid-cols-1 sm:grid-cols-3 gap-4 items-center">
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-white">
+                      Artwork color adaptation
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      Extract vivid theme hues from track artwork
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draftVis.artworkColorAdaptation}
+                    onClick={() =>
+                      updateDraftVis({
+                        artworkColorAdaptation:
+                          !draftVis.artworkColorAdaptation,
+                      })
+                    }
+                    className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+                      draftVis.artworkColorAdaptation
+                        ? 'bg-white/80'
+                        : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-zinc-950 transition-transform ${
+                        draftVis.artworkColorAdaptation
+                          ? 'translate-x-5'
+                          : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="flex items-center justify-between gap-3">
+                  <div>
+                    <p className="text-xs font-medium text-white">
+                      Perimeter edge waves
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      Ultra-thin neon waveform border lines
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draftVis.edgeWavesVisible}
+                    onClick={() =>
+                      updateDraftVis({
+                        edgeWavesVisible: !draftVis.edgeWavesVisible,
+                      })
+                    }
+                    className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
+                      draftVis.edgeWavesVisible ? 'bg-white/80' : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`block w-4 h-4 rounded-full bg-zinc-950 transition-transform ${
+                        draftVis.edgeWavesVisible
+                          ? 'translate-x-5'
+                          : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>Edge-wave intensity</span>
+                    <span className="font-mono-tabular">
+                      {draftVis.edgeWaveIntensity}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={0}
+                    max={100}
+                    value={draftVis.edgeWaveIntensity}
+                    onChange={(e) =>
+                      updateDraftVis({
+                        edgeWaveIntensity: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-white"
+                  />
+                </label>
               </div>
             </div>
           </section>
@@ -1986,14 +2575,12 @@ export function SettingsView() {
                           isRealAnalysis ? 'text-emerald-300' : 'text-amber-200'
                         }`}
                       >
-                        {isRealAnalysis
-                          ? 'REAL AUDIO ANALYSIS'
-                          : 'AMBIENT FALLBACK'}
+                        {visualizerReactivityLabel}
                       </span>
                     </div>
                     <p className="text-xs text-zinc-400 mt-0.5">
                       {currentTrack?.sourceType === 'spotify'
-                        ? 'Spotify Web Playback SDK uses protected DRM audio; edge borders run smooth ambient motion synced to track playback state.'
+                        ? 'Spotify Web Playback SDK uses protected DRM audio; edge waves run smooth motion synced cleanly to playback state without faking spectrum meters.'
                         : isRealAnalysis
                           ? 'Web Audio AnalyserNode active — driving bass displacement, mid/treble ripples, RMS glow, and transient pulses.'
                           : 'Uses Web Audio AnalyserNode for local audio & HTML5 video playback; calm ambient motion during Spotify playback or pause.'}
@@ -2481,6 +3068,143 @@ export function SettingsView() {
                     </div>
                   );
                 })}
+              </div>
+
+              {/* Cross-Browser DRM Compatibility & Spotify Connect Fallback */}
+              <div
+                data-testid="spotify-compatibility-card"
+                className="vybe-glass-subtle rounded-2xl p-4 sm:p-5 space-y-4 border border-white/10"
+              >
+                <div className="flex flex-wrap items-start justify-between gap-3">
+                  <div className="space-y-1">
+                    <div className="flex items-center gap-2 flex-wrap">
+                      <ShieldAlert
+                        className={`w-4 h-4 ${
+                          spotifyCompatibility.drmSupported
+                            ? 'text-emerald-300'
+                            : 'text-amber-300'
+                        }`}
+                      />
+                      <h3 className="text-sm font-semibold text-white">
+                        Browser Playback Compatibility &amp; Spotify Connect
+                      </h3>
+                      <span
+                        className={`px-2 py-0.5 rounded-md text-[10px] font-mono-tabular font-semibold ${
+                          spotifyCompatibility.drmSupported
+                            ? 'bg-emerald-500/20 text-emerald-200'
+                            : 'bg-amber-500/20 text-amber-200'
+                        }`}
+                      >
+                        {spotifyCompatibility.browserName} ·{' '}
+                        {spotifyCompatibility.drmSupported
+                          ? 'Widevine EME Ready'
+                          : 'DRM Unavailable'}
+                      </span>
+                    </div>
+                    <p className="text-xs text-zinc-300/90 leading-relaxed max-w-2xl">
+                      {spotifyCompatibility.drmSupported
+                        ? 'Your browser supports Widevine Encrypted Media Extensions (EME) for direct Spotify Premium Web Playback, plus Spotify Connect remote device control.'
+                        : spotifyCompatibility.reason ||
+                          `${spotifyCompatibility.browserName} cannot initialize DRM-protected Spotify Web Playback in-browser. Catalog search, playlists, lyrics, 30s previews, Spotify Connect, and Open in Spotify remain fully functional.`}
+                    </p>
+                  </div>
+                  <div className="flex items-center gap-2">
+                    <button
+                      type="button"
+                      onClick={() => void refreshSpotifyCompatibility()}
+                      className="flex items-center gap-1.5 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 transition-colors"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>Re-check DRM</span>
+                    </button>
+                    <a
+                      href={
+                        currentTrack?.externalUrl || 'https://open.spotify.com/'
+                      }
+                      target="_blank"
+                      rel="noopener noreferrer"
+                      className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-[11px] font-semibold bg-emerald-500/20 hover:bg-emerald-500/30 text-emerald-100 border border-emerald-400/25 transition-colors"
+                    >
+                      <span>Open in Spotify</span>
+                      <ExternalLink className="w-3 h-3" />
+                    </a>
+                  </div>
+                </div>
+
+                {spotifyStatus?.authenticated && (
+                  <div className="pt-3 border-t border-white/10 space-y-2.5">
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <div className="flex items-center gap-2 text-xs font-medium text-white">
+                        <MonitorSpeaker className="w-4 h-4 text-zinc-300" />
+                        <span>Spotify Connect Devices</span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => void refreshSpotifyDevices()}
+                        disabled={spotifyDevicesLoading}
+                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${
+                            spotifyDevicesLoading ? 'animate-spin' : ''
+                          }`}
+                        />
+                        <span>Refresh Devices</span>
+                      </button>
+                    </div>
+
+                    {spotifyDevices.length === 0 ? (
+                      <p className="text-xs text-zinc-400">
+                        No active Spotify Connect devices found. Open Spotify on your desktop app, phone, or speaker once, then click Refresh Devices.
+                      </p>
+                    ) : (
+                      <div className="grid grid-cols-1 sm:grid-cols-2 gap-2">
+                        {spotifyDevices.map((dev) => {
+                          const isSelected = selectedConnectDeviceId === dev.id;
+                          return (
+                            <div
+                              key={dev.id}
+                              className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border text-xs ${
+                                dev.isActive || isSelected
+                                  ? 'bg-emerald-500/12 border-emerald-400/35 text-white'
+                                  : 'bg-white/[0.04] border-white/10 text-zinc-200'
+                              }`}
+                            >
+                              <div className="min-w-0">
+                                <p className="font-medium truncate">
+                                  {dev.name}
+                                </p>
+                                <p className="text-[10px] text-zinc-400">
+                                  {dev.type}
+                                  {dev.isActive ? ' · Active' : ''}
+                                  {dev.isRestricted ? ' · Restricted' : ''}
+                                </p>
+                              </div>
+                              <button
+                                type="button"
+                                disabled={dev.isRestricted}
+                                onClick={() => {
+                                  setSelectedConnectDeviceId(dev.id);
+                                  if (currentTrack?.spotifyUri) {
+                                    void playOnConnectDevice(
+                                      currentTrack,
+                                      dev.id
+                                    );
+                                  } else {
+                                    void transferToConnectDevice(dev.id, true);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white/15 hover:bg-white/25 text-white disabled:opacity-40 shrink-0 transition-colors"
+                              >
+                                {currentTrack?.spotifyUri ? 'Play Here' : 'Use'}
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </section>
 

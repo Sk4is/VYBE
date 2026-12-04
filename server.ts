@@ -3424,6 +3424,156 @@ async function createServer() {
     }
   });
 
+  // List Active Spotify Connect Playback Devices
+  app.get('/api/spotify/player/devices', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    try {
+      const data = await fetchSpotifyWithAuth<{
+        devices?: Array<{
+          id?: string | null;
+          name?: string;
+          type?: string;
+          is_active?: boolean;
+          is_private_session?: boolean;
+          is_restricted?: boolean;
+          volume_percent?: number | null;
+          supports_volume?: boolean;
+        }>;
+      }>(req, 'https://api.spotify.com/v1/me/player/devices', {
+        allowEmpty: false,
+      });
+
+      const devices = (data?.devices || [])
+        .filter((d) => Boolean(d?.id))
+        .map((d) => ({
+          id: String(d.id),
+          name: d.name || 'Spotify Device',
+          type: d.type || 'Speaker',
+          isActive: Boolean(d.is_active),
+          isPrivateSession: Boolean(d.is_private_session),
+          isRestricted: Boolean(d.is_restricted),
+          volumePercent:
+            typeof d.volume_percent === 'number' ? d.volume_percent : null,
+          supportsVolume: Boolean(d.supports_volume),
+        }));
+
+      res.json({ devices });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Transfer Spotify Connect Playback to a Selected Active Device
+  app.post('/api/spotify/player/transfer', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const body = (req.body || {}) as { deviceId?: unknown; play?: unknown };
+    const deviceId =
+      typeof body.deviceId === 'string' &&
+      /^[A-Za-z0-9_-]{8,80}$/.test(body.deviceId.trim())
+        ? body.deviceId.trim()
+        : '';
+
+    if (!deviceId) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'A valid Spotify Connect deviceId is required.',
+      });
+      return;
+    }
+
+    const play = body.play === true;
+
+    try {
+      await fetchSpotifyWithAuth<void>(
+        req,
+        'https://api.spotify.com/v1/me/player',
+        {
+          method: 'PUT',
+          body: JSON.stringify({
+            device_ids: [deviceId],
+            play,
+          }),
+          allowEmpty: true,
+        }
+      );
+      res.json({ ok: true, deviceId });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
+  // Start Playback on a Specific Active Spotify Connect Device
+  app.post('/api/spotify/player/play', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const cfg = getSpotifyConfig();
+    if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      uri?: unknown;
+      uris?: unknown;
+      deviceId?: unknown;
+      positionMs?: unknown;
+    };
+
+    const uris: string[] = [];
+    if (Array.isArray(body.uris)) {
+      for (const item of body.uris) {
+        const u = typeof item === 'string' ? item.trim() : '';
+        if (/^spotify:track:[A-Za-z0-9]{10,40}$/.test(u)) uris.push(u);
+      }
+    } else if (
+      typeof body.uri === 'string' &&
+      /^spotify:track:[A-Za-z0-9]{10,40}$/.test(body.uri.trim())
+    ) {
+      uris.push(body.uri.trim());
+    }
+
+    const deviceId =
+      typeof body.deviceId === 'string' &&
+      /^[A-Za-z0-9_-]{8,80}$/.test(body.deviceId.trim())
+        ? body.deviceId.trim()
+        : undefined;
+
+    if (uris.length === 0) {
+      res.status(400).json({
+        error: 'INVALID_PARAMS',
+        message: 'Provide at least one valid Spotify track URI.',
+      });
+      return;
+    }
+
+    const positionMs =
+      typeof body.positionMs === 'number' &&
+      Number.isFinite(body.positionMs) &&
+      body.positionMs >= 0
+        ? Math.round(body.positionMs)
+        : undefined;
+
+    try {
+      const url = new URL('https://api.spotify.com/v1/me/player/play');
+      if (deviceId) url.searchParams.set('device_id', deviceId);
+      await fetchSpotifyWithAuth<void>(req, url.toString(), {
+        method: 'PUT',
+        body: JSON.stringify({
+          uris: uris.slice(0, 50),
+          ...(positionMs !== undefined ? { position_ms: positionMs } : {}),
+        }),
+        allowEmpty: true,
+      });
+      res.json({ ok: true });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Vite dev middleware or static production build
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');

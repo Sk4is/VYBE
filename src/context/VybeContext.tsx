@@ -18,18 +18,24 @@ import { fetchLyricsForTrack } from '../services/lyricsService';
 import {
   enqueueSpotifyPlaybackQueue,
   fetchSpotifyArtistProfile,
+  fetchSpotifyDevices,
   fetchSpotifyHome,
   fetchSpotifyPlayerState,
   fetchSpotifyStatus,
+  playSpotifyOnDevice,
   SpotifyServiceError,
+  transferSpotifyPlayback,
 } from '../services/spotifyProvider';
 import {
+  probeDrmPlaybackCapabilities,
+  SpotifySdkFailureCode,
   SpotifySdkStatus,
   SpotifyWebPlaybackController,
 } from '../services/spotifyWebPlayback';
 import {
   createDefaultClockConfig,
   createDefaultPlaybackBarConfig,
+  createDefaultVisualizerConfig,
   DEFAULT_LAYOUT_GEOMETRIES,
   getModuleDefaultGeometry,
   LAYOUT_PRESETS,
@@ -65,7 +71,9 @@ import {
   RepeatMode,
   RGBTuple,
   SpotifyAlbumSummary,
+  SpotifyConnectDevice,
   SpotifyHomeFeed,
+  SpotifyPlaybackCompatibility,
   SpotifyStatusInfo,
   ThemePalette,
   Track,
@@ -76,6 +84,10 @@ import {
   VideoWindowState,
   VisibilityMode,
   VisualMode,
+  VisualizerConfig,
+  VisualizerPerformanceProfile,
+  VisualizerPresentation,
+  VisualizerReducedMotionMode,
   VybeSettings,
 } from '../types/music';
 
@@ -143,6 +155,9 @@ const DEFAULT_SETTINGS: VybeSettings = {
   layoutsByPreset: {},
   clockByPreset: {},
   playbackBarByPreset: {},
+  visualizer: createDefaultVisualizerConfig('cinematic-minimal'),
+  visualizerByPreset: {},
+  lyricsHiddenInLyricsMode: false,
   videoWindow: DEFAULT_VIDEO_WINDOW,
   activeMusicSource: 'spotify',
   leftPanelMode: 'queue',
@@ -265,6 +280,66 @@ function normalizePlaybackBarConfig(
     shadowIntensity: clampNum(raw.shadowIntensity, 0, 100, base.shadowIntensity),
     glowIntensity: clampNum(raw.glowIntensity, 0, 100, base.glowIntensity),
     density,
+  };
+}
+
+function normalizeVisualizerConfig(
+  preset: LayoutPresetId,
+  raw?: Partial<VisualizerConfig> | null
+): VisualizerConfig {
+  const base = createDefaultVisualizerConfig(preset);
+  if (!raw || typeof raw !== 'object') return base;
+
+  const clampNum = (val: unknown, min: number, max: number, fb: number) => {
+    const n = typeof val === 'number' && Number.isFinite(val) ? val : fb;
+    return Math.round(Math.max(min, Math.min(max, n)));
+  };
+
+  const presentation: VisualizerPresentation =
+    raw.presentation === 'centered' || raw.presentation === 'fullscreen'
+      ? raw.presentation
+      : base.presentation;
+
+  const performanceProfile: VisualizerPerformanceProfile =
+    raw.performanceProfile === 'performance' ||
+    raw.performanceProfile === 'balanced' ||
+    raw.performanceProfile === 'quality'
+      ? raw.performanceProfile
+      : base.performanceProfile;
+
+  const reducedMotionMode: VisualizerReducedMotionMode =
+    raw.reducedMotionMode === 'system' ||
+    raw.reducedMotionMode === 'always' ||
+    raw.reducedMotionMode === 'off'
+      ? raw.reducedMotionMode
+      : base.reducedMotionMode;
+
+  return {
+    enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
+    presentation,
+    centeredSizePx: clampNum(raw.centeredSizePx, 240, 560, base.centeredSizePx),
+    centeredRadiusPx: clampNum(raw.centeredRadiusPx, 0, 64, base.centeredRadiusPx),
+    centeredGlassFrame:
+      typeof raw.centeredGlassFrame === 'boolean'
+        ? raw.centeredGlassFrame
+        : base.centeredGlassFrame,
+    performanceProfile,
+    intensity: clampNum(raw.intensity, 0, 100, base.intensity),
+    speed: clampNum(raw.speed, 15, 160, base.speed),
+    particleDensity: clampNum(raw.particleDensity, 0, 100, base.particleDensity),
+    waveSmoothness: clampNum(raw.waveSmoothness, 0, 100, base.waveSmoothness),
+    glowIntensity: clampNum(raw.glowIntensity, 0, 100, base.glowIntensity),
+    blurPx: clampNum(raw.blurPx, 0, 24, base.blurPx),
+    artworkColorAdaptation:
+      typeof raw.artworkColorAdaptation === 'boolean'
+        ? raw.artworkColorAdaptation
+        : base.artworkColorAdaptation,
+    edgeWavesVisible:
+      typeof raw.edgeWavesVisible === 'boolean'
+        ? raw.edgeWavesVisible
+        : base.edgeWavesVisible,
+    edgeWaveIntensity: clampNum(raw.edgeWaveIntensity, 0, 100, base.edgeWaveIntensity),
+    reducedMotionMode,
   };
 }
 
@@ -532,6 +607,44 @@ function readNormalizedSettings(): VybeSettings {
       // Ignore storage access errors
     }
 
+    const visualizerByPreset: VybeSettings['visualizerByPreset'] = {};
+    if (
+      parsed.visualizerByPreset &&
+      typeof parsed.visualizerByPreset === 'object'
+    ) {
+      for (const [presetKey, visCfg] of Object.entries(
+        parsed.visualizerByPreset
+      )) {
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !visCfg) {
+          continue;
+        }
+        visualizerByPreset[presetKey as LayoutPresetId] =
+          normalizeVisualizerConfig(presetKey as LayoutPresetId, visCfg);
+      }
+    }
+
+    const legacyVisualizerSeed: Partial<VisualizerConfig> = {
+      ...(parsed.visualizer && typeof parsed.visualizer === 'object'
+        ? parsed.visualizer
+        : {}),
+      ...(typeof parsed.backgroundIntensity === 'number' && !parsed.visualizer
+        ? { intensity: parsed.backgroundIntensity }
+        : {}),
+      ...(typeof parsed.borderEnabled === 'boolean' && !parsed.visualizer
+        ? { edgeWavesVisible: parsed.borderEnabled }
+        : {}),
+      ...(typeof parsed.borderIntensity === 'number' && !parsed.visualizer
+        ? { edgeWaveIntensity: parsed.borderIntensity }
+        : {}),
+      ...(typeof parsed.borderGlowIntensity === 'number' && !parsed.visualizer
+        ? { glowIntensity: parsed.borderGlowIntensity }
+        : {}),
+    };
+
+    const normalizedActiveVis =
+      visualizerByPreset[validPreset] ??
+      normalizeVisualizerConfig(validPreset, legacyVisualizerSeed);
+
     const validLeftPanelMode: LeftPanelMode =
       parsed.leftPanelMode === 'album' ||
       parsed.leftPanelMode === 'artist' ||
@@ -549,6 +662,12 @@ function readNormalizedSettings(): VybeSettings {
       layoutsByPreset,
       clockByPreset,
       playbackBarByPreset,
+      visualizer: normalizedActiveVis,
+      visualizerByPreset,
+      lyricsHiddenInLyricsMode:
+        typeof parsed.lyricsHiddenInLyricsMode === 'boolean'
+          ? parsed.lyricsHiddenInLyricsMode
+          : DEFAULT_SETTINGS.lyricsHiddenInLyricsMode,
       videoWindow: clampVideoWindow(parsed.videoWindow),
       activeMusicSource: validMusicSource,
       leftPanelMode: validLeftPanelMode,
@@ -564,6 +683,10 @@ function readNormalizedSettings(): VybeSettings {
       lyricsFontSize: validFontSize,
       lyricsAnimationIntensity: validAnimInt,
       lyricsBackdropContrast: validContrast,
+      backgroundIntensity: normalizedActiveVis.intensity,
+      borderEnabled: normalizedActiveVis.edgeWavesVisible,
+      borderIntensity: normalizedActiveVis.edgeWaveIntensity,
+      borderGlowIntensity: normalizedActiveVis.glowIntensity,
     };
   } catch {
     return DEFAULT_SETTINGS;
@@ -667,6 +790,15 @@ interface VybeContextValue {
   spotifyStatus: SpotifyStatusInfo | null;
   spotifySdkStatus: SpotifySdkStatus;
   spotifySdkReady: boolean;
+  spotifyCompatibility: SpotifyPlaybackCompatibility;
+  refreshSpotifyCompatibility: () => Promise<SpotifyPlaybackCompatibility>;
+  spotifyDevices: SpotifyConnectDevice[];
+  spotifyDevicesLoading: boolean;
+  selectedConnectDeviceId: string | null;
+  setSelectedConnectDeviceId: (deviceId: string | null) => void;
+  refreshSpotifyDevices: () => Promise<SpotifyConnectDevice[]>;
+  transferToConnectDevice: (deviceId: string, play?: boolean) => Promise<boolean>;
+  playOnConnectDevice: (track: Track, deviceId?: string | null) => Promise<boolean>;
   refreshSpotifyStatus: () => Promise<void>;
   registerTracks: (newTracks: Track[], overwrite?: boolean) => void;
   getTrackById: (id: string) => Track | undefined;
@@ -724,8 +856,16 @@ interface VybeContextValue {
     override: TrackMetadataOverride
   ) => void;
 
-  // Real Web Audio Analyser reader & authorized local audio/video loader
+  // Real Web Audio Analyser reader, smooth playback timing snapshot & authorized local media loader
   readAudioBands: () => AudioBandLevels;
+  getPlaybackTimingSnapshot: () => {
+    isPlaying: boolean;
+    currentTime: number;
+    duration: number;
+    trackSeed: string;
+    lastUpdatedPerfMs: number;
+    sourceType: 'spotify' | 'local' | 'none';
+  };
   audioAnalyserAvailable: boolean;
   playLocalAudioFile: (file: File) => void;
   playLocalMediaFile: (file: File) => void;
@@ -838,6 +978,9 @@ interface VybeContextValue {
   activePlaybackBarConfig: PlaybackBarConfig;
   updatePlaybackBarConfig: (patch: Partial<PlaybackBarConfig>) => void;
   resetPlaybackBarForPreset: () => void;
+  activeVisualizerConfig: VisualizerConfig;
+  updateVisualizerConfig: (patch: Partial<VisualizerConfig>) => void;
+  resetVisualizerForPreset: () => void;
 
   // Floating Video Window
   updateVideoWindow: (patch: Partial<VideoWindowState>) => void;
@@ -892,13 +1035,34 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     )
   );
 
-  // Spotify status, SDK, Home Feed & active artist releases
+  // Spotify status, SDK, DRM Compatibility, Connect devices, Home Feed & active artist releases
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusInfo | null>(
     null
   );
   const [spotifySdkStatus, setSpotifySdkStatus] =
     useState<SpotifySdkStatus>('idle');
   const spotifySdkReady = spotifySdkStatus === 'ready';
+  const [spotifyCompatibility, setSpotifyCompatibility] =
+    useState<SpotifyPlaybackCompatibility>({
+      checked: false,
+      drmSupported: true,
+      emeAvailable: true,
+      widevineSupported: true,
+      secureContext: true,
+      browserName: 'Web Browser',
+      isLikelyUnsupportedBrowser: false,
+      reason: null,
+      sdkFailureCode: null,
+      sdkFailureMessage: null,
+    });
+  const [spotifyDevices, setSpotifyDevices] = useState<SpotifyConnectDevice[]>(
+    []
+  );
+  const [spotifyDevicesLoading, setSpotifyDevicesLoading] =
+    useState<boolean>(false);
+  const [selectedConnectDeviceId, setSelectedConnectDeviceId] = useState<
+    string | null
+  >(null);
 
   const [homeFeed, setHomeFeed] = useState<SpotifyHomeFeed | null>(null);
   const [homeFeedLoading, setHomeFeedLoading] = useState<boolean>(false);
@@ -1001,7 +1165,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   // Spotify Web Playback + 30s Preview Audio refs
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
   const spotifySdkRef = useRef<SpotifyWebPlaybackController | null>(null);
-  const spotifyActiveModeRef = useRef<'none' | 'sdk' | 'preview'>('none');
+  const spotifyActiveModeRef = useRef<'none' | 'sdk' | 'preview' | 'connect'>(
+    'none'
+  );
   const shouldAutoPlaySpotifyRef = useRef<boolean>(false);
   const loadedSpotifyTrackIdRef = useRef<string | null>(null);
   const spLastStateRef = useRef<{
@@ -1019,6 +1185,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const isMutedRef = useRef<boolean>(isMuted);
   volumeRef.current = settings.volume;
   isMutedRef.current = isMuted;
+  const spotifyCompatibilityRef = useRef<SpotifyPlaybackCompatibility>(
+    spotifyCompatibility
+  );
+  spotifyCompatibilityRef.current = spotifyCompatibility;
+  const spotifyDevicesRef = useRef<SpotifyConnectDevice[]>(spotifyDevices);
+  spotifyDevicesRef.current = spotifyDevices;
+  const selectedConnectDeviceIdRef = useRef<string | null>(
+    selectedConnectDeviceId
+  );
+  selectedConnectDeviceIdRef.current = selectedConnectDeviceId;
 
   const albums = useMemo<Album[]>(() => [], []);
   const artists = useMemo<Artist[]>(() => [], []);
@@ -1171,30 +1347,89 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [registerTracks]
   );
 
+  const refreshSpotifyCompatibility = useCallback(async () => {
+    const compat = await probeDrmPlaybackCapabilities();
+    setSpotifyCompatibility((prev) => ({
+      ...compat,
+      sdkFailureCode: prev.sdkFailureCode ?? compat.sdkFailureCode,
+      sdkFailureMessage: prev.sdkFailureMessage ?? compat.sdkFailureMessage,
+    }));
+    return compat;
+  }, []);
+
+  const refreshSpotifyDevices = useCallback(async (): Promise<
+    SpotifyConnectDevice[]
+  > => {
+    setSpotifyDevicesLoading(true);
+    try {
+      const devices = await fetchSpotifyDevices();
+      setSpotifyDevices(devices);
+      const activeExternal = devices.find((d) => d.isActive && !d.isRestricted);
+      if (activeExternal) {
+        setSelectedConnectDeviceId((prev) => prev ?? activeExternal.id);
+      } else if (devices.length > 0) {
+        const firstPlayable = devices.find((d) => !d.isRestricted);
+        if (firstPlayable) {
+          setSelectedConnectDeviceId((prev) =>
+            prev && devices.some((d) => d.id === prev) ? prev : firstPlayable.id
+          );
+        }
+      }
+      return devices;
+    } catch {
+      return [];
+    } finally {
+      setSpotifyDevicesLoading(false);
+    }
+  }, []);
+
+  const transferToConnectDevice = useCallback(
+    async (deviceId: string, play = true): Promise<boolean> => {
+      try {
+        await transferSpotifyPlayback(deviceId, play);
+        setSelectedConnectDeviceId(deviceId);
+        await refreshSpotifyDevices();
+        return true;
+      } catch (err) {
+        setPlaybackError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to transfer playback to selected Spotify device.'
+        );
+        return false;
+      }
+    },
+    [refreshSpotifyDevices]
+  );
+
   const refreshSpotifyStatus = useCallback(async () => {
     const st = await fetchSpotifyStatus();
     setSpotifyStatus(st);
     if (st.authenticated) {
       await refreshHomeFeed(false);
+      void refreshSpotifyDevices();
     } else {
       setHomeFeed(null);
       setHomeFeedError(null);
       setArtistReleases([]);
+      setSpotifyDevices([]);
     }
-  }, [refreshHomeFeed]);
+  }, [refreshHomeFeed, refreshSpotifyDevices]);
 
-  // Initial Spotify status & home feed load
+  // Initial Spotify status, DRM capability probe & home feed load
   useEffect(() => {
     const controller = new AbortController();
+    void refreshSpotifyCompatibility();
     fetchSpotifyStatus(controller.signal).then((st) => {
       if (controller.signal.aborted) return;
       setSpotifyStatus(st);
       if (st.authenticated) {
         void refreshHomeFeed(false);
+        void refreshSpotifyDevices();
       }
     });
     return () => controller.abort();
-  }, [refreshHomeFeed]);
+  }, [refreshHomeFeed, refreshSpotifyCompatibility, refreshSpotifyDevices]);
 
   // Persist localStorage
   useEffect(() => {
@@ -1586,7 +1821,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       paletteAnimRef.current = requestAnimationFrame(step);
     };
 
-    if (!currentTrack) {
+    const activePresetForVis = previewLayoutPreset ?? settings.layoutPreset;
+    const visAdaptiveColors =
+      (
+        settings.visualizerByPreset?.[activePresetForVis]?.artworkColorAdaptation ??
+        settings.visualizer?.artworkColorAdaptation
+      ) !== false;
+
+    if (!currentTrack || !visAdaptiveColors) {
       applyTargetPalette(DEFAULT_OBSIDIAN_PALETTE);
       return () => {
         cancelled = true;
@@ -1606,9 +1848,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       `${currentTrack.id}:${currentTrack.title}:${currentTrack.artistName}`
     );
 
-    extractPaletteFromArtwork(artworkCandidates, fallback).then(
-      applyTargetPalette
-    );
+    extractPaletteFromArtwork(
+      artworkCandidates,
+      fallback,
+      currentTrack.albumId || currentTrack.id
+    ).then(applyTargetPalette);
 
     return () => {
       cancelled = true;
@@ -1619,11 +1863,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [
     currentTrack?.id,
+    currentTrack?.albumId,
     currentTrack?.title,
     currentTrack?.artistName,
     currentTrack?.artwork,
     currentTrack?.officialArtwork,
     settings.reducedMotion,
+    settings.layoutPreset,
+    previewLayoutPreset,
+    settings.visualizer?.artworkColorAdaptation,
+    settings.visualizerByPreset,
   ]);
 
   useEffect(() => {
@@ -1985,6 +2234,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     settings.borderSensitivity,
   ]);
 
+  const playbackTimingRef = useRef<{
+    isPlaying: boolean;
+    currentTime: number;
+    duration: number;
+    trackSeed: string;
+    lastUpdatedPerfMs: number;
+    sourceType: 'spotify' | 'local' | 'none';
+  }>({
+    isPlaying: false,
+    currentTime: 0,
+    duration: 0,
+    trackSeed: 'idle',
+    lastUpdatedPerfMs: 0,
+    sourceType: 'none',
+  });
+  playbackTimingRef.current = {
+    isPlaying,
+    currentTime,
+    duration,
+    trackSeed: currentTrack?.id || 'idle',
+    lastUpdatedPerfMs: typeof performance !== 'undefined' ? performance.now() : 0,
+    sourceType: currentTrack?.sourceType ?? 'none',
+  };
+
+  const getPlaybackTimingSnapshot = useCallback(
+    () => playbackTimingRef.current,
+    []
+  );
+
   const currentTrackRef = useRef(currentTrack);
   currentTrackRef.current = currentTrack;
   const repeatRef = useRef(repeat);
@@ -2039,8 +2317,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const ensureSpotifySdkController = useCallback(() => {
     if (spotifySdkRef.current) return spotifySdkRef.current;
     const ctrl = new SpotifyWebPlaybackController({
-      onStatus: (st) => {
+      onStatus: (
+        st: SpotifySdkStatus,
+        msg: string | null,
+        failureCode: SpotifySdkFailureCode
+      ) => {
         setSpotifySdkStatus(st);
+        if (failureCode || st === 'unsupported') {
+          setSpotifyCompatibility((prev) => ({
+            ...prev,
+            drmSupported:
+              failureCode === 'EME_UNSUPPORTED' ? false : prev.drmSupported,
+            widevineSupported:
+              failureCode === 'EME_UNSUPPORTED'
+                ? false
+                : prev.widevineSupported,
+            sdkFailureCode: failureCode ?? prev.sdkFailureCode,
+            sdkFailureMessage: msg ?? prev.sdkFailureMessage,
+            reason: msg || prev.reason,
+          }));
+        }
       },
       onState: (st) => {
         const active = currentTrackRef.current;
@@ -2211,6 +2507,39 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [spotifyStatus?.authenticated, adoptExternalSpotifyTrack]);
 
+  const playOnConnectDevice = useCallback(
+    async (track: Track, explicitDeviceId?: string | null): Promise<boolean> => {
+      const uri =
+        track.spotifyUri ||
+        (track.spotifyId ? `spotify:track:${track.spotifyId}` : '');
+      if (!uri) return false;
+      const targetDevice =
+        explicitDeviceId ??
+        selectedConnectDeviceIdRef.current ??
+        spotifyDevicesRef.current.find((d) => d.isActive && !d.isRestricted)?.id ??
+        spotifyDevicesRef.current.find((d) => !d.isRestricted)?.id ??
+        null;
+      try {
+        await playSpotifyOnDevice(uri, targetDevice);
+        spotifyActiveModeRef.current = 'connect';
+        setCurrentTrackId(track.id);
+        setDuration(track.duration || 180);
+        setCurrentTime(0);
+        setIsPlaying(true);
+        setPlaybackError(null);
+        return true;
+      } catch (err) {
+        setPlaybackError(
+          err instanceof Error
+            ? err.message
+            : 'Open Spotify on your desktop or phone once, then refresh Spotify Connect devices.'
+        );
+        return false;
+      }
+    },
+    []
+  );
+
   const startSpotifyPlayback = useCallback(
     async (target: Track) => {
       const spAuth = spotifyStatusRef.current;
@@ -2231,8 +2560,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      // 1. Direct Spotify Web Playback SDK (authenticated Premium + Google Chrome / DRM)
+      const compat = await refreshSpotifyCompatibility();
+      const sdkAlreadyUnsupported =
+        spotifySdkRef.current?.getStatus() === 'unsupported';
+      const drmBlocked =
+        !compat.drmSupported ||
+        compat.sdkFailureCode === 'EME_UNSUPPORTED' ||
+        sdkAlreadyUnsupported;
+
+      // 1. Direct Spotify Web Playback SDK ONLY when browser DRM (EME/Widevine) is supported
       if (
+        !drmBlocked &&
         spAuth?.authenticated &&
         spAuth.product === 'premium' &&
         target.spotifyUri
@@ -2261,7 +2599,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      // 2. 30-second MP3 preview playback if provided by Spotify catalog
+      // 2. If browser lacks DRM but user has an active/selected Spotify Connect device & Premium, route to Connect
+      if (
+        drmBlocked &&
+        spAuth?.authenticated &&
+        spAuth.product === 'premium' &&
+        target.spotifyUri
+      ) {
+        const availableDevice =
+          selectedConnectDeviceIdRef.current ??
+          spotifyDevicesRef.current.find((d) => d.isActive && !d.isRestricted)?.id;
+        if (availableDevice) {
+          try {
+            await playSpotifyOnDevice(target.spotifyUri, availableDevice);
+            if (currentTrackRef.current?.id !== target.id) return;
+            spotifyActiveModeRef.current = 'connect';
+            setIsPlaying(true);
+            setPlaybackError(null);
+            return;
+          } catch {
+            // Fall back cleanly to 30s preview or compatibility message
+          }
+        }
+      }
+
+      // 3. 30-second MP3 preview playback if provided by Spotify catalog (works in DRM-free browsers)
       if (target.previewUrl && pAudio) {
         spotifyActiveModeRef.current = 'preview';
         pAudio.src = target.previewUrl;
@@ -2293,14 +2655,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setPlaybackError(
           'Full Spotify Web Playback requires Spotify Premium, and Spotify did not provide a 30-second preview for this track.'
         );
+      } else if (drmBlocked) {
+        setPlaybackError(
+          `${compat.browserName} lacks Widevine DRM for embedded Spotify playback. Use Spotify Connect, Open in Spotify, or Google Chrome / Edge.`
+        );
       } else {
         setPlaybackError(
           spotifySdkRef.current?.getLastMessage() ||
-            'Spotify Web Playback requires a DRM-enabled browser (such as Google Chrome).'
+            'Spotify Web Playback is unavailable right now. Try Spotify Connect or Open in Spotify.'
         );
       }
     },
-    [ensureSpotifySdkController]
+    [ensureSpotifySdkController, refreshSpotifyCompatibility]
   );
 
   // Switch cleanly between Spotify SDK / preview and explicit local audio/video files
@@ -3378,12 +3744,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const updateSettings = useCallback((patch: Partial<VybeSettings>) => {
     setSettings((prev) => {
       const next = { ...prev, ...patch };
+      const preset = next.layoutPreset;
       if (
         patch.showClock !== undefined ||
         patch.clockFormat !== undefined ||
         patch.clockOpacity !== undefined
       ) {
-        const preset = next.layoutPreset;
         const baseClock =
           next.clockByPreset[preset] ?? createDefaultClockConfig(preset);
         next.clockByPreset = {
@@ -3394,6 +3760,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             format: patch.clockFormat ?? baseClock.format,
             opacity: patch.clockOpacity ?? baseClock.opacity,
           },
+        };
+      }
+      if (
+        patch.backgroundIntensity !== undefined ||
+        patch.borderEnabled !== undefined ||
+        patch.borderIntensity !== undefined ||
+        patch.borderGlowIntensity !== undefined
+      ) {
+        const baseVis = normalizeVisualizerConfig(
+          preset,
+          next.visualizerByPreset[preset] ?? next.visualizer
+        );
+        const syncedVis: VisualizerConfig = {
+          ...baseVis,
+          intensity: patch.backgroundIntensity ?? baseVis.intensity,
+          edgeWavesVisible: patch.borderEnabled ?? baseVis.edgeWavesVisible,
+          edgeWaveIntensity: patch.borderIntensity ?? baseVis.edgeWaveIntensity,
+          glowIntensity: patch.borderGlowIntensity ?? baseVis.glowIntensity,
+        };
+        next.visualizer = syncedVis;
+        next.visualizerByPreset = {
+          ...next.visualizerByPreset,
+          [preset]: syncedVis,
         };
       }
       return next;
@@ -3434,12 +3823,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSettings((prev) => {
       const presetClock =
         prev.clockByPreset[preset] ?? createDefaultClockConfig(preset);
+      const presetVis = normalizeVisualizerConfig(
+        preset,
+        prev.visualizerByPreset[preset]
+      );
       return {
         ...prev,
         layoutPreset: preset,
         showClock: presetClock.visible,
         clockFormat: presetClock.format,
         clockOpacity: presetClock.opacity,
+        visualizer: presetVis,
+        backgroundIntensity: presetVis.intensity,
+        borderEnabled: presetVis.edgeWavesVisible,
+        borderIntensity: presetVis.edgeWaveIntensity,
+        borderGlowIntensity: presetVis.glowIntensity,
       };
     });
   }, []);
@@ -3673,6 +4071,70 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
   }, []);
 
+  const activeVisualizerConfig: VisualizerConfig = useMemo(() => {
+    const preset = effectiveLayoutPreset;
+    const stored = settings.visualizerByPreset?.[preset];
+    if (stored) {
+      return normalizeVisualizerConfig(preset, stored);
+    }
+    if (previewLayoutPreset) {
+      return createDefaultVisualizerConfig(preset);
+    }
+    return normalizeVisualizerConfig(preset, settings.visualizer);
+  }, [
+    effectiveLayoutPreset,
+    previewLayoutPreset,
+    settings.visualizerByPreset,
+    settings.visualizer,
+  ]);
+
+  const updateVisualizerConfig = useCallback(
+    (patch: Partial<VisualizerConfig>) => {
+      setSettings((prev) => {
+        const preset = prev.layoutPreset;
+        const current = normalizeVisualizerConfig(
+          preset,
+          prev.visualizerByPreset?.[preset] ?? prev.visualizer
+        );
+        const nextVis = normalizeVisualizerConfig(preset, {
+          ...current,
+          ...patch,
+        });
+        return {
+          ...prev,
+          visualizer: nextVis,
+          visualizerByPreset: {
+            ...prev.visualizerByPreset,
+            [preset]: nextVis,
+          },
+          backgroundIntensity: nextVis.intensity,
+          borderEnabled: nextVis.edgeWavesVisible,
+          borderIntensity: nextVis.edgeWaveIntensity,
+          borderGlowIntensity: nextVis.glowIntensity,
+        };
+      });
+    },
+    []
+  );
+
+  const resetVisualizerForPreset = useCallback(() => {
+    setSettings((prev) => {
+      const preset = prev.layoutPreset;
+      const nextMap = { ...prev.visualizerByPreset };
+      delete nextMap[preset];
+      const freshVis = createDefaultVisualizerConfig(preset);
+      return {
+        ...prev,
+        visualizer: freshVis,
+        visualizerByPreset: nextMap,
+        backgroundIntensity: freshVis.intensity,
+        borderEnabled: freshVis.edgeWavesVisible,
+        borderIntensity: freshVis.edgeWaveIntensity,
+        borderGlowIntensity: freshVis.glowIntensity,
+      };
+    });
+  }, []);
+
   const updateVideoWindow = useCallback((patch: Partial<VideoWindowState>) => {
     setSettings((prev) => ({
       ...prev,
@@ -3878,6 +4340,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     spotifyStatus,
     spotifySdkStatus,
     spotifySdkReady,
+    spotifyCompatibility,
+    refreshSpotifyCompatibility,
+    spotifyDevices,
+    spotifyDevicesLoading,
+    selectedConnectDeviceId,
+    setSelectedConnectDeviceId,
+    refreshSpotifyDevices,
+    transferToConnectDevice,
+    playOnConnectDevice,
     refreshSpotifyStatus,
     registerTracks,
     getTrackById,
@@ -3921,6 +4392,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     clearManualLyricsSelection,
     updateTrackMetadataOverride,
     readAudioBands,
+    getPlaybackTimingSnapshot,
     audioAnalyserAvailable,
     playLocalMediaFile: loadLocalMediaFile,
     playLocalAudioFile: loadLocalMediaFile,
@@ -3985,6 +4457,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     activePlaybackBarConfig,
     updatePlaybackBarConfig,
     resetPlaybackBarForPreset,
+    activeVisualizerConfig,
+    updateVisualizerConfig,
+    resetVisualizerForPreset,
     updateVideoWindow,
     resetVideoWindow,
     toggleVideoWindowHidden,

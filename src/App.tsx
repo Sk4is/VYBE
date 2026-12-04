@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, Eye, X } from 'lucide-react';
+import { AlertTriangle, Check, ExternalLink, Eye, MonitorSpeaker, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect } from 'react';
 import { AetherStage } from './components/AetherStage';
@@ -200,6 +200,8 @@ function VybeShell() {
     togglePlay,
     playbackError,
     clearPlaybackError,
+    currentTrack,
+    spotifyCompatibility,
   } = useVybe();
 
   const presetMeta =
@@ -440,14 +442,40 @@ function VybeShell() {
         </DraggablePanel>
       </LayoutEditorStage>
 
-      {/* Dismissible Playback Notice (e.g. Spotify DRM / Free account limits) */}
+      {/* Dismissible Playback Notice (e.g. Spotify DRM / Free account / Spotify Connect fallback) */}
       {playbackError && (
         <div
           role="alert"
-          className="fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-md w-[90vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex items-center gap-2.5 text-xs text-amber-100 shadow-xl"
+          className="fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex flex-wrap items-center gap-2.5 text-xs text-amber-100 shadow-xl"
         >
           <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
-          <span className="flex-1 leading-snug">{playbackError}</span>
+          <span className="flex-1 min-w-[180px] leading-snug">
+            {playbackError}
+          </span>
+          {!spotifyCompatibility.drmSupported && (
+            <div className="flex items-center gap-1.5 shrink-0">
+              <button
+                type="button"
+                onClick={() => {
+                  clearPlaybackError();
+                  navigateTo('settings');
+                }}
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-white text-[11px] font-medium transition-colors"
+              >
+                <MonitorSpeaker className="w-3 h-3" />
+                <span>Connect</span>
+              </button>
+              <a
+                href={currentTrack?.externalUrl || 'https://open.spotify.com/'}
+                target="_blank"
+                rel="noopener noreferrer"
+                className="flex items-center gap-1 px-2.5 py-1 rounded-lg bg-emerald-500/25 hover:bg-emerald-500/35 text-emerald-100 text-[11px] font-medium transition-colors"
+              >
+                <span>Spotify</span>
+                <ExternalLink className="w-3 h-3" />
+              </a>
+            </div>
+          )}
           <button
             type="button"
             onClick={clearPlaybackError}

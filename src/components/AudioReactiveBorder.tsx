@@ -14,7 +14,9 @@ type EdgeSide = 'top' | 'bottom' | 'left' | 'right';
 export function AudioReactiveBorder() {
   const {
     settings,
+    activeVisualizerConfig,
     readAudioBands,
+    getPlaybackTimingSnapshot,
     isPlaying,
     currentTrack,
     audioAnalyserAvailable,
@@ -22,10 +24,23 @@ export function AudioReactiveBorder() {
   } = useVybe();
   const canvasRef = useRef<HTMLCanvasElement | null>(null);
 
-  const masterIntensity = Math.max(0, Math.min(1, settings.borderIntensity / 100));
-  const glowScale = Math.max(0, Math.min(1.3, settings.borderGlowIntensity / 100));
+  const effectiveReducedMotion =
+    activeVisualizerConfig.reducedMotionMode === 'always'
+      ? true
+      : activeVisualizerConfig.reducedMotionMode === 'off'
+        ? false
+        : settings.reducedMotion;
+
+  const masterIntensity = Math.max(
+    0,
+    Math.min(1, activeVisualizerConfig.edgeWaveIntensity / 100)
+  );
+  const glowScale = Math.max(
+    0,
+    Math.min(1.3, activeVisualizerConfig.glowIntensity / 100)
+  );
   const ampScale = Math.max(0.08, Math.min(1.35, settings.borderWaveAmplitude / 100));
-  const enabled = settings.borderEnabled && masterIntensity > 0.01;
+  const enabled = activeVisualizerConfig.edgeWavesVisible && masterIntensity > 0.01;
 
   const isRealAnalysisActive =
     currentTrack?.sourceType === 'local' &&
@@ -35,14 +50,16 @@ export function AudioReactiveBorder() {
 
   const diagnosticMode = isRealAnalysisActive
     ? 'REAL AUDIO ANALYSIS'
-    : 'AMBIENT FALLBACK';
+    : isPlaying
+      ? 'PLAYBACK-SYNCED AMBIENT'
+      : 'AMBIENT MOTION';
 
   const stateRef = useRef({
     isPlaying,
     masterIntensity,
     glowScale,
     ampScale,
-    reducedMotion: settings.reducedMotion,
+    reducedMotion: effectiveReducedMotion,
     audioReactive: settings.borderAudioReactive,
   });
   stateRef.current = {
@@ -50,7 +67,7 @@ export function AudioReactiveBorder() {
     masterIntensity,
     glowScale,
     ampScale,
-    reducedMotion: settings.reducedMotion,
+    reducedMotion: effectiveReducedMotion,
     audioReactive: settings.borderAudioReactive,
   };
 
@@ -317,24 +334,26 @@ export function AudioReactiveBorder() {
           smoothSpec[i] += (target - smoothSpec[i]) * r;
         }
       } else {
-        // Expressive ambient fallback for Spotify DRM playback (no Web Audio spectrum access)
-        // Calms down cleanly when paused and resumes expressive motion when playing.
-        const t = now / 1000;
-        const playFactor = playing ? 1 : 0.14;
+        // Playback-synchronized ambient modulation for Spotify DRM playback (never fakes spectrum hits)
+        const snap = getPlaybackTimingSnapshot();
+        const t = snap.isPlaying
+          ? snap.currentTime + Math.max(0, (now - snap.lastUpdatedPerfMs) / 1000)
+          : now / 1000;
+        const playFactor = snap.isPlaying ? 1 : 0.14;
         const swell =
-          ((Math.sin(t * 1.15) + 1) * 0.25 +
-            (Math.sin(t * 0.52 + 1.3) + 1) * 0.2) *
+          ((Math.sin(t * 1.1) + 1) * 0.25 +
+            (Math.sin(t * 0.48 + 1.3) + 1) * 0.2) *
           playFactor;
         const ripple =
-          ((Math.sin(t * 1.7 + 0.7) + 1) * 0.2 +
-            (Math.cos(t * 0.88 + 2.1) + 1) * 0.16) *
+          ((Math.sin(t * 1.65 + 0.7) + 1) * 0.2 +
+            (Math.cos(t * 0.84 + 2.1) + 1) * 0.16) *
           playFactor;
-        const shimmer = ((Math.sin(t * 2.6) + 1) * 0.18 + 0.06) * playFactor;
+        const shimmer = ((Math.sin(t * 2.4) + 1) * 0.18 + 0.06) * playFactor;
 
         smoothBass += (swell - smoothBass) * 0.08;
         smoothMid += (ripple - smoothMid) * 0.08;
         smoothTreble += (shimmer - smoothTreble) * 0.09;
-        smoothOverall += ((playing ? 0.42 : 0.12) - smoothOverall) * 0.06;
+        smoothOverall += ((snap.isPlaying ? 0.42 : 0.12) - smoothOverall) * 0.06;
         smoothTransient *= 0.85;
         for (let i = 0; i < smoothSpec.length; i++) smoothSpec[i] *= 0.88;
       }
@@ -439,7 +458,7 @@ export function AudioReactiveBorder() {
       window.removeEventListener('resize', resize);
       document.removeEventListener('visibilitychange', handleVisibility);
     };
-  }, [enabled, readAudioBands]);
+  }, [enabled, readAudioBands, getPlaybackTimingSnapshot]);
 
   if (!enabled) {
     return null;

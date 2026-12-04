@@ -1,9 +1,18 @@
+import { SpotifyPlaybackCompatibility } from '../types/music';
+
 export type SpotifySdkStatus =
   | 'idle'
   | 'initializing'
   | 'ready'
   | 'unsupported'
   | 'error';
+
+export type SpotifySdkFailureCode =
+  | 'EME_UNSUPPORTED'
+  | 'ACCOUNT_NOT_PREMIUM'
+  | 'TIMEOUT'
+  | 'AUTH_ERROR'
+  | null;
 
 export interface SpotifySdkTrackSnapshot {
   id: string;
@@ -55,6 +64,138 @@ interface SpotifySdkPlayerInstance {
       current_track?: SpotifySdkRawTrack;
     };
   } | null>;
+}
+
+function detectBrowserName(): {
+  browserName: string;
+  isLikelyUnsupportedBrowser: boolean;
+} {
+  if (typeof navigator === 'undefined') {
+    return { browserName: 'Browser', isLikelyUnsupportedBrowser: false };
+  }
+  const ua = navigator.userAgent || '';
+  if (/Helium/i.test(ua)) {
+    return { browserName: 'Helium Browser', isLikelyUnsupportedBrowser: true };
+  }
+  if (/Edg\//i.test(ua)) {
+    return { browserName: 'Microsoft Edge', isLikelyUnsupportedBrowser: false };
+  }
+  if (/Firefox\//i.test(ua)) {
+    return { browserName: 'Mozilla Firefox', isLikelyUnsupportedBrowser: false };
+  }
+  if (/Chrome\//i.test(ua) && !/Chromium\//i.test(ua) && !/OPR\//i.test(ua)) {
+    return { browserName: 'Google Chrome', isLikelyUnsupportedBrowser: false };
+  }
+  if (/Safari\//i.test(ua) && !/Chrome\//i.test(ua)) {
+    return { browserName: 'Safari', isLikelyUnsupportedBrowser: false };
+  }
+  if (/Chromium/i.test(ua)) {
+    return { browserName: 'Chromium Browser', isLikelyUnsupportedBrowser: true };
+  }
+  return { browserName: 'Web Browser', isLikelyUnsupportedBrowser: false };
+}
+
+function isEmeFailureMessage(msg?: string | null): boolean {
+  if (!msg) return false;
+  return /key\s*system|emeerror|widevine|encrypted\s*media|drm/i.test(msg);
+}
+
+let cachedDrmProbePromise: Promise<SpotifyPlaybackCompatibility> | null = null;
+
+/**
+ * Probes genuine browser EME / Widevine DRM support using standard MediaKeySystemAccess APIs.
+ * Never attempts to bypass DRM; identifies unsupported environments cleanly so VYBE can
+ * disable repeated SDK init loops and offer Spotify Connect / Open in Spotify / 30s previews.
+ */
+export function probeDrmPlaybackCapabilities(): Promise<SpotifyPlaybackCompatibility> {
+  if (cachedDrmProbePromise) return cachedDrmProbePromise;
+
+  cachedDrmProbePromise = (async (): Promise<SpotifyPlaybackCompatibility> => {
+    const { browserName, isLikelyUnsupportedBrowser } = detectBrowserName();
+    if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+      return {
+        checked: true,
+        drmSupported: false,
+        emeAvailable: false,
+        widevineSupported: false,
+        secureContext: false,
+        browserName,
+        isLikelyUnsupportedBrowser,
+        reason: 'Browser playback environment unavailable.',
+        sdkFailureCode: null,
+        sdkFailureMessage: null,
+      };
+    }
+
+    const secureContext = Boolean(window.isSecureContext);
+    const emeAvailable = typeof navigator.requestMediaKeySystemAccess === 'function';
+
+    if (!secureContext || !emeAvailable) {
+      return {
+        checked: true,
+        drmSupported: false,
+        emeAvailable,
+        widevineSupported: false,
+        secureContext,
+        browserName,
+        isLikelyUnsupportedBrowser: true,
+        reason: !secureContext
+          ? 'Embedded Spotify Web Playback requires a secure HTTPS context.'
+          : `${browserName} does not expose Encrypted Media Extensions (EME) required by Spotify Web Playback.`,
+        sdkFailureCode: 'EME_UNSUPPORTED',
+        sdkFailureMessage: null,
+      };
+    }
+
+    let widevineSupported = false;
+    try {
+      const probe = navigator.requestMediaKeySystemAccess('com.widevine.alpha', [
+        {
+          initDataTypes: ['cenc'],
+          audioCapabilities: [
+            {
+              contentType: 'audio/mp4; codecs="mp4a.40.2"',
+              robustness: 'SW_SECURE_CRYPTO',
+            },
+            {
+              contentType: 'audio/webm; codecs="opus"',
+              robustness: 'SW_SECURE_CRYPTO',
+            },
+            {
+              contentType: 'audio/mp4; codecs="mp4a.40.2"',
+            },
+          ],
+        },
+      ]);
+
+      const timeout = new Promise<null>((resolve) =>
+        window.setTimeout(() => resolve(null), 2200)
+      );
+      const access = await Promise.race([probe, timeout]);
+      widevineSupported = Boolean(access);
+    } catch {
+      widevineSupported = false;
+    }
+
+    const reason = widevineSupported
+      ? null
+      : `${browserName} does not include a supported Widevine DRM key system required for embedded Spotify Web Playback. You can browse catalog metadata, play available 30s previews, control another device via Spotify Connect, or open tracks in the Spotify app.`;
+
+    return {
+      checked: true,
+      drmSupported: widevineSupported,
+      emeAvailable,
+      widevineSupported,
+      secureContext,
+      browserName,
+      isLikelyUnsupportedBrowser: isLikelyUnsupportedBrowser || !widevineSupported,
+      reason,
+      sdkFailureCode: widevineSupported ? null : 'EME_UNSUPPORTED',
+      sdkFailureMessage: null,
+    };
+  })();
+
+  return cachedDrmProbePromise;
 }
 
 function extractSpotifyIdFromUri(uri?: string): string {
@@ -170,13 +311,22 @@ export class SpotifyWebPlaybackController {
   private deviceId: string | null = null;
   private status: SpotifySdkStatus = 'idle';
   private statusMessage: string | null = null;
+  private failureCode: SpotifySdkFailureCode = null;
   private pollTimer: number | null = null;
   private onState: (state: SpotifyWebPlayerState) => void;
-  private onStatus: (status: SpotifySdkStatus, message: string | null) => void;
+  private onStatus: (
+    status: SpotifySdkStatus,
+    message: string | null,
+    failureCode: SpotifySdkFailureCode
+  ) => void;
 
   constructor(callbacks: {
     onState: (state: SpotifyWebPlayerState) => void;
-    onStatus: (status: SpotifySdkStatus, message: string | null) => void;
+    onStatus: (
+      status: SpotifySdkStatus,
+      message: string | null,
+      failureCode: SpotifySdkFailureCode
+    ) => void;
   }) {
     this.onState = callbacks.onState;
     this.onStatus = callbacks.onStatus;
@@ -186,26 +336,52 @@ export class SpotifyWebPlaybackController {
     return this.status;
   }
 
+  getFailureCode(): SpotifySdkFailureCode {
+    return this.failureCode;
+  }
+
   getDeviceId(): string | null {
     return this.deviceId;
   }
 
-  private setStatus(status: SpotifySdkStatus, message: string | null) {
+  private setStatus(
+    status: SpotifySdkStatus,
+    message: string | null,
+    failureCode: SpotifySdkFailureCode = null
+  ) {
     this.status = status;
     this.statusMessage = message;
-    this.onStatus(status, message);
+    this.failureCode = failureCode;
+    this.onStatus(status, message, failureCode);
+  }
+
+  private stopPolling() {
+    if (this.pollTimer !== null) {
+      window.clearInterval(this.pollTimer);
+      this.pollTimer = null;
+    }
   }
 
   async init(initialVolume = 0.75): Promise<boolean> {
     if (this.status === 'ready' && this.deviceId) return true;
-    if (this.status === 'initializing') return false;
+    // Prevent repeated initialization loops once browser DRM/account incompatibility is confirmed
+    if (this.status === 'initializing' || this.status === 'unsupported') {
+      return false;
+    }
 
-    this.setStatus('initializing', null);
+    const compat = await probeDrmPlaybackCapabilities();
+    if (!compat.drmSupported) {
+      this.setStatus('unsupported', compat.reason, 'EME_UNSUPPORTED');
+      return false;
+    }
+
+    this.setStatus('initializing', null, null);
     const loaded = await loadSpotifySdkScript();
     if (!loaded || !window.Spotify?.Player) {
       this.setStatus(
         'unsupported',
-        'Spotify Web Playback SDK unavailable in this browser context.'
+        'Spotify Web Playback SDK unavailable in this browser context.',
+        'EME_UNSUPPORTED'
       );
       return false;
     }
@@ -229,7 +405,8 @@ export class SpotifyWebPlaybackController {
             settled = true;
             this.setStatus(
               'unsupported',
-              'Spotify Web Playback device timed out.'
+              'Spotify Web Playback device timed out in this browser.',
+              'TIMEOUT'
             );
             resolve(false);
           }
@@ -240,7 +417,7 @@ export class SpotifyWebPlaybackController {
           this.deviceId = data?.device_id || null;
           window.clearTimeout(timer);
           if (this.deviceId) {
-            this.setStatus('ready', null);
+            this.setStatus('ready', null, null);
             this.startPolling();
             if (!settled) {
               settled = true;
@@ -251,15 +428,30 @@ export class SpotifyWebPlaybackController {
 
         player.addListener('not_ready', () => {
           this.deviceId = null;
-          this.setStatus('error', 'Spotify playback device went offline.');
+          this.stopPolling();
+          if (this.status !== 'unsupported') {
+            this.setStatus('error', 'Spotify playback device went offline.', null);
+          }
         });
 
         player.addListener('initialization_error', (payload) => {
           const msg = (payload as { message?: string })?.message;
           window.clearTimeout(timer);
+          this.stopPolling();
+          try {
+            player.disconnect();
+          } catch {
+            // Ignore cleanup failure
+          }
+          this.player = null;
+          this.deviceId = null;
+          const isEme = isEmeFailureMessage(msg);
           this.setStatus(
             'unsupported',
-            msg || 'Browser DRM (EME) prevented Spotify Web Playback.'
+            isEme
+              ? `${compat.browserName} lacks Widevine DRM support for Spotify Web Playback (${msg}).`
+              : msg || 'Browser DRM (EME) prevented Spotify Web Playback.',
+            'EME_UNSUPPORTED'
           );
           if (!settled) {
             settled = true;
@@ -267,12 +459,38 @@ export class SpotifyWebPlaybackController {
           }
         });
 
+        player.addListener('playback_error', (payload) => {
+          const msg = (payload as { message?: string })?.message || '';
+          if (isEmeFailureMessage(msg)) {
+            window.clearTimeout(timer);
+            this.stopPolling();
+            try {
+              player.disconnect();
+            } catch {
+              // Ignore
+            }
+            this.player = null;
+            this.deviceId = null;
+            this.setStatus(
+              'unsupported',
+              `${compat.browserName} cannot play DRM-protected Spotify audio (${msg}).`,
+              'EME_UNSUPPORTED'
+            );
+            if (!settled) {
+              settled = true;
+              resolve(false);
+            }
+          }
+        });
+
         player.addListener('account_error', (payload) => {
           const msg = (payload as { message?: string })?.message;
           window.clearTimeout(timer);
+          this.stopPolling();
           this.setStatus(
             'unsupported',
-            msg || 'Spotify Premium is required for direct Web Playback.'
+            msg || 'Spotify Premium is required for direct Web Playback.',
+            'ACCOUNT_NOT_PREMIUM'
           );
           if (!settled) {
             settled = true;
@@ -285,7 +503,8 @@ export class SpotifyWebPlaybackController {
           window.clearTimeout(timer);
           this.setStatus(
             'error',
-            msg || 'Spotify playback authentication failed.'
+            msg || 'Spotify playback authentication failed.',
+            'AUTH_ERROR'
           );
           if (!settled) {
             settled = true;
@@ -318,13 +537,17 @@ export class SpotifyWebPlaybackController {
           if (!ok && !settled) {
             settled = true;
             window.clearTimeout(timer);
-            this.setStatus('error', 'Could not connect Spotify Web Playback SDK.');
+            this.setStatus(
+              'error',
+              'Could not connect Spotify Web Playback SDK.',
+              null
+            );
             resolve(false);
           }
         });
       });
     } catch {
-      this.setStatus('error', 'Failed to initialize Spotify Web Playback SDK.');
+      this.setStatus('error', 'Failed to initialize Spotify Web Playback SDK.', null);
       return false;
     }
   }
@@ -332,7 +555,7 @@ export class SpotifyWebPlaybackController {
   private startPolling() {
     if (this.pollTimer !== null) return;
     this.pollTimer = window.setInterval(async () => {
-      if (!this.player) return;
+      if (!this.player || this.status !== 'ready') return;
       try {
         const st = await this.player.getCurrentState();
         if (!st || st.paused) return;
@@ -354,7 +577,7 @@ export class SpotifyWebPlaybackController {
   }
 
   async playUri(spotifyUri: string): Promise<boolean> {
-    if (!this.deviceId) return false;
+    if (!this.deviceId || this.status !== 'ready') return false;
     const token = await fetchShortLivedToken();
     if (!token) return false;
     try {
@@ -408,10 +631,7 @@ export class SpotifyWebPlaybackController {
   }
 
   destroy(): void {
-    if (this.pollTimer !== null) {
-      window.clearInterval(this.pollTimer);
-      this.pollTimer = null;
-    }
+    this.stopPolling();
     try {
       this.player?.disconnect();
     } catch {
@@ -419,7 +639,7 @@ export class SpotifyWebPlaybackController {
     }
     this.player = null;
     this.deviceId = null;
-    this.setStatus('idle', null);
+    this.setStatus('idle', null, null);
   }
 
   getLastMessage(): string | null {

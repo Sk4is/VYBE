@@ -1,11 +1,14 @@
 import {
   Disc3,
+  ExternalLink,
   Film,
   Heart,
   ListMusic,
   Mic2,
+  MonitorSpeaker,
   Pause,
   Play,
+  RefreshCw,
   Repeat,
   Repeat1,
   Shuffle,
@@ -15,6 +18,7 @@ import {
   Volume2,
   VolumeX,
 } from 'lucide-react';
+import { useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { formatTime } from '../services/musicProvider';
 import { PlaybackBarConfig, RGBTuple, ThemePalette, VisualMode } from '../types/music';
@@ -223,7 +227,18 @@ export function PlaybackControlsCapsule({
     navigateTo,
     activePlaybackBarConfig,
     activePalette,
+    spotifyStatus,
+    spotifyCompatibility,
+    spotifyDevices,
+    spotifyDevicesLoading,
+    selectedConnectDeviceId,
+    setSelectedConnectDeviceId,
+    refreshSpotifyDevices,
+    transferToConnectDevice,
+    playOnConnectDevice,
   } = useVybe();
+
+  const [connectOpen, setConnectOpen] = useState(false);
 
   const cfg = configOverride ?? activePlaybackBarConfig;
   const rgb = resolveBarRgb(cfg, activePalette);
@@ -409,7 +424,7 @@ export function PlaybackControlsCapsule({
       data-testid="playback-controls-capsule"
       data-bar-preset={cfg.preset}
       style={containerStyle}
-      className={`relative flex flex-nowrap items-center justify-between overflow-hidden transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
+      className={`relative flex flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
         cfg.density === 'expanded' ? 'py-2' : 'py-1'
       }`}
     >
@@ -707,6 +722,119 @@ export function PlaybackControlsCapsule({
             <Film className="w-3.5 h-3.5" />
           )}
         </button>
+
+        {spotifyStatus?.authenticated && !previewMode && (
+          <div className="relative">
+            <button
+              type="button"
+              onClick={() => {
+                const next = !connectOpen;
+                setConnectOpen(next);
+                if (next) void refreshSpotifyDevices();
+              }}
+              aria-label="Spotify Connect devices"
+              aria-expanded={connectOpen}
+              title={
+                spotifyCompatibility.drmSupported
+                  ? 'Spotify Connect Devices'
+                  : 'Spotify Connect Fallback (DRM unavailable in this browser)'
+              }
+              className={`flex p-1.5 rounded-full transition-colors shrink-0 ${
+                connectOpen
+                  ? 'bg-white/20 text-white'
+                  : !spotifyCompatibility.drmSupported
+                    ? 'text-amber-300 hover:bg-white/10'
+                    : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <MonitorSpeaker className="w-3.5 h-3.5" />
+            </button>
+
+            {connectOpen && (
+              <div
+                role="dialog"
+                aria-label="Spotify Connect devices"
+                className="absolute bottom-full right-0 mb-3 w-72 rounded-2xl vybe-glass-floating border border-white/15 p-3 shadow-2xl z-50 space-y-2.5 text-left"
+              >
+                <div className="flex items-center justify-between gap-2">
+                  <span className="text-xs font-semibold text-white">
+                    Spotify Connect
+                  </span>
+                  <button
+                    type="button"
+                    onClick={() => void refreshSpotifyDevices()}
+                    disabled={spotifyDevicesLoading}
+                    className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] bg-white/10 hover:bg-white/20 text-zinc-200"
+                  >
+                    <RefreshCw
+                      className={`w-2.5 h-2.5 ${
+                        spotifyDevicesLoading ? 'animate-spin' : ''
+                      }`}
+                    />
+                    <span>Refresh</span>
+                  </button>
+                </div>
+
+                {!spotifyCompatibility.drmSupported && (
+                  <p className="text-[11px] text-amber-200/90 leading-snug">
+                    {spotifyCompatibility.browserName} lacks Widevine DRM for in-browser playback. Route audio to an open Spotify app below:
+                  </p>
+                )}
+
+                {spotifyDevices.length === 0 ? (
+                  <p className="text-[11px] text-zinc-400 leading-snug">
+                    No active devices detected. Open Spotify on desktop or mobile and click Refresh.
+                  </p>
+                ) : (
+                  <div className="space-y-1.5 max-h-44 overflow-y-auto vybe-scroll">
+                    {spotifyDevices.map((dev) => (
+                      <button
+                        key={dev.id}
+                        type="button"
+                        disabled={dev.isRestricted}
+                        onClick={() => {
+                          setSelectedConnectDeviceId(dev.id);
+                          if (currentTrack?.spotifyUri) {
+                            void playOnConnectDevice(currentTrack, dev.id);
+                          } else {
+                            void transferToConnectDevice(dev.id, true);
+                          }
+                          setConnectOpen(false);
+                        }}
+                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
+                          dev.isActive || selectedConnectDeviceId === dev.id
+                            ? 'bg-emerald-500/20 text-white border border-emerald-400/35'
+                            : 'bg-white/[0.06] hover:bg-white/12 text-zinc-200'
+                        }`}
+                      >
+                        <div className="min-w-0 text-left">
+                          <p className="font-medium truncate">{dev.name}</p>
+                          <p className="text-[10px] text-zinc-400">
+                            {dev.type}
+                            {dev.isActive ? ' · Active' : ''}
+                          </p>
+                        </div>
+                        <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
+                          {currentTrack?.spotifyUri ? 'Play' : 'Use'}
+                        </span>
+                      </button>
+                    ))}
+                  </div>
+                )}
+
+                <a
+                  href={currentTrack?.externalUrl || 'https://open.spotify.com/'}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="flex items-center justify-center gap-1.5 w-full px-2.5 py-1.5 rounded-xl text-[11px] font-semibold bg-white/10 hover:bg-white/20 text-white transition-colors"
+                >
+                  <span>Open in Spotify App</span>
+                  <ExternalLink className="w-3 h-3" />
+                </a>
+              </div>
+            )}
+          </div>
+        )}
 
         <button
           type="button"
