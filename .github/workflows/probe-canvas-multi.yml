@@ -1,0 +1,44 @@
+name: Probe Canvas Downloader multiple tracks
+on:
+  workflow_dispatch:
+  push:
+    branches: [feature/canvas-background-foundation]
+    paths: ['.github/workflows/probe-canvas-multi.yml']
+permissions:
+  contents: read
+jobs:
+  probe:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Check four distinct Spotify track IDs
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import html, re, urllib.parse, urllib.request, urllib.error, time
+          tracks = [
+            ('Lil Skies - Canvas (control)', '2RTkEYOLYDQtjWFGNZtvpT'),
+            ('The Weeknd - Blinding Lights', '0sf12qNH5qcw8qpgymFOqD'),
+            ('Billie Eilish - bad guy', '2XHLKkn1az39ZP0xdNZBKv'),
+            ('Travis Scott - SICKO MODE', '2xLMifQCjDGFmkHkpNLD9h'),
+          ]
+          for index, (name, track_id) in enumerate(tracks):
+            if index: time.sleep(2)
+            url = 'https://www.canvasdownloader.com/canvas?' + urllib.parse.urlencode({
+              'link': 'https://open.spotify.com/track/' + track_id
+            })
+            request = urllib.request.Request(url, headers={
+              'User-Agent': 'VYBE-Canvas-Research/1.0',
+              'Accept': 'text/html'
+            })
+            try:
+              with urllib.request.urlopen(request, timeout=12) as response:
+                body = html.unescape(response.read(200_000).decode('utf-8', 'replace')).replace('\\/', '/')
+                urls = sorted(set(re.findall("https://canvaz[.]scdn[.]co/[^\\\"'<>]+?[.]mp4", body)))
+                print(name, '| HTTP', response.status, '| unique_mp4=', len(urls),
+                  '| result=', 'MATCH' if len(urls) == 1 else 'MISSING_OR_AMBIGUOUS')
+                for candidate in urls[:2]:
+                  print('  URL:', candidate[:240])
+            except Exception as error:
+              print(name, '| ERROR', type(error).__name__, str(error)[:150])
+          PY
