@@ -563,7 +563,7 @@ export function SearchView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(172px,23vh,224px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(172px,23vh,224px)]"
     >
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Atmospheric Search Header & Input */}

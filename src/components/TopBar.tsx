@@ -1,4 +1,4 @@
-import { ArrowLeft, EyeOff, Move, Settings } from 'lucide-react';
+import { EyeOff, Move, Settings } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
@@ -8,8 +8,6 @@ export function TopBar() {
     activeView,
     homeSurfaceMode,
     setHomeSurfaceMode,
-    canGoBack,
-    goBack,
     navigateTo,
     settings,
     effectiveLayoutPreset,
@@ -78,7 +76,7 @@ export function TopBar() {
           : undefined
       }
     >
-      {/* Left: Interactive VYBE Wordmark + Back + Accessible Primary Navigation */}
+      {/* Left: Interactive VYBE Wordmark + Accessible Primary Navigation */}
       <div className="flex items-center gap-2.5 sm:gap-6 min-w-0">
         <button
           type="button"
@@ -91,18 +89,6 @@ export function TopBar() {
         >
           VYBE
         </button>
-
-        {canGoBack && activeView !== 'home' && (
-          <button
-            type="button"
-            onClick={goBack}
-            className={`flex items-center gap-1.5 px-2 sm:px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
-            aria-label={t('nav.back')}
-          >
-            <ArrowLeft className="w-3.5 h-3.5" />
-            <span className="hidden sm:inline">{t('nav.back')}</span>
-          </button>
-        )}
 
         <nav
           aria-label={t('nav.primaryNav')}

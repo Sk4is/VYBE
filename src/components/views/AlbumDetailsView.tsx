@@ -231,7 +231,7 @@ export function AlbumDetailsView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
     >
       <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-6">
         <div className="flex items-center justify-between gap-3">

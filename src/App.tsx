@@ -1,4 +1,4 @@
-import { AlertTriangle, Check, ExternalLink, Eye, MonitorSpeaker, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, ExternalLink, Eye, MonitorSpeaker, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect } from 'react';
 import { AetherStage } from './components/AetherStage';
@@ -209,6 +209,8 @@ function VybeShell() {
     previewLayoutPreset,
     applyPreviewLayoutPreset,
     cancelPreviewLayoutPreset,
+    canGoBack,
+    goBack,
     navigateTo,
     isUiHidden,
     isEditingLayout,
@@ -404,6 +406,29 @@ function VybeShell() {
           </ErrorBoundary>
         </div>
 
+        {/* Discreet Floating Back Button below Header (only when backward navigation is available) */}
+        {canGoBack && activeView !== 'home' && isNormalMode && (
+          <div
+            className={`fixed top-[56px] sm:top-[64px] left-3 sm:left-7 z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
+              isUiHidden ? 'opacity-0' : 'opacity-100'
+            }`}
+          >
+            <button
+              type="button"
+              data-testid="floating-back-btn"
+              onClick={goBack}
+              aria-label={t('nav.back')}
+              title={t('nav.back')}
+              className={`group flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:text-white hover:bg-white/15 active:scale-[0.97] transition-all duration-200 shadow-lg backdrop-blur-xl border border-white/10 ${
+                isUiHidden ? 'pointer-events-none' : 'pointer-events-auto'
+              }`}
+            >
+              <ArrowLeft className="w-3.5 h-3.5 transition-transform duration-200 group-hover:-translate-x-0.5" />
+              <span>{t('nav.back')}</span>
+            </button>
+          </div>
+        )}
+
         {/* Transient Full-Stage Layout Preview Banner */}
         {previewLayoutPreset && isModularHome && !isEditingLayout && (
           <div
@@ -456,36 +481,42 @@ function VybeShell() {
           </div>
         )}
 
-        {/* Single Persistent Bottom Playback Bar (never remounts across Normal, Canvas+Lyrics, Lyrics Only, or Subviews) */}
-        <DraggablePanel
-          moduleId="progress"
-          zIndex={30}
-          className={playbackFadeClass}
-        >
-          <div className="w-full h-full">
-            <ErrorBoundary sectionName="Progress Bar" compact>
-              <PlaybackProgressBar embedded />
-            </ErrorBoundary>
-          </div>
-        </DraggablePanel>
-        <DraggablePanel
-          moduleId="controls"
-          zIndex={30}
-          className={playbackFadeClass}
-        >
-          <div className="w-full h-full flex items-center justify-center">
-            <ErrorBoundary sectionName="Playback Controls" compact>
-              <PlaybackControlsCapsule embedded />
-            </ErrorBoundary>
-          </div>
-        </DraggablePanel>
+        {/* Single Persistent Bottom Playback Bar (hidden in Settings while preserving background audio & playback state) */}
+        {activeView !== 'settings' && (
+          <>
+            <DraggablePanel
+              moduleId="progress"
+              zIndex={30}
+              className={playbackFadeClass}
+            >
+              <div className="w-full h-full">
+                <ErrorBoundary sectionName="Progress Bar" compact>
+                  <PlaybackProgressBar embedded />
+                </ErrorBoundary>
+              </div>
+            </DraggablePanel>
+            <DraggablePanel
+              moduleId="controls"
+              zIndex={30}
+              className={playbackFadeClass}
+            >
+              <div className="w-full h-full flex items-center justify-center">
+                <ErrorBoundary sectionName="Playback Controls" compact>
+                  <PlaybackControlsCapsule embedded />
+                </ErrorBoundary>
+              </div>
+            </DraggablePanel>
+          </>
+        )}
       </LayoutEditorStage>
 
       {/* Dismissible Playback Notice (e.g. Spotify DRM / Free account / Spotify Connect fallback) */}
       {playbackError && (
         <div
           role="alert"
-          className="fixed bottom-28 left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex flex-wrap items-center gap-2.5 text-xs text-amber-100 shadow-xl"
+          className={`fixed ${
+            activeView === 'settings' ? 'bottom-5' : 'bottom-28'
+          } left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex flex-wrap items-center gap-2.5 text-xs text-amber-100 shadow-xl`}
         >
           <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
           <span className="flex-1 min-w-[180px] leading-snug">
