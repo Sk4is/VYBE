@@ -16,6 +16,7 @@ jobs:
           python3 - <<'PY'
           import html,re,time,urllib.parse,urllib.request
           tracks=[
+            ("Sober - Yung Pinch","4jJmDzh97ZHvZErGJHmQ6D"),
             ("Saint-Tropez - Post Malone","05mDaV9Vb3wrzjF6OPZnhq"),
             ("Creeping - Lil Skies","7ms3VzLTfr7fXNOqA4Mkx9"),
             ("Transportin - Kodak Black","1WIZiOuNO3woKfdlSK2gNn"),
