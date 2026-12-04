@@ -711,6 +711,25 @@ export async function enqueueSpotifyPlaybackQueue(
   return await res.json();
 }
 
+export async function fetchSpotifyRemoteQueue(
+  signal?: AbortSignal
+): Promise<{ currentlyPlaying: Track | null; queue: Track[] } | null> {
+  try {
+    const res = await fetch('/api/spotify/player/queue', {
+      signal,
+      credentials: 'include',
+      cache: 'no-store',
+    });
+    if (!res.ok) return null;
+    return (await res.json()) as {
+      currentlyPlaying: Track | null;
+      queue: Track[];
+    };
+  } catch {
+    return null;
+  }
+}
+
 export async function fetchSpotifyPlayerState(signal?: AbortSignal): Promise<{
   isPlaying: boolean;
   progressSec: number;

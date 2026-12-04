@@ -203,6 +203,27 @@ export interface Playlist {
   customArtwork?: string | null;
 }
 
+export interface ManualQueueItem {
+  uid: string;
+  trackId: string;
+  addedAt: number;
+  syncedRemote?: boolean;
+  remoteDeviceId?: string | null;
+}
+
+export interface QueueActionResult {
+  ok: boolean;
+  addedCount: number;
+  syncedRemote: boolean;
+  message: string;
+}
+
+export interface QueueNotice {
+  id: number;
+  type: 'success' | 'info' | 'error';
+  text: string;
+}
+
 export interface SpotifyArtistSummary {
   id: string;
   spotifyId: string;

@@ -1,10 +1,15 @@
 import { Check, ListPlus, Loader2, Plus } from 'lucide-react';
-import { useEffect, useLayoutEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { addTracksToSpotifyPlaylist } from '../services/spotifyProvider';
 import { Track } from '../types/music';
+import {
+  useMenuCoordination,
+  usePortalDismissal,
+  useViewportPortalPosition,
+} from './PortalMenu';
 
 interface AddToPlaylistButtonProps {
   trackId: string;
@@ -30,90 +35,51 @@ export function AddToPlaylistButton({
   } = useVybe();
   const { t } = useTranslation();
 
+  const menuId = `add-to-playlist-${useId()}`;
   const [open, setOpen] = useState(false);
   const [creating, setCreating] = useState(false);
   const [newName, setNewName] = useState('');
   const [justAddedId, setJustAddedId] = useState<string | null>(null);
   const [busySpotifyId, setBusySpotifyId] = useState<string | null>(null);
   const [spError, setSpError] = useState<string | null>(null);
-  const [coords, setCoords] = useState<{
-    top: number;
-    left: number;
-    openUpward: boolean;
-  } | null>(null);
 
   const buttonRef = useRef<HTMLButtonElement | null>(null);
   const menuRef = useRef<HTMLDivElement | null>(null);
+
+  const closeMenu = useCallback(() => {
+    setOpen(false);
+    setCreating(false);
+    setSpError(null);
+  }, []);
 
   useEffect(() => {
     setMenuInteracting(open);
     return () => setMenuInteracting(false);
   }, [open, setMenuInteracting]);
 
-  const updatePosition = () => {
-    const btn = buttonRef.current;
-    if (!btn) return;
-    const rect = btn.getBoundingClientRect();
-    const menuWidth = 260;
-    const estHeight = 290;
-    const spaceBelow = window.innerHeight - rect.bottom;
-    const openUpward = spaceBelow < estHeight && rect.top > estHeight * 0.65;
-    const left = Math.max(
-      12,
-      Math.min(window.innerWidth - menuWidth - 12, rect.right - menuWidth)
-    );
-    const top = openUpward
-      ? Math.max(12, rect.top - 8)
-      : Math.min(window.innerHeight - 12, rect.bottom + 8);
-    setCoords({ top, left, openUpward });
-  };
-
-  useLayoutEffect(() => {
-    if (!open) return;
-    updatePosition();
-    const onResizeOrScroll = () => updatePosition();
-    window.addEventListener('resize', onResizeOrScroll);
-    window.addEventListener('scroll', onResizeOrScroll, true);
-    return () => {
-      window.removeEventListener('resize', onResizeOrScroll);
-      window.removeEventListener('scroll', onResizeOrScroll, true);
-    };
-  }, [open]);
-
-  useEffect(() => {
-    if (!open) return;
-    const handleOutside = (e: MouseEvent) => {
-      const target = e.target as Node;
-      if (
-        buttonRef.current?.contains(target) ||
-        menuRef.current?.contains(target)
-      ) {
-        return;
-      }
-      setOpen(false);
-      setCreating(false);
-      setSpError(null);
-    };
-    const handleKey = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') {
-        setOpen(false);
-        setCreating(false);
-      }
-    };
-    window.addEventListener('mousedown', handleOutside);
-    window.addEventListener('keydown', handleKey);
-    return () => {
-      window.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('keydown', handleKey);
-    };
-  }, [open]);
+  useMenuCoordination(menuId, open, closeMenu);
+  usePortalDismissal({
+    open,
+    anchorEl: buttonRef.current,
+    menuRef,
+    onDismiss: closeMenu,
+  });
+  const coords = useViewportPortalPosition({
+    open,
+    anchorEl: buttonRef.current,
+    menuRef,
+    preferredWidth: 260,
+    estimatedHeight: 280,
+    align: 'right',
+    recalcKey: `${creating}-${playlists.length}-${homeFeed?.playlists?.length ?? 0}`,
+  });
 
   const handleAddLocal = (playlistId: string) => {
     addTrackToPlaylist(playlistId, trackId, trackObj);
     setJustAddedId(playlistId);
     window.setTimeout(() => {
       setJustAddedId(null);
-      setOpen(false);
+      closeMenu();
     }, 520);
   };
 
@@ -142,7 +108,7 @@ export function AddToPlaylistButton({
       void refreshHomeFeed(true);
       window.setTimeout(() => {
         setJustAddedId(null);
-        setOpen(false);
+        closeMenu();
       }, 650);
     } catch (err) {
       setSpError(
@@ -164,7 +130,7 @@ export function AddToPlaylistButton({
     setJustAddedId(pl.id);
     window.setTimeout(() => {
       setJustAddedId(null);
-      setOpen(false);
+      closeMenu();
     }, 520);
   };
 
@@ -179,6 +145,7 @@ export function AddToPlaylistButton({
           setOpen((v) => !v);
         }}
         aria-label={t('common.addToPlaylist')}
+        aria-expanded={open}
         title={t('common.addToPlaylist')}
         className={`flex items-center gap-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors ${
           compact ? 'p-1.5' : 'px-2.5 py-1.5 text-xs'
@@ -198,15 +165,16 @@ export function AddToPlaylistButton({
               position: 'fixed',
               left: `${coords.left}px`,
               top: `${coords.top}px`,
-              transform: coords.openUpward ? 'translateY(-100%)' : 'none',
+              width: `${coords.width}px`,
+              maxHeight: `${coords.maxHeight}px`,
             }}
-            className="w-[260px] max-w-[calc(100vw-24px)] rounded-2xl vybe-glass-strong border border-white/15 p-2 z-[130] shadow-2xl"
+            className="flex flex-col rounded-2xl vybe-glass-strong border border-white/15 p-2 z-[150] shadow-2xl overflow-hidden"
           >
-            <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-400">
+            <p className="px-2.5 py-1 text-[11px] font-medium text-zinc-400 shrink-0">
               {t('common.addToPlaylist')}
             </p>
 
-            <div className="max-h-48 overflow-y-auto vybe-scroll space-y-0.5 mt-1">
+            <div className="flex-1 min-h-0 max-h-48 overflow-y-auto vybe-scroll space-y-0.5 mt-1">
               {playlists.length === 0 && editableSpotifyPlaylists.length === 0 && (
                 <p className="px-2.5 py-2 text-xs text-zinc-500">
                   {t('playlist.noneYetHint')}

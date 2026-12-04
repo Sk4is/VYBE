@@ -1,4 +1,267 @@
-import { RepeatMode } from '../types/music';
+import { ManualQueueItem, RepeatMode } from '../types/music';
+
+export function insertManualPlayNext(
+  manualQueue: ManualQueueItem[],
+  entry: ManualQueueItem
+): ManualQueueItem[] {
+  return [entry, ...manualQueue];
+}
+
+export function appendManualQueue(
+  manualQueue: ManualQueueItem[],
+  entries: ManualQueueItem[]
+): ManualQueueItem[] {
+  if (entries.length === 0) return manualQueue;
+  return [...manualQueue, ...entries];
+}
+
+export function removeManualQueueByUid(
+  manualQueue: ManualQueueItem[],
+  uid: string
+): ManualQueueItem[] {
+  return manualQueue.filter((item) => item.uid !== uid);
+}
+
+export function moveManualQueueEntry(
+  manualQueue: ManualQueueItem[],
+  fromIndex: number,
+  toIndex: number
+): ManualQueueItem[] {
+  if (
+    fromIndex < 0 ||
+    toIndex < 0 ||
+    fromIndex >= manualQueue.length ||
+    toIndex >= manualQueue.length ||
+    fromIndex === toIndex
+  ) {
+    return manualQueue;
+  }
+  const next = [...manualQueue];
+  const [moved] = next.splice(fromIndex, 1);
+  next.splice(toIndex, 0, moved);
+  return next;
+}
+
+export interface DualQueueNextStep {
+  action: 'play-manual' | 'play-context' | 'stop';
+  nextTrackId: string | null;
+  nextManualQueue: ManualQueueItem[];
+  nextContextIndex: number;
+}
+
+/**
+ * Computes the next track to play across VYBE's dual-layer queue:
+ * 1. Consumes playable tracks from `manualQueue` first (even when Shuffle is on),
+ *    preserving the exact context index so context playback resumes seamlessly afterward.
+ * 2. Falls back cleanly to `contextQueue` starting after `contextIndex` (respecting Shuffle & Repeat).
+ */
+export function computeDualQueueNextStep(params: {
+  manualQueue: ManualQueueItem[];
+  contextQueue: string[];
+  contextIndex: number;
+  currentTrackId: string | null;
+  shuffle: boolean;
+  repeat: RepeatMode;
+  isTrackPlayable?: (trackId: string) => boolean;
+  randomFn?: () => number;
+}): DualQueueNextStep {
+  const {
+    manualQueue,
+    contextQueue,
+    contextIndex,
+    currentTrackId,
+    shuffle,
+    repeat,
+    isTrackPlayable = () => true,
+    randomFn = Math.random,
+  } = params;
+
+  const safeContextIndex =
+    contextIndex >= 0 && contextIndex < contextQueue.length
+      ? contextIndex
+      : currentTrackId
+        ? contextQueue.indexOf(currentTrackId)
+        : -1;
+
+  // 1. Always drain manually queued tracks first in exact order
+  if (manualQueue.length > 0) {
+    for (let i = 0; i < manualQueue.length; i++) {
+      const candidate = manualQueue[i];
+      if (isTrackPlayable(candidate.trackId)) {
+        return {
+          action: 'play-manual',
+          nextTrackId: candidate.trackId,
+          nextManualQueue: manualQueue.slice(i + 1),
+          nextContextIndex: safeContextIndex,
+        };
+      }
+    }
+  }
+
+  if (contextQueue.length === 0) {
+    return {
+      action: 'stop',
+      nextTrackId: null,
+      nextManualQueue: [],
+      nextContextIndex: -1,
+    };
+  }
+
+  // 2. When resuming context after a manual track (so currentTrackId may differ from contextQueue[safeContextIndex]),
+  // pass contextQueue[safeContextIndex] as the anchor so linear advance moves to safeContextIndex + 1 instead of replaying index 0.
+  const anchorTrackId =
+    safeContextIndex >= 0 ? contextQueue[safeContextIndex] : currentTrackId;
+
+  const step = computeNextPlayableQueueStep({
+    queue: contextQueue,
+    queueIndex: safeContextIndex,
+    currentTrackId: anchorTrackId,
+    manualUpNextCount: 0,
+    shuffle,
+    repeat,
+    isTrackPlayable,
+    randomFn,
+  });
+
+  if (step.action === 'stop' || step.nextIndex < 0) {
+    return {
+      action: 'stop',
+      nextTrackId: null,
+      nextManualQueue: [],
+      nextContextIndex: safeContextIndex,
+    };
+  }
+
+  return {
+    action: 'play-context',
+    nextTrackId: contextQueue[step.nextIndex] ?? null,
+    nextManualQueue: [],
+    nextContextIndex: step.nextIndex,
+  };
+}
+
+export function isNearEndPauseCandidate(params: {
+  posSec: number;
+  projectedPosSec?: number;
+  durSec: number;
+  hasStartedPlayback: boolean;
+  isPlaying: boolean;
+  userPausedRecently?: boolean;
+}): boolean {
+  const {
+    posSec,
+    projectedPosSec,
+    durSec,
+    hasStartedPlayback,
+    isPlaying,
+    userPausedRecently,
+  } = params;
+  if (!hasStartedPlayback || isPlaying || userPausedRecently) return false;
+  if (durSec <= 2) return false;
+  const threshold = durSec > 12 ? 3.5 : 2.6;
+  const effectivePos = Math.max(posSec, projectedPosSec ?? 0);
+  return effectivePos >= durSec - threshold && posSec >= durSec - threshold;
+}
+
+export function shouldTriggerSdkTrackEnd(params: {
+  activeTrackId: string;
+  activeTrackUri?: string;
+  endedCycleKey: string | null;
+  cycleKey: string;
+  prevPosSec: number;
+  projectedPosSec?: number;
+  maxObservedPosSec?: number;
+  prevDurSec: number;
+  prevWasPlaying: boolean;
+  hasStartedPlayback?: boolean;
+  nearEndLatchActive?: boolean;
+  userPausedRecently?: boolean;
+  currPosSec: number;
+  currDurSec: number;
+  currIsPlaying: boolean;
+  currUri?: string;
+  previousTrackUris?: string[];
+  nextTrackUris?: string[];
+}): boolean {
+  const {
+    activeTrackUri,
+    endedCycleKey,
+    cycleKey,
+    prevPosSec,
+    projectedPosSec,
+    maxObservedPosSec,
+    prevDurSec,
+    prevWasPlaying,
+    hasStartedPlayback = true,
+    nearEndLatchActive = false,
+    userPausedRecently = false,
+    currPosSec,
+    currDurSec,
+    currIsPlaying,
+    currUri,
+    previousTrackUris,
+  } = params;
+
+  if (endedCycleKey === cycleKey) return false;
+
+  const effectiveDur = Math.max(prevDurSec, currDurSec);
+  if (effectiveDur <= 2) return false;
+
+  const bestPrevPos = Math.max(
+    prevPosSec,
+    projectedPosSec ?? 0,
+    maxObservedPosSec ?? 0
+  );
+
+  const effectiveHasStarted =
+    hasStartedPlayback ||
+    (prevWasPlaying && bestPrevPos >= Math.max(1.5, effectiveDur - 5.5));
+  if (!effectiveHasStarted) return false;
+
+  const effectiveWasPlaying = prevWasPlaying || nearEndLatchActive;
+  if (!effectiveWasPlaying) return false;
+
+  // Classic or tab-throttled Spotify Web Playback SDK completion:
+  // paused with position reset to 0 after playback reached near duration
+  if (
+    !currIsPlaying &&
+    currPosSec < 1.5 &&
+    bestPrevPos >= Math.max(0.5, effectiveDur - 5.5)
+  ) {
+    return true;
+  }
+
+  // Track paused right at its duration edge (when SDK stops slightly before duration_ms)
+  if (
+    !currIsPlaying &&
+    !userPausedRecently &&
+    currPosSec >= effectiveDur - 1.1
+  ) {
+    return true;
+  }
+
+  // SDK placed the active track in previous_tracks while paused at 0 or cleared
+  if (
+    !currIsPlaying &&
+    currPosSec < 1.5 &&
+    activeTrackUri &&
+    previousTrackUris?.includes(activeTrackUri) &&
+    currUri !== activeTrackUri
+  ) {
+    return true;
+  }
+
+  // SDK cleared current track completely after reaching near end
+  if (
+    !currIsPlaying &&
+    !currUri &&
+    bestPrevPos >= Math.max(0.5, effectiveDur - 5.5)
+  ) {
+    return true;
+  }
+
+  return false;
+}
 
 export interface QueueStateSnapshot {
   queue: string[];
@@ -425,122 +688,4 @@ export function computePrevPlayableQueueIndex(params: {
     }
   }
   return -1;
-}
-
-export function isNearEndPauseCandidate(params: {
-  posSec: number;
-  projectedPosSec?: number;
-  durSec: number;
-  hasStartedPlayback: boolean;
-  isPlaying: boolean;
-  userPausedRecently?: boolean;
-}): boolean {
-  const {
-    posSec,
-    projectedPosSec,
-    durSec,
-    hasStartedPlayback,
-    isPlaying,
-    userPausedRecently,
-  } = params;
-  if (!hasStartedPlayback || isPlaying || userPausedRecently) return false;
-  if (durSec <= 2) return false;
-  const effectivePos = Math.max(posSec, projectedPosSec ?? 0);
-  return effectivePos >= durSec - 2.6 && posSec >= durSec - 2.6;
-}
-
-export function shouldTriggerSdkTrackEnd(params: {
-  activeTrackId: string;
-  activeTrackUri?: string;
-  endedCycleKey: string | null;
-  cycleKey: string;
-  prevPosSec: number;
-  projectedPosSec?: number;
-  maxObservedPosSec?: number;
-  prevDurSec: number;
-  prevWasPlaying: boolean;
-  hasStartedPlayback?: boolean;
-  nearEndLatchActive?: boolean;
-  userPausedRecently?: boolean;
-  currPosSec: number;
-  currDurSec: number;
-  currIsPlaying: boolean;
-  currUri?: string;
-  previousTrackUris?: string[];
-  nextTrackUris?: string[];
-}): boolean {
-  const {
-    activeTrackUri,
-    endedCycleKey,
-    cycleKey,
-    prevPosSec,
-    projectedPosSec,
-    maxObservedPosSec,
-    prevDurSec,
-    prevWasPlaying,
-    hasStartedPlayback = true,
-    nearEndLatchActive = false,
-    userPausedRecently = false,
-    currPosSec,
-    currDurSec,
-    currIsPlaying,
-    currUri,
-    previousTrackUris,
-  } = params;
-
-  if (endedCycleKey === cycleKey) return false;
-  if (!hasStartedPlayback) return false;
-
-  const effectiveWasPlaying = prevWasPlaying || nearEndLatchActive;
-  if (!effectiveWasPlaying) return false;
-
-  const effectiveDur = Math.max(prevDurSec, currDurSec);
-  if (effectiveDur <= 2) return false;
-
-  const bestPrevPos = Math.max(
-    prevPosSec,
-    projectedPosSec ?? 0,
-    maxObservedPosSec ?? 0
-  );
-
-  // Classic or tab-throttled Spotify Web Playback SDK completion:
-  // paused with position reset to 0 after playback reached near duration
-  if (
-    !currIsPlaying &&
-    currPosSec < 1.5 &&
-    bestPrevPos >= Math.max(0.5, effectiveDur - 4.5)
-  ) {
-    return true;
-  }
-
-  // Track paused right at its duration edge (when SDK stops slightly before duration_ms)
-  if (
-    !currIsPlaying &&
-    !userPausedRecently &&
-    currPosSec >= effectiveDur - 0.85
-  ) {
-    return true;
-  }
-
-  // SDK placed the active track in previous_tracks while paused at 0 or cleared
-  if (
-    !currIsPlaying &&
-    currPosSec < 1.5 &&
-    activeTrackUri &&
-    previousTrackUris?.includes(activeTrackUri) &&
-    currUri !== activeTrackUri
-  ) {
-    return true;
-  }
-
-  // SDK cleared current track completely after reaching near end
-  if (
-    !currIsPlaying &&
-    !currUri &&
-    bestPrevPos >= Math.max(0.5, effectiveDur - 5)
-  ) {
-    return true;
-  }
-
-  return false;
 }
