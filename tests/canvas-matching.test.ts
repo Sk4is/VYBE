@@ -68,3 +68,21 @@ test('exact Spotify ID or ISRC cannot override conflicting duration', () => {
   const candidate = { videoUrl: 'https://cdn.example.com/clip.mp4', trackId: query.trackId, isrc: query.isrc, title: query.title, artist: query.artist, durationMs: 240000 };
   assert.equal(scoreCanvasCandidate(candidate, query), -1);
 });
+
+import { extractCanvasUrls, lookupCanvasDownloader } from '../src/services/canvasDownloaderResearch';
+
+test('Canvas Downloader parser accepts escaped and ordinary CDN links and deduplicates', () => {
+  const url = 'https://canvaz.scdn.co/upload/artist/test/video/example.cnvs.mp4';
+  const escaped = url.replaceAll('/', '\\/');
+  assert.deepEqual(extractCanvasUrls('<video src="' + url + '"></video>' +
+    '<script>"' + escaped + '"</script>'), [url]);
+});
+
+test('Canvas Downloader parser rejects unrelated or insecure MP4 links', () => {
+  assert.deepEqual(extractCanvasUrls(
+    'https://other.example.com/video.mp4 http://canvaz.scdn.co/video.mp4'), []);
+});
+
+test('Canvas Downloader lookup rejects invalid Spotify track IDs before network access', async () => {
+  assert.equal(await lookupCanvasDownloader('sp-track-not-a-spotify-id'), null);
+});
