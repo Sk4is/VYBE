@@ -58,7 +58,7 @@ export function SpotifyCanvasBackground() {
       data-spotify-canvas={showVideo && visible ? 'video' : visible ? 'artwork' : 'hidden'}
     >
       {visible && artwork && (
-        <div className={`absolute inset-0 transition-opacity duration-700 ${showVideo ? 'opacity-0' : 'opacity-100'}`}>
+        <div className="absolute inset-0">
           <img
             src={artwork}
             alt=""
@@ -68,7 +68,7 @@ export function SpotifyCanvasBackground() {
           <img
             src={artwork}
             alt=""
-            className="absolute left-1/2 top-1/2 w-[min(72vw,65vh)] max-w-[680px] aspect-square object-cover rounded-2xl shadow-2xl opacity-75"
+            className={`absolute left-1/2 top-1/2 w-[min(72vw,65vh)] max-w-[680px] aspect-square object-cover rounded-2xl shadow-2xl opacity-75 transition-opacity duration-700 ${showVideo ? 'opacity-0' : 'opacity-75'}`}
             style={{ animation: 'vybe-artwork-float 18s ease-in-out infinite alternate' }}
           />
         </div>
