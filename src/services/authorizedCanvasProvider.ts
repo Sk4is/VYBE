@@ -26,7 +26,9 @@ const normalize = (value?: string) => (value ?? '')
   .toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
 
 export function scoreCanvasCandidate(candidate: CanvasCandidate, query: CanvasTrackQuery): number {
-  // An explicitly different Spotify track ID must never be treated as this recording.\n  if (query.trackId && candidate.trackId && candidate.trackId !== query.trackId) return -1;\n  // Reject duration conflicts even when a provider claims an exact Spotify ID or ISRC.
+  // An explicitly different Spotify track ID must never be treated as this recording.
+  if (query.trackId && candidate.trackId && candidate.trackId !== query.trackId) return -1;
+  // Reject duration conflicts even when a provider claims an exact Spotify ID or ISRC.
   if (query.durationMs && candidate.durationMs &&
       Math.abs(query.durationMs - candidate.durationMs) > 4000) return -1;
   // A track ID alone must not override contradictory song metadata.
