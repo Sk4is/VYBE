@@ -145,3 +145,19 @@ test('Spotify track identity rejects internal IDs, album IDs and unrelated hosts
   assert.equal(extractSpotifyTrackId('https://example.com/track/' + id), null);
   assert.equal(extractSpotifyTrackId('https://open.spotify.com/album/' + id), null);
 });
+
+test('rejects a different Spotify track ID even when song title and artist match', () => {
+  const otherId = '1234567890123456789012';
+  assert.equal(scoreCanvasCandidate({
+    videoUrl: 'https://canvaz.scdn.co/other.mp4',
+    trackId: otherId, title: song.title, artist: song.artist,
+  }, song), -1);
+});
+
+test('rejects conflicting Spotify IDs even when ISRC matches', () => {
+  assert.equal(scoreCanvasCandidate({
+    videoUrl: 'https://canvaz.scdn.co/other.mp4',
+    trackId: '1234567890123456789012', isrc: song.isrc,
+    title: song.title, artist: song.artist,
+  }, song), -1);
+});
