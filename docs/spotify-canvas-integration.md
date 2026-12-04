@@ -1,41 +1,70 @@
-# Spotify Canvas background integration (experimental)
+# VYBE — song-specific video backgrounds (experimental)
 
-This branch adds an **isolated silent video background** for Spotify tracks. It does not retrieve original Spotify Canvas videos by itself.
+## Product decision
 
-## What is implemented
+Only a **real video belonging to the current song** (official Canvas or authorized official music video) may be displayed. If no verified, playable video is available, animate the song's **real album artwork**. No YouTube iframe, stock footage, generic thematic clips, or invented music video matches.
 
-- `src/components/SpotifyCanvasBackground.tsx` plays a muted, looping HTML5 video behind the UI.
-- `src/services/authorizedCanvasProvider.ts` resolves a Spotify track ID through an optional authorized HTTPS endpoint.
-- Spotify Web Playback SDK and local media playback remain independent. In particular, Spotify Canvas URLs are **not** stored in `Track.videoUrl`, which is reserved for local media playback.
-- The existing visualizer remains available when a Canvas video cannot be retrieved.
+## Current implementation
 
-## Provider contract
+- `src/components/SpotifyCanvasBackground.tsx` renders a silent, muted, looping HTML5 video in the background. The video is only shown once playback starts; the artwork remains visible during loading and on errors or stalls.
+- The fallback uses the actual `Track.artwork` with subtle movement and blurred backdrop. Motion respects the OS reduced-motion preference.
+- `src/services/authorizedCanvasProvider.ts` requests candidates by Spotify track ID, optional ISRC, title, artist, album and duration. It scores matches, rejects conflicting metadata and ambiguous ties, and caches successful matches.
+- The optional endpoint is **not configured by default**. Therefore the application currently falls back to animated artwork for Spotify tracks unless an authorized provider is configured.
+- The Spotify SDK controls the audio independently; the decorative video does not modify `Track.videoUrl`, which is reserved for local playback.
 
-Set `VITE_AUTHORIZED_CANVAS_ENDPOINT` to an HTTPS endpoint under your control, with permission to supply the video URLs. The client sends a GET request with `trackId=<Spotify track ID>`. Example response:
+## Authorized provider contract
 
-```json
-{"videoUrl":"https://your-authorized-video-host.example/loop.mp4"}
+Set `VITE_AUTHORIZED_CANVAS_ENDPOINT` to an HTTPS endpoint operated with permission to distribute or display the corresponding videos. This environment variable is PUBLIC CLIENT CONFIGURATION, not a secret.
+
+Example request:
+
+```text
+GET https://your-video-service.example/lookup?trackId=0123456789ABCDEFGHIJKL&title=Red+Roses&artist=Lil+Skies&album=Life+of+a+Dark+Rose&durationMs=242000
 ```
 
-The endpoint must allow requests from the deployed VYBE origin (CORS). The URL must be playable in a browser and served with an appropriate video MIME type. This is a **public client configuration**, not a secret.
+Preferred response (each candidate must refer to the **actual recording**, not a visually related clip):
 
-## Security and Spotify restrictions
+```json
+{
+  "candidates": [
+    {
+      "videoUrl": "https://your-authorized-host.example/videos/red-roses.mp4",
+      "title": "Red Roses",
+      "artist": "Lil Skies",
+      "album": "Life of a Dark Rose",
+      "durationMs": 242000
+    }
+  ]
+}
+```
 
-- Spotify's public Web API does not expose Canvas URLs.
-- This branch does **not** integrate private Spotify endpoints or collect Spotify session cookies (`sp_dc`).
-- Do not put credentials, session cookies, API secrets, or authorization tokens into `VITE_*` environment variables, client code, GitHub commits, or untrusted services.
-- Third-party reverse-engineered Canvas projects are not automatically authorized providers. Confirm licensing, rights, Spotify terms, and operational reliability before enabling one.
-- Not every Spotify track has a Canvas. Availability can vary by track and region.
+The previous response shape `{"videoUrl":"https://..."}` is still accepted for a request with a valid Spotify ID; it is treated as a trusted exact-ID response from the authorized provider.
 
-## Validation checklist
+The service must support browser CORS, HTTPS media URLs and a compatible HTML5 video codec. It must not require private Spotify credentials in the browser.
 
-1. Run `npm install`, `npm run lint`, and `npm run build`.
-2. Without `VITE_AUTHORIZED_CANVAS_ENDPOINT`, verify Spotify audio and existing visuals still work.
-3. With an authorized test endpoint returning a licensed video, play a Spotify track in video-background mode.
-4. Verify the video loops silently, is behind lyrics/clock, and cannot control playback.
-5. Skip tracks quickly and verify stale video URLs are never displayed.
-6. Verify local video/audio playback still works.
-7. Test a track without an available video, malformed URLs, CORS errors, and unavailable provider.
-8. Test browser autoplay and reduced-motion behavior.
+## Automated checks
 
-**Status:** Foundation only. End-to-end original Spotify Canvas retrieval is not implemented or verified.
+The GitHub Actions workflow runs:
+
+1. `npm install --no-audit --no-fund`
+2. `npm run lint`
+3. `npx tsx --test tests/canvas-matching.test.ts`
+4. `npm run build`
+
+The tests cover exact ID, ISRC, normalized title/artist, wrong artist, wrong album, duration mismatch, and conflicting ID metadata. These tests validate matching logic, **not the availability of original Spotify Canvas files**.
+
+## Manual acceptance checks (not yet completed)
+
+- Desktop 16:9 and mobile portrait: video fills the stage behind lyrics, clock and controls.
+- A song with no licensed video shows its own animated cover.
+- An authorized playable MP4 starts muted, loops, and fades in only after playback begins.
+- Unplayable MP4 / CORS / network failure keeps the artwork visible.
+- Switching tracks never shows the previous song's video.
+- Spotify playback, queue, local audio and local videos continue normally.
+- Reduced-motion setting disables artwork animation.
+
+## Limitations
+
+Spotify's public Web API does not expose Canvas URLs. This branch does **not** call Spotify private endpoints, scrape videos, or request `sp_dc` cookies. Name matching identifies a song but cannot create a video source. Not every track has an original Canvas or an available licensed music-video file.
+
+**Do not merge until the latest CI is green and browser acceptance checks are completed.**
