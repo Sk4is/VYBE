@@ -83,7 +83,7 @@ export function SpotifyCanvasBackground() {
           onCanPlay={() => setReadyUrl(videoUrl)}
           onPlaying={() => setPlayingUrl(videoUrl)}
           onStalled={() => setPlayingUrl(null)}
-          onWaiting={() => setPlayingUrl(null)
+          onWaiting={() => setPlayingUrl(null)}
           onPause={() => setPlayingUrl(null)}
           onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
           className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}
