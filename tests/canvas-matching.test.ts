@@ -1,6 +1,6 @@
 import assert from 'node:assert/strict';
 import test from 'node:test';
-import { scoreCanvasCandidate } from '../src/services/authorizedCanvasProvider';
+import { scoreCanvasCandidate, safeCanvasVideoUrl } from '../src/services/authorizedCanvasProvider';
 
 const song = {
   trackId: '0123456789ABCDEFGHIJKL',
@@ -41,4 +41,12 @@ test('rejects a substantially different recording duration', () => {
 test('rejects contradictory metadata despite matching ID', () => {
   assert.equal(scoreCanvasCandidate({ videoUrl: 'https://example.com/a.mp4',
     trackId: song.trackId, title: 'Wrong Song', artist: song.artist }, song), -1);
+});
+
+test('rejects unsafe video URL schemes and invalid URLs', () => {
+  assert.equal(safeCanvasVideoUrl('javascript:alert(1)'), null);
+  assert.equal(safeCanvasVideoUrl('http://example.com/clip.mp4'), null);
+  assert.equal(safeCanvasVideoUrl('data:video/mp4;base64,abc'), null);
+  assert.equal(safeCanvasVideoUrl('not-a-url'), null);
+  assert.equal(safeCanvasVideoUrl('https://cdn.example.com/clip.mp4'), 'https://cdn.example.com/clip.mp4');
 });
