@@ -161,3 +161,14 @@ test('rejects conflicting Spotify IDs even when ISRC matches', () => {
     title: song.title, artist: song.artist,
   }, song), -1);
 });
+
+test('aborted Canvas lookup never returns a cached video', async () => {
+  const { lookupAuthorizedCanvas } = await import('../src/services/authorizedCanvasProvider');
+  const controller = new AbortController();
+  controller.abort();
+  const result = await lookupAuthorizedCanvas({
+    trackId: '6hxWB5a6jxTmi9etW4Iw62',
+    title: 'girls', artist: 'Lil Peep',
+  }, controller.signal);
+  assert.equal(result, null);
+});
