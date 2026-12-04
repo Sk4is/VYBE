@@ -902,6 +902,36 @@ async function createServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '32kb' }));
 
+  // Curated, authorized music-video catalogue. Only add clips with permission
+  // to reproduce as a muted looping background; no scraping or third-party previews.
+  app.get('/api/canvas/lookup', (_req: Request, res: Response) => {
+    const trackId = String(_req.query.trackId || '').trim();
+    const isrc = String(_req.query.isrc || '').trim().toUpperCase();
+    const title = String(_req.query.title || '').trim();
+    const artist = String(_req.query.artist || '').trim();
+    if (!title || !artist || title.length > 220 || artist.length > 220) {
+      res.status(400).json({ candidates: [] });
+      return;
+    }
+    try {
+      const file = path.resolve(__dirname, 'data/authorized-canvas-catalog.json');
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+      const entries = Array.isArray(parsed) ? parsed : [];
+      const candidates = entries.filter((entry: unknown) => {
+        if (!entry || typeof entry !== 'object') return false;
+        const item = entry as Record<string, unknown>;
+        if (typeof item.videoUrl !== 'string' || !item.videoUrl.startsWith('https://')) return false;
+        return Boolean((trackId && item.trackId === trackId) ||
+          (isrc && typeof item.isrc === 'string' && item.isrc.toUpperCase() === isrc) ||
+          (item.title === title && item.artist === artist));
+      });
+      res.setHeader('Cache-Control', 'private, max-age=60');
+      res.json({ candidates });
+    } catch {
+      res.json({ candidates: [] });
+    }
+  });
+
   // Health & configuration status (never exposes secret values)
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
