@@ -20,7 +20,7 @@ import {
 
 export function useTranslation() {
   const { settings } = useVybe();
-  const language: AppLanguage = settings.language === 'es' ? 'es' : 'en';
+  const language: AppLanguage = settings.language === 'en' ? 'en' : 'es';
   const locale = language === 'es' ? 'es-ES' : 'en-US';
 
   const t = useCallback(

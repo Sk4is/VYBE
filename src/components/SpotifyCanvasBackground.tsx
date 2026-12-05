@@ -16,12 +16,20 @@ import { CanvasBackgroundMode, CanvasLayout } from '../types/music';
  * or the user switches to Reactive Background, VYBE's animated artwork-reactive
  * background renders cleanly full-screen.
  */
-const LAYOUT_OPTIONS: { id: CanvasLayout; label: string }[] = [
-  { id: 'original', label: 'Original' },
-  { id: 'lateral', label: 'Lateral' },
-  { id: 'diffuse', label: 'Difuso' },
-  { id: 'stage', label: 'Escenario' },
-  { id: 'fullscreen', label: 'Fullscreen' },
+const LAYOUT_OPTIONS: {
+  id: CanvasLayout;
+  labelKey:
+    | 'canvasBg.layoutOriginal'
+    | 'canvasBg.layoutLateral'
+    | 'canvasBg.layoutDiffuse'
+    | 'canvasBg.layoutStage'
+    | 'canvasBg.layoutFullscreen';
+}[] = [
+  { id: 'original', labelKey: 'canvasBg.layoutOriginal' },
+  { id: 'lateral', labelKey: 'canvasBg.layoutLateral' },
+  { id: 'diffuse', labelKey: 'canvasBg.layoutDiffuse' },
+  { id: 'stage', labelKey: 'canvasBg.layoutStage' },
+  { id: 'fullscreen', labelKey: 'canvasBg.layoutFullscreen' },
 ];
 const CANVAS_LAYOUT_KEY = 'vybe_canvas_desktop_layout_v1';
 
@@ -246,7 +254,7 @@ export function SpotifyCanvasBackground() {
             <div
               className="hidden sm:flex flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-black/60 p-1 shadow-xl backdrop-blur-xl"
               role="group"
-              aria-label="Desktop Canvas layout"
+              aria-label={t('canvasBg.desktopLayoutAria')}
             >
               {LAYOUT_OPTIONS.map((option) => (
                 <button
@@ -260,7 +268,7 @@ export function SpotifyCanvasBackground() {
                       : 'text-white/65 hover:bg-white/10 hover:text-white'
                   }`}
                 >
-                  {option.label}
+                  {t(option.labelKey)}
                 </button>
               ))}
             </div>
@@ -283,16 +291,16 @@ export function SpotifyCanvasBackground() {
                   className="max-w-[260px] sm:max-w-xs rounded-xl border border-white/15 bg-black/85 p-3 text-[11px] text-white/85 backdrop-blur-xl leading-relaxed"
                 >
                   {lookupStatus === 'endpoint-unavailable'
-                    ? 'El servicio /api/canvas/lookup no está disponible en este despliegue.'
+                    ? t('canvasBg.diagEndpointUnavailable')
                     : lookupStatus === 'not-found'
-                      ? 'No hay vídeo Spotify Canvas disponible para esta canción; mostrando fondo reactivo.'
+                      ? t('canvasBg.diagNotFound')
                       : lookupStatus === 'invalid-response'
-                        ? 'El proveedor respondió con un formato no compatible.'
+                        ? t('canvasBg.diagInvalidResponse')
                         : lookupStatus === 'network-error'
-                          ? 'No se pudo consultar el proveedor de Canvas; usando fondo reactivo.'
+                          ? t('canvasBg.diagNetworkError')
                           : lookupStatus === 'not-configured'
-                            ? 'No hay proveedor de Canvas configurado; usando fondo reactivo.'
-                            : 'El vídeo todavía no está disponible.'}
+                            ? t('canvasBg.diagNotConfigured')
+                            : t('canvasBg.diagVideoUnavailable')}
                 </div>
               )}
             </div>

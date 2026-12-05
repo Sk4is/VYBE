@@ -343,8 +343,13 @@ export function AlbumCarousel3D({
               tabIndex={isCenter ? 0 : -1}
               aria-label={
                 isCenter
-                  ? `Open ${entry.title} by ${entry.subtitle}`
-                  : `Select ${entry.title} by ${entry.subtitle}`
+                  ? t('carousel.openReleaseAria', {
+                      title: entry.title,
+                      artist: entry.subtitle,
+                    })
+                  : t('carousel.selectReleaseAria', {
+                      title: entry.title,
+                    })
               }
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
@@ -374,7 +379,7 @@ export function AlbumCarousel3D({
               >
                 <ArtworkImage
                   src={entry.artwork}
-                  alt={`${entry.title} artwork`}
+                  alt={`${entry.title} — ${entry.subtitle}`}
                   fallbackLabel={entry.title}
                   className="w-full h-full object-cover object-center"
                 />
@@ -394,7 +399,7 @@ export function AlbumCarousel3D({
                     style={{
                       boxShadow: '0 0 12px rgb(var(--vybe-accent))',
                     }}
-                    title="Currently playing release"
+                    title={t('carousel.currentPlayingRelease')}
                   />
                 )}
 
@@ -448,7 +453,7 @@ export function AlbumCarousel3D({
           <div
             className="flex items-center gap-1.5"
             role="tablist"
-            aria-label="Carousel selection"
+            aria-label={t('carousel.selectionAria')}
           >
             {carouselEntries.map((entry, idx) => {
               const active = idx === safeIndex;
@@ -458,7 +463,7 @@ export function AlbumCarousel3D({
                   type="button"
                   role="tab"
                   aria-selected={active}
-                  aria-label={`Select ${entry.title}`}
+                  aria-label={t('carousel.selectReleaseAria', { title: entry.title })}
                   onClick={() => setCarouselIndex(idx)}
                   className={`rounded-full transition-all ${
                     active

@@ -54,7 +54,10 @@ export class ErrorBoundary extends React.Component<
   };
 
   private getLang(): AppLanguage {
-    if (typeof document !== 'undefined' && document.documentElement.lang === 'es') {
+    if (
+      typeof document !== 'undefined' &&
+      document.documentElement.lang?.toLowerCase().startsWith('es')
+    ) {
       return 'es';
     }
     return 'en';

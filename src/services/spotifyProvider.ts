@@ -1,4 +1,6 @@
+import { translate } from '../i18n/translations';
 import {
+  AppLanguage,
   SpotifyAlbumDetailData,
   SpotifyAlbumSummary,
   SpotifyArtistAlbumGroup,
@@ -22,6 +24,16 @@ import {
   recordClientRequest,
   setPersistentCache,
 } from './persistentCache';
+
+function getActiveLang(): AppLanguage {
+  if (
+    typeof document !== 'undefined' &&
+    document.documentElement.lang?.toLowerCase().startsWith('en')
+  ) {
+    return 'en';
+  }
+  return 'es';
+}
 
 const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   configured: false,
@@ -90,16 +102,17 @@ async function parseSpotifyErrorResponse(res: Response): Promise<SpotifyServiceE
     retryAfterSec?: number;
   } | null;
 
+  const lang = getActiveLang();
   const code = body?.error || (res.status === 401 ? 'SPOTIFY_UNAUTHENTICATED' : 'SPOTIFY_ERROR');
   const message =
     body?.message ||
     (res.status === 429
-      ? 'Spotify rate limit reached. Please wait a moment and try again.'
+      ? translate(lang, 'playback.errSpotifyRateLimit')
       : res.status === 403
-        ? 'Additional Spotify permission is required. Reconnect Spotify in Settings.'
+        ? translate(lang, 'playback.errSpotifyScope')
         : res.status === 401
-          ? 'Your Spotify session expired. Please reconnect your account.'
-          : 'Spotify request failed.');
+          ? translate(lang, 'playback.errSpotifyExpired')
+          : translate(lang, 'playback.errSpotifyFailed'));
   recordClientError(message);
   return new SpotifyServiceError(message, code, res.status, body?.retryAfterSec);
 }
@@ -137,12 +150,12 @@ export async function startSpotifyAuthPopup(): Promise<{
       error?: string;
       message?: string;
     };
+    const lang = getActiveLang();
     if (!res.ok || !data.url) {
       return {
         ok: false,
         message:
-          data.message ||
-          'Spotify OAuth requires SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI on the server.',
+          data.message || translate(lang, 'playback.errSpotifyNotConfigured'),
       };
     }
 
@@ -162,8 +175,7 @@ export async function startSpotifyAuthPopup(): Promise<{
     if (!popup) {
       return {
         ok: false,
-        message:
-          'Popup window was blocked by the browser. Allow popups to sign in with Spotify.',
+        message: translate(lang, 'playback.errSpotifyPopupBlocked'),
       };
     }
 
@@ -186,7 +198,7 @@ export async function startSpotifyAuthPopup(): Promise<{
       const timeout = window.setTimeout(() => {
         finish({
           ok: false,
-          message: 'Spotify authorization timed out.',
+          message: translate(getActiveLang(), 'playback.errSpotifyAuthTimeout'),
         });
       }, 180_000);
 
@@ -197,18 +209,21 @@ export async function startSpotifyAuthPopup(): Promise<{
             window.clearInterval(closedPoll);
             window.setTimeout(async () => {
               if (settled) return;
+              const curLang = getActiveLang();
               const status = await fetchSpotifyStatus();
               if (status.authenticated) {
                 finish({
                   ok: true,
                   message: status.displayName
-                    ? `Connected to Spotify as ${status.displayName}.`
-                    : 'Spotify account connected.',
+                    ? translate(curLang, 'playback.errSpotifyConnectedAs', {
+                        name: status.displayName,
+                      })
+                    : translate(curLang, 'playback.errSpotifyConnected'),
                 });
               } else {
                 finish({
                   ok: false,
-                  message: 'Spotify authorization window was closed before completing.',
+                  message: translate(curLang, 'playback.errSpotifyWindowClosed'),
                 });
               }
             }, 350);
@@ -227,6 +242,7 @@ export async function startSpotifyAuthPopup(): Promise<{
         } | null;
         if (!d || typeof d.type !== 'string') return;
 
+        const curLang = getActiveLang();
         if (d.type === 'SPOTIFY_AUTH_SUCCESS') {
           if (d.claimCode) {
             try {
@@ -243,12 +259,12 @@ export async function startSpotifyAuthPopup(): Promise<{
           await deletePersistentCacheByPrefix('sp:');
           finish({
             ok: true,
-            message: d.message || 'Spotify account connected.',
+            message: d.message || translate(curLang, 'playback.errSpotifyConnected'),
           });
         } else if (d.type === 'SPOTIFY_AUTH_ERROR') {
           finish({
             ok: false,
-            message: d.message || 'Spotify authorization failed.',
+            message: d.message || translate(curLang, 'playback.errSpotifyAuthFailed'),
           });
         }
       };
@@ -258,7 +274,7 @@ export async function startSpotifyAuthPopup(): Promise<{
   } catch {
     return {
       ok: false,
-      message: 'Failed to initiate Spotify OAuth connection.',
+      message: translate(getActiveLang(), 'playback.errSpotifyAuthInit'),
     };
   }
 }

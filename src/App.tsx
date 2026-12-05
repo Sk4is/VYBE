@@ -4,8 +4,8 @@ import { useEffect } from 'react';
 import { AccountModal } from './components/AccountModal';
 import { AetherStage } from './components/AetherStage';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
-import { AudioReactiveBorder } from './components/AudioReactiveBorder';
 import { AuthModal } from './components/AuthModal';
+import { VybeLogo } from './components/VybeLogo';
 import { DraggablePanel } from './components/DraggablePanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthorizedHtml5VideoBackground } from './components/FullscreenVideoStage';
@@ -355,9 +355,6 @@ function VybeShell() {
       <AuthorizedHtml5VideoBackground />
       <SpotifyCanvasBackground />
 
-      {/* Organic Audio-Reactive Screen Perimeter Waves (z-10, always visible) */}
-      <AudioReactiveBorder />
-
       <LayoutEditorStage activeModules={presetMeta.modules}>
         {/* Center Stage Layer (fixed inset-0 z-20) — smoothly crossfades without unmounting background, video, or playback bar */}
         <main
@@ -639,13 +636,11 @@ function VybeRoot() {
 
   if (authLoading) {
     return (
-      <div className="w-full h-[100dvh] bg-[#040509] flex items-center justify-center">
-        <div className="flex flex-col items-center gap-3">
-          <span className="font-display text-2xl font-semibold tracking-[0.26em] text-white">
-            VYBE
-          </span>
-          <div className="w-24 h-[2px] rounded-full bg-white/10 overflow-hidden">
-            <div className="h-full w-1/2 bg-[#4800FF] animate-pulse" />
+      <div className="w-full h-[100dvh] bg-[#08070D] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3.5">
+          <VybeLogo size="lg" withWordmark floating glow />
+          <div className="w-28 h-[2px] rounded-full bg-white/10 overflow-hidden">
+            <div className="h-full w-1/2 bg-gradient-to-r from-[#4A3BD1] to-[#7969F5] animate-pulse" />
           </div>
         </div>
       </div>
@@ -670,10 +665,10 @@ function VybeRoot() {
         <div
           role="dialog"
           aria-label={t('migration.title')}
-          className="fixed bottom-28 right-4 sm:right-7 z-[140] max-w-sm w-[calc(100vw-32px)] rounded-2xl vybe-glass-strong border border-[#4800FF]/45 p-4 shadow-2xl space-y-3"
+          className="fixed bottom-28 right-4 sm:right-7 z-[140] max-w-sm w-[calc(100vw-32px)] rounded-2xl vybe-glass-strong border border-[#4A3BD1]/55 bg-[#100D19]/95 p-4 shadow-2xl space-y-3"
         >
           <div className="flex items-start gap-2.5">
-            <Database className="w-4 h-4 text-[#a78bfa] shrink-0 mt-0.5" />
+            <Database className="w-4 h-4 text-[#B9AEFF] shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-1">
               <p className="text-xs font-semibold text-white">
                 {t('migration.title')}
@@ -699,7 +694,7 @@ function VybeRoot() {
             <button
               type="button"
               onClick={() => void importLocalDataToAccount()}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#4800FF] hover:bg-[#591aff] text-white transition-colors"
+              className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-white transition-colors"
             >
               {t('migration.importAll')}
             </button>

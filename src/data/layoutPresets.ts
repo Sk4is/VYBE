@@ -673,8 +673,6 @@ export function createDefaultVisualizerConfig(
     glowIntensity: 72,
     blurPx: 0,
     artworkColorAdaptation: true,
-    edgeWavesVisible: true,
-    edgeWaveIntensity: 72,
     reducedMotionMode: 'system',
   };
 
@@ -687,7 +685,6 @@ export function createDefaultVisualizerConfig(
       waveSmoothness: 88,
       glowIntensity: preset === 'ultra-minimal' ? 48 : 56,
       blurPx: preset === 'ultra-minimal' ? 6 : 4,
-      edgeWaveIntensity: preset === 'ultra-minimal' ? 42 : 54,
     };
   }
 
@@ -700,7 +697,6 @@ export function createDefaultVisualizerConfig(
       waveSmoothness: 84,
       glowIntensity: 64,
       centeredRadiusPx: 14,
-      edgeWaveIntensity: 68,
     };
   }
 
@@ -711,7 +707,6 @@ export function createDefaultVisualizerConfig(
       speed: 105,
       particleDensity: 78,
       glowIntensity: 82,
-      edgeWaveIntensity: 78,
     };
   }
 
@@ -721,7 +716,6 @@ export function createDefaultVisualizerConfig(
       intensity: 74,
       particleDensity: 48,
       blurPx: 6,
-      edgeWaveIntensity: 58,
     };
   }
 

@@ -276,22 +276,14 @@ export function SettingsView() {
     setDraft((prev) => {
       const next: VybeSettings = { ...prev, ...patch };
       const preset = next.layoutPreset;
-      if (
-        patch.backgroundIntensity !== undefined ||
-        patch.borderEnabled !== undefined ||
-        patch.borderIntensity !== undefined ||
-        patch.borderGlowIntensity !== undefined
-      ) {
+      if (patch.backgroundIntensity !== undefined) {
         const baseVis: VisualizerConfig = {
           ...createDefaultVisualizerConfig(preset),
           ...(next.visualizerByPreset?.[preset] ?? next.visualizer ?? {}),
         };
         const syncedVis: VisualizerConfig = {
           ...baseVis,
-          intensity: patch.backgroundIntensity ?? baseVis.intensity,
-          edgeWavesVisible: patch.borderEnabled ?? baseVis.edgeWavesVisible,
-          edgeWaveIntensity: patch.borderIntensity ?? baseVis.edgeWaveIntensity,
-          glowIntensity: patch.borderGlowIntensity ?? baseVis.glowIntensity,
+          intensity: patch.backgroundIntensity,
         };
         next.visualizer = syncedVis;
         next.visualizerByPreset = {
@@ -319,9 +311,6 @@ export function SettingsView() {
         clockOpacity: presetClock.opacity,
         visualizer: presetVis,
         backgroundIntensity: presetVis.intensity,
-        borderEnabled: presetVis.edgeWavesVisible,
-        borderIntensity: presetVis.edgeWaveIntensity,
-        borderGlowIntensity: presetVis.glowIntensity,
       };
     });
     setInspectedLayoutPreset(preset);
@@ -507,9 +496,6 @@ export function SettingsView() {
           [preset]: nextVis,
         },
         backgroundIntensity: nextVis.intensity,
-        borderEnabled: nextVis.edgeWavesVisible,
-        borderIntensity: nextVis.edgeWaveIntensity,
-        borderGlowIntensity: nextVis.glowIntensity,
       };
     });
   };
@@ -525,9 +511,6 @@ export function SettingsView() {
         visualizer: freshVis,
         visualizerByPreset: nextMap,
         backgroundIntensity: freshVis.intensity,
-        borderEnabled: freshVis.edgeWavesVisible,
-        borderIntensity: freshVis.edgeWaveIntensity,
-        borderGlowIntensity: freshVis.glowIntensity,
       };
     });
   };
@@ -625,8 +608,7 @@ export function SettingsView() {
   const isRealAnalysis =
     currentTrack?.sourceType === 'local' &&
     audioAnalyserAvailable &&
-    isPlaying &&
-    draft.borderAudioReactive;
+    isPlaying;
 
   const visualizerReactivityLabel = isRealAnalysis
     ? t('settings.visRealAnalysisBadge')
@@ -857,8 +839,8 @@ export function SettingsView() {
             >
               {(
                 [
-                  { id: 'en', label: t('settings.langEnglish') },
                   { id: 'es', label: t('settings.langSpanish') },
+                  { id: 'en', label: t('settings.langEnglish') },
                 ] as { id: AppLanguage; label: string }[]
               ).map((langOpt) => (
                 <button
@@ -869,7 +851,7 @@ export function SettingsView() {
                   onClick={() => updateDraft({ language: langOpt.id })}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     draft.language === langOpt.id
-                      ? 'bg-white text-zinc-950 font-semibold shadow'
+                      ? 'bg-[#4A3BD1] text-white font-semibold shadow'
                       : 'text-zinc-300 hover:text-white'
                   }`}
                 >
@@ -2047,59 +2029,6 @@ export function SettingsView() {
                     />
                   </button>
                 </div>
-
-                <div className="flex items-center justify-between gap-3">
-                  <div>
-                    <p className="text-xs font-medium text-white">
-                      {t('settings.visEdgeWaves')}
-                    </p>
-                    <p className="text-[11px] text-zinc-400">
-                      {t('settings.visEdgeWavesDesc')}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={draftVis.edgeWavesVisible}
-                    onClick={() =>
-                      updateDraftVis({
-                        edgeWavesVisible: !draftVis.edgeWavesVisible,
-                      })
-                    }
-                    className={`w-10 h-5 rounded-full transition-colors p-0.5 shrink-0 ${
-                      draftVis.edgeWavesVisible ? 'bg-white/80' : 'bg-white/15'
-                    }`}
-                  >
-                    <span
-                      className={`block w-4 h-4 rounded-full bg-zinc-950 transition-transform ${
-                        draftVis.edgeWavesVisible
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <label className="space-y-1 text-xs text-zinc-300">
-                  <div className="flex justify-between">
-                    <span>{t('settings.visEdgeIntensity')}</span>
-                    <span className="font-mono-tabular">
-                      {draftVis.edgeWaveIntensity}%
-                    </span>
-                  </div>
-                  <input
-                    type="range"
-                    min={0}
-                    max={100}
-                    value={draftVis.edgeWaveIntensity}
-                    onChange={(e) =>
-                      updateDraftVis({
-                        edgeWaveIntensity: Number(e.target.value),
-                      })
-                    }
-                    className="w-full accent-white"
-                  />
-                </label>
               </div>
             </div>
           </section>
@@ -2972,233 +2901,12 @@ export function SettingsView() {
               </div>
             </section>
 
-            {/* Reactive Screen Borders & Atmosphere */}
+            {/* Motion, Atmosphere & Output */}
             <section className="space-y-3">
               <h2 className="font-display text-base font-semibold text-white">
-                {t('settings.bordersTitle')}
+                {t('settings.motionAtmosphereTitle')}
               </h2>
               <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
-                <div className="p-4 flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-white">
-                      {t('settings.borderEnabled')}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {t('settings.borderEnabledDesc')}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={draft.borderEnabled}
-                    onClick={() =>
-                      updateDraft({ borderEnabled: !draft.borderEnabled })
-                    }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                      draft.borderEnabled ? 'bg-white/80' : 'bg-white/15'
-                    }`}
-                  >
-                    <span
-                      className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                        draft.borderEnabled ? 'translate-x-5' : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="p-4 flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <div className="flex flex-wrap items-center gap-2.5">
-                      <p className="text-sm font-medium text-white">
-                        {t('settings.borderAudioReactive')}
-                      </p>
-                      <span
-                        className={`text-[11px] font-mono-tabular font-semibold tracking-wide ${
-                          isRealAnalysis ? 'text-emerald-300' : 'text-amber-200'
-                        }`}
-                      >
-                        {visualizerReactivityLabel}
-                      </span>
-                    </div>
-                    <p className="text-xs text-zinc-400 mt-0.5">
-                      {currentTrack?.sourceType === 'spotify'
-                        ? t('settings.borderAudioDescSpotify')
-                        : isRealAnalysis
-                          ? t('settings.borderAudioDescReal')
-                          : t('settings.borderAudioDescFallback')}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={draft.borderAudioReactive}
-                    onClick={() =>
-                      updateDraft({
-                        borderAudioReactive: !draft.borderAudioReactive,
-                      })
-                    }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                      draft.borderAudioReactive ? 'bg-white/80' : 'bg-white/15'
-                    }`}
-                  >
-                    <span
-                      className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                        draft.borderAudioReactive
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
-                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-white">
-                      {t('settings.borderIntensity')}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {t('settings.borderIntensityDesc')}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={draft.borderIntensity}
-                      onChange={(e) =>
-                        updateDraft({
-                          borderIntensity: Number(e.target.value),
-                        })
-                      }
-                      aria-label={t('settings.borderIntensity')}
-                      className="flex-1 accent-white"
-                    />
-                    <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {draft.borderIntensity}%
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-white">
-                      {t('settings.borderSensitivity')}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {t('settings.borderSensitivityDesc')}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
-                    <input
-                      type="range"
-                      min={15}
-                      max={100}
-                      value={draft.borderSensitivity}
-                      onChange={(e) =>
-                        updateDraft({
-                          borderSensitivity: Number(e.target.value),
-                        })
-                      }
-                      aria-label={t('settings.borderSensitivity')}
-                      className="flex-1 accent-white"
-                    />
-                    <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {draft.borderSensitivity}%
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-white">
-                      {t('settings.borderGlow')}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {t('settings.borderGlowDesc')}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
-                    <input
-                      type="range"
-                      min={0}
-                      max={100}
-                      value={draft.borderGlowIntensity}
-                      onChange={(e) =>
-                        updateDraft({
-                          borderGlowIntensity: Number(e.target.value),
-                        })
-                      }
-                      aria-label={t('settings.borderGlow')}
-                      className="flex-1 accent-white"
-                    />
-                    <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {draft.borderGlowIntensity}%
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-white">
-                      {t('settings.borderAmplitude')}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {t('settings.borderAmplitudeDesc')}
-                    </p>
-                  </div>
-                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[200px]">
-                    <input
-                      type="range"
-                      min={10}
-                      max={100}
-                      value={draft.borderWaveAmplitude}
-                      onChange={(e) =>
-                        updateDraft({
-                          borderWaveAmplitude: Number(e.target.value),
-                        })
-                      }
-                      aria-label={t('settings.borderAmplitude')}
-                      className="flex-1 accent-white"
-                    />
-                    <span className="text-xs font-mono-tabular text-zinc-200 w-10 text-right">
-                      {draft.borderWaveAmplitude}%
-                    </span>
-                  </div>
-                </div>
-
-                <div className="p-4 flex items-center justify-between gap-4">
-                  <div className="min-w-0">
-                    <p className="text-sm font-medium text-white">
-                      {t('settings.showDiagnostic')}
-                    </p>
-                    <p className="text-xs text-zinc-400">
-                      {t('settings.showDiagnosticDesc')}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    role="switch"
-                    aria-checked={draft.showAudioDiagnostic}
-                    onClick={() =>
-                      updateDraft({
-                        showAudioDiagnostic: !draft.showAudioDiagnostic,
-                      })
-                    }
-                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                      draft.showAudioDiagnostic ? 'bg-white/80' : 'bg-white/15'
-                    }`}
-                  >
-                    <span
-                      className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
-                        draft.showAudioDiagnostic
-                          ? 'translate-x-5'
-                          : 'translate-x-0'
-                      }`}
-                    />
-                  </button>
-                </div>
-
                 <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4">
                   <div className="min-w-0">
                     <p className="text-sm font-medium text-white">

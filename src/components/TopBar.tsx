@@ -25,6 +25,7 @@ import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { CanvasBackgroundMode, VisualMode } from '../types/music';
+import { VybeLogo } from './VybeLogo';
 
 function getInitials(name: string): string {
   const parts = name.trim().split(/\s+/).filter(Boolean);
@@ -200,9 +201,10 @@ export function TopBar() {
                         handleReturnHomeStage();
                         closeMobileMenu();
                       }}
-                      className="font-display text-lg font-semibold tracking-[0.22em] text-white px-1 min-h-[44px] flex items-center"
+                      aria-label={t('nav.returnHome')}
+                      className="px-1 min-h-[44px] flex items-center"
                     >
-                      VYBE
+                      <VybeLogo size="sm" withWordmark />
                     </button>
                     <button
                       type="button"
@@ -497,28 +499,34 @@ export function TopBar() {
                       <span className="text-xs text-zinc-400 font-medium">
                         {t('nav.languageLabel')}
                       </span>
-                      <div className="inline-flex rounded-xl bg-white/[0.06] p-0.5 border border-white/10">
-                        <button
-                          type="button"
-                          onClick={() => updateSettings({ language: 'en' })}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
-                            language === 'en'
-                              ? 'bg-white text-zinc-950'
-                              : 'text-zinc-300 hover:text-white'
-                          }`}
-                        >
-                          EN
-                        </button>
+                      <div
+                        role="group"
+                        aria-label={t('nav.languageLabel')}
+                        className="inline-flex rounded-xl bg-white/[0.06] p-0.5 border border-white/10"
+                      >
                         <button
                           type="button"
                           onClick={() => updateSettings({ language: 'es' })}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors ${
+                          aria-pressed={language === 'es'}
+                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                             language === 'es'
-                              ? 'bg-white text-zinc-950'
+                              ? 'bg-[#4A3BD1] text-[#F8F7FF]'
                               : 'text-zinc-300 hover:text-white'
                           }`}
                         >
-                          ES
+                          Español
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => updateSettings({ language: 'en' })}
+                          aria-pressed={language === 'en'}
+                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                            language === 'en'
+                              ? 'bg-[#4A3BD1] text-[#F8F7FF]'
+                              : 'text-zinc-300 hover:text-white'
+                          }`}
+                        >
+                          English
                         </button>
                       </div>
                     </div>
@@ -575,11 +583,11 @@ export function TopBar() {
             onClick={handleReturnHomeStage}
             aria-label={t('nav.returnHome')}
             title={t('nav.returnHome')}
-            className={`font-display text-base sm:text-lg font-semibold tracking-[0.18em] sm:tracking-[0.2em] hover:text-white hover:opacity-100 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-md px-1 min-h-[44px] sm:min-h-0 flex items-center cursor-pointer ${
-              isUltraMinimal ? 'text-white/80' : 'text-white/95'
+            className={`hover:opacity-100 active:scale-[0.98] transition-all whitespace-nowrap shrink-0 focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40 rounded-md px-1 min-h-[44px] sm:min-h-0 flex items-center cursor-pointer ${
+              isUltraMinimal ? 'opacity-80' : 'opacity-95'
             }`}
           >
-            VYBE
+            <VybeLogo size="xs" withWordmark imgClassName="w-5 h-5 sm:w-6 sm:h-6" />
           </button>
 
           <nav
@@ -865,6 +873,42 @@ export function TopBar() {
                     <LayoutGrid className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                     <span>{t('account.menuLayouts')}</span>
                   </button>
+
+                  <div className="px-2.5 py-2 border-t border-white/10 flex items-center justify-between gap-2">
+                    <span className="text-[11px] font-medium text-zinc-400">
+                      {t('nav.languageLabel')}
+                    </span>
+                    <div
+                      role="group"
+                      aria-label={t('nav.languageLabel')}
+                      className="inline-flex rounded-xl bg-white/[0.06] p-0.5 border border-white/10"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => updateSettings({ language: 'es' })}
+                        aria-pressed={language === 'es'}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          language === 'es'
+                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
+                            : 'text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        Español
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateSettings({ language: 'en' })}
+                        aria-pressed={language === 'en'}
+                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                          language === 'en'
+                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
+                            : 'text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        English
+                      </button>
+                    </div>
+                  </div>
 
                   <div className="pt-1 border-t border-white/10">
                     <button

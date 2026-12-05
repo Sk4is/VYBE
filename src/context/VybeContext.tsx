@@ -180,10 +180,10 @@ export const VIDEO_SIZE_PRESETS: Record<
   large: { widthPx: 620, heightPx: 349 },
 };
 
-const LANG_PREF_KEY = 'vybe_lang_pref_v1';
+const LANG_PREF_KEY = 'vybe_lang_choice_v2';
 
 const DEFAULT_SETTINGS: VybeSettings = {
-  language: 'en',
+  language: 'es',
   visualMode: 'normal',
   canvasLayout: 'original',
   canvasBackgroundMode: 'spotify-canvas',
@@ -205,13 +205,6 @@ const DEFAULT_SETTINGS: VybeSettings = {
   showClock: true,
   clockFormat: '12h',
   clockOpacity: 78,
-  borderEnabled: true,
-  borderIntensity: 72,
-  borderAudioReactive: true,
-  borderSensitivity: 75,
-  borderGlowIntensity: 68,
-  borderWaveAmplitude: 68,
-  showAudioDiagnostic: false,
   backgroundIntensity: 85,
   lyricsStyle: 'cinematic-3d',
   lyricsFontSize: 'medium',
@@ -373,11 +366,6 @@ function normalizeVisualizerConfig(
       typeof raw.artworkColorAdaptation === 'boolean'
         ? raw.artworkColorAdaptation
         : base.artworkColorAdaptation,
-    edgeWavesVisible:
-      typeof raw.edgeWavesVisible === 'boolean'
-        ? raw.edgeWavesVisible
-        : base.edgeWavesVisible,
-    edgeWaveIntensity: clampNum(raw.edgeWaveIntensity, 0, 100, base.edgeWaveIntensity),
     reducedMotionMode,
   };
 }
@@ -491,7 +479,15 @@ function readPreferredLanguage(): AppLanguage {
   } catch {
     // Ignore storage access errors
   }
-  return 'en';
+  return 'es';
+}
+
+function savePreferredLanguage(lang: AppLanguage): void {
+  try {
+    localStorage.setItem(LANG_PREF_KEY, lang);
+  } catch {
+    // Ignore storage access errors
+  }
 }
 
 function normalizeVybeSettings(
@@ -717,15 +713,6 @@ function normalizeVybeSettings(
       ...(typeof parsed.backgroundIntensity === 'number' && !parsed.visualizer
         ? { intensity: parsed.backgroundIntensity }
         : {}),
-      ...(typeof parsed.borderEnabled === 'boolean' && !parsed.visualizer
-        ? { edgeWavesVisible: parsed.borderEnabled }
-        : {}),
-      ...(typeof parsed.borderIntensity === 'number' && !parsed.visualizer
-        ? { edgeWaveIntensity: parsed.borderIntensity }
-        : {}),
-      ...(typeof parsed.borderGlowIntensity === 'number' && !parsed.visualizer
-        ? { glowIntensity: parsed.borderGlowIntensity }
-        : {}),
     };
 
     const normalizedActiveVis =
@@ -741,7 +728,11 @@ function normalizeVybeSettings(
         : DEFAULT_SETTINGS.leftPanelMode;
 
     const validLanguage: AppLanguage =
-      parsed.language === 'es' ? 'es' : 'en';
+      parsed.language === 'en'
+        ? 'en'
+        : parsed.language === 'es'
+          ? 'es'
+          : readPreferredLanguage();
 
     const validCanvasLayout: CanvasLayout =
       parsed.canvasLayout === 'lateral' ||
@@ -790,9 +781,6 @@ function normalizeVybeSettings(
       lyricsAnimationIntensity: validAnimInt,
       lyricsBackdropContrast: validContrast,
       backgroundIntensity: normalizedActiveVis.intensity,
-      borderEnabled: normalizedActiveVis.edgeWavesVisible,
-      borderIntensity: normalizedActiveVis.edgeWaveIntensity,
-      borderGlowIntensity: normalizedActiveVis.glowIntensity,
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -2033,17 +2021,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [hydrateUserAccount, refreshSpotifyCompatibility]);
 
-  // Keep <html lang="..."> & preferred landing language synced
+  // Keep <html lang="..."> synced with active language
   useEffect(() => {
     if (typeof document !== 'undefined') {
-      document.documentElement.lang = effectiveSettings.language === 'es' ? 'es' : 'en';
+      document.documentElement.lang =
+        effectiveSettings.language === 'en' ? 'en' : 'es-ES';
     }
-    try {
-      localStorage.setItem(LANG_PREF_KEY, settings.language);
-    } catch {
-      // Ignore
-    }
-  }, [effectiveSettings.language, settings.language]);
+  }, [effectiveSettings.language]);
 
   const syncUserPayloadRef = useRef<{
     userId: string;
@@ -2754,7 +2738,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       !timeBuffer ||
       !mediaEl ||
       mediaEl.paused ||
-      !effectiveSettings.borderAudioReactive ||
       ctx?.state !== 'running'
     ) {
       return emptyBands;
@@ -2813,7 +2796,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     tr.peakTreble = Math.max(trebleRaw, tr.peakTreble * 0.995, 0.1);
     tr.peakRms = Math.max(rmsRaw, tr.peakRms * 0.995, 0.14);
 
-    const sens = 0.45 + (effectiveSettings.borderSensitivity / 100) * 1.15;
+    const sens = 1.05;
     const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
 
     const bass = clamp01((bassRaw / tr.peakBass) * sens * 0.86);
@@ -2859,12 +2842,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       spectrum: tr.spectrum,
       live: true,
     };
-  }, [
-    currentTrack?.sourceType,
-    currentTrack?.videoUrl,
-    effectiveSettings.borderAudioReactive,
-    effectiveSettings.borderSensitivity,
-  ]);
+  }, [currentTrack?.sourceType, currentTrack?.videoUrl]);
 
   const playbackTimingRef = useRef<{
     isPlaying: boolean;
@@ -3743,7 +3721,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setPlaybackError(
           err instanceof Error
             ? err.message
-            : 'Open Spotify on your desktop or phone once, then refresh Spotify Connect devices.'
+            : translate(languageRef.current, 'playback.errConnectDevices')
         );
         return false;
       }
@@ -3791,7 +3769,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         setIsPlaying(false);
         setPlaybackError(
-          `"${target.title}" is currently unplayable in your Spotify market.`
+          translate(languageRef.current, 'playback.errTrackUnplayable', {
+            title: target.title,
+          })
         );
         return;
       }
@@ -3980,20 +3960,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(false);
       if (!spAuth?.authenticated) {
         setPlaybackError(
-          'Connect your Spotify account in Settings to play Spotify tracks.'
+          translate(languageRef.current, 'playback.errConnectRequired')
         );
       } else if (spAuth.product !== 'premium') {
         setPlaybackError(
-          'Full Spotify Web Playback requires Spotify Premium, and Spotify did not provide a 30-second preview for this track.'
+          translate(languageRef.current, 'playback.errPremiumRequired')
         );
       } else if (drmBlocked) {
         setPlaybackError(
-          `${compat.browserName} lacks Widevine DRM for embedded Spotify playback. Use Spotify Connect, Open in Spotify, or Google Chrome / Edge.`
+          translate(languageRef.current, 'playback.errDrmUnsupported', {
+            browser: compat.browserName,
+          })
         );
       } else {
         setPlaybackError(
           spotifySdkRef.current?.getLastMessage() ||
-            'Spotify Web Playback is unavailable right now. Try Spotify Connect or Open in Spotify.'
+            translate(languageRef.current, 'playback.errSdkUnavailable')
         );
       }
     },
@@ -5686,6 +5668,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   // Settings
   const updateSettings = useCallback((patch: Partial<VybeSettings>) => {
+    if (patch.language === 'es' || patch.language === 'en') {
+      savePreferredLanguage(patch.language);
+    }
     setSettings((prev) => {
       const next = { ...prev, ...patch };
       const preset = next.layoutPreset;
@@ -5706,22 +5691,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           },
         };
       }
-      if (
-        patch.backgroundIntensity !== undefined ||
-        patch.borderEnabled !== undefined ||
-        patch.borderIntensity !== undefined ||
-        patch.borderGlowIntensity !== undefined
-      ) {
+      if (patch.backgroundIntensity !== undefined) {
         const baseVis = normalizeVisualizerConfig(
           preset,
           next.visualizerByPreset[preset] ?? next.visualizer
         );
         const syncedVis: VisualizerConfig = {
           ...baseVis,
-          intensity: patch.backgroundIntensity ?? baseVis.intensity,
-          edgeWavesVisible: patch.borderEnabled ?? baseVis.edgeWavesVisible,
-          edgeWaveIntensity: patch.borderIntensity ?? baseVis.edgeWaveIntensity,
-          glowIntensity: patch.borderGlowIntensity ?? baseVis.glowIntensity,
+          intensity: patch.backgroundIntensity,
         };
         next.visualizer = syncedVis;
         next.visualizerByPreset = {
@@ -5738,6 +5715,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const replaceSettings = useCallback((next: VybeSettings) => {
+    if (next.language === 'es' || next.language === 'en') {
+      savePreferredLanguage(next.language);
+    }
     setSettings(next);
     setPreviewSettings(null);
   }, []);
@@ -5745,10 +5725,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const resetAllSettings = useCallback(() => {
     setPreviewLayoutPreset(null);
     setPreviewSettings(null);
-    setSettings({
+    setSettings((prev) => ({
       ...DEFAULT_SETTINGS,
+      language: prev.language,
       reducedMotion: prefersReducedMotionOS(),
-    });
+    }));
   }, []);
 
   const setVisualMode = useCallback((visualMode: VisualMode) => {
@@ -5809,9 +5790,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         clockOpacity: presetClock.opacity,
         visualizer: presetVis,
         backgroundIntensity: presetVis.intensity,
-        borderEnabled: presetVis.edgeWavesVisible,
-        borderIntensity: presetVis.edgeWaveIntensity,
-        borderGlowIntensity: presetVis.glowIntensity,
       };
     });
   }, []);
@@ -6136,9 +6114,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             [preset]: nextVis,
           },
           backgroundIntensity: nextVis.intensity,
-          borderEnabled: nextVis.edgeWavesVisible,
-          borderIntensity: nextVis.edgeWaveIntensity,
-          borderGlowIntensity: nextVis.glowIntensity,
         };
       });
     },
@@ -6156,9 +6131,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         visualizer: freshVis,
         visualizerByPreset: nextMap,
         backgroundIntensity: freshVis.intensity,
-        borderEnabled: freshVis.edgeWavesVisible,
-        borderIntensity: freshVis.edgeWaveIntensity,
-        borderGlowIntensity: freshVis.glowIntensity,
       };
     });
   }, []);
@@ -6359,6 +6331,40 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setPendingRecoveryKey(null);
   }, []);
 
+  const mapAuthServerError = (
+    code: string | undefined,
+    fallbackMsg: string | undefined,
+    defaultKey: Parameters<typeof translate>[1]
+  ) => {
+    const lang = languageRef.current;
+    switch (code) {
+      case 'RATE_LIMITED':
+        return translate(lang, 'auth.errRateLimited');
+      case 'INVALID_EMAIL':
+        return translate(lang, 'auth.errInvalidEmail');
+      case 'INVALID_PASSWORD':
+        return translate(lang, 'auth.errInvalidPassword');
+      case 'EMAIL_EXISTS':
+        return translate(lang, 'auth.errEmailExists');
+      case 'INVALID_CREDENTIALS':
+        return translate(lang, 'auth.errInvalidCredentials');
+      case 'INVALID_RESET_TOKEN':
+        return translate(lang, 'auth.errInvalidResetToken');
+      case 'INVALID_RECOVERY_KEY':
+        return translate(lang, 'auth.errInvalidRecoveryKey');
+      case 'MISSING_RECOVERY_PROOF':
+        return translate(lang, 'auth.errMissingRecoveryProof');
+      case 'USER_NOT_FOUND':
+        return translate(lang, 'auth.errUserNotFound');
+      case 'AUTH_REQUIRED':
+        return translate(lang, 'auth.errAuthRequired');
+      case 'FORBIDDEN_ORIGIN':
+        return translate(lang, 'auth.errForbiddenOrigin');
+      default:
+        return fallbackMsg || translate(lang, defaultKey);
+    }
+  };
+
   const login = useCallback(
     async (
       email: string,
@@ -6373,17 +6379,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         });
         const data = (await res.json().catch(() => ({}))) as {
           user?: VybeUserProfile;
+          error?: string;
           message?: string;
         };
         if (!res.ok || !data.user) {
-          return { ok: false, error: data.message || 'Unable to log in.' };
+          return {
+            ok: false,
+            error: mapAuthServerError(data.error, data.message, 'auth.errLoginGeneric'),
+          };
         }
         resetClientSessionState(true);
         await hydrateUserAccount(data.user);
         setAuthModalOpen(null);
         return { ok: true };
       } catch {
-        return { ok: false, error: 'Network error while logging in.' };
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errLoginNetwork'),
+        };
       }
     },
     [hydrateUserAccount, resetClientSessionState]
@@ -6405,12 +6418,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const data = (await res.json().catch(() => ({}))) as {
           user?: VybeUserProfile;
           recoveryKey?: string;
+          error?: string;
           message?: string;
         };
         if (!res.ok || !data.user) {
           return {
             ok: false,
-            error: data.message || 'Unable to create account.',
+            error: mapAuthServerError(
+              data.error,
+              data.message,
+              'auth.errRegisterGeneric'
+            ),
           };
         }
         resetClientSessionState(true);
@@ -6422,7 +6440,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true, recoveryKey: data.recoveryKey };
       } catch {
-        return { ok: false, error: 'Network error while creating account.' };
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errRegisterNetwork'),
+        };
       }
     },
     [hydrateUserAccount, resetClientSessionState]
@@ -6466,10 +6487,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         ok?: boolean;
         emailConfigured?: boolean;
         canResetWithRecoveryKey?: boolean;
+        error?: string;
         message?: string;
       };
       if (!res.ok) {
-        return { ok: false, error: data.message || 'Recovery request failed.' };
+        return {
+          ok: false,
+          error: mapAuthServerError(data.error, data.message, 'auth.errForgotGeneric'),
+        };
       }
       return {
         ok: true,
@@ -6478,7 +6503,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         message: data.message,
       };
     } catch {
-      return { ok: false, error: 'Network error during password recovery.' };
+      return {
+        ok: false,
+        error: translate(languageRef.current, 'auth.errForgotNetwork'),
+      };
     }
   }, []);
 
@@ -6500,12 +6528,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           ok?: boolean;
           user?: VybeUserProfile;
           recoveryKey?: string;
+          error?: string;
           message?: string;
         };
         if (!res.ok || !data.user) {
           return {
             ok: false,
-            error: data.message || 'Password reset failed.',
+            error: mapAuthServerError(
+              data.error,
+              data.message,
+              'auth.errResetGeneric'
+            ),
           };
         }
         resetClientSessionState(true);
@@ -6517,7 +6550,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         return { ok: true, recoveryKey: data.recoveryKey };
       } catch {
-        return { ok: false, error: 'Network error during password reset.' };
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errResetNetwork'),
+        };
       }
     },
     [hydrateUserAccount, resetClientSessionState]
@@ -6541,18 +6577,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const data = (await res.json().catch(() => ({}))) as {
           user?: VybeUserProfile;
           recoveryKey?: string;
+          error?: string;
           message?: string;
         };
         if (!res.ok || !data.user) {
           return {
             ok: false,
-            error: data.message || 'Unable to update profile.',
+            error: mapAuthServerError(
+              data.error,
+              data.message,
+              'auth.errProfileGeneric'
+            ),
           };
         }
         setUser(data.user);
         return { ok: true, recoveryKey: data.recoveryKey };
       } catch {
-        return { ok: false, error: 'Network error updating profile.' };
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errProfileNetwork'),
+        };
       }
     },
     []
@@ -6592,12 +6636,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           body: JSON.stringify({ password }),
         });
         const data = (await res.json().catch(() => ({}))) as {
+          error?: string;
           message?: string;
         };
         if (!res.ok) {
           return {
             ok: false,
-            error: data.message || 'Unable to delete account.',
+            error: mapAuthServerError(
+              data.error,
+              data.message,
+              'auth.errDeleteGeneric'
+            ),
           };
         }
         syncUserPayloadRef.current = null;
@@ -6618,7 +6667,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setUser(null);
         return { ok: true };
       } catch {
-        return { ok: false, error: 'Network error deleting account.' };
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errDeleteNetwork'),
+        };
       }
     },
     [resetClientSessionState, user?.id]

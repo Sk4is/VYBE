@@ -17,6 +17,7 @@ import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { LegalDocKind, LegalModal } from './LegalModal';
+import { VybeLogo } from './VybeLogo';
 
 export function AuthModal() {
   const {
@@ -30,6 +31,7 @@ export function AuthModal() {
     register,
     forgotPassword,
     resetPassword,
+    updateSettings,
   } = useVybe();
 
   const { t, language } = useTranslation();
@@ -127,14 +129,23 @@ export function AuthModal() {
 
   const handleDownloadRecoveryKey = () => {
     if (!pendingRecoveryKey) return;
-    const content = [
-      'VYBE Backup Recovery Key',
-      `Account: ${user?.email || email || 'VYBE Account'}`,
-      `Recovery Key: ${pendingRecoveryKey}`,
-      `Generated: ${new Date().toISOString()}`,
-      '',
-      'Store this key securely. You can use it anytime on the Forgot Password screen to regain access to your account.',
-    ].join('\n');
+    const content = isEs
+      ? [
+          'Clave de recuperación de respaldo de VYBE',
+          `Cuenta: ${user?.email || email || 'Cuenta VYBE'}`,
+          `Clave de recuperación: ${pendingRecoveryKey}`,
+          `Generada: ${new Date().toISOString()}`,
+          '',
+          'Guarda esta clave en un lugar seguro. Puedes usarla en cualquier momento en la pantalla ¿Olvidaste tu contraseña? para recuperar el acceso.',
+        ].join('\n')
+      : [
+          'VYBE Backup Recovery Key',
+          `Account: ${user?.email || email || 'VYBE Account'}`,
+          `Recovery Key: ${pendingRecoveryKey}`,
+          `Generated: ${new Date().toISOString()}`,
+          '',
+          'Store this key securely. You can use it anytime on the Forgot Password screen to regain access to your account.',
+        ].join('\n');
     const blob = new Blob([content], { type: 'text/plain;charset=utf-8' });
     const url = URL.createObjectURL(blob);
     const a = document.createElement('a');
@@ -312,24 +323,25 @@ export function AuthModal() {
         }}
       >
         <div
-          className="relative w-full max-w-md max-h-[90dvh] flex flex-col rounded-3xl vybe-glass-strong border border-white/15 bg-[#0a0c16]/95 shadow-[0_32px_90px_rgba(0,0,0,0.8)] overflow-hidden"
+          className="relative w-full max-w-md max-h-[90dvh] flex flex-col rounded-3xl vybe-glass-strong border border-[#B9AEFF]/18 bg-[#100D19]/95 shadow-[0_32px_90px_rgba(0,0,0,0.85),0_0_55px_-16px_rgba(74,59,209,0.45)] overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Subtle top electric-violet atmospheric accent line */}
+          {/* Subtle top VYBE purple atmospheric accent line */}
           <div
             aria-hidden="true"
-            className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-[#4800FF] to-[#3b82f6]/80"
+            className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-[#4A3BD1] to-[#7969F5]/80"
           />
 
-          <div className="p-5 sm:p-7 space-y-5 overflow-y-auto vybe-scroll">
+          <div className="p-5 sm:p-7 space-y-5 overflow-y-auto vybe-scroll-purple">
             {showRecoveryScreen ? (
               <div className="space-y-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-[#4800FF]/25 border border-[#4800FF]/50 flex items-center justify-center text-[#c4b5fd] shrink-0">
+                    <div className="w-10 h-10 rounded-2xl bg-[#4A3BD1]/25 border border-[#7969F5]/45 flex items-center justify-center text-[#B9AEFF] shrink-0">
                       <ShieldCheck className="w-5 h-5" />
                     </div>
                     <div>
+                      <VybeLogo size="xs" withWordmark className="mb-1" />
                       <h2 className="font-display text-lg font-semibold text-white">
                         {t('auth.recoverySavedTitle')}
                       </h2>
@@ -344,7 +356,7 @@ export function AuthModal() {
                   {t('auth.recoverySavedBody')}
                 </p>
 
-                <div className="rounded-2xl bg-black/45 border border-[#4800FF]/40 px-4 py-3.5 text-center space-y-3">
+                <div className="rounded-2xl bg-black/45 border border-[#4A3BD1]/40 px-4 py-3.5 text-center space-y-3">
                   <p className="font-mono text-base sm:text-lg font-semibold tracking-[0.12em] text-white tabular-nums select-all break-all">
                     {pendingRecoveryKey}
                   </p>
@@ -383,7 +395,7 @@ export function AuthModal() {
                     dismissPendingRecoveryKey();
                     setAuthModalOpen(null);
                   }}
-                  className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4800FF] hover:bg-[#591aff] text-white shadow-[0_8px_28px_rgba(72,0,255,0.45)] transition-colors"
+                  className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
                 >
                   {t('auth.recoveryContinue')}
                 </button>
@@ -391,11 +403,9 @@ export function AuthModal() {
             ) : (
               <>
                 <div className="flex items-start justify-between gap-3">
-                  <div>
-                    <p className="font-display text-xs font-semibold tracking-[0.2em] text-[#a78bfa]">
-                      VYBE
-                    </p>
-                    <h2 className="font-display text-xl font-semibold text-white mt-1">
+                  <div className="min-w-0">
+                    <VybeLogo size="sm" withWordmark />
+                    <h2 className="font-display text-xl font-semibold text-white mt-2.5">
                       {authModalOpen === 'signup'
                         ? t('auth.createAccountTitle')
                         : authModalOpen === 'forgot'
@@ -410,14 +420,46 @@ export function AuthModal() {
                           : t('auth.loginSub')}
                     </p>
                   </div>
-                  <button
-                    type="button"
-                    onClick={handleClose}
-                    aria-label={t('common.close')}
-                    className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-                  >
-                    <X className="w-4 h-4" />
-                  </button>
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    <div
+                      role="group"
+                      aria-label={t('nav.languageLabel')}
+                      className="inline-flex items-center rounded-xl bg-white/[0.05] border border-white/12 p-0.5"
+                    >
+                      <button
+                        type="button"
+                        onClick={() => updateSettings({ language: 'es' })}
+                        aria-pressed={language === 'es'}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                          language === 'es'
+                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
+                            : 'text-[#A7A2B8] hover:text-[#F8F7FF]'
+                        }`}
+                      >
+                        Español
+                      </button>
+                      <button
+                        type="button"
+                        onClick={() => updateSettings({ language: 'en' })}
+                        aria-pressed={language === 'en'}
+                        className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
+                          language === 'en'
+                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
+                            : 'text-[#A7A2B8] hover:text-[#F8F7FF]'
+                        }`}
+                      >
+                        English
+                      </button>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={handleClose}
+                      aria-label={t('common.close')}
+                      className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                    >
+                      <X className="w-4 h-4" />
+                    </button>
+                  </div>
                 </div>
 
                 {errorMsg && (
@@ -448,8 +490,8 @@ export function AuthModal() {
                           autoComplete="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="you@example.com"
-                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                          placeholder={t('auth.emailPlaceholder')}
+                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                         />
                       </div>
                     </div>
@@ -465,7 +507,7 @@ export function AuthModal() {
                         <button
                           type="button"
                           onClick={() => setAuthModalOpen('forgot')}
-                          className="text-xs text-[#a78bfa] hover:text-white transition-colors"
+                          className="text-xs text-[#B9AEFF] hover:text-white transition-colors"
                         >
                           {t('auth.forgotLink')}
                         </button>
@@ -480,12 +522,12 @@ export function AuthModal() {
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((s) => !s)}
-                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                           className="p-2 rounded-lg text-zinc-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2"
                         >
                           {showPassword ? (
@@ -505,7 +547,7 @@ export function AuthModal() {
                       type="submit"
                       disabled={busy}
                       data-testid="auth-login-submit"
-                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4800FF] hover:bg-[#591aff] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(72,0,255,0.45)] transition-colors"
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
                     >
                       {busy ? t('common.loading') : t('auth.logIn')}
                     </button>
@@ -515,7 +557,7 @@ export function AuthModal() {
                       <button
                         type="button"
                         onClick={() => setAuthModalOpen('signup')}
-                        className="text-white font-medium hover:text-[#c4b5fd] underline underline-offset-4 transition-colors"
+                        className="text-white font-medium hover:text-[#B9AEFF] underline underline-offset-4 transition-colors"
                       >
                         {t('auth.signUp')}
                       </button>
@@ -544,7 +586,7 @@ export function AuthModal() {
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
                           placeholder={isEs ? 'Tu nombre' : 'Alex Rivera'}
-                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                         />
                       </div>
                     </div>
@@ -565,8 +607,8 @@ export function AuthModal() {
                           autoComplete="email"
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
-                          placeholder="you@example.com"
-                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                          placeholder={t('auth.emailPlaceholder')}
+                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                         />
                       </div>
                     </div>
@@ -591,12 +633,12 @@ export function AuthModal() {
                           placeholder={
                             isEs ? 'Mínimo 8 caracteres' : 'Minimum 8 characters'
                           }
-                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                         />
                         <button
                           type="button"
                           onClick={() => setShowPassword((s) => !s)}
-                          aria-label={showPassword ? 'Hide password' : 'Show password'}
+                          aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                           className="p-2 rounded-lg text-zinc-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2"
                         >
                           {showPassword ? (
@@ -631,7 +673,7 @@ export function AuthModal() {
                       type="submit"
                       disabled={busy}
                       data-testid="auth-signup-submit"
-                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4800FF] hover:bg-[#591aff] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(72,0,255,0.45)] transition-colors"
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
                     >
                       {busy ? t('common.loading') : t('auth.signUp')}
                     </button>
@@ -641,7 +683,7 @@ export function AuthModal() {
                       <button
                         type="button"
                         onClick={() => setAuthModalOpen('login')}
-                        className="text-white font-medium hover:text-[#c4b5fd] underline underline-offset-4 transition-colors"
+                        className="text-white font-medium hover:text-[#B9AEFF] underline underline-offset-4 transition-colors"
                       >
                         {t('auth.logIn')}
                       </button>
@@ -669,8 +711,8 @@ export function AuthModal() {
                               autoComplete="email"
                               value={email}
                               onChange={(e) => setEmail(e.target.value)}
-                              placeholder="you@example.com"
-                              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                              placeholder={t('auth.emailPlaceholder')}
+                              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                             />
                           </div>
                         </div>
@@ -678,7 +720,7 @@ export function AuthModal() {
                         <button
                           type="submit"
                           disabled={busy}
-                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4800FF] hover:bg-[#591aff] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(72,0,255,0.45)] transition-colors"
+                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
                         >
                           {busy ? t('common.loading') : t('auth.sendResetBtn')}
                         </button>
@@ -686,8 +728,8 @@ export function AuthModal() {
                     ) : (
                       <form onSubmit={handleResetConfirmSubmit} className="space-y-4">
                         {forgotStatusMsg && (
-                          <div className="flex items-start gap-2.5 rounded-xl bg-[#4800FF]/12 border border-[#4800FF]/35 px-3.5 py-2.5 text-xs text-zinc-200 leading-relaxed">
-                            <CheckCircle2 className="w-4 h-4 text-[#a78bfa] shrink-0 mt-0.5" />
+                          <div className="flex items-start gap-2.5 rounded-xl bg-[#4A3BD1]/12 border border-[#4A3BD1]/35 px-3.5 py-2.5 text-xs text-zinc-200 leading-relaxed">
+                            <CheckCircle2 className="w-4 h-4 text-[#B9AEFF] shrink-0 mt-0.5" />
                             <span>{forgotStatusMsg}</span>
                           </div>
                         )}
@@ -698,7 +740,7 @@ export function AuthModal() {
                             onClick={() => setRecoveryMethod('key')}
                             className={`py-2 px-2 rounded-lg text-xs font-medium transition-colors truncate ${
                               recoveryMethod === 'key'
-                                ? 'bg-[#4800FF] text-white shadow'
+                                ? 'bg-[#4A3BD1] text-white shadow'
                                 : 'text-zinc-300 hover:text-white'
                             }`}
                           >
@@ -709,7 +751,7 @@ export function AuthModal() {
                             onClick={() => setRecoveryMethod('token')}
                             className={`py-2 px-2 rounded-lg text-xs font-medium transition-colors truncate ${
                               recoveryMethod === 'token'
-                                ? 'bg-[#4800FF] text-white shadow'
+                                ? 'bg-[#4A3BD1] text-white shadow'
                                 : 'text-zinc-300 hover:text-white'
                             }`}
                           >
@@ -731,8 +773,8 @@ export function AuthModal() {
                               required
                               value={email}
                               onChange={(e) => setEmail(e.target.value)}
-                              placeholder="you@example.com"
-                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                              placeholder={t('auth.emailPlaceholder')}
+                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                             />
                           </div>
                         )}
@@ -754,7 +796,7 @@ export function AuthModal() {
                                 value={recoveryKeyInput}
                                 onChange={(e) => setRecoveryKeyInput(e.target.value)}
                                 placeholder="VYBE-XXXX-XXXX-XXXX-XXXX"
-                                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                               />
                             </div>
                           </div>
@@ -774,10 +816,10 @@ export function AuthModal() {
                               onChange={(e) => setResetTokenInput(e.target.value)}
                               placeholder={
                                 emailConfigured
-                                  ? 'Paste code from email...'
-                                  : 'Paste reset token...'
+                                  ? t('auth.pasteEmailCodePlaceholder')
+                                  : t('auth.pasteTokenPlaceholder')
                               }
-                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                             />
                           </div>
                         )}
@@ -802,12 +844,12 @@ export function AuthModal() {
                               placeholder={
                                 isEs ? 'Mínimo 8 caracteres' : 'Minimum 8 characters'
                               }
-                              className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4800FF] transition-colors"
+                              className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
                             />
                             <button
                               type="button"
                               onClick={() => setShowPassword((s) => !s)}
-                              aria-label={showPassword ? 'Hide password' : 'Show password'}
+                              aria-label={showPassword ? t('auth.hidePassword') : t('auth.showPassword')}
                               className="p-2 rounded-lg text-zinc-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2"
                             >
                               {showPassword ? (
@@ -822,7 +864,7 @@ export function AuthModal() {
                         <button
                           type="submit"
                           disabled={busy}
-                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4800FF] hover:bg-[#591aff] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(72,0,255,0.45)] transition-colors"
+                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
                         >
                           {busy ? t('common.loading') : t('auth.confirmResetBtn')}
                         </button>

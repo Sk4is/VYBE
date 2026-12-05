@@ -537,8 +537,6 @@ export interface VisualizerConfig {
   glowIntensity: number; // 0..100
   blurPx: number; // 0..24
   artworkColorAdaptation: boolean;
-  edgeWavesVisible: boolean;
-  edgeWaveIntensity: number; // 0..100
   reducedMotionMode: VisualizerReducedMotionMode;
 }
 
@@ -600,13 +598,6 @@ export interface VybeSettings {
   showClock: boolean;
   clockFormat: ClockFormat;
   clockOpacity: number;
-  borderEnabled: boolean;
-  borderIntensity: number;
-  borderAudioReactive: boolean;
-  borderSensitivity: number;
-  borderGlowIntensity: number;
-  borderWaveAmplitude: number;
-  showAudioDiagnostic: boolean;
   backgroundIntensity: number;
   lyricsStyle: LyricStylePreset;
   lyricsFontSize: LyricSizeLevel;

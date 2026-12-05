@@ -29,8 +29,39 @@
     touch-action: manipulation;
     -webkit-tap-highlight-color: transparent;
     font-family: var(--font-sans);
-    background-color: #05060a;
-    color: #f4f4f5;
+    background-color: #08070D;
+    color: #F8F7FF;
+    scrollbar-width: thin;
+    scrollbar-color: #4A3BD1 #08070D;
+  }
+
+  html::-webkit-scrollbar,
+  body::-webkit-scrollbar,
+  #root::-webkit-scrollbar {
+    width: 8px;
+    height: 8px;
+  }
+
+  html::-webkit-scrollbar-track,
+  body::-webkit-scrollbar-track,
+  #root::-webkit-scrollbar-track {
+    background: #08070D;
+    border-left: 1px solid rgba(185, 174, 255, 0.06);
+  }
+
+  html::-webkit-scrollbar-thumb,
+  body::-webkit-scrollbar-thumb,
+  #root::-webkit-scrollbar-thumb {
+    background: linear-gradient(180deg, #4A3BD1 0%, #21183D 100%);
+    border-radius: 9999px;
+    border: 2px solid #08070D;
+    transition: background 0.2s ease;
+  }
+
+  html::-webkit-scrollbar-thumb:hover,
+  body::-webkit-scrollbar-thumb:hover,
+  #root::-webkit-scrollbar-thumb:hover {
+    background: linear-gradient(180deg, #7969F5 0%, #4A3BD1 100%);
   }
 }
 
@@ -97,6 +128,76 @@
 
 .vybe-scroll::-webkit-scrollbar-thumb:hover {
   background: rgba(255, 255, 255, 0.28);
+}
+
+/* VYBE dark-purple scrollbar for landing page modals & sections */
+.vybe-scroll-purple {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: thin;
+  scrollbar-color: #4A3BD1 #08070D;
+}
+
+.vybe-scroll-purple::-webkit-scrollbar {
+  width: 7px;
+  height: 7px;
+}
+
+.vybe-scroll-purple::-webkit-scrollbar-track {
+  background: #08070D;
+}
+
+.vybe-scroll-purple::-webkit-scrollbar-thumb {
+  background: linear-gradient(180deg, #4A3BD1 0%, #21183D 100%);
+  border-radius: 9999px;
+  border: 1.5px solid #08070D;
+}
+
+.vybe-scroll-purple::-webkit-scrollbar-thumb:hover {
+  background: linear-gradient(180deg, #7969F5 0%, #4A3BD1 100%);
+}
+
+/* Landing page film grain & scroll indicator animations */
+@keyframes vybe-scroll-cue {
+  0%,
+  100% {
+    transform: translate3d(0, 0, 0);
+    opacity: 0.45;
+  }
+  50% {
+    transform: translate3d(0, 6px, 0);
+    opacity: 1;
+  }
+}
+
+.animate-vybe-scroll-cue {
+  animation: vybe-scroll-cue 2.2s cubic-bezier(0.22, 1, 0.36, 1) infinite;
+}
+
+@keyframes vybe-logo-float {
+  0%,
+  100% {
+    transform: translate3d(0, 0px, 0) scale(1);
+  }
+  50% {
+    transform: translate3d(0, -6px, 0) scale(1.015);
+  }
+}
+
+.animate-vybe-logo-float {
+  animation: vybe-logo-float 5.2s ease-in-out infinite;
+  will-change: transform;
+}
+
+.vybe-landing-grain {
+  background-image: radial-gradient(rgba(185, 174, 255, 0.16) 0.55px, transparent 0.55px);
+  background-size: 3px 3px;
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .animate-vybe-scroll-cue,
+  .animate-vybe-logo-float {
+    animation: none !important;
+  }
 }
 
 /* Slow organic background drift keyframes */
