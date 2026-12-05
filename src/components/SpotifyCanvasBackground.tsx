@@ -1,6 +1,6 @@
 import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCanvas } from '../services/authorizedCanvasProvider';
+import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCanvasDetailed, type CanvasLookupStatus } from '../services/authorizedCanvasProvider';
 
 /**
  * Spotify audio remains entirely in the Spotify SDK.
@@ -35,24 +35,29 @@ export function SpotifyCanvasBackground() {
   const [canvas, setCanvas] = useState<{ id: string; url: string } | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
+  const [lookupStatus, setLookupStatus] = useState<CanvasLookupStatus | 'loading'>('loading');
+  const [showDiagnostics, setShowDiagnostics] = useState(false);
 
   useEffect(() => {
     setCanvas(null);
     setReadyUrl(null);
     setFailedUrl(null);
+    setLookupStatus('loading');
     if (!trackId || !canvasModeEnabled) return;
     const controller = new AbortController();
     // Avoid hanging forever when an authorized provider is unreachable.
     const requestTimeout = window.setTimeout(() => controller.abort(), 8000);
-    lookupAuthorizedCanvas({
+    lookupAuthorizedCanvasDetailed({
       trackId,
       title: currentTrack?.title ?? '',
       artist: currentTrack?.artistName ?? '',
       album: currentTrack?.albumTitle,
       durationMs: currentTrack?.duration ? currentTrack.duration * 1000 : undefined,
-    }, controller.signal).then((url) => {
-      if (!controller.signal.aborted && url) setCanvas({ id: trackId, url });
-    }).catch(() => { /* Preserve artwork on provider failure */ })
+    }, controller.signal).then(({ url, status }) => {
+      if (controller.signal.aborted) return;
+      setLookupStatus(status);
+      if (url) setCanvas({ id: trackId, url });
+    }).catch(() => { if (!controller.signal.aborted) setLookupStatus('network-error'); })
       .finally(() => window.clearTimeout(requestTimeout));
     return () => { window.clearTimeout(requestTimeout); controller.abort(); };
   }, [trackId, currentTrack?.title, currentTrack?.artistName, currentTrack?.albumTitle,
@@ -124,6 +129,21 @@ export function SpotifyCanvasBackground() {
 
   return (
     <>
+      {visible && !showVideo && (
+        <div className="fixed top-14 right-4 z-[45] hidden sm:flex flex-col items-end gap-2 pointer-events-auto">
+          <button type="button" className="rounded-full border border-white/15 bg-black/55 px-3 py-1.5 text-[11px] text-white/75 backdrop-blur-xl" onClick={() => setShowDiagnostics(value => !value)} aria-expanded={showDiagnostics}>
+            Canvas · {lookupStatus === 'loading' ? 'Buscando vídeo…' : 'Sin vídeo'} · Diagnóstico
+          </button>
+          {showDiagnostics && <div role="status" className="max-w-xs rounded-xl border border-white/15 bg-black/80 p-3 text-xs text-white/85 backdrop-blur-xl">
+            {lookupStatus === 'endpoint-unavailable' ? 'El servicio /api/canvas/lookup no está disponible en este despliegue. Configura un proveedor de vídeos autorizado compatible con AI Studio.' :
+              lookupStatus === 'not-found' ? 'El proveedor respondió, pero no dispone de un vídeo autorizado para esta canción.' :
+              lookupStatus === 'invalid-response' ? 'El proveedor respondió con un formato no compatible.' :
+              lookupStatus === 'network-error' ? 'No se pudo consultar el proveedor de vídeos. Comprueba la red y el endpoint.' :
+              lookupStatus === 'not-configured' ? 'No hay proveedor de Canvas configurado.' :
+              lookupStatus === 'loading' ? 'Consultando el proveedor…' : 'El vídeo todavía no está disponible.'}
+          </div>}
+        </div>
+      )}
       {visible && showVideo && (
         <div className="fixed top-14 right-4 z-[45] hidden sm:flex max-w-[calc(100vw-2rem)] flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-black/65 p-1 shadow-xl backdrop-blur-xl" role="group" aria-label="Desktop Canvas layout">
           {LAYOUT_OPTIONS.map((option) => (
