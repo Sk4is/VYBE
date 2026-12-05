@@ -1,0 +1,23 @@
+name: Validate Canvas AI Studio integration
+on:
+  push:
+    branches:
+      - fix/canvas-ai-studio-provider
+  pull_request:
+    paths:
+      - 'src/components/SpotifyCanvasBackground.tsx'
+      - 'src/services/authorizedCanvasProvider.ts'
+      - 'docs/canvas-ai-studio-deployment.md'
+permissions:
+  contents: read
+jobs:
+  verify:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-node@v4
+        with:
+          node-version: '22'
+      - run: npm install --no-audit --no-fund
+      - run: npm run lint
+      - run: npm run build
