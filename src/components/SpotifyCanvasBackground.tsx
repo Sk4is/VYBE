@@ -1,4 +1,4 @@
-import { useEffect, useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCanvas } from '../services/authorizedCanvasProvider';
 
@@ -18,7 +18,9 @@ const LAYOUT_OPTIONS: { id: CanvasLayout; label: string }[] = [
 const CANVAS_LAYOUT_KEY = 'vybe_canvas_desktop_layout_v1';
 
 export function SpotifyCanvasBackground() {
-  const { currentTrack, activeView, settings } = useVybe();
+  const { currentTrack, activeView, settings, isPlaying } = useVybe();
+  const foregroundRef = useRef<HTMLVideoElement | null>(null);
+  const backdropRef = useRef<HTMLVideoElement | null>(null);
   const trackId = currentTrack?.sourceType === 'spotify'
     ? (extractSpotifyTrackId(currentTrack.spotifyId) || extractSpotifyTrackId(currentTrack.id)) : null;
   const canvasModeEnabled = settings.visualMode === 'canvas-lyrics' || settings.backgroundMode === 'video';
@@ -58,17 +60,48 @@ export function SpotifyCanvasBackground() {
   }, [trackId, currentTrack?.title, currentTrack?.artistName, currentTrack?.albumTitle,
       currentTrack?.duration, canvasModeEnabled]);
 
+  // Keep the Canvas frame visible while paused or when the browser throttles
+  // media in a background tab. Only an actual media error invalidates it.
+  useEffect(() => {
+    for (const video of [foregroundRef.current, backdropRef.current]) {
+      if (!video) continue;
+      if (!isPlaying) {
+        video.pause();
+      } else {
+        void video.play().catch(() => {
+          // Background tabs can block playback; retain the last frame and
+          // retry when the tab becomes visible instead of hiding the Canvas.
+        });
+      }
+    }
+  }, [isPlaying, canvas?.url, layout]);
+
+  useEffect(() => {
+    const resumeWhenVisible = () => {
+      if (document.visibilityState !== 'visible' || !isPlaying) return;
+      for (const video of [foregroundRef.current, backdropRef.current]) {
+        if (video?.paused) void video.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', resumeWhenVisible);
+    window.addEventListener('focus', resumeWhenVisible);
+    return () => {
+      document.removeEventListener('visibilitychange', resumeWhenVisible);
+      window.removeEventListener('focus', resumeWhenVisible);
+    };
+  }, [isPlaying]);
+
   // A slow or blocked media request must never leave the background waiting forever.
   useEffect(() => {
-    if (!canvas?.url || playingUrl === canvas.url || failedUrl === canvas.url) return;
+    if (!canvas?.url || readyUrl === canvas.url || failedUrl === canvas.url) return;
     const timeout = window.setTimeout(() => setFailedUrl(canvas.url), 12000);
     return () => window.clearTimeout(timeout);
-  }, [canvas?.url, playingUrl, failedUrl]);
+  }, [canvas?.url, readyUrl, failedUrl]);
 
   const visible = Boolean(trackId && currentTrack?.sourceType === 'spotify' &&
     activeView === 'home' && canvasModeEnabled);
   const videoUrl = canvasBelongsToCurrentTrack(canvas?.id, trackId) ? canvas!.url : null;
-  const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
+  const showVideo = Boolean(videoUrl && readyUrl === videoUrl && failedUrl !== videoUrl);
 
   const isOriginal = layout === 'original';
   const isLateral = layout === 'lateral';
@@ -114,7 +147,7 @@ export function SpotifyCanvasBackground() {
           <>
             {/* The background always uses the same song's Canvas, not stock footage. */}
             <div className={`absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
-              <video src={videoUrl} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
+              <video ref={backdropRef} src={videoUrl} autoPlay={isPlaying} loop muted playsInline preload="metadata" aria-hidden="true"
                 className={`h-full w-full scale-125 object-cover saturate-125 transition-all duration-700 ${
                   isDiffuse ? 'blur-[24px] opacity-90' : isStage ? 'blur-[45px] opacity-65' : isLateral ? 'blur-[60px] opacity-50' : isOriginal ? 'blur-[70px] opacity-65' : 'blur-[65px] opacity-30'
                 }`} />
@@ -136,12 +169,10 @@ export function SpotifyCanvasBackground() {
                   transform: framePosition,
                   ...(featherMask ? { maskImage: featherMask, WebkitMaskImage: featherMask } : {}),
                 }}>
-                <video key={videoUrl} src={videoUrl} autoPlay loop muted playsInline preload="auto"
+                <video ref={foregroundRef} key={videoUrl} src={videoUrl} autoPlay={isPlaying} loop muted playsInline preload="auto"
                   onCanPlay={() => setReadyUrl(videoUrl)}
+                  onLoadedData={() => setReadyUrl(videoUrl)}
                   onPlaying={() => setPlayingUrl(videoUrl)}
-                  onStalled={() => setPlayingUrl(null)}
-                  onWaiting={() => setPlayingUrl(null)}
-                  onPause={() => setPlayingUrl(null)}
                   onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
                   className="h-full w-full object-cover" />
                 {isStage && <div className="absolute inset-0 bg-black/15" />}
