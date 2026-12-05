@@ -154,7 +154,7 @@ export function SpotifyCanvasBackground() {
               {isDiffuse && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.48)_0%,transparent_80%)]" />}
               {isStage && <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-black/50" />}
             </div>
-            <div className={`absolute inset-0 flex items-center transition-opacity duration-700 ${isLateral ? 'justify-end pr-[max(3vw,24px)]' : 'justify-center'} ${isStage ? 'pt-[12vh]' : ''} ${showVideo && showForeground ? 'opacity-100' : 'opacity-0'} max-sm:!justify-center max-sm:!p-0 max-sm:!opacity-100`}>
+            <div className={`absolute inset-0 flex items-center transition-opacity duration-700 ${isLateral ? 'justify-end pr-[max(3vw,24px)]' : 'justify-center'} ${isStage ? 'pt-[6vh]' : ''} ${showVideo && showForeground ? 'opacity-100' : 'opacity-0'} max-sm:!justify-center max-sm:!p-0 max-sm:!opacity-100`}>
               <div
                 className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
                   isOriginal ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
