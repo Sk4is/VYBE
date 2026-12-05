@@ -59,6 +59,32 @@ export function safeCanvasVideoUrl(raw: unknown): string | null {
   } catch { return null; }
 }
 
+/** Static fallback for hosting that serves only Vite assets, not Express routes.
+ * Only entries with independently verified ambient-video playback rights belong here.
+ */
+export async function lookupStaticCanvasCatalog(
+  query: CanvasTrackQuery,
+  signal?: AbortSignal,
+): Promise<CanvasLookupResult> {
+  const endpoint = '/canvas-catalog.json';
+  try {
+    const response = await fetch(endpoint, { signal, credentials: 'omit', headers: { Accept: 'application/json' } });
+    if (!response.ok) return canvasResult(null, 'endpoint-unavailable', endpoint);
+    const payload: unknown = await response.json();
+    if (!Array.isArray(payload)) return canvasResult(null, 'invalid-response', endpoint);
+    const matches = payload
+      .filter((entry): entry is CanvasCandidate => Boolean(entry && typeof entry === 'object'))
+      .map(candidate => ({ candidate, score: scoreCanvasCandidate(candidate, query) }))
+      .filter(entry => entry.score >= 80 && safeCanvasVideoUrl(entry.candidate.videoUrl))
+      .sort((a, b) => b.score - a.score);
+    if (!matches.length || (matches.length > 1 && matches[0].score === matches[1].score))
+      return canvasResult(null, 'not-found', endpoint);
+    return canvasResult(safeCanvasVideoUrl(matches[0].candidate.videoUrl), 'ready', endpoint);
+  } catch {
+    return canvasResult(null, 'endpoint-unavailable', endpoint);
+  }
+}
+
 export async function lookupAuthorizedCanvasDetailed(
   query: CanvasTrackQuery,
   signal?: AbortSignal,
@@ -87,7 +113,9 @@ export async function lookupAuthorizedCanvasDetailed(
   try {
     const response = await fetch(url.toString(), { signal, credentials: 'omit' });
     if (signal?.aborted) return canvasResult(null, 'network-error', endpoint);
-    if (!response.ok) return canvasResult(null, response.status === 404 || response.status === 405 ? 'endpoint-unavailable' : 'network-error', endpoint);
+    if (!response.ok) return response.status === 404 || response.status === 405
+      ? lookupStaticCanvasCatalog({ ...query, trackId }, signal)
+      : canvasResult(null, 'network-error', endpoint);
     const payload: unknown = await response.json();
     if (signal?.aborted) return canvasResult(null, 'network-error', endpoint);
     if (!payload || typeof payload !== 'object') return canvasResult(null, 'invalid-response', endpoint);
@@ -98,7 +126,9 @@ export async function lookupAuthorizedCanvasDetailed(
       cache.set(key, direct);
       return canvasResult(direct, 'ready', endpoint);
     }
-    if (!Array.isArray(body.candidates)) return canvasResult(null, 'invalid-response', endpoint);
+    if (!Array.isArray(body.candidates)) return url.pathname === '/api/canvas/lookup'
+      ? lookupStaticCanvasCatalog({ ...query, trackId }, signal)
+      : canvasResult(null, 'invalid-response', endpoint);
     const matches = body.candidates
       .filter((c): c is CanvasCandidate => Boolean(c && typeof c === 'object'))
       .map(c => ({ candidate: c, rank: scoreCanvasCandidate(c, { ...query, trackId }) }))
@@ -108,7 +138,9 @@ export async function lookupAuthorizedCanvasDetailed(
     const selected = safeCanvasVideoUrl(matches[0].candidate.videoUrl);
     if (selected) cache.set(key, selected);
     return canvasResult(selected, selected ? 'ready' : 'not-found', endpoint);
-  } catch { return canvasResult(null, 'network-error', endpoint); }
+  } catch { return url.pathname === '/api/canvas/lookup'
+    ? lookupStaticCanvasCatalog({ ...query, trackId }, signal)
+    : canvasResult(null, 'network-error', endpoint); }
 }
 
 export async function lookupAuthorizedCanvas(query: CanvasTrackQuery, signal?: AbortSignal): Promise<string | null> {
