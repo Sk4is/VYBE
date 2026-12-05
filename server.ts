@@ -5,7 +5,6 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
-import { lookupCanvasDownloader } from './src/services/canvasDownloaderResearch';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -998,22 +997,6 @@ async function createServer() {
         );
         if (discovered) candidates.push({ videoUrl: discovered, trackId });
       } catch { /* Network failure: fall back to actual album artwork */ }
-    }
-    // Experimental third-party discovery is explicitly opt-in. Enable only if
-    // automated retrieval and background playback are authorized.
-    if (trackId && candidates.length === 0 &&
-        process.env.VYBE_ENABLE_CANVAS_DOWNLOADER === 'true') {
-      const cacheKey = 'canvas-downloader:' + trackId;
-      try {
-        const videoUrl = await cachedFetch<string | false>(
-          cacheKey,
-          60 * 60 * 1000,
-          async () => (await lookupCanvasDownloader(
-            trackId, AbortSignal.timeout(6000)
-          )) || false
-        );
-        if (videoUrl) candidates.push({ trackId, videoUrl, title, artist });
-      } catch { /* Preserve artwork fallback */ }
     }
     res.setHeader('Cache-Control', 'private, max-age=60');
     res.json({ candidates: candidates.slice(0, 20) });
