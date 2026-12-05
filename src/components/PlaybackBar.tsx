@@ -117,17 +117,17 @@ export function PlaybackProgressBar({
       data-testid="playback-progress-bar"
       className={
         embedded
-          ? 'w-full h-full flex items-center gap-2 sm:gap-3 px-2 sm:px-3 rounded-full'
-          : 'w-full max-w-[820px] flex items-center gap-2 sm:gap-3 px-1.5 sm:px-2'
+          ? 'w-full h-full flex items-center gap-1.5 sm:gap-3 px-1.5 sm:px-3 rounded-full'
+          : 'w-full max-w-[820px] flex items-center gap-1.5 sm:gap-3 px-1.5 sm:px-2'
       }
     >
       <span
-        className={`${timeFontClass} text-zinc-200/80 w-8 sm:w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
+        className={`${timeFontClass} text-zinc-200/80 w-7 sm:w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
       >
         {formatTime(safeTime)}
       </span>
 
-      <div className="relative flex-1 h-7 sm:h-4 flex items-center group">
+      <div className="relative flex-1 h-6 sm:h-4 flex items-center group">
         {cfg.progressStyle === 'segmented' ? (
           <div className="w-full flex items-center gap-[3px]">
             {Array.from({ length: segmentsCount }, (_, idx) => {
@@ -192,7 +192,7 @@ export function PlaybackProgressBar({
       </div>
 
       <span
-        className={`${timeFontClass} text-zinc-200/80 w-8 sm:w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
+        className={`${timeFontClass} text-zinc-200/80 w-7 sm:w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
       >
         {formatTime(safeDuration)}
       </span>
@@ -346,10 +346,10 @@ export function PlaybackControlsCapsule({
 
   const spacingClasses =
     cfg.spacing === 'spacious'
-      ? 'px-3 sm:px-5 gap-2 sm:gap-5'
+      ? 'px-2.5 sm:px-5 gap-1.5 sm:gap-5'
       : cfg.spacing === 'compact'
         ? 'px-2 sm:px-3 gap-1 sm:gap-2'
-        : 'px-2.5 sm:px-4 gap-1.5 sm:gap-3.5';
+        : 'px-2 sm:px-4 gap-1 sm:gap-3.5';
 
   const maxThumbForHeight = cfg.heightPx < 50 ? 'w-7 h-7' : null;
   const thumbSizeClass =
@@ -380,7 +380,7 @@ export function PlaybackControlsCapsule({
   const containerStyle: React.CSSProperties = {
     borderRadius: cornerRadiusCss,
     ...(isMobileViewport
-      ? { minHeight: `${Math.max(54, Math.min(68, cfg.heightPx))}px` }
+      ? { minHeight: `${Math.max(50, Math.min(56, cfg.heightPx))}px` }
       : { height: `${cfg.heightPx}px` }),
     ...(embedded && !previewMode
       ? { width: '100%' }
@@ -485,7 +485,7 @@ export function PlaybackControlsCapsule({
       style={containerStyle}
       className={`relative flex lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
         isTransparentFloat ? 'hover:bg-white/[0.03]' : ''
-      } ${cfg.density === 'expanded' ? 'py-2' : 'py-1'}`}
+      } ${cfg.density === 'expanded' ? 'py-1 sm:py-2' : 'py-0.5 sm:py-1'}`}
     >
       {/* Integrated hairline progress strip along top border when selected */}
       {cfg.progressStyle === 'integrated' && (
@@ -644,7 +644,7 @@ export function PlaybackControlsCapsule({
           disabled={!canPlayOrControl && !previewMode}
           aria-label={t('player.previous')}
           title={t('player.previous')}
-          className={`w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipBack className="w-4 h-4 fill-current" />
         </button>
@@ -654,7 +654,7 @@ export function PlaybackControlsCapsule({
           onClick={togglePlay}
           disabled={!canPlayOrControl && !previewMode}
           aria-label={isPlaying ? t('common.pause') : t('common.play')}
-          className={`${
+          className={`relative before:content-[''] before:absolute before:-inset-1 sm:before:hidden ${
             cfg.density === 'expanded' ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-9 sm:h-9'
           } ${playBtnRadius} flex items-center justify-center transition-transform active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none`}
           style={playButtonStyle}
@@ -672,7 +672,7 @@ export function PlaybackControlsCapsule({
           disabled={!canPlayOrControl && !previewMode}
           aria-label={t('player.next')}
           title={t('player.next')}
-          className={`w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipForward className="w-4 h-4 fill-current" />
         </button>
@@ -888,7 +888,7 @@ export function PlaybackControlsCapsule({
           aria-label={t('player.toggleQueue')}
           aria-pressed={isQueueOpen}
           title={t('player.toggleQueue')}
-          className={`flex items-center justify-center w-9 h-9 sm:w-auto sm:h-auto sm:p-1.5 rounded-full transition-colors shrink-0 ${
+          className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden flex items-center justify-center w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 rounded-full transition-colors shrink-0 ${
             isQueueOpen && (isMobileViewport || settings.visualMode !== 'lyrics-only')
               ? 'bg-white/20 text-white'
               : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
@@ -912,7 +912,7 @@ export function PlaybackControlsCapsule({
             }}
             aria-label={t('player.moreControls')}
             aria-expanded={mobileMoreOpen}
-            className={`sm:hidden flex items-center justify-center w-9 h-9 rounded-full transition-colors shrink-0 ${
+            className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:hidden flex items-center justify-center w-8 h-9 rounded-full transition-colors shrink-0 ${
               mobileMoreOpen
                 ? 'bg-white/20 text-white'
                 : 'text-zinc-200/85 hover:text-white hover:bg-white/10'

@@ -188,6 +188,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   visualMode: 'normal',
   canvasLayout: 'original',
   canvasBackgroundMode: 'spotify-canvas',
+  canvasControlsAutoHide: true,
   backgroundMode: 'visualizer',
   visibilityMode: 'always',
   layoutPreset: 'cinematic-minimal',
@@ -753,6 +754,10 @@ function normalizeVybeSettings(
       language: validLanguage,
       canvasLayout: validCanvasLayout,
       canvasBackgroundMode: validCanvasBackgroundMode,
+      canvasControlsAutoHide:
+        typeof parsed.canvasControlsAutoHide === 'boolean'
+          ? parsed.canvasControlsAutoHide
+          : DEFAULT_SETTINGS.canvasControlsAutoHide,
       visibilityMode,
       backgroundMode,
       layoutPreset: validPreset,
@@ -1153,6 +1158,9 @@ interface VybeContextValue {
   updateSettings: (patch: Partial<VybeSettings>) => void;
   setSettingsPreview: (preview: VybeSettings | null) => void;
   replaceSettings: (next: VybeSettings) => void;
+  commitUserSettingsNow: (
+    next: VybeSettings
+  ) => Promise<{ ok: boolean; error?: string }>;
   resetAllSettings: () => void;
   setVisualMode: (mode: VisualMode) => void;
   setCanvasBackgroundMode: (mode: CanvasBackgroundMode) => void;
@@ -1160,6 +1168,24 @@ interface VybeContextValue {
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
   isMobileViewport: boolean;
+
+  // Unsaved Settings Navigation Guard
+  settingsDirty: boolean;
+  setSettingsDirty: (dirty: boolean) => void;
+  registerSettingsGuard: (
+    guard: {
+      isDirty: () => boolean;
+      save: () => Promise<{ ok: boolean; error?: string }>;
+      discard: () => void;
+    } | null
+  ) => void;
+  requestSettingsExitGuard: (onProceed: () => void) => boolean;
+  pendingUnsavedExit: boolean;
+  unsavedSaveBusy: boolean;
+  unsavedSaveError: string | null;
+  resolveUnsavedSettings: (
+    action: 'save' | 'discard' | 'cancel'
+  ) => Promise<void>;
 
   // Modular Interface Presets, Live Previews, Drag-and-Drop Editor, Clock & Playback Bar Customization
   isEditingLayout: boolean;
@@ -1412,6 +1438,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [libraryTab, setLibraryTab] = useState<LibraryTabId>('favorites');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+
+  // Unsaved Settings Protection Guard
+  const settingsGuardRef = useRef<{
+    isDirty: () => boolean;
+    save: () => Promise<{ ok: boolean; error?: string }>;
+    discard: () => void;
+  } | null>(null);
+  const [settingsDirty, setSettingsDirty] = useState<boolean>(false);
+  const [pendingUnsavedAction, setPendingUnsavedAction] = useState<
+    (() => void) | null
+  >(null);
+  const [unsavedSaveBusy, setUnsavedSaveBusy] = useState<boolean>(false);
+  const [unsavedSaveError, setUnsavedSaveError] = useState<string | null>(null);
 
   // Visibility & Layout Editor state
   const [autoHidden, setAutoHidden] = useState<boolean>(false);
@@ -5607,8 +5646,76 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const registerSettingsGuard = useCallback(
+    (
+      guard: {
+        isDirty: () => boolean;
+        save: () => Promise<{ ok: boolean; error?: string }>;
+        discard: () => void;
+      } | null
+    ) => {
+      settingsGuardRef.current = guard;
+    },
+    []
+  );
+
+  const requestSettingsExitGuard = useCallback(
+    (onProceed: () => void): boolean => {
+      if (
+        activeView === 'settings' &&
+        settingsGuardRef.current?.isDirty()
+      ) {
+        setUnsavedSaveError(null);
+        setPendingUnsavedAction(() => onProceed);
+        return true;
+      }
+      onProceed();
+      return false;
+    },
+    [activeView]
+  );
+
+  const resolveUnsavedSettings = useCallback(
+    async (action: 'save' | 'discard' | 'cancel') => {
+      if (action === 'cancel') {
+        setPendingUnsavedAction(null);
+        setUnsavedSaveError(null);
+        return;
+      }
+      if (action === 'discard') {
+        settingsGuardRef.current?.discard();
+        setSettingsDirty(false);
+        const proceed = pendingUnsavedAction;
+        setPendingUnsavedAction(null);
+        setUnsavedSaveError(null);
+        proceed?.();
+        return;
+      }
+      // action === 'save'
+      setUnsavedSaveBusy(true);
+      setUnsavedSaveError(null);
+      try {
+        const res = settingsGuardRef.current
+          ? await settingsGuardRef.current.save()
+          : { ok: true };
+        if (!res.ok) {
+          setUnsavedSaveError(res.error || 'SAVE_FAILED');
+          return;
+        }
+        setSettingsDirty(false);
+        const proceed = pendingUnsavedAction;
+        setPendingUnsavedAction(null);
+        setUnsavedSaveError(null);
+        proceed?.();
+      } finally {
+        setUnsavedSaveBusy(false);
+      }
+    },
+    [pendingUnsavedAction]
+  );
+
   // Navigation
-  const navigateTo = useCallback(
+  const performNavigateTo = useCallback(
     (
       view: AppView,
       params?: {
@@ -5660,7 +5767,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
-  const goBack = useCallback(() => {
+  const navigateTo = useCallback(
+    (
+      view: AppView,
+      params?: {
+        albumId?: string;
+        artistId?: string;
+        artistName?: string;
+        playlistId?: string;
+        libraryTab?: LibraryTabId;
+      }
+    ) => {
+      if (
+        activeView === 'settings' &&
+        view !== 'settings' &&
+        settingsGuardRef.current?.isDirty()
+      ) {
+        setUnsavedSaveError(null);
+        setPendingUnsavedAction(() => () => performNavigateTo(view, params));
+        return;
+      }
+      performNavigateTo(view, params);
+    },
+    [activeView, performNavigateTo]
+  );
+
+  const performGoBack = useCallback(() => {
     setHistory((prev) => {
       if (prev.length === 0) {
         setActiveView('home');
@@ -5679,6 +5811,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return prev.slice(0, -1);
     });
   }, []);
+
+  const goBack = useCallback(() => {
+    if (activeView === 'settings' && settingsGuardRef.current?.isDirty()) {
+      setUnsavedSaveError(null);
+      setPendingUnsavedAction(() => () => performGoBack());
+      return;
+    }
+    performGoBack();
+  }, [activeView, performGoBack]);
 
   // Settings
   const updateSettings = useCallback((patch: Partial<VybeSettings>) => {
@@ -5736,6 +5877,59 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setPreviewSettings(null);
   }, []);
 
+  const commitUserSettingsNow = useCallback(
+    async (next: VybeSettings): Promise<{ ok: boolean; error?: string }> => {
+      if (user && hydratedUserIdRef.current === user.id) {
+        try {
+          const prunedTracks = pruneTrackMapForPersistence(
+            savedTrackMap,
+            favorites,
+            playlists
+          );
+          const payload: UserAccountDataPayload = {
+            settings: next,
+            favorites,
+            savedAlbums,
+            playlists,
+            lyricsOverrides,
+            metadataOverrides,
+            trackCache: prunedTracks,
+          };
+          const res = await fetch('/api/user/data', {
+            method: 'PUT',
+            headers: { 'Content-Type': 'application/json' },
+            credentials: 'include',
+            body: JSON.stringify(payload),
+          });
+          if (!res.ok) {
+            return {
+              ok: false,
+              error: `HTTP ${res.status}`,
+            };
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            error: err instanceof Error ? err.message : 'Network error',
+          };
+        }
+      }
+      replaceSettings(next);
+      return { ok: true };
+    },
+    [
+      user,
+      favorites,
+      savedAlbums,
+      playlists,
+      lyricsOverrides,
+      metadataOverrides,
+      savedTrackMap,
+      pruneTrackMapForPersistence,
+      replaceSettings,
+    ]
+  );
+
   const resetAllSettings = useCallback(() => {
     setPreviewLayoutPreset(null);
     setPreviewSettings(null);
@@ -5746,11 +5940,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const setVisualMode = useCallback((visualMode: VisualMode) => {
-    // Enter immersive home directly when selecting Canvas + Lyrics from Search.
-    if (visualMode === 'canvas-lyrics') setActiveView('home');
-    setSettings((prev) => ({ ...prev, visualMode }));
-  }, []);
+  const setVisualMode = useCallback(
+    (visualMode: VisualMode) => {
+      if (
+        activeView === 'settings' &&
+        visualMode !== 'normal' &&
+        settingsGuardRef.current?.isDirty()
+      ) {
+        setUnsavedSaveError(null);
+        setPendingUnsavedAction(() => () => {
+          if (visualMode === 'canvas-lyrics') setActiveView('home');
+          setSettings((prev) => ({ ...prev, visualMode }));
+        });
+        return;
+      }
+      // Enter immersive home directly when selecting Canvas + Lyrics from Search.
+      if (visualMode === 'canvas-lyrics') setActiveView('home');
+      setSettings((prev) => ({ ...prev, visualMode }));
+    },
+    [activeView]
+  );
 
   const setCanvasBackgroundMode = useCallback(
     (canvasBackgroundMode: CanvasBackgroundMode) => {
@@ -7085,6 +7294,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     updateSettings,
     setSettingsPreview,
     replaceSettings,
+    commitUserSettingsNow,
     resetAllSettings,
     setVisualMode,
     setCanvasBackgroundMode,
@@ -7092,6 +7302,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setVisibilityMode,
     activePalette,
     isMobileViewport,
+    settingsDirty,
+    setSettingsDirty,
+    registerSettingsGuard,
+    requestSettingsExitGuard,
+    pendingUnsavedExit: Boolean(pendingUnsavedAction),
+    unsavedSaveBusy,
+    unsavedSaveError,
+    resolveUnsavedSettings,
     isEditingLayout,
     setIsEditingLayout,
     selectedLayoutModule,

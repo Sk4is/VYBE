@@ -25,8 +25,8 @@ export function VisualModesStage() {
   if (!currentTrack) {
     if (settings.visualMode === 'canvas-lyrics') {
       return (
-        <div className="w-full h-full flex flex-col items-center justify-center pt-[max(58px,calc(env(safe-area-inset-top,0px)+54px))] pb-[max(126px,calc(env(safe-area-inset-bottom,0px)+118px))] px-4 sm:px-8 text-center">
-          <div className="shrink-0 mb-3 sm:mb-4">
+        <div className="w-full h-full flex flex-col items-center justify-center pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(94px,calc(env(safe-area-inset-bottom,0px)+92px))] px-4 sm:px-8 text-center">
+          <div className="shrink-0 mb-3 sm:mb-4 max-w-[calc(100vw-112px)] sm:max-w-none">
             <LargeClock />
           </div>
           <div className="vybe-glass-subtle rounded-2xl px-5 py-4 max-w-sm w-full space-y-2.5">
@@ -40,7 +40,7 @@ export function VisualModesStage() {
               <button
                 type="button"
                 onClick={() => navigateTo('search')}
-                className="min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                className="min-h-[44px] sm:min-h-0 flex items-center gap-1.5 px-4 py-1.5 rounded-xl bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
               >
                 <Search className="w-3.5 h-3.5" />
                 <span>{t('player.searchSpotifyCta')}</span>
@@ -51,7 +51,7 @@ export function VisualModesStage() {
                   setHomeSurfaceMode('feed');
                   navigateTo('home');
                 }}
-                className="min-h-[40px] sm:min-h-0 px-4 py-1.5 rounded-xl vybe-glass-subtle hover:bg-white/15 text-xs text-zinc-200 transition-colors"
+                className="min-h-[44px] sm:min-h-0 px-4 py-1.5 rounded-xl vybe-glass-subtle hover:bg-white/15 text-xs text-zinc-200 transition-colors"
               >
                 {t('nav.forYou')}
               </button>
@@ -62,7 +62,7 @@ export function VisualModesStage() {
     }
 
     return (
-      <div className="w-full h-full flex items-center justify-center px-4 sm:px-10 pt-[max(58px,calc(env(safe-area-inset-top,0px)+54px))] pb-[max(126px,calc(env(safe-area-inset-bottom,0px)+118px))]">
+      <div className="w-full h-full flex items-center justify-center px-4 sm:px-10 pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(94px,calc(env(safe-area-inset-bottom,0px)+92px))]">
         <div className="vybe-glass-floating rounded-3xl p-6 sm:p-8 max-w-sm w-full text-center space-y-3">
           <Disc3 className="w-9 h-9 text-zinc-400 mx-auto" />
           <h2 className="font-display text-lg font-semibold text-white">
@@ -74,7 +74,7 @@ export function VisualModesStage() {
           <button
             type="button"
             onClick={() => navigateTo('search')}
-            className="min-h-[42px] sm:min-h-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
+            className="min-h-[44px] sm:min-h-0 inline-flex items-center gap-1.5 px-4 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
           >
             <Search className="w-3.5 h-3.5" />
             <span>{t('player.searchSpotifyCta')}</span>
@@ -103,8 +103,8 @@ export function VisualModesStage() {
   // MODE 2 — CANVAS + LYRICS (strictly centered to full viewport)
   if (settings.visualMode === 'canvas-lyrics') {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center gap-1 sm:gap-3 pt-[max(54px,calc(env(safe-area-inset-top,0px)+48px))] pb-[max(122px,calc(env(safe-area-inset-bottom,0px)+116px))] sm:pt-[max(58px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)] px-3 sm:px-8">
-        <div className="w-full flex items-center justify-center shrink-0 [@media(max-height:460px)]:scale-[0.75] [@media(max-height:460px)]:-my-2">
+      <div className="w-full h-full flex flex-col items-center justify-center gap-1 sm:gap-3 pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(94px,calc(env(safe-area-inset-bottom,0px)+92px))] sm:pt-[max(58px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)] px-3 sm:px-8">
+        <div className="w-full max-w-[calc(100vw-112px)] sm:max-w-none flex items-center justify-center shrink-0 [@media(max-height:460px)]:scale-[0.75] [@media(max-height:460px)]:-my-2">
           <LargeClock />
         </div>
 
@@ -116,35 +116,41 @@ export function VisualModesStage() {
   }
 
   // MODE 3 — LYRICS ONLY (Hide Lyrics / Show Lyrics toggle + Centered Artwork fallback)
-  const lyricsVisibilityButton = !isUiHidden && (
-    <button
-      type="button"
-      data-testid="lyrics-visibility-toggle"
-      onClick={() =>
-        updateSettings({ lyricsHiddenInLyricsMode: !lyricsHidden })
-      }
-      aria-pressed={lyricsHidden}
-      aria-label={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
-      className="absolute top-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] sm:top-[max(60px,7.5vh)] right-3 sm:right-8 z-30 pointer-events-auto min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-colors shadow-lg"
-    >
-      {lyricsHidden ? (
-        <>
-          <Eye className="w-3.5 h-3.5 text-white shrink-0" />
-          <span>{t('lyrics.showOverlay')}</span>
-        </>
-      ) : (
-        <>
-          <EyeOff className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
-          <span>{t('lyrics.hideOverlay')}</span>
-        </>
-      )}
-    </button>
-  );
+  const renderVisibilityToggle = (inlineMobile = false) =>
+    !isUiHidden && (
+      <button
+        type="button"
+        data-testid="lyrics-visibility-toggle"
+        onClick={() =>
+          updateSettings({ lyricsHiddenInLyricsMode: !lyricsHidden })
+        }
+        aria-pressed={lyricsHidden}
+        aria-label={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+        title={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+        className={`${
+          inlineMobile
+            ? 'lg:absolute lg:top-[max(60px,7.5vh)] lg:right-8'
+            : 'absolute top-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] sm:top-[max(60px,7.5vh)] right-3 sm:right-8'
+        } z-30 pointer-events-auto min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-colors shadow-lg`}
+      >
+        {lyricsHidden ? (
+          <>
+            <Eye className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-white shrink-0" />
+            <span>{t('lyrics.showOverlay')}</span>
+          </>
+        ) : (
+          <>
+            <EyeOff className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-zinc-300 shrink-0" />
+            <span className="hidden min-[400px]:inline">{t('lyrics.hideOverlay')}</span>
+          </>
+        )}
+      </button>
+    );
 
   if (isHtml5VideoActive) {
     return (
-      <div className="relative w-full h-full pointer-events-none max-w-7xl mx-auto px-4 sm:px-10 pt-[max(60px,calc(env(safe-area-inset-top,0px)+54px))] pb-[max(128px,calc(env(safe-area-inset-bottom,0px)+122px))] grid grid-cols-1 lg:grid-cols-12 gap-4 lg:gap-10 items-end lg:items-center">
-        {lyricsVisibilityButton}
+      <div className="relative w-full h-full pointer-events-none max-w-7xl mx-auto px-3.5 sm:px-10 pt-[max(58px,calc(env(safe-area-inset-top,0px)+54px))] pb-[max(94px,calc(env(safe-area-inset-bottom,0px)+92px))] grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-10 items-end lg:items-center">
+        {renderVisibilityToggle(false)}
 
         <div
           className={`${
@@ -187,8 +193,8 @@ export function VisualModesStage() {
   }
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center px-4 sm:px-10 pt-[max(58px,calc(env(safe-area-inset-top,0px)+54px))] pb-[max(128px,calc(env(safe-area-inset-bottom,0px)+122px))] sm:pt-[max(68px,8.5vh)] sm:pb-[clamp(142px,18.5vh,178px)]">
-      {lyricsVisibilityButton}
+    <div className="relative w-full h-full flex items-center justify-center px-3.5 sm:px-10 pt-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] pb-[max(94px,calc(env(safe-area-inset-bottom,0px)+92px))] sm:pt-[max(68px,8.5vh)] sm:pb-[clamp(142px,18.5vh,178px)]">
+      {lyricsHidden && renderVisibilityToggle(false)}
 
       <AnimatePresence mode="wait" initial={false}>
         {lyricsHidden ? (
@@ -252,14 +258,14 @@ export function VisualModesStage() {
             animate={{ opacity: 1 }}
             exit={settings.reducedMotion ? undefined : { opacity: 0 }}
             transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
-            className="w-full max-w-5xl h-full grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)] lg:grid-rows-1 lg:grid-cols-[minmax(240px,320px)_minmax(0,540px)] lg:justify-center gap-3 sm:gap-5 lg:gap-14 items-center"
+            className="w-full max-w-5xl h-full grid grid-cols-1 grid-rows-[auto_minmax(0,1fr)] lg:grid-rows-1 lg:grid-cols-[minmax(240px,320px)_minmax(0,540px)] lg:justify-center gap-2 sm:gap-5 lg:gap-14 items-center"
           >
-            {/* Mobile Compact Track Row (< lg) / Desktop Square Artwork Column (>= lg) */}
-            <div className="flex flex-row lg:flex-col items-center lg:justify-center gap-3.5 lg:gap-0 min-w-0 pr-24 lg:pr-0">
+            {/* Mobile Compact Track Row + Non-Overlapping Toggle (< lg) / Desktop Square Artwork Column (>= lg) */}
+            <div className="flex flex-row lg:flex-col items-center lg:justify-center gap-2.5 sm:gap-3.5 lg:gap-0 min-w-0">
               <button
                 type="button"
                 onClick={openAlbumOrArtist}
-                className="w-16 h-16 sm:w-24 sm:h-24 lg:w-64 lg:h-64 xl:w-[288px] xl:h-[288px] aspect-square rounded-xl lg:rounded-2xl overflow-hidden ring-1 ring-white/15 hover:scale-[1.02] transition-transform shrink-0"
+                className="w-12 h-12 sm:w-20 sm:h-20 lg:w-64 lg:h-64 xl:w-[288px] xl:h-[288px] aspect-square rounded-xl lg:rounded-2xl overflow-hidden ring-1 ring-white/15 hover:scale-[1.02] transition-transform shrink-0"
                 style={{
                   boxShadow:
                     '0 28px 65px -12px rgba(0,0,0,0.72), 0 0 55px -12px rgba(var(--vybe-glow), 0.28)',
@@ -274,7 +280,7 @@ export function VisualModesStage() {
               </button>
 
               <div className="lg:mt-4 text-left lg:text-center min-w-0 flex-1 lg:w-full lg:max-w-[288px]">
-                <h2 className="font-display text-base sm:text-lg font-semibold text-white tracking-tight truncate">
+                <h2 className="font-display text-sm sm:text-lg font-semibold text-white tracking-tight truncate">
                   {currentTrack.title}
                 </h2>
                 <button
@@ -299,6 +305,8 @@ export function VisualModesStage() {
                   </button>
                 )}
               </div>
+
+              {renderVisibilityToggle(true)}
             </div>
 
             {/* Right: Synchronized Scrolling Lyrics */}

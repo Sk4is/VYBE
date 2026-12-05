@@ -386,7 +386,7 @@ export function LyricsEngine({
   };
 
   const renderUtilityControls = () => (
-    <div className="flex flex-wrap items-center justify-center gap-1.5 z-30">
+    <div className="flex flex-wrap items-center justify-center gap-1.5 z-30 max-w-full">
       {lyricsState.synced && (
         <button
           type="button"
@@ -396,14 +396,14 @@ export function LyricsEngine({
               setSelectedSyncLineIdx(activeIndex);
             }
           }}
-          className={`flex items-center gap-1.5 px-3 sm:px-2.5 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-xl text-[11px] font-medium transition-colors whitespace-nowrap ${
+          className={`flex items-center gap-1.5 px-2.5 py-1.5 min-h-[40px] sm:min-h-0 rounded-xl text-[11px] font-medium transition-colors whitespace-nowrap ${
             offsetOpen || lyricsOffset !== 0
               ? 'bg-white/20 text-white'
               : 'vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/15'
           }`}
           title={t('lyrics.timingSyncTitle')}
         >
-          <Clock className="w-3 h-3" />
+          <Clock className="w-3 h-3 shrink-0" />
           <span>
             {lyricsOffset === 0
               ? t('lyrics.syncButtonLabel')
@@ -418,9 +418,9 @@ export function LyricsEngine({
         <button
           type="button"
           onClick={openPicker}
-          className="flex items-center gap-1.5 px-3 sm:px-2.5 py-2 sm:py-1.5 min-h-[40px] sm:min-h-0 rounded-xl text-[11px] font-medium vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
+          className="flex items-center gap-1.5 px-2.5 py-1.5 min-h-[40px] sm:min-h-0 rounded-xl text-[11px] font-medium vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/15 transition-colors whitespace-nowrap"
         >
-          <SlidersHorizontal className="w-3 h-3" />
+          <SlidersHorizontal className="w-3 h-3 shrink-0" />
           <span>{t('lyrics.findDifferent')}</span>
         </button>
       )}
@@ -786,18 +786,26 @@ export function LyricsEngine({
   ) {
     const plainLines = lyricsState.plainLyrics.split(/\r?\n/).filter(Boolean);
     return (
-      <div className="relative w-full h-full flex flex-col min-h-0">
-        <div className="px-6 pt-2 pb-1 flex flex-wrap items-center justify-between gap-2">
+      <div className="relative w-full h-full flex flex-col min-h-0 overflow-hidden">
+        <div className="px-3 sm:px-6 pt-1.5 pb-1 flex flex-wrap items-center justify-between gap-2 shrink-0">
           <span className="text-[11px] font-medium text-zinc-400">
             {t('lyrics.plainHeader', { source: lyricsState.source || 'LRCLIB' })}
           </span>
           {renderUtilityControls()}
         </div>
-        <div className="flex-1 overflow-y-auto vybe-scroll px-6 py-6 space-y-3">
+        <div
+          className="flex-1 overflow-y-auto overflow-x-hidden lyrics-scroll-container px-3 sm:px-6 py-4 sm:py-6 space-y-2.5 sm:space-y-3"
+          style={{
+            maskImage:
+              'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.85) 8%, black 16%, black 84%, rgba(0,0,0,0.85) 92%, transparent 100%)',
+            WebkitMaskImage:
+              'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.85) 8%, black 16%, black 84%, rgba(0,0,0,0.85) 92%, transparent 100%)',
+          }}
+        >
           {plainLines.map((row, idx) => (
             <p
               key={idx}
-              className="font-display text-lg sm:text-xl font-medium text-zinc-100/90 leading-relaxed"
+              className="font-display text-base sm:text-xl font-medium text-zinc-100/90 leading-relaxed break-words [overflow-wrap:anywhere]"
             >
               {row}
             </p>
@@ -1357,7 +1365,7 @@ export function LyricsEngine({
     settings.lyricsFontSize === 'small'
       ? 'text-[15px] sm:text-[18px]'
       : settings.lyricsFontSize === 'large'
-        ? 'text-[20px] sm:text-[26px]'
+        ? 'text-[19px] sm:text-[26px]'
         : 'text-[17px] sm:text-[22px]';
 
   const scrollDuration =
@@ -1372,15 +1380,15 @@ export function LyricsEngine({
   return (
     <div
       data-lyrics-style={lyricStyle}
-      className="relative w-full h-full flex flex-col min-h-0"
+      className="relative w-full h-full flex flex-col min-h-0 overflow-hidden"
     >
       {syncPickMode && (
-        <div className="mx-4 mt-1 px-3 py-1.5 rounded-xl bg-white/15 text-xs text-white flex items-center justify-between gap-2">
-          <span>{t('lyrics.clickLinePrompt')}</span>
+        <div className="mx-3 sm:mx-4 mt-1 px-3 py-1.5 rounded-xl bg-white/15 text-xs text-white flex items-center justify-between gap-2 shrink-0">
+          <span className="truncate">{t('lyrics.clickLinePrompt')}</span>
           <button
             type="button"
             onClick={() => setSyncPickMode(false)}
-            className="text-zinc-300 hover:text-white"
+            className="text-zinc-300 hover:text-white shrink-0"
           >
             {t('common.cancel')}
           </button>
@@ -1391,12 +1399,13 @@ export function LyricsEngine({
         ref={containerRef}
         onWheel={() => setManualScrolling(true)}
         onTouchMove={() => setManualScrolling(true)}
-        className="flex-1 overflow-y-auto vybe-scroll px-1 sm:px-5 py-[10dvh] sm:py-[18vh] space-y-4 sm:space-y-5"
+        data-testid="lyrics-scrolling-container"
+        className="flex-1 overflow-y-auto overflow-x-hidden lyrics-scroll-container px-2 sm:px-5 py-[7dvh] sm:py-[16vh] space-y-2.5 sm:space-y-4.5"
         style={{
           maskImage:
-            'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+            'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.82) 10%, black 18%, black 82%, rgba(0,0,0,0.82) 90%, transparent 100%)',
           WebkitMaskImage:
-            'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+            'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.82) 10%, black 18%, black 82%, rgba(0,0,0,0.82) 90%, transparent 100%)',
         }}
       >
         {lines.map((line, index) => {
@@ -1405,8 +1414,8 @@ export function LyricsEngine({
           const isSyncSelected = syncPickMode && index === selectedSyncLineIdx;
 
           const inactiveOpacity = isPast
-            ? Math.max(0.14, inactiveBaseOpacity * 0.68)
-            : inactiveBaseOpacity;
+            ? Math.max(0.14, inactiveBaseOpacity * 0.65)
+            : Math.max(0.18, inactiveBaseOpacity * 0.88);
 
           const activeShadow =
             lyricStyle === 'minimal'
@@ -1441,12 +1450,12 @@ export function LyricsEngine({
                     : inactiveOpacity,
                 scale: isActive
                   ? lyricStyle === 'minimal'
-                    ? 1.04
-                    : 1.06
-                  : 0.95,
+                    ? 1.025
+                    : 1.045
+                  : 0.96,
                 x:
                   lyricStyle === 'cinematic-reveal' && isActive
-                    ? 6
+                    ? 4
                     : 0,
                 filter:
                   !isActive && lyricStyle === 'smooth-flow'
@@ -1458,22 +1467,22 @@ export function LyricsEngine({
                 ease: [0.22, 1, 0.36, 1],
               }}
               style={{ willChange: 'transform, opacity' }}
-              className={`block w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 origin-left transition-colors ${
+              className={`block w-full max-w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 origin-left transition-colors ${
                 isFloatingCard
-                  ? `rounded-2xl px-4 py-2.5 border ${
+                  ? `rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5 border ${
                       isActive
                         ? 'bg-white/[0.10] border-white/25'
                         : 'bg-white/[0.03] border-white/10'
                     }`
-                  : 'rounded-lg py-0.5'
+                  : 'rounded-lg px-1 py-0.5'
               } ${isSyncSelected ? 'ring-1 ring-white/40 px-2 bg-white/10' : ''}`}
             >
               <span
-                className={`block w-full sm:w-[92%] leading-[1.38] tracking-tight transition-colors duration-300 break-words ${scrollFontClass} ${
+                className={`block w-[94%] sm:w-[92%] leading-[1.3] sm:leading-[1.36] tracking-tight transition-colors duration-300 break-words [overflow-wrap:anywhere] ${scrollFontClass} ${
                   lyricStyle === 'minimal'
                     ? 'font-medium'
                     : 'font-display font-semibold'
-                } ${isActive ? 'text-white' : 'text-white/85 hover:text-white'}`}
+                } ${isActive ? 'text-white' : 'text-white/80 hover:text-white'}`}
                 style={{
                   color:
                     isActive &&
@@ -1494,22 +1503,22 @@ export function LyricsEngine({
       {/* Dedicated Non-Overlapping Bottom Sync Toolbar (above playback bar) */}
       <div
         data-testid="lyrics-sync-toolbar"
-        className="shrink-0 pt-2 pb-1 px-3 flex items-center justify-between gap-2 z-30"
+        className="shrink-0 pt-1.5 pb-1 px-2 sm:px-3 flex flex-wrap items-center justify-between gap-2 z-30"
       >
         <div>
           {manualScrolling && (
             <button
               type="button"
               onClick={handleReturnToCurrent}
-              className="flex items-center gap-2 px-3.5 py-1.5 rounded-xl text-xs font-medium text-white vybe-glass hover:bg-white/15 transition-colors shadow-lg whitespace-nowrap"
+              className="flex items-center gap-1.5 px-3 py-1.5 min-h-[40px] sm:min-h-0 rounded-xl text-xs font-medium text-white vybe-glass hover:bg-white/15 transition-colors shadow-lg whitespace-nowrap"
             >
-              <LocateFixed className="w-3.5 h-3.5" />
+              <LocateFixed className="w-3.5 h-3.5 shrink-0" />
               <span>{t('lyrics.followLyrics')}</span>
             </button>
           )}
         </div>
 
-        <div className="opacity-90 hover:opacity-100 transition-opacity">
+        <div className="opacity-90 hover:opacity-100 transition-opacity ml-auto">
           {renderUtilityControls()}
         </div>
       </div>

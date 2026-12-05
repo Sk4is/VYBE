@@ -576,6 +576,7 @@ export interface VybeSettings {
   visualMode: VisualMode;
   canvasLayout?: CanvasLayout;
   canvasBackgroundMode?: CanvasBackgroundMode;
+  canvasControlsAutoHide?: boolean;
   backgroundMode: BackgroundMode;
   visibilityMode: VisibilityMode;
   layoutPreset: LayoutPresetId;

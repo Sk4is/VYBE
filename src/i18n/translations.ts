@@ -587,6 +587,14 @@ export const EN_TRANSLATIONS = {
   'settings.resetAllConfirmBody':
     'Your Spotify connection, playlists, favorites, saved albums, and listening history will remain untouched.',
   'settings.resetAllConfirmYes': 'Confirm Reset',
+  'settings.unsavedModalTitle': 'You have unsaved changes',
+  'settings.unsavedModalBody':
+    "You've modified some settings. Would you like to save your changes before leaving?",
+  'settings.unsavedSaveAndExit': 'Save and Exit',
+  'settings.unsavedDiscardAndExit': 'Discard Changes',
+  'settings.unsavedCancel': 'Cancel',
+  'settings.unsavedSaveError': 'Could not save settings. Please try again.',
+  'settings.saving': 'Saving...',
 
   'settings.languageTitle': 'Language',
   'settings.languageSubtitle':
@@ -1165,6 +1173,11 @@ export const EN_TRANSLATIONS = {
   'canvasBg.diagNetworkError': 'Could not reach the Canvas provider; using reactive background.',
   'canvasBg.diagNotConfigured': 'No Canvas provider is configured; using reactive background.',
   'canvasBg.diagVideoUnavailable': 'Canvas video is not available yet.',
+  'canvasBg.controlsTrigger': 'Background options',
+  'canvasBg.autoHideLabel': 'Auto-hide Canvas controls',
+  'canvasBg.autoHideDesc':
+    'Fade secondary background controls after 4 seconds of inactivity.',
+  'canvasBg.showControlsAria': 'Show background controls',
   'carousel.currentPlayingRelease': 'Currently playing release',
   'carousel.selectionAria': 'Carousel selection',
   'carousel.openReleaseAria': 'Open {title} by {artist}',
@@ -1867,6 +1880,15 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'settings.resetAllConfirmBody':
     'Tu sesión de Spotify, tus listas, favoritos, álbumes guardados e historial de escucha permanecerán intactos.',
   'settings.resetAllConfirmYes': 'Confirmar restablecimiento',
+  'settings.unsavedModalTitle': 'Tienes cambios sin guardar',
+  'settings.unsavedModalBody':
+    'Has modificado algunos ajustes. ¿Quieres guardar los cambios antes de salir?',
+  'settings.unsavedSaveAndExit': 'Guardar y salir',
+  'settings.unsavedDiscardAndExit': 'Salir sin guardar',
+  'settings.unsavedCancel': 'Cancelar',
+  'settings.unsavedSaveError':
+    'No se pudieron guardar los ajustes. Inténtalo de nuevo.',
+  'settings.saving': 'Guardando...',
 
   'settings.languageTitle': 'Idioma',
   'settings.languageSubtitle':
@@ -2455,6 +2477,11 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'canvasBg.diagNetworkError': 'No se pudo consultar el proveedor de Canvas; usando fondo reactivo.',
   'canvasBg.diagNotConfigured': 'No hay proveedor de Canvas configurado; usando fondo reactivo.',
   'canvasBg.diagVideoUnavailable': 'El vídeo todavía no está disponible.',
+  'canvasBg.controlsTrigger': 'Opciones de fondo',
+  'canvasBg.autoHideLabel': 'Ocultar controles automáticamente',
+  'canvasBg.autoHideDesc':
+    'Atenúa los controles secundarios del fondo tras 4 segundos de inactividad.',
+  'canvasBg.showControlsAria': 'Mostrar controles de fondo',
   'carousel.currentPlayingRelease': 'Lanzamiento en reproducción',
   'carousel.selectionAria': 'Selección del carrusel',
   'carousel.openReleaseAria': 'Abrir {title} de {artist}',

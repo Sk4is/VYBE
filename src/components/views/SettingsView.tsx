@@ -115,12 +115,17 @@ export function SettingsView() {
     committedSettings,
     setSettingsPreview,
     replaceSettings,
+    commitUserSettingsNow,
     resetAllSettings,
     setVisualMode,
     setHomeSurfaceMode,
     setPreviewLayoutPreset,
     setIsEditingLayout,
     navigateTo,
+    goBack,
+    setSettingsDirty,
+    registerSettingsGuard,
+    requestSettingsExitGuard,
     audioAnalyserAvailable,
     spotifyStatus,
     spotifySdkReady,
@@ -148,13 +153,21 @@ export function SettingsView() {
 
   // Single unified draft across all Settings controls with real-time live preview
   const [draft, setDraft] = useState<VybeSettings>(() => committedSettings);
+  const [saveBusy, setSaveBusy] = useState(false);
+  const [saveError, setSaveError] = useState<string | null>(null);
   const lastCommittedRef = useRef<VybeSettings>(committedSettings);
   const forceSyncNextCommitRef = useRef(false);
+  const draftRef = useRef<VybeSettings>(draft);
+  draftRef.current = draft;
+  const committedRef = useRef<VybeSettings>(committedSettings);
+  committedRef.current = committedSettings;
 
   const isDirty = useMemo(
     () => JSON.stringify(draft) !== JSON.stringify(committedSettings),
     [draft, committedSettings]
   );
+  const isDirtyRef = useRef<boolean>(isDirty);
+  isDirtyRef.current = isDirty;
 
   // Sync draft when committedSettings changes externally (e.g. volume/mode/resetAll)
   useEffect(() => {
@@ -176,14 +189,94 @@ export function SettingsView() {
   // Apply live preview of draft across the entire app without committing until Save Changes
   useEffect(() => {
     setSettingsPreview(isDirty ? draft : null);
-  }, [draft, isDirty, setSettingsPreview]);
+    setSettingsDirty(isDirty);
+    if (!isDirty) setSaveError(null);
+  }, [draft, isDirty, setSettingsPreview, setSettingsDirty]);
 
-  // Clear preview on unmount (discarding unsaved draft unless committed)
+  // Register navigation/exit guard while Settings is mounted
   useEffect(() => {
+    registerSettingsGuard({
+      isDirty: () => isDirtyRef.current,
+      save: async () => {
+        const res = await commitUserSettingsNow(draftRef.current);
+        if (res.ok) {
+          lastCommittedRef.current = draftRef.current;
+          isDirtyRef.current = false;
+          setSaveError(null);
+        } else {
+          setSaveError(res.error || t('settings.unsavedSaveError'));
+        }
+        return res;
+      },
+      discard: () => {
+        const baseline = committedRef.current;
+        draftRef.current = baseline;
+        isDirtyRef.current = false;
+        setDraft(baseline);
+        setInspectedLayoutPreset(baseline.layoutPreset);
+        setSettingsPreview(null);
+        setSaveError(null);
+      },
+    });
     return () => {
+      registerSettingsGuard(null);
+      setSettingsDirty(false);
       setSettingsPreview(null);
     };
-  }, [setSettingsPreview]);
+  }, [
+    registerSettingsGuard,
+    commitUserSettingsNow,
+    setSettingsPreview,
+    setSettingsDirty,
+    t,
+  ]);
+
+  // Protect browser refresh / tab close when unsaved edits exist
+  useEffect(() => {
+    if (!isDirty) return;
+    const handleBeforeUnload = (e: BeforeUnloadEvent) => {
+      e.preventDefault();
+      e.returnValue = '';
+    };
+    window.addEventListener('beforeunload', handleBeforeUnload);
+    return () => window.removeEventListener('beforeunload', handleBeforeUnload);
+  }, [isDirty]);
+
+  // Protect browser Back button while unsaved edits exist
+  const historySentinelActiveRef = useRef(false);
+  useEffect(() => {
+    if (!isDirty || typeof window === 'undefined') return;
+    if (!historySentinelActiveRef.current) {
+      try {
+        window.history.pushState(
+          { ...(window.history.state || {}), vybeSettingsGuard: true },
+          ''
+        );
+        historySentinelActiveRef.current = true;
+      } catch {
+        // Ignore history restrictions
+      }
+    }
+    const handlePopState = () => {
+      if (isDirtyRef.current) {
+        try {
+          window.history.pushState(
+            { ...(window.history.state || {}), vybeSettingsGuard: true },
+            ''
+          );
+        } catch {
+          // Ignore
+        }
+        requestSettingsExitGuard(() => goBack());
+      } else {
+        historySentinelActiveRef.current = false;
+      }
+    };
+    window.addEventListener('popstate', handlePopState);
+    return () => {
+      window.removeEventListener('popstate', handlePopState);
+    };
+  }, [isDirty, requestSettingsExitGuard, goBack]);
 
   const fileInputRef = useRef<HTMLInputElement | null>(null);
   const [activeTab, setActiveTab] = useState<SettingsTabId>('all');
@@ -551,17 +644,32 @@ export function SettingsView() {
   };
 
   // Unified Action Bar handlers
-  const handleSaveChanges = () => {
-    replaceSettings(draft);
-    lastCommittedRef.current = draft;
-    setConfirmResetAllSettings(false);
+  const handleSaveChanges = async () => {
+    if (saveBusy) return;
+    setSaveBusy(true);
+    setSaveError(null);
+    try {
+      const res = await commitUserSettingsNow(draft);
+      if (!res.ok) {
+        setSaveError(res.error || t('settings.unsavedSaveError'));
+        return;
+      }
+      lastCommittedRef.current = draft;
+      isDirtyRef.current = false;
+      setConfirmResetAllSettings(false);
+    } finally {
+      setSaveBusy(false);
+    }
   };
 
   const handleDiscardChanges = () => {
+    draftRef.current = committedSettings;
+    isDirtyRef.current = false;
     setDraft(committedSettings);
     setInspectedLayoutPreset(committedSettings.layoutPreset);
     setConfirmResetAllSettings(false);
     setConfirmResetAllLayouts(false);
+    setSaveError(null);
   };
 
   const handleResetAllSettingsConfirmed = () => {
@@ -569,6 +677,7 @@ export function SettingsView() {
     resetAllSettings();
     setConfirmResetAllSettings(false);
     setConfirmResetAllLayouts(false);
+    setSaveError(null);
   };
 
   const activePresetName = presetCopy(draft.layoutPreset).name;
@@ -672,7 +781,7 @@ export function SettingsView() {
       initial={draft.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
       <div className="max-w-4xl mx-auto vybe-glass-floating rounded-3xl p-4 sm:p-8 space-y-6 sm:space-y-7">
         {/* Header + Sticky Unified Save / Discard / Reset Action Bar + Category Tabs */}
@@ -716,38 +825,49 @@ export function SettingsView() {
                   </span>
                 </div>
 
-                <div className="flex flex-wrap items-center gap-2">
+                <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
                   <button
                     type="button"
                     data-testid="settings-discard-btn"
                     onClick={handleDiscardChanges}
-                    disabled={!isDirty}
-                    className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors min-h-[38px] sm:min-h-0"
+                    disabled={!isDirty || saveBusy}
+                    className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors min-h-[40px] sm:min-h-0 whitespace-nowrap"
                   >
-                    <Undo2 className="w-3.5 h-3.5" />
+                    <Undo2 className="w-3.5 h-3.5 shrink-0" />
                     <span>{t('settings.discardChanges')}</span>
                   </button>
                   <button
                     type="button"
                     data-testid="settings-save-btn"
-                    onClick={handleSaveChanges}
-                    disabled={!isDirty}
-                    className="flex items-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors shadow min-h-[38px] sm:min-h-0"
+                    onClick={() => void handleSaveChanges()}
+                    disabled={!isDirty || saveBusy}
+                    className="flex items-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors shadow min-h-[40px] sm:min-h-0 whitespace-nowrap"
                   >
-                    <Save className="w-3.5 h-3.5" />
-                    <span>{t('settings.saveChanges')}</span>
+                    <Save className="w-3.5 h-3.5 shrink-0" />
+                    <span>
+                      {saveBusy ? t('settings.saving') : t('settings.saveChanges')}
+                    </span>
                   </button>
                   <button
                     type="button"
                     data-testid="settings-reset-all-btn"
                     onClick={() => setConfirmResetAllSettings((v) => !v)}
-                    className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors min-h-[38px] sm:min-h-0"
+                    className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors min-h-[40px] sm:min-h-0 whitespace-nowrap"
                   >
-                    <RotateCcw className="w-3.5 h-3.5" />
+                    <RotateCcw className="w-3.5 h-3.5 shrink-0" />
                     <span>{t('settings.resetAllButton')}</span>
                   </button>
                 </div>
               </div>
+
+              {saveError && (
+                <div
+                  role="alert"
+                  className="mt-2.5 rounded-xl bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-xs text-rose-100"
+                >
+                  {t('settings.unsavedSaveError')}
+                </div>
+              )}
 
               {confirmResetAllSettings && (
                 <div className="mt-3 pt-3 border-t border-rose-400/25 flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-rose-500/10 p-3">
@@ -917,6 +1037,7 @@ export function SettingsView() {
                     if (isDirty) {
                       replaceSettings(draft);
                       lastCommittedRef.current = draft;
+                      isDirtyRef.current = false;
                     }
                     setVisualMode('normal');
                     setHomeSurfaceMode('stage');
@@ -2118,6 +2239,41 @@ export function SettingsView() {
                   <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
                     {t('canvasBg.reactiveDesc')}
                   </p>
+                </button>
+              </div>
+
+              {/* Optional Canvas Controls Auto-Hide */}
+              <div className="vybe-glass-subtle rounded-2xl p-4 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-white">
+                    {t('canvasBg.autoHideLabel')}
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    {t('canvasBg.autoHideDesc')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={draft.canvasControlsAutoHide ?? true}
+                  onClick={() =>
+                    updateDraft({
+                      canvasControlsAutoHide: !(draft.canvasControlsAutoHide ?? true),
+                    })
+                  }
+                  className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                    (draft.canvasControlsAutoHide ?? true)
+                      ? 'bg-white/80'
+                      : 'bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                      (draft.canvasControlsAutoHide ?? true)
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
                 </button>
               </div>
             </div>

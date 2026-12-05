@@ -130,6 +130,21 @@
   background: rgba(255, 255, 255, 0.28);
 }
 
+/* Invisible scrollbars strictly scoped to Lyrics containers (preserves vertical/touch/wheel scroll) */
+.lyrics-scroll-container {
+  -webkit-overflow-scrolling: touch;
+  scrollbar-width: none;
+  -ms-overflow-style: none;
+  overflow-x: hidden;
+  overscroll-behavior-y: contain;
+}
+
+.lyrics-scroll-container::-webkit-scrollbar {
+  display: none;
+  width: 0;
+  height: 0;
+}
+
 /* VYBE dark-purple scrollbar for landing page modals & sections */
 .vybe-scroll-purple {
   -webkit-overflow-scrolling: touch;

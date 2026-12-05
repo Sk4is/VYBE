@@ -26,6 +26,7 @@ import {
 } from './components/PlaybackBar';
 import { QueuePanel } from './components/QueuePanel';
 import { TopBar } from './components/TopBar';
+import { UnsavedSettingsDialog } from './components/UnsavedSettingsDialog';
 import { VisualModesStage } from './components/VisualModesStage';
 import { AlbumDetailsView } from './components/views/AlbumDetailsView';
 import { ArtistProfileView } from './components/views/ArtistProfileView';
@@ -566,7 +567,7 @@ function VybeShell() {
           className={`fixed ${
             activeView === 'settings'
               ? 'bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))]'
-              : 'bottom-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+7rem))]'
+              : 'bottom-[max(6.25rem,calc(env(safe-area-inset-bottom,0px)+6rem))] sm:bottom-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+7rem))]'
           } left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex flex-wrap items-center gap-2.5 text-xs text-amber-100 shadow-xl`}
         >
           <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
@@ -661,11 +662,12 @@ function VybeRoot() {
       <VybeShell />
       <AuthModal />
       <AccountModal />
+      <UnsavedSettingsDialog />
       {pendingLocalMigration && (
         <div
           role="dialog"
           aria-label={t('migration.title')}
-          className="fixed bottom-28 right-4 sm:right-7 z-[140] max-w-sm w-[calc(100vw-32px)] rounded-2xl vybe-glass-strong border border-[#4A3BD1]/55 bg-[#100D19]/95 p-4 shadow-2xl space-y-3"
+          className="fixed bottom-24 sm:bottom-28 right-4 sm:right-7 z-[140] max-w-sm w-[calc(100vw-32px)] rounded-2xl vybe-glass-strong border border-[#4A3BD1]/55 bg-[#100D19]/95 p-4 shadow-2xl space-y-3"
         >
           <div className="flex items-start gap-2.5">
             <Database className="w-4 h-4 text-[#B9AEFF] shrink-0 mt-0.5" />

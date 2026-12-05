@@ -24,6 +24,8 @@ export function DraggablePanel({
   allowPointerEventsInNormal = true,
 }: DraggablePanelProps) {
   const {
+    settings,
+    effectiveLayoutPreset,
     isEditingLayout,
     selectedLayoutModule,
     setSelectedLayoutModule,
@@ -237,20 +239,39 @@ export function DraggablePanel({
     });
   };
 
+  const hasCustomMobileGeom = Boolean(
+    settings.mobileLayoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
+  );
+  const useMobileBottomDock =
+    isMobileViewport &&
+    !isEditingLayout &&
+    !hasCustomMobileGeom &&
+    (moduleId === 'controls' || moduleId === 'progress');
+
   const effectiveLeftPct =
     isMobileViewport && !isEditingLayout && moduleId === 'clock' && (geom.xPct < 30 || geom.xPct > 70)
       ? 50
       : geom.xPct;
 
-  const effectiveTopCss =
-    isMobileViewport &&
-    !isEditingLayout &&
-    (moduleId === 'controls' || moduleId === 'progress')
+  const effectiveTopCss = useMobileBottomDock
+    ? 'auto'
+    : isMobileViewport &&
+        !isEditingLayout &&
+        (moduleId === 'controls' || moduleId === 'progress')
       ? `calc(${geom.yPct}% - env(safe-area-inset-bottom, 0px) * 0.65)`
       : `${geom.yPct}%`;
 
-  const responsiveWidthStyle =
-    moduleId === 'controls'
+  const effectiveBottomCss = useMobileBottomDock
+    ? moduleId === 'controls'
+      ? 'calc(env(safe-area-inset-bottom, 0px) + 8px)'
+      : 'calc(env(safe-area-inset-bottom, 0px) + 66px)'
+    : undefined;
+
+  const responsiveWidthStyle = useMobileBottomDock
+    ? moduleId === 'controls'
+      ? 'min(96vw, 560px)'
+      : 'min(94vw, 520px)'
+    : moduleId === 'controls'
       ? `min(96vw, max(${wPct}%, 580px))`
       : moduleId === 'progress'
         ? `min(92vw, max(${wPct}%, 360px))`
@@ -276,11 +297,19 @@ export function DraggablePanel({
       style={{
         left: `${effectiveLeftPct}%`,
         top: effectiveTopCss,
+        bottom: effectiveBottomCss,
         width: responsiveWidthStyle,
-        height: moduleId === 'controls' ? undefined : `${hPct}%`,
+        height:
+          moduleId === 'controls'
+            ? undefined
+            : useMobileBottomDock && moduleId === 'progress'
+              ? '24px'
+              : `${hPct}%`,
         minHeight:
           moduleId === 'controls' ? responsiveMinHeightStyle : undefined,
-        transform: 'translate(-50%, -50%)',
+        transform: useMobileBottomDock
+          ? 'translate(-50%, 0)'
+          : 'translate(-50%, -50%)',
         zIndex: isEditingLayout
           ? dragging || resizing
             ? 55
