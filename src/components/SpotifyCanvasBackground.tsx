@@ -4,8 +4,8 @@ import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCan
 
 /**
  * Spotify audio remains entirely in the Spotify SDK.
- * This is a muted, decorative video or animated *real album artwork*.
- * No YouTube embeds, stock footage or thematic videos.
+ * Canvas videos are muted decorative layers. When no Canvas is available,
+ * the existing album-color-reactive WebGL visualizer remains unobstructed.
  */
 type CanvasLayout = 'original' | 'lateral' | 'diffuse' | 'stage' | 'fullscreen';
 const LAYOUT_OPTIONS: { id: CanvasLayout; label: string }[] = [
@@ -69,7 +69,6 @@ export function SpotifyCanvasBackground() {
     activeView === 'home' && canvasModeEnabled);
   const videoUrl = canvasBelongsToCurrentTrack(canvas?.id, trackId) ? canvas!.url : null;
   const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
-  const artwork = currentTrack?.officialArtwork || currentTrack?.artwork || null;
 
   const isOriginal = layout === 'original';
   const isLateral = layout === 'lateral';
@@ -106,20 +105,11 @@ export function SpotifyCanvasBackground() {
         </div>
       )}
       <div
-        className={`fixed inset-0 z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${visible ? 'opacity-100' : 'opacity-0'}`}
+        className={`fixed inset-0 z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${visible && showVideo ? 'opacity-100' : 'opacity-0'}`}
         aria-hidden="true"
-        data-spotify-canvas={showVideo && visible ? 'video' : visible ? 'artwork' : 'hidden'}
+        data-spotify-canvas={showVideo && visible ? 'video' : 'hidden'}
         data-canvas-layout={layout}
       >
-        {visible && artwork && (
-          <div className="absolute inset-0">
-            <img src={artwork} alt="" className="absolute inset-[-12%] h-[124%] w-[124%] object-cover blur-3xl opacity-70"
-              style={{ animation: 'vybe-artwork-drift 24s ease-in-out infinite alternate' }} />
-            <img src={artwork} alt=""
-              className={`absolute left-1/2 top-1/2 aspect-square w-[min(72vw,65vh)] max-w-[680px] rounded-2xl object-cover shadow-2xl transition-opacity duration-700 ${showVideo ? 'opacity-0' : 'opacity-75'}`}
-              style={{ animation: 'vybe-artwork-float 18s ease-in-out infinite alternate' }} />
-          </div>
-        )}
         {visible && videoUrl && failedUrl !== videoUrl && (
           <>
             {/* The background always uses the same song's Canvas, not stock footage. */}
