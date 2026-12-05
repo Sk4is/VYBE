@@ -65,9 +65,11 @@ export function SpotifyCanvasBackground() {
   const artwork = currentTrack?.officialArtwork || currentTrack?.artwork || null;
 
   const portraitFrame = layout !== 'fullscreen';
-  const frameStyle = layout === 'original'
-    ? { width: 'min(49vw, 52vh, 500px)', height: 'min(82vh, 760px)' }
-    : { width: 'min(58vw, 60vh, 600px)', height: 'min(90vh, 860px)' };
+  const isOriginal = layout === 'original';
+  const isAmbient = layout === 'ambient';
+  const frameStyle = isOriginal
+    ? { width: 'min(46vw, 48vh, 470px)', height: 'min(82vh, 760px)' }
+    : { width: 'min(56vw, 58vh, 580px)', height: 'min(88vh, 830px)' };
 
   return (
     <>
@@ -102,16 +104,18 @@ export function SpotifyCanvasBackground() {
             {/* The same Canvas fills the desktop edges softly, without unrelated stock footage. */}
             <div className={`absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
               <video src={videoUrl} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
-                className="h-full w-full scale-125 object-cover blur-[52px] opacity-60 saturate-125" />
-              <div className="absolute inset-0 bg-black/35" />
+                className={`h-full w-full scale-125 object-cover saturate-125 ${isAmbient ? 'blur-[30px] opacity-80' : isOriginal ? 'blur-[70px] opacity-65' : 'blur-[65px] opacity-30'}`} />
+              <div className={`absolute inset-0 ${isAmbient ? 'bg-black/20' : isOriginal ? 'bg-black/30' : 'bg-black/10'}`} />
             </div>
             <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
               <div className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!border-0 max-sm:!shadow-none ${
-                portraitFrame
-                  ? 'rounded-[32px] border border-white/15 shadow-[0_0_90px_20px_rgba(0,0,0,0.5)]'
-                  : 'h-full w-full'
+                isOriginal
+                  ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
+                  : isAmbient
+                    ? 'rounded-[30px] border border-white/10 shadow-[0_0_110px_30px_rgba(0,0,0,0.35)]'
+                    : 'h-full w-full'
               }`}
-                style={portraitFrame ? frameStyle : undefined}>
+                style={portraitFrame ? { ...frameStyle, ...(isOriginal ? { maskImage: 'linear-gradient(to bottom, transparent 0%, black 9%, black 88%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 9%, black 88%, transparent 100%)' } : {}) } : undefined}>
                 <video key={videoUrl} src={videoUrl} autoPlay loop muted playsInline preload="auto"
                   onCanPlay={() => setReadyUrl(videoUrl)}
                   onPlaying={() => setPlayingUrl(videoUrl)}
@@ -119,9 +123,9 @@ export function SpotifyCanvasBackground() {
                   onWaiting={() => setPlayingUrl(null)}
                   onPause={() => setPlayingUrl(null)}
                   onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
-                  className={`h-full w-full ${portraitFrame ? 'object-cover' : 'object-cover'}`} />
-                {portraitFrame && <div className="absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/10" />}
-                {layout === 'original' && <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/40 to-transparent" />}
+                  className="h-full w-full object-cover" />
+                {isAmbient && <div className="absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/15" />}
+                {isOriginal && <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/20 to-transparent" />}
               </div>
             </div>
           </>
