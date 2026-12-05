@@ -1,5 +1,5 @@
 import { GripHorizontal } from 'lucide-react';
-import React, { useRef, useState } from 'react';
+import React, { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { MODULE_CONSTRAINTS } from '../data/layoutPresets';
 import { useTranslation } from '../i18n/useTranslation';
@@ -37,6 +37,16 @@ export function DraggablePanel({
   const { t, moduleLabel } = useTranslation();
   const [dragging, setDragging] = useState(false);
   const [resizing, setResizing] = useState(false);
+  const [isMobileViewport, setIsMobileViewport] = useState(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
 
   const geom = getModuleGeometry(moduleId);
   const constraint = MODULE_CONSTRAINTS[moduleId];
@@ -227,12 +237,30 @@ export function DraggablePanel({
     });
   };
 
+  const effectiveLeftPct =
+    isMobileViewport && !isEditingLayout && moduleId === 'clock' && (geom.xPct < 30 || geom.xPct > 70)
+      ? 50
+      : geom.xPct;
+
+  const effectiveTopCss =
+    isMobileViewport &&
+    !isEditingLayout &&
+    (moduleId === 'controls' || moduleId === 'progress')
+      ? `calc(${geom.yPct}% - env(safe-area-inset-bottom, 0px) * 0.65)`
+      : `${geom.yPct}%`;
+
   const responsiveWidthStyle =
     moduleId === 'controls'
       ? `min(96vw, max(${wPct}%, 580px))`
       : moduleId === 'progress'
         ? `min(92vw, max(${wPct}%, 360px))`
-        : `${wPct}%`;
+        : moduleId === 'clock'
+          ? `min(92vw, max(${wPct}%, 280px))`
+          : moduleId === 'carousel'
+            ? `min(94vw, max(${wPct}%, 460px))`
+            : moduleId === 'aetherStage' || moduleId === 'nocturneStage' || moduleId === 'orbit'
+              ? `min(92vw, max(${wPct}%, 340px))`
+              : `${wPct}%`;
 
   const responsiveMinHeightStyle =
     moduleId === 'controls' ? 'max-content' : undefined;
@@ -246,8 +274,8 @@ export function DraggablePanel({
       onKeyDown={handleKeyDown}
       onPointerDown={startDrag}
       style={{
-        left: `${geom.xPct}%`,
-        top: `${geom.yPct}%`,
+        left: `${effectiveLeftPct}%`,
+        top: effectiveTopCss,
         width: responsiveWidthStyle,
         height: moduleId === 'controls' ? undefined : `${hPct}%`,
         minHeight:
@@ -316,19 +344,19 @@ export function DraggablePanel({
                 [
                   {
                     dir: 'nw' as ResizeDir,
-                    cls: '-top-1.5 -left-1.5 cursor-nwse-resize',
+                    cls: '-top-2 -left-2 sm:-top-1.5 sm:-left-1.5 cursor-nwse-resize',
                   },
                   {
                     dir: 'ne' as ResizeDir,
-                    cls: '-top-1.5 -right-1.5 cursor-nesw-resize',
+                    cls: '-top-2 -right-2 sm:-top-1.5 sm:-right-1.5 cursor-nesw-resize',
                   },
                   {
                     dir: 'sw' as ResizeDir,
-                    cls: '-bottom-1.5 -left-1.5 cursor-nesw-resize',
+                    cls: '-bottom-2 -left-2 sm:-bottom-1.5 sm:-left-1.5 cursor-nesw-resize',
                   },
                   {
                     dir: 'se' as ResizeDir,
-                    cls: '-bottom-1.5 -right-1.5 cursor-nwse-resize',
+                    cls: '-bottom-2 -right-2 sm:-bottom-1.5 sm:-right-1.5 cursor-nwse-resize',
                   },
                 ] as const
               ).map((h) => (
@@ -338,7 +366,7 @@ export function DraggablePanel({
                   data-resize-handle="true"
                   aria-label={`${localizedLabel} ${h.dir}`}
                   onPointerDown={(e) => startResize(h.dir, e)}
-                  className={`absolute ${h.cls} w-3.5 h-3.5 rounded-full bg-white border-2 border-zinc-900 shadow-md hover:scale-125 transition-transform pointer-events-auto`}
+                  className={`absolute ${h.cls} w-5 h-5 sm:w-3.5 sm:h-3.5 rounded-full bg-white border-2 border-zinc-900 shadow-md hover:scale-125 transition-transform pointer-events-auto`}
                 />
               ))}
 
@@ -346,22 +374,22 @@ export function DraggablePanel({
               <div
                 data-resize-handle="true"
                 onPointerDown={(e) => startResize('e', e)}
-                className="absolute top-1/2 -right-1 -translate-y-1/2 w-2 h-7 rounded-full bg-white/70 hover:bg-white cursor-ew-resize pointer-events-auto"
+                className="absolute top-1/2 -right-1.5 -translate-y-1/2 w-3 h-9 sm:w-2 sm:h-7 rounded-full bg-white/70 hover:bg-white cursor-ew-resize pointer-events-auto"
               />
               <div
                 data-resize-handle="true"
                 onPointerDown={(e) => startResize('w', e)}
-                className="absolute top-1/2 -left-1 -translate-y-1/2 w-2 h-7 rounded-full bg-white/70 hover:bg-white cursor-ew-resize pointer-events-auto"
+                className="absolute top-1/2 -left-1.5 -translate-y-1/2 w-3 h-9 sm:w-2 sm:h-7 rounded-full bg-white/70 hover:bg-white cursor-ew-resize pointer-events-auto"
               />
               <div
                 data-resize-handle="true"
                 onPointerDown={(e) => startResize('s', e)}
-                className="absolute -bottom-1 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white/70 hover:bg-white cursor-ns-resize pointer-events-auto"
+                className="absolute -bottom-1.5 left-1/2 -translate-x-1/2 h-3 w-9 sm:h-2 sm:w-7 rounded-full bg-white/70 hover:bg-white cursor-ns-resize pointer-events-auto"
               />
               <div
                 data-resize-handle="true"
                 onPointerDown={(e) => startResize('n', e)}
-                className="absolute -top-1 left-1/2 -translate-x-1/2 h-2 w-7 rounded-full bg-white/70 hover:bg-white cursor-ns-resize pointer-events-auto"
+                className="absolute -top-1.5 left-1/2 -translate-x-1/2 h-3 w-9 sm:h-2 sm:w-7 rounded-full bg-white/70 hover:bg-white cursor-ns-resize pointer-events-auto"
               />
             </>
           )}

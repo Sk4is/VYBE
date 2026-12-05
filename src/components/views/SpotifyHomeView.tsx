@@ -131,8 +131,8 @@ export function SpotifyHomeView() {
   // Unauthenticated state: clean Spotify sign-in invitation
   if (!spotifyStatus?.authenticated) {
     return (
-      <div className="w-full h-full overflow-y-auto vybe-scroll px-4 sm:px-8 pt-20 pb-40">
-        <div className="max-w-3xl mx-auto min-h-[60vh] flex items-center justify-center">
+      <div className="w-full h-full overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]">
+        <div className="max-w-3xl mx-auto min-h-[60dvh] flex items-center justify-center">
           <div className="w-full vybe-glass-floating rounded-3xl p-6 sm:p-10 text-center space-y-5">
             <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
               <Sparkles className="w-7 h-7 text-emerald-300" />
@@ -176,8 +176,8 @@ export function SpotifyHomeView() {
   }
 
   return (
-    <div className="w-full h-full overflow-y-auto vybe-scroll px-4 sm:px-8 pt-20 pb-40">
-      <div className="max-w-6xl mx-auto space-y-8">
+    <div className="w-full h-full overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]">
+      <div className="max-w-6xl mx-auto space-y-6 sm:space-y-8">
         {/* Header Bar */}
         <div className="flex flex-wrap items-end justify-between gap-4">
           <div>
@@ -463,7 +463,7 @@ export function SpotifyHomeView() {
                       <div
                         key={track.id}
                         onClick={() => handlePlayRow(homeFeed.topTracks, idx)}
-                        className={`group flex items-center gap-3 px-3.5 py-2.5 cursor-pointer transition-colors ${
+                        className={`group flex items-center gap-2.5 sm:gap-3 px-2.5 sm:px-3.5 py-2.5 cursor-pointer transition-colors ${
                           active ? 'bg-white/12' : 'hover:bg-white/[0.06]'
                         }`}
                       >
@@ -526,7 +526,7 @@ export function SpotifyHomeView() {
                                 ? t('common.removeFavorite')
                                 : t('common.favorite')
                             }
-                            className={`p-1.5 rounded-lg transition-colors ${
+                            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                               liked
                                 ? 'text-rose-400'
                                 : 'text-zinc-400 hover:text-white hover:bg-white/10'
@@ -546,7 +546,7 @@ export function SpotifyHomeView() {
                             onClick={() => playNext(track.id, track)}
                             aria-label={t('common.playNext')}
                             title={t('common.playNext')}
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
                           >
                             <CornerDownRight className="w-3.5 h-3.5" />
                           </button>
@@ -555,11 +555,11 @@ export function SpotifyHomeView() {
                             onClick={() => addToQueue(track.id, track)}
                             aria-label={t('common.addToQueue')}
                             title={t('common.addToQueue')}
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                            className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
                           >
                             <ListPlus className="w-3.5 h-3.5" />
                           </button>
-                          <span className="text-[11px] font-mono-tabular text-zinc-400 w-10 text-right">
+                          <span className="hidden sm:inline-block text-[11px] font-mono-tabular text-zinc-400 w-10 text-right">
                             {formatTime(track.duration)}
                           </span>
                         </div>

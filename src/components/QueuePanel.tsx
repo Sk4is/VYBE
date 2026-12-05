@@ -138,6 +138,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     settings,
     updateSettings,
     setMenuInteracting,
+    isMobileViewport,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -617,15 +618,20 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   const panelCard = (
     <aside
+      data-testid="queue-panel"
       aria-label={t('queue.title')}
       className={`@container w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto min-w-0 ${
-        embedded ? '' : 'max-h-[68vh] sm:max-h-[60vh]'
+        embedded
+          ? ''
+          : isMobileViewport
+            ? 'max-h-full shadow-2xl border border-white/15 bg-[#0b0d16]/94'
+            : 'max-h-[68vh] sm:max-h-[60vh]'
       }`}
     >
       {/* Clean Header */}
-      <div className="px-3.5 pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-white/[0.08] shrink-0 min-w-0">
+      <div className="px-3.5 pt-3 sm:pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-white/[0.08] shrink-0 min-w-0">
         <div className="min-w-0 flex-1">
-          <h2 className="font-display text-xs font-semibold text-white/95 tracking-wide truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
+          <h2 className="font-display text-sm sm:text-xs font-semibold text-white/95 tracking-wide truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
             {activeMode === 'album'
               ? t('common.album')
               : activeMode === 'artist'
@@ -644,13 +650,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             type="button"
             onClick={() => {
               closeContextMenu();
+              if (isMobileViewport) setIsQueueOpen(false);
               navigateTo('search');
             }}
             title={t('player.searchSpotifyCta')}
             aria-label={t('player.searchSpotifyCta')}
-            className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+            className="text-zinc-300/80 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
           >
-            <Search className="w-3.5 h-3.5" />
+            <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
           {embedded ? (
             <button
@@ -658,9 +665,9 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               onClick={handleToggleCollapse}
               title={t('queue.collapse')}
               aria-label={t('queue.collapse')}
-              className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+              className="text-zinc-300/80 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
             >
-              <ChevronLeft className="w-3.5 h-3.5" />
+              <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           ) : (
             <button
@@ -671,9 +678,9 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               }}
               title={t('common.close')}
               aria-label={t('common.close')}
-              className="text-zinc-300/80 hover:text-white p-1.5 rounded-lg hover:bg-white/10 transition-colors"
+              className="text-zinc-300/80 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
             >
-              <X className="w-3.5 h-3.5" />
+              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
           )}
         </div>
@@ -695,7 +702,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 role="tab"
                 aria-selected={selected}
                 onClick={() => handleSetMode(tab.id)}
-                className={`py-1.5 px-1 rounded-lg text-[10px] font-medium transition-all truncate min-w-0 ${
+                className={`min-h-[38px] sm:min-h-0 py-1.5 px-1 rounded-lg text-[11px] sm:text-[10px] font-medium transition-all truncate min-w-0 ${
                   selected
                     ? 'bg-white/18 text-white shadow-sm'
                     : 'text-zinc-400 hover:text-white'
@@ -931,7 +938,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                               onClick={() => removeManualQueueItem(item.uid)}
                               title={t('queue.removeFromQueue')}
                               aria-label={`${t('queue.removeFromQueue')}: ${track.title}`}
-                              className="hidden @[265px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
+                              className="hidden @[265px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
                             >
                               <X className="w-3 h-3" />
                             </button>
@@ -950,7 +957,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                             }
                             aria-label={`${t('queue.itemActions')}: ${track.title}`}
                             aria-expanded={menuOpen}
-                            className={`p-1.5 rounded-lg transition-colors ${
+                            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                               menuOpen
                                 ? 'bg-white/18 text-white'
                                 : 'text-zinc-400 hover:text-white hover:bg-white/15'
@@ -1031,7 +1038,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           onClick={() => removeFromQueue(queueIdx)}
                           title={t('queue.removeFromQueue')}
                           aria-label={`${t('queue.removeFromQueue')}: ${track.title}`}
-                          className="hidden @[265px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
+                          className="hidden @[265px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
                         >
                           <X className="w-3 h-3" />
                         </button>
@@ -1050,7 +1057,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           }
                           aria-label={`${t('queue.itemActions')}: ${track.title}`}
                           aria-expanded={menuOpen}
-                          className={`p-1.5 rounded-lg transition-colors ${
+                          className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                             menuOpen
                               ? 'bg-white/18 text-white'
                               : 'text-zinc-400 hover:text-white hover:bg-white/15'
@@ -1123,7 +1130,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           }
                           aria-label={`${t('queue.itemActions')}: ${tr.title}`}
                           aria-expanded={menuOpen}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/15 transition-colors"
+                          className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/15 transition-colors"
                         >
                           <MoreHorizontal className="w-3.5 h-3.5" />
                         </button>
@@ -1244,7 +1251,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                             onClick={() => void addToQueue(tr.id, tr)}
                             title={t('common.addToQueue')}
                             aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <ListPlus className="w-3.5 h-3.5" />
                           </button>
@@ -1266,7 +1273,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                             }
                             aria-label={`${t('queue.itemActions')}: ${tr.title}`}
                             aria-expanded={menuOpen}
-                            className={`p-1.5 rounded-lg transition-colors ${
+                            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                               menuOpen
                                 ? 'bg-white/18 text-white'
                                 : 'text-zinc-400 hover:text-white hover:bg-white/15'
@@ -1401,7 +1408,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                             onClick={() => void addToQueue(tr.id, tr)}
                             title={t('common.addToQueue')}
                             aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <ListPlus className="w-3.5 h-3.5" />
                           </button>
@@ -1423,7 +1430,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                             }
                             aria-label={`${t('queue.itemActions')}: ${tr.title}`}
                             aria-expanded={menuOpen}
-                            className={`p-1.5 rounded-lg transition-colors ${
+                            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                               menuOpen
                                 ? 'bg-white/18 text-white'
                                 : 'text-zinc-400 hover:text-white hover:bg-white/15'
@@ -1564,7 +1571,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                                   onClick={() => void addToQueue(tr.id, tr)}
                                   title={t('common.addToQueue')}
                                   aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                                  className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                                  className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                                 >
                                   <ListPlus className="w-3.5 h-3.5" />
                                 </button>
@@ -1584,7 +1591,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                                   }
                                   aria-label={`${t('queue.itemActions')}: ${tr.title}`}
                                   aria-expanded={menuOpen}
-                                  className={`p-1.5 rounded-lg transition-colors ${
+                                  className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                                     menuOpen
                                       ? 'bg-white/18 text-white'
                                       : 'text-zinc-400 hover:text-white hover:bg-white/15'
@@ -1701,7 +1708,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                             onClick={() => void addToQueue(tr.id, tr)}
                             title={t('common.addToQueue')}
                             aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="hidden @[245px]:inline-flex opacity-70 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
+                            className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
                           >
                             <ListPlus className="w-3.5 h-3.5" />
                           </button>
@@ -1723,7 +1730,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                             }
                             aria-label={`${t('queue.itemActions')}: ${tr.title}`}
                             aria-expanded={menuOpen}
-                            className={`p-1.5 rounded-lg transition-colors ${
+                            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                               menuOpen
                                 ? 'bg-white/18 text-white'
                                 : 'text-zinc-400 hover:text-white hover:bg-white/15'
@@ -2172,6 +2179,27 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   if (embedded) {
     return panelCard;
+  }
+
+  if (isMobileViewport && typeof document !== 'undefined') {
+    return createPortal(
+      <div
+        data-testid="mobile-queue-drawer"
+        className="fixed inset-0 z-[115] md:hidden flex flex-col justify-end"
+      >
+        <div
+          onClick={() => {
+            closeContextMenu();
+            setIsQueueOpen(false);
+          }}
+          className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+        />
+        <div className="relative mx-2.5 mt-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] mb-[max(14px,calc(env(safe-area-inset-bottom,0px)+12px))] h-[min(78dvh,640px)] pointer-events-auto">
+          {panelCard}
+        </div>
+      </div>,
+      document.body
+    );
   }
 
   return (

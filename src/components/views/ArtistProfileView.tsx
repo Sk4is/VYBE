@@ -517,10 +517,10 @@ export function ArtistProfileView() {
             aria-label={
               liked ? t('common.removeFavorite') : t('common.favorite')
             }
-            className={`p-1.5 rounded-lg ${
+            className={`p-2 sm:p-1.5 rounded-lg ${
               liked
                 ? 'text-rose-400'
-                : 'text-zinc-400 opacity-80 sm:opacity-100 hover:text-white'
+                : 'text-zinc-400 opacity-85 sm:opacity-100 hover:text-white'
             }`}
           >
             <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
@@ -530,7 +530,7 @@ export function ArtistProfileView() {
             onClick={() => playNext(track.id, track)}
             aria-label={t('common.playNext')}
             title={t('common.playNext')}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white"
           >
             <CornerDownRight className="w-4 h-4" />
           </button>
@@ -539,7 +539,7 @@ export function ArtistProfileView() {
             onClick={() => addToQueue(track.id, track)}
             aria-label={t('common.addToQueue')}
             title={t('common.addToQueue')}
-            className="p-1.5 rounded-lg text-zinc-400 hover:text-white"
+            className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white"
           >
             <ListPlus className="w-4 h-4" />
           </button>
@@ -560,9 +560,9 @@ export function ArtistProfileView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
-      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-8">
+      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-6 sm:space-y-8">
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
@@ -776,7 +776,7 @@ export function ArtistProfileView() {
                   aria-label={t('artist.searchCatalogPlaceholder', {
                     artist: profile.name,
                   })}
-                  className="w-full bg-transparent px-3 py-3 text-sm text-white placeholder:text-zinc-400 focus:outline-none"
+                  className="w-full min-h-[44px] bg-transparent px-3 py-2.5 text-base sm:text-sm text-white placeholder:text-zinc-400 focus:outline-none"
                 />
                 {searchLoading && (
                   <Loader2 className="w-4 h-4 text-zinc-300 animate-spin mr-2 shrink-0" />
@@ -915,7 +915,7 @@ export function ArtistProfileView() {
                 <div
                   role="tablist"
                   aria-label={t('artist.discography')}
-                  className="flex flex-wrap items-center gap-1 p-1 rounded-2xl bg-white/[0.05] border border-white/10"
+                  className="flex flex-nowrap sm:flex-wrap items-center gap-1 p-1 rounded-2xl bg-white/[0.05] border border-white/10 overflow-x-auto no-scrollbar max-w-full"
                 >
                   {discographyGroups.map((grp) => {
                     const active = activeTab === grp.id;
@@ -926,7 +926,7 @@ export function ArtistProfileView() {
                         role="tab"
                         aria-selected={active}
                         onClick={() => setActiveTab(grp.id)}
-                        className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                        className={`px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
                           active
                             ? 'bg-white text-zinc-950'
                             : 'text-zinc-300 hover:text-white hover:bg-white/10'

@@ -1,13 +1,16 @@
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, ExternalLink, Eye, Info, MonitorSpeaker, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Database, ExternalLink, Eye, Info, MonitorSpeaker, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect } from 'react';
+import { AccountModal } from './components/AccountModal';
 import { AetherStage } from './components/AetherStage';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
 import { AudioReactiveBorder } from './components/AudioReactiveBorder';
+import { AuthModal } from './components/AuthModal';
 import { DraggablePanel } from './components/DraggablePanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthorizedHtml5VideoBackground } from './components/FullscreenVideoStage';
 import { ImmersiveMusicCanvas } from './components/ImmersiveMusicCanvas';
+import { LandingPage } from './components/LandingPage';
 import { SpotifyCanvasBackground } from './components/SpotifyCanvasBackground';
 import { LargeClock } from './components/LargeClock';
 import { LayoutEditorStage } from './components/LayoutEditor';
@@ -43,6 +46,7 @@ function ModularHomeStage() {
     isUiHidden,
     isQueueOpen,
     isEditingLayout,
+    isMobileViewport,
   } = useVybe();
   const { t } = useTranslation();
   const presetMeta =
@@ -70,6 +74,7 @@ function ModularHomeStage() {
           </DraggablePanel>
         );
       case 'queue':
+        if (isMobileViewport && !isEditingLayout) return null;
         if (!isQueueOpen && !isEditingLayout) return null;
         return (
           <DraggablePanel
@@ -225,6 +230,8 @@ function VybeShell() {
     dismissQueueNotice,
     currentTrack,
     spotifyCompatibility,
+    isQueueOpen,
+    isMobileViewport,
   } = useVybe();
   const { t, presetCopy } = useTranslation();
 
@@ -250,6 +257,7 @@ function VybeShell() {
       const target = e.target as HTMLElement | null;
       const tag = target?.tagName?.toLowerCase() ?? '';
       if (tag === 'input' || tag === 'textarea' || tag === 'select') return;
+      if (target?.closest('[role="dialog"]')) return;
 
       if (e.code === 'Space') {
         e.preventDefault();
@@ -317,8 +325,10 @@ function VybeShell() {
     }
   };
 
-  const showOuterQueueLayer =
-    !isModularHome && isCanvasLyrics && activeView === 'home';
+  const showDesktopOuterQueueLayer =
+    !isMobileViewport && !isModularHome && isCanvasLyrics && activeView === 'home';
+  const showMobileQueueDrawer =
+    isMobileViewport && !isEditingLayout && isQueueOpen && activeView !== 'settings';
 
   const stageTransitionKey = !isNormalMode
     ? 'mode-visual-stage'
@@ -334,7 +344,7 @@ function VybeShell() {
 
   return (
     <div
-      className={`relative w-screen h-screen overflow-hidden bg-[#040509] ${
+      className={`relative w-full h-[100dvh] overflow-hidden bg-[#040509] ${
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
     >
@@ -413,7 +423,7 @@ function VybeShell() {
         {/* Discreet Floating Back Button below Header (only when backward navigation is available) */}
         {canGoBack && activeView !== 'home' && isNormalMode && (
           <div
-            className={`fixed top-[56px] sm:top-[64px] left-3 sm:left-7 z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
+            className={`fixed top-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] sm:top-[64px] left-3 sm:left-7 z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
               isUiHidden ? 'opacity-0' : 'opacity-100'
             }`}
           >
@@ -423,7 +433,7 @@ function VybeShell() {
               onClick={goBack}
               aria-label={t('nav.back')}
               title={t('nav.back')}
-              className={`group flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:text-white hover:bg-white/15 active:scale-[0.97] transition-all duration-200 shadow-lg backdrop-blur-xl border border-white/10 ${
+              className={`group min-h-[40px] sm:min-h-0 flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:text-white hover:bg-white/15 active:scale-[0.97] transition-all duration-200 shadow-lg backdrop-blur-xl border border-white/10 ${
                 isUiHidden ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
             >
@@ -438,7 +448,7 @@ function VybeShell() {
           <div
             role="region"
             aria-label={t('layout.previewTitle')}
-            className="fixed top-[60px] left-1/2 -translate-x-1/2 z-[45] max-w-[calc(100vw-24px)] pointer-events-auto vybe-glass-floating rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 border border-white/25 shadow-2xl"
+            className="fixed top-[max(60px,calc(env(safe-area-inset-top,0px)+56px))] left-1/2 -translate-x-1/2 z-[45] max-w-[calc(100vw-24px)] pointer-events-auto vybe-glass-floating rounded-2xl px-3.5 py-2 flex flex-wrap items-center justify-center gap-2 sm:gap-2.5 border border-white/25 shadow-2xl"
           >
             <Eye className="w-3.5 h-3.5 text-amber-300 shrink-0" />
             <span className="text-xs font-medium text-white whitespace-nowrap">
@@ -466,8 +476,8 @@ function VybeShell() {
           </div>
         )}
 
-        {/* Left Floating Queue Overlay (for Video Stage & Canvas+Lyrics when not modular home) */}
-        {showOuterQueueLayer && (
+        {/* Queue Overlay: Left Floating Panel on Desktop Canvas+Lyrics, or Full Responsive Drawer on Mobile */}
+        {(showDesktopOuterQueueLayer || showMobileQueueDrawer) && (
           <div
             className={`transition-opacity duration-500 ease-out ${
               isUiHidden
@@ -478,7 +488,7 @@ function VybeShell() {
             <ErrorBoundary
               sectionName="Playback Queue"
               compact
-              resetKey={`${activeView}-${settings.visualMode}`}
+              resetKey={`${activeView}-${settings.visualMode}-${isMobileViewport ? 'm' : 'd'}`}
             >
               <QueuePanel />
             </ErrorBoundary>
@@ -557,7 +567,9 @@ function VybeShell() {
         <div
           role="alert"
           className={`fixed ${
-            activeView === 'settings' ? 'bottom-5' : 'bottom-28'
+            activeView === 'settings'
+              ? 'bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))]'
+              : 'bottom-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+7rem))]'
           } left-1/2 -translate-x-1/2 z-40 max-w-lg w-[92vw] px-3.5 py-2.5 rounded-2xl vybe-glass-floating border border-amber-400/30 flex flex-wrap items-center gap-2.5 text-xs text-amber-100 shadow-xl`}
         >
           <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
@@ -605,7 +617,7 @@ function VybeShell() {
           type="button"
           onClick={revealControls}
           aria-label={t('nav.showControls')}
-          className="fixed bottom-6 left-4 sm:left-6 z-40 flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium text-zinc-200 vybe-glass-subtle opacity-75 hover:opacity-100 hover:bg-white/15 transition-all"
+          className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom,0px))] left-4 sm:left-6 z-40 min-h-[44px] flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium text-zinc-200 vybe-glass-subtle opacity-80 hover:opacity-100 hover:bg-white/15 transition-all"
         >
           <Eye className="w-3.5 h-3.5" />
           <span>{t('nav.showControls')}</span>
@@ -615,10 +627,93 @@ function VybeShell() {
   );
 }
 
+function VybeRoot() {
+  const {
+    user,
+    authLoading,
+    pendingLocalMigration,
+    importLocalDataToAccount,
+    dismissLocalMigration,
+  } = useVybe();
+  const { t } = useTranslation();
+
+  if (authLoading) {
+    return (
+      <div className="w-full h-[100dvh] bg-[#040509] flex items-center justify-center">
+        <div className="flex flex-col items-center gap-3">
+          <span className="font-display text-2xl font-semibold tracking-[0.26em] text-white">
+            VYBE
+          </span>
+          <div className="w-24 h-[2px] rounded-full bg-white/10 overflow-hidden">
+            <div className="h-full w-1/2 bg-[#4800FF] animate-pulse" />
+          </div>
+        </div>
+      </div>
+    );
+  }
+
+  if (!user) {
+    return (
+      <>
+        <LandingPage />
+        <AuthModal />
+      </>
+    );
+  }
+
+  return (
+    <>
+      <VybeShell />
+      <AuthModal />
+      <AccountModal />
+      {pendingLocalMigration && (
+        <div
+          role="dialog"
+          aria-label={t('migration.title')}
+          className="fixed bottom-28 right-4 sm:right-7 z-[140] max-w-sm w-[calc(100vw-32px)] rounded-2xl vybe-glass-strong border border-[#4800FF]/45 p-4 shadow-2xl space-y-3"
+        >
+          <div className="flex items-start gap-2.5">
+            <Database className="w-4 h-4 text-[#a78bfa] shrink-0 mt-0.5" />
+            <div className="min-w-0 space-y-1">
+              <p className="text-xs font-semibold text-white">
+                {t('migration.title')}
+              </p>
+              <p className="text-[11px] text-zinc-300 leading-relaxed">
+                {t('migration.body', {
+                  playlists: pendingLocalMigration.playlistsCount,
+                  favorites: pendingLocalMigration.favoritesCount,
+                  albums: pendingLocalMigration.savedAlbumsCount,
+                  name: user.displayName,
+                })}
+              </p>
+            </div>
+          </div>
+          <div className="flex items-center justify-end gap-2">
+            <button
+              type="button"
+              onClick={dismissLocalMigration}
+              className="px-3 py-1.5 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/12 text-zinc-200 transition-colors"
+            >
+              {t('migration.dismiss')}
+            </button>
+            <button
+              type="button"
+              onClick={() => void importLocalDataToAccount()}
+              className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#4800FF] hover:bg-[#591aff] text-white transition-colors"
+            >
+              {t('migration.importAll')}
+            </button>
+          </div>
+        </div>
+      )}
+    </>
+  );
+}
+
 export default function App() {
   return (
     <VybeProvider>
-      <VybeShell />
+      <VybeRoot />
     </VybeProvider>
   );
 }

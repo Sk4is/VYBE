@@ -232,9 +232,9 @@ export function AlbumDetailsView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
-      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-6">
+      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
         <div className="flex items-center justify-between gap-3">
           <button
             type="button"
@@ -312,9 +312,9 @@ export function AlbumDetailsView() {
         ) : (
           <>
             {/* Album Header */}
-            <div className="flex flex-col md:flex-row gap-6 sm:gap-7 items-start md:items-end">
+            <div className="flex flex-col md:flex-row gap-5 sm:gap-7 items-start md:items-end">
               <div
-                className="w-40 h-40 sm:w-56 sm:h-56 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-zinc-900"
+                className="w-36 h-36 sm:w-56 sm:h-56 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-zinc-900"
                 style={{
                   boxShadow:
                     '0 24px 60px -12px rgba(0,0,0,0.75), 0 0 50px -12px rgba(var(--vybe-glow), 0.35)',
@@ -424,10 +424,10 @@ export function AlbumDetailsView() {
 
             {/* Complete Tracklist (with multi-disc support) */}
             <div className="mt-8 border-t border-white/10 pt-5 space-y-5">
-              <div className="grid grid-cols-[28px_1fr_auto] sm:grid-cols-[32px_1fr_auto] gap-3 sm:gap-4 px-2 sm:px-3 pb-1 text-xs text-zinc-400 font-medium">
+              <div className="grid grid-cols-[24px_1fr_auto] sm:grid-cols-[32px_1fr_auto] gap-2.5 sm:gap-4 px-2 sm:px-3 pb-1 text-xs text-zinc-400 font-medium">
                 <span className="text-center">#</span>
                 <span>{t('album.colTitle')}</span>
-                <span className="pr-2">{t('album.colDuration')}</span>
+                <span className="hidden sm:inline pr-2">{t('album.colDuration')}</span>
               </div>
 
               {album.tracks.length === 0 ? (
@@ -460,7 +460,7 @@ export function AlbumDetailsView() {
                               playTrackList(album.tracks, flatIdx);
                             }
                           }}
-                          className={`group grid grid-cols-[28px_1fr_auto] sm:grid-cols-[32px_1fr_auto] items-center gap-3 sm:gap-4 px-2 sm:px-3 py-2.5 rounded-xl transition-colors ${
+                          className={`group grid grid-cols-[24px_1fr_auto] sm:grid-cols-[32px_1fr_auto] items-center gap-2.5 sm:gap-4 px-2 sm:px-3 py-2.5 rounded-xl transition-colors ${
                             playable
                               ? 'cursor-pointer'
                               : 'opacity-50 cursor-not-allowed'
@@ -533,10 +533,10 @@ export function AlbumDetailsView() {
                                   ? t('common.removeFavorite')
                                   : t('common.favorite')
                               }
-                              className={`p-1.5 rounded-lg transition-colors ${
+                              className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                                 liked
                                   ? 'text-rose-400'
-                                  : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
+                                  : 'text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
                               }`}
                             >
                               <Heart
@@ -549,7 +549,7 @@ export function AlbumDetailsView() {
                               onClick={() => playNext(track.id, track)}
                               title={t('common.playNext')}
                               aria-label={t('common.playNext')}
-                              className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
+                              className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
                             >
                               <CornerDownRight className="w-4 h-4" />
                             </button>
@@ -559,7 +559,7 @@ export function AlbumDetailsView() {
                               onClick={() => addToQueue(track.id, track)}
                               title={t('common.addToQueue')}
                               aria-label={t('common.addToQueue')}
-                              className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
+                              className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
                             >
                               <ListPlus className="w-4 h-4" />
                             </button>

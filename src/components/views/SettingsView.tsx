@@ -6,13 +6,16 @@ import {
   Database,
   ExternalLink,
   Eye,
+  Film,
   Globe,
+  LogOut,
   MonitorSpeaker,
   Move,
   RefreshCw,
   RotateCcw,
   Save,
   ShieldAlert,
+  ShieldCheck,
   Sparkles,
   Trash2,
   Undo2,
@@ -131,6 +134,9 @@ export function SettingsView() {
     currentTrack,
     isPlaying,
     playLocalMediaFile,
+    user,
+    setAccountModalOpen,
+    logout,
   } = useVybe();
 
   const { t, presetCopy, barPresetCopy, clockFontCopy, lyricStyleCopy } =
@@ -649,9 +655,9 @@ export function SettingsView() {
       initial={draft.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-8 sm:pb-10"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
-      <div className="max-w-4xl mx-auto vybe-glass-floating rounded-3xl p-4 sm:p-8 space-y-7">
+      <div className="max-w-4xl mx-auto vybe-glass-floating rounded-3xl p-4 sm:p-8 space-y-6 sm:space-y-7">
         {/* Header + Sticky Unified Save / Discard / Reset Action Bar + Category Tabs */}
         <div className="border-b border-white/10 pb-5 space-y-4">
           <div className="flex flex-col gap-3">
@@ -667,7 +673,7 @@ export function SettingsView() {
             {/* Unified Action Bar */}
             <div
               data-testid="settings-unified-action-bar"
-              className={`sticky top-0 z-20 rounded-2xl p-3 sm:px-4 border backdrop-blur-xl transition-colors ${
+              className={`sticky top-0 z-20 rounded-2xl p-2.5 sm:px-4 sm:py-3 border backdrop-blur-xl transition-colors ${
                 isDirty
                   ? 'bg-amber-500/12 border-amber-400/35 shadow-[0_8px_28px_rgba(0,0,0,0.45)]'
                   : 'bg-zinc-950/65 border-white/10'
@@ -699,7 +705,7 @@ export function SettingsView() {
                     data-testid="settings-discard-btn"
                     onClick={handleDiscardChanges}
                     disabled={!isDirty}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors"
+                    className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 disabled:opacity-40 disabled:pointer-events-none transition-colors min-h-[38px] sm:min-h-0"
                   >
                     <Undo2 className="w-3.5 h-3.5" />
                     <span>{t('settings.discardChanges')}</span>
@@ -709,7 +715,7 @@ export function SettingsView() {
                     data-testid="settings-save-btn"
                     onClick={handleSaveChanges}
                     disabled={!isDirty}
-                    className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors shadow"
+                    className="flex items-center gap-1.5 px-3.5 py-2 sm:py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-40 disabled:pointer-events-none transition-colors shadow min-h-[38px] sm:min-h-0"
                   >
                     <Save className="w-3.5 h-3.5" />
                     <span>{t('settings.saveChanges')}</span>
@@ -718,7 +724,7 @@ export function SettingsView() {
                     type="button"
                     data-testid="settings-reset-all-btn"
                     onClick={() => setConfirmResetAllSettings((v) => !v)}
-                    className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors"
+                    className="flex items-center gap-1.5 px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-300 hover:text-rose-200 hover:bg-rose-500/15 transition-colors min-h-[38px] sm:min-h-0"
                   >
                     <RotateCcw className="w-3.5 h-3.5" />
                     <span>{t('settings.resetAllButton')}</span>
@@ -761,7 +767,7 @@ export function SettingsView() {
           <div
             role="tablist"
             aria-label={t('settings.title')}
-            className="flex flex-wrap items-center gap-1.5"
+            className="flex flex-nowrap sm:flex-wrap items-center gap-1.5 overflow-x-auto no-scrollbar max-w-full pb-0.5"
           >
             {SETTINGS_TABS.map((tab) => {
               const selected = activeTab === tab.id;
@@ -772,7 +778,7 @@ export function SettingsView() {
                   role="tab"
                   aria-selected={selected}
                   onClick={() => setActiveTab(tab.id)}
-                  className={`px-3 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3 py-2 sm:py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[38px] sm:min-h-0 ${
                     selected
                       ? 'bg-white text-zinc-950 font-semibold shadow'
                       : 'vybe-glass-subtle text-zinc-300 hover:text-white hover:bg-white/10'
@@ -784,6 +790,49 @@ export function SettingsView() {
             })}
           </div>
         </div>
+
+        {/* Account & Privacy Quick Card */}
+        {user && (activeTab === 'all' || activeTab === 'interface-audio') && (
+          <section className="vybe-glass-subtle rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/10">
+            <div className="flex items-center gap-3 min-w-0">
+              <div
+                className="w-10 h-10 rounded-xl flex items-center justify-center text-xs font-display font-semibold text-white border border-white/20 shrink-0"
+                style={{ backgroundColor: user.avatarColor || '#4800FF' }}
+              >
+                {user.displayName.trim().slice(0, 2).toUpperCase()}
+              </div>
+              <div className="min-w-0">
+                <h2 className="font-display text-sm font-semibold text-white truncate">
+                  {user.displayName}
+                </h2>
+                <p className="text-xs text-zinc-400 truncate">
+                  {user.email} ·{' '}
+                  {spotifyStatus?.authenticated
+                    ? `${t('account.menuSpotifyConnected')} (${spotifyStatus.displayName || 'Spotify'})`
+                    : t('account.menuSpotifyDisconnected')}
+                </p>
+              </div>
+            </div>
+            <div className="flex flex-wrap items-center gap-2 shrink-0">
+              <button
+                type="button"
+                onClick={() => setAccountModalOpen(true)}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#4800FF] hover:bg-[#591aff] text-white transition-colors whitespace-nowrap"
+              >
+                <ShieldCheck className="w-3.5 h-3.5" />
+                <span>{t('account.title')}</span>
+              </button>
+              <button
+                type="button"
+                onClick={() => void logout()}
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/12 text-zinc-200 transition-colors whitespace-nowrap"
+              >
+                <LogOut className="w-3.5 h-3.5" />
+                <span>{t('auth.logOut')}</span>
+              </button>
+            </div>
+          </section>
+        )}
 
         {/* 0. Language Switcher (shown on All & Interface & Audio tabs) */}
         {(activeTab === 'all' || activeTab === 'interface-audio') && (
@@ -2056,39 +2105,90 @@ export function SettingsView() {
           </section>
         )}
 
-        {/* 3. Background Mode */}
+        {/* 3. Background Mode & Canvas + Lyrics Background Switch */}
         {showSection('background') && (
-          <section className="space-y-3">
-            <h2 className="font-display text-base font-semibold text-white">
-              {t('settings.backgroundTitle')}
-            </h2>
-            <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
-              {backgroundModes.map((mode) => {
-                const active = draft.backgroundMode === mode.id;
-                return (
-                  <button
-                    key={mode.id}
-                    type="button"
-                    onClick={() => updateDraft({ backgroundMode: mode.id })}
-                    className={`p-4 rounded-2xl text-left transition-all border ${
-                      active
-                        ? 'bg-white/15 border-white/30'
-                        : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
-                    }`}
-                  >
-                    <p className="text-sm font-semibold text-white">
-                      {mode.title}
-                    </p>
-                    <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                      {mode.desc}
-                    </p>
-                  </button>
-                );
-              })}
+          <section className="space-y-5">
+            <div className="space-y-3">
+              <h2 className="font-display text-base font-semibold text-white">
+                {t('canvasBg.title')}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-3">
+                <button
+                  type="button"
+                  data-testid="settings-canvas-bg-spotify"
+                  onClick={() =>
+                    updateDraft({ canvasBackgroundMode: 'spotify-canvas' })
+                  }
+                  className={`p-4 rounded-2xl text-left transition-all border ${
+                    (draft.canvasBackgroundMode ?? 'spotify-canvas') ===
+                    'spotify-canvas'
+                      ? 'bg-white/15 border-white/30'
+                      : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <Film className="w-4 h-4 text-emerald-300 shrink-0" />
+                    <span>{t('canvasBg.spotifyCanvas')}</span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+                    {t('canvasBg.spotifyCanvasDesc')}
+                  </p>
+                </button>
+                <button
+                  type="button"
+                  data-testid="settings-canvas-bg-reactive"
+                  onClick={() =>
+                    updateDraft({ canvasBackgroundMode: 'reactive' })
+                  }
+                  className={`p-4 rounded-2xl text-left transition-all border ${
+                    draft.canvasBackgroundMode === 'reactive'
+                      ? 'bg-white/15 border-white/30'
+                      : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
+                  }`}
+                >
+                  <div className="flex items-center gap-2 text-sm font-semibold text-white">
+                    <Sparkles className="w-4 h-4 text-sky-300 shrink-0" />
+                    <span>{t('canvasBg.reactive')}</span>
+                  </div>
+                  <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+                    {t('canvasBg.reactiveDesc')}
+                  </p>
+                </button>
+              </div>
             </div>
-            <p className="text-[11px] text-zinc-400 leading-relaxed">
-              {t('settings.backgroundArchNote')}
-            </p>
+
+            <div className="space-y-3">
+              <h2 className="font-display text-base font-semibold text-white">
+                {t('settings.backgroundTitle')}
+              </h2>
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-3">
+                {backgroundModes.map((mode) => {
+                  const active = draft.backgroundMode === mode.id;
+                  return (
+                    <button
+                      key={mode.id}
+                      type="button"
+                      onClick={() => updateDraft({ backgroundMode: mode.id })}
+                      className={`p-4 rounded-2xl text-left transition-all border ${
+                        active
+                          ? 'bg-white/15 border-white/30'
+                          : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
+                      }`}
+                    >
+                      <p className="text-sm font-semibold text-white">
+                        {mode.title}
+                      </p>
+                      <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
+                        {mode.desc}
+                      </p>
+                    </button>
+                  );
+                })}
+              </div>
+              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                {t('settings.backgroundArchNote')}
+              </p>
+            </div>
           </section>
         )}
 

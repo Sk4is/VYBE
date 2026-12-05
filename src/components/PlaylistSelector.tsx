@@ -272,7 +272,7 @@ export function PlaylistSelector({
           e.stopPropagation();
           handleChoose(item);
         }}
-        className={`w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors min-w-0 ${
+        className={`w-full min-h-[44px] sm:min-h-0 flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-left transition-colors min-w-0 ${
           isSelected
             ? 'bg-white/16 text-white ring-1 ring-white/25'
             : isHighlighted
@@ -314,7 +314,7 @@ export function PlaylistSelector({
           setOpen((v) => !v);
         }}
         onKeyDown={handleKeyDown}
-        className="w-full min-w-0 flex items-center gap-2.5 px-2.5 py-2 rounded-2xl vybe-glass-subtle hover:bg-white/12 border border-white/12 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
+        className="w-full min-h-[44px] sm:min-h-0 min-w-0 flex items-center gap-2.5 px-2.5 py-2 rounded-2xl vybe-glass-subtle hover:bg-white/12 border border-white/12 text-left transition-all focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/40"
       >
         {selectedItem ? (
           renderThumbnail(selectedItem, 'w-7 h-7')
@@ -369,7 +369,7 @@ export function PlaylistSelector({
                 onChange={(e) => setQuery(e.target.value)}
                 placeholder={t('queue.searchPlaylistsPlaceholder')}
                 aria-label={t('queue.searchPlaylistsPlaceholder')}
-                className="w-full pl-8 pr-7 py-1.5 rounded-xl bg-white/[0.08] border border-white/12 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/35"
+                className="w-full pl-8 pr-7 py-2 sm:py-1.5 rounded-xl bg-white/[0.08] border border-white/12 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:ring-1 focus:ring-white/35"
               />
               {query && (
                 <button

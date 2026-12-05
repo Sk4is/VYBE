@@ -270,6 +270,64 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
   },
 };
 
+export const MOBILE_DEFAULT_LAYOUT_GEOMETRIES: Record<
+  LayoutPresetId,
+  Partial<Record<LayoutModuleId, PanelGeometry>>
+> = {
+  'cinematic-minimal': {
+    clock: { xPct: 50, yPct: 17, wPct: 88, hPct: 16, visible: true },
+    carousel: { xPct: 50, yPct: 49, wPct: 94, hPct: 43, visible: true },
+    queue: { xPct: 50, yPct: 50, wPct: 90, hPct: 54, visible: true },
+    progress: { xPct: 50, yPct: 80.5, wPct: 90, hPct: 4.5, visible: true },
+    controls: { xPct: 50, yPct: 89.5, wPct: 94, hPct: 8.5, visible: true },
+  },
+  'ultra-minimal': {
+    clock: { xPct: 50, yPct: 16.5, wPct: 86, hPct: 15, visible: true },
+    aetherStage: { xPct: 50, yPct: 49, wPct: 92, hPct: 46, visible: true },
+    queue: { xPct: 50, yPct: 50, wPct: 90, hPct: 54, visible: true },
+    progress: { xPct: 50, yPct: 80.5, wPct: 90, hPct: 4.2, visible: true },
+    controls: { xPct: 50, yPct: 89.5, wPct: 94, hPct: 8.2, visible: true },
+  },
+  aether: {
+    clock: { xPct: 50, yPct: 16.5, wPct: 86, hPct: 15, visible: true },
+    aetherStage: { xPct: 50, yPct: 49, wPct: 92, hPct: 46, visible: true },
+    queue: { xPct: 50, yPct: 50, wPct: 90, hPct: 54, visible: true },
+    progress: { xPct: 50, yPct: 80.5, wPct: 90, hPct: 4.2, visible: true },
+    controls: { xPct: 50, yPct: 89.5, wPct: 94, hPct: 8.2, visible: true },
+  },
+  nocturne: {
+    clock: { xPct: 50, yPct: 16.5, wPct: 86, hPct: 15, visible: true },
+    nocturneStage: { xPct: 50, yPct: 49, wPct: 92, hPct: 46, visible: true },
+    queue: { xPct: 50, yPct: 50, wPct: 90, hPct: 54, visible: true },
+    progress: { xPct: 50, yPct: 80.5, wPct: 90, hPct: 4.2, visible: true },
+    controls: { xPct: 50, yPct: 89.5, wPct: 94, hPct: 8.5, visible: true },
+  },
+  'orbit-player': {
+    clock: { xPct: 50, yPct: 16, wPct: 86, hPct: 14, visible: true },
+    orbit: { xPct: 50, yPct: 48.5, wPct: 92, hPct: 48, visible: true },
+    queue: { xPct: 50, yPct: 50, wPct: 90, hPct: 54, visible: true },
+    progress: { xPct: 50, yPct: 80.5, wPct: 90, hPct: 4.5, visible: true },
+    controls: { xPct: 50, yPct: 89.5, wPct: 94, hPct: 8.5, visible: true },
+  },
+  'floating-studio': {
+    clock: { xPct: 50, yPct: 15.5, wPct: 88, hPct: 14, visible: true },
+    nowPlaying: { xPct: 50, yPct: 31, wPct: 90, hPct: 15, visible: false },
+    queue: { xPct: 50, yPct: 50, wPct: 90, hPct: 54, visible: false },
+    carousel: { xPct: 50, yPct: 38, wPct: 94, hPct: 30, visible: true },
+    lyrics: { xPct: 50, yPct: 65, wPct: 92, hPct: 24, visible: true },
+    progress: { xPct: 50, yPct: 80.5, wPct: 90, hPct: 4.5, visible: true },
+    controls: { xPct: 50, yPct: 89.5, wPct: 94, hPct: 8.5, visible: true },
+  },
+  'music-hub': {
+    sourceSelector: { xPct: 50, yPct: 21, wPct: 92, hPct: 18, visible: false },
+    nowPlaying: { xPct: 50, yPct: 22, wPct: 92, hPct: 16, visible: true },
+    searchPanel: { xPct: 50, yPct: 53, wPct: 92, hPct: 44, visible: true },
+    queue: { xPct: 50, yPct: 50, wPct: 90, hPct: 54, visible: false },
+    progress: { xPct: 50, yPct: 80.5, wPct: 90, hPct: 4.5, visible: true },
+    controls: { xPct: 50, yPct: 89.5, wPct: 94, hPct: 8.5, visible: true },
+  },
+};
+
 export interface PlaybackBarPresetMeta {
   id: PlaybackBarPresetId;
   name: string;
@@ -570,8 +628,22 @@ export function createDefaultClockConfig(
 
 export function getModuleDefaultGeometry(
   preset: LayoutPresetId,
-  moduleId: LayoutModuleId
+  moduleId: LayoutModuleId,
+  isMobile = false
 ): PanelGeometry {
+  if (isMobile) {
+    return (
+      MOBILE_DEFAULT_LAYOUT_GEOMETRIES[preset]?.[moduleId] ??
+      MOBILE_DEFAULT_LAYOUT_GEOMETRIES['cinematic-minimal'][moduleId] ??
+      DEFAULT_LAYOUT_GEOMETRIES[preset]?.[moduleId] ?? {
+        xPct: 50,
+        yPct: 50,
+        wPct: 90,
+        hPct: 28,
+        visible: true,
+      }
+    );
+  }
   return (
     DEFAULT_LAYOUT_GEOMETRIES[preset]?.[moduleId] ??
     DEFAULT_LAYOUT_GEOMETRIES['cinematic-minimal'][moduleId] ?? {

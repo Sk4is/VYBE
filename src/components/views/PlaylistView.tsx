@@ -373,9 +373,9 @@ export function PlaylistView() {
         initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
-        className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+        className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
       >
-        <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-6">
+        <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
           <div className="flex items-center justify-between">
             <button
               type="button"
@@ -686,12 +686,12 @@ export function PlaylistView() {
                                   : 'hover:bg-white/[0.06]'
                           }`}
                         >
-                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                          <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                             {canReorderSpotify && (
                               <span
                                 title={t('playlist.dragToReorder')}
                                 onClick={(e) => e.stopPropagation()}
-                                className="text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
+                                className="hidden sm:inline-flex text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
                               >
                                 <GripVertical className="w-3.5 h-3.5" />
                               </span>
@@ -750,7 +750,7 @@ export function PlaylistView() {
                                 ? t('common.removeFavorite')
                                 : t('common.favorite')
                             }
-                            className={`p-1.5 rounded-lg ${
+                            className={`p-2 sm:p-1.5 rounded-lg ${
                               liked
                                 ? 'text-rose-400'
                                 : 'text-zinc-400 hover:text-white'
@@ -765,7 +765,7 @@ export function PlaylistView() {
                             onClick={() => playNext(track.id, track)}
                             title={t('common.playNext')}
                             aria-label={t('common.playNext')}
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                           >
                             <CornerDownRight className="w-4 h-4" />
                           </button>
@@ -774,7 +774,7 @@ export function PlaylistView() {
                             onClick={() => addToQueue(track.id, track)}
                             title={t('common.addToQueue')}
                             aria-label={t('common.addToQueue')}
-                            className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                            className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                           >
                             <ListPlus className="w-4 h-4" />
                           </button>
@@ -895,9 +895,9 @@ export function PlaylistView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
-      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-6">
+      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
         <div className="flex items-center justify-between">
           <button
             type="button"
@@ -1028,7 +1028,7 @@ export function PlaylistView() {
                   <span>{t('common.delete')}</span>
                 </button>
               ) : (
-                <div className="flex items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/30">
+                <div className="flex flex-wrap items-center gap-2 px-3 py-1.5 rounded-xl bg-rose-500/20 border border-rose-400/30 max-w-full">
                   <span className="text-xs text-rose-200">
                     {t('playlist.deleteQuestion')}
                   </span>
@@ -1156,12 +1156,12 @@ export function PlaylistView() {
                             : 'hover:bg-white/[0.06]'
                     }`}
                   >
-                    <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                    <div className="flex items-center gap-2 sm:gap-3 min-w-0 flex-1">
                       {canReorderLocal && (
                         <span
                           title={t('playlist.dragToReorder')}
                           onClick={(e) => e.stopPropagation()}
-                          className="text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
+                          className="hidden sm:inline-flex text-zinc-500 group-hover:text-zinc-300 cursor-grab active:cursor-grabbing shrink-0"
                         >
                           <GripVertical className="w-3.5 h-3.5" />
                         </span>
@@ -1223,7 +1223,7 @@ export function PlaylistView() {
                             ? t('common.removeFavorite')
                             : t('common.favorite')
                         }
-                        className={`p-1.5 rounded-lg ${
+                        className={`p-2 sm:p-1.5 rounded-lg ${
                           liked
                             ? 'text-rose-400'
                             : 'text-zinc-400 hover:text-white'
@@ -1238,7 +1238,7 @@ export function PlaylistView() {
                         onClick={() => playNext(track.id, track)}
                         title={t('common.playNext')}
                         aria-label={t('common.playNext')}
-                        className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                        className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                       >
                         <CornerDownRight className="w-4 h-4" />
                       </button>
@@ -1247,7 +1247,7 @@ export function PlaylistView() {
                         onClick={() => addToQueue(track.id, track)}
                         title={t('common.addToQueue')}
                         aria-label={t('common.addToQueue')}
-                        className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                        className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                       >
                         <ListPlus className="w-4 h-4" />
                       </button>

@@ -64,6 +64,7 @@ import {
   MODULE_CONSTRAINTS,
   PLAYBACK_BAR_PRESETS,
 } from '../data/layoutPresets';
+import { clearAllPersistentCache } from '../services/persistentCache';
 import {
   Album,
   AppLanguage,
@@ -71,11 +72,15 @@ import {
   Artist,
   AudioBandLevels,
   BackgroundMode,
+  CanvasBackgroundMode,
+  CanvasLayout,
   ClockConfig,
   HomeSurfaceMode,
   LayoutModuleId,
   LayoutPresetId,
   LeftPanelMode,
+  LibraryTabId,
+  LocalMigrationSummary,
   LyricsCandidate,
   LyricsState,
   ManualQueueItem,
@@ -105,6 +110,7 @@ import {
   Track,
   TrackLyricsOverride,
   TrackMetadataOverride,
+  UserAccountDataPayload,
   VideoDockCorner,
   VideoSizePreset,
   VideoWindowState,
@@ -115,6 +121,7 @@ import {
   VisualizerPresentation,
   VisualizerReducedMotionMode,
   VybeSettings,
+  VybeUserProfile,
 } from '../types/music';
 
 const STORAGE_KEYS = {
@@ -173,13 +180,18 @@ export const VIDEO_SIZE_PRESETS: Record<
   large: { widthPx: 620, heightPx: 349 },
 };
 
+const LANG_PREF_KEY = 'vybe_lang_pref_v1';
+
 const DEFAULT_SETTINGS: VybeSettings = {
   language: 'en',
   visualMode: 'normal',
+  canvasLayout: 'original',
+  canvasBackgroundMode: 'spotify-canvas',
   backgroundMode: 'visualizer',
   visibilityMode: 'always',
   layoutPreset: 'cinematic-minimal',
   layoutsByPreset: {},
+  mobileLayoutsByPreset: {},
   clockByPreset: {},
   playbackBarByPreset: {},
   visualizer: createDefaultVisualizerConfig('cinematic-minimal'),
@@ -445,13 +457,18 @@ function clampVideoWindow(
 
 function clampGeometry(
   moduleId: LayoutModuleId,
-  geom: PanelGeometry
+  geom: PanelGeometry,
+  isMobile = false
 ): PanelGeometry {
   const c = MODULE_CONSTRAINTS[moduleId];
-  const rawW = Number.isFinite(geom.wPct) ? (geom.wPct as number) : 26;
+  const rawW = Number.isFinite(geom.wPct) ? (geom.wPct as number) : isMobile ? 90 : 26;
   const rawH = Number.isFinite(geom.hPct) ? (geom.hPct as number) : 24;
-  const wPct = Math.max(c.minW, Math.min(c.maxW, rawW));
-  const hPct = Math.max(c.minH, Math.min(c.maxH, rawH));
+  const minW = isMobile ? Math.min(c.minW, 44) : c.minW;
+  const maxW = isMobile ? 98 : c.maxW;
+  const minH = isMobile ? Math.min(c.minH, 10) : c.minH;
+  const maxH = isMobile ? Math.max(c.maxH, 68) : c.maxH;
+  const wPct = Math.max(minW, Math.min(maxW, rawW));
+  const hPct = Math.max(minH, Math.min(maxH, rawH));
   const halfW = wPct / 2;
   const halfH = hPct / 2;
   const rawX = Number.isFinite(geom.xPct) ? geom.xPct : 50;
@@ -467,11 +484,24 @@ function clampGeometry(
   };
 }
 
-function readNormalizedSettings(): VybeSettings {
+function readPreferredLanguage(): AppLanguage {
   try {
-    const raw = localStorage.getItem(STORAGE_KEYS.settings);
-    if (!raw) return DEFAULT_SETTINGS;
-    const parsed = JSON.parse(raw) as Partial<VybeSettings> & {
+    const saved = localStorage.getItem(LANG_PREF_KEY);
+    if (saved === 'es' || saved === 'en') return saved;
+  } catch {
+    // Ignore storage access errors
+  }
+  return 'en';
+}
+
+function normalizeVybeSettings(
+  parsedRaw?: Partial<VybeSettings> | null
+): VybeSettings {
+  try {
+    if (!parsedRaw || typeof parsedRaw !== 'object') {
+      return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
+    }
+    const parsed = parsedRaw as Partial<VybeSettings> & {
       visibilityMode?: string;
       activeMusicSource?: string;
     };
@@ -581,6 +611,32 @@ function readNormalizedSettings(): VybeSettings {
       }
     }
 
+    const mobileLayoutsByPreset: NonNullable<VybeSettings['mobileLayoutsByPreset']> = {};
+    if (parsed.mobileLayoutsByPreset && typeof parsed.mobileLayoutsByPreset === 'object') {
+      for (const [presetKey, modMap] of Object.entries(parsed.mobileLayoutsByPreset)) {
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !modMap) {
+          continue;
+        }
+        const safeModMap: Partial<Record<LayoutModuleId, PanelGeometry>> = {};
+        for (const [modKey, geom] of Object.entries(modMap)) {
+          if (
+            geom &&
+            typeof geom === 'object' &&
+            typeof geom.xPct === 'number' &&
+            typeof geom.yPct === 'number' &&
+            modKey in MODULE_CONSTRAINTS
+          ) {
+            safeModMap[modKey as LayoutModuleId] = clampGeometry(
+              modKey as LayoutModuleId,
+              geom,
+              true
+            );
+          }
+        }
+        mobileLayoutsByPreset[presetKey as LayoutPresetId] = safeModMap;
+      }
+    }
+
     const clockByPreset: VybeSettings['clockByPreset'] = {};
     if (parsed.clockByPreset && typeof parsed.clockByPreset === 'object') {
       for (const [presetKey, cfg] of Object.entries(parsed.clockByPreset)) {
@@ -687,14 +743,29 @@ function readNormalizedSettings(): VybeSettings {
     const validLanguage: AppLanguage =
       parsed.language === 'es' ? 'es' : 'en';
 
+    const validCanvasLayout: CanvasLayout =
+      parsed.canvasLayout === 'lateral' ||
+      parsed.canvasLayout === 'diffuse' ||
+      parsed.canvasLayout === 'stage' ||
+      parsed.canvasLayout === 'fullscreen' ||
+      parsed.canvasLayout === 'original'
+        ? parsed.canvasLayout
+        : 'original';
+
+    const validCanvasBackgroundMode: CanvasBackgroundMode =
+      parsed.canvasBackgroundMode === 'reactive' ? 'reactive' : 'spotify-canvas';
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
       language: validLanguage,
+      canvasLayout: validCanvasLayout,
+      canvasBackgroundMode: validCanvasBackgroundMode,
       visibilityMode,
       backgroundMode,
       layoutPreset: validPreset,
       layoutsByPreset,
+      mobileLayoutsByPreset,
       clockByPreset,
       playbackBarByPreset,
       visualizer: normalizedActiveVis,
@@ -724,7 +795,86 @@ function readNormalizedSettings(): VybeSettings {
       borderGlowIntensity: normalizedActiveVis.glowIntensity,
     };
   } catch {
-    return DEFAULT_SETTINGS;
+    return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
+  }
+}
+
+function readUserScopedStorage<T>(
+  userId: string,
+  suffix: string,
+  fallback: T
+): T {
+  return readStorage<T>(`vybe_u_${userId}_${suffix}`, fallback);
+}
+
+function writeUserScopedStorage(userId: string, suffix: string, value: unknown): void {
+  try {
+    localStorage.setItem(`vybe_u_${userId}_${suffix}`, JSON.stringify(value));
+  } catch {
+    // Ignore storage quota errors
+  }
+}
+
+function readLegacyMigrationBundle(): {
+  summary: LocalMigrationSummary;
+  payload: UserAccountDataPayload;
+} | null {
+  try {
+    const rawSettings = localStorage.getItem(STORAGE_KEYS.settings);
+    const favs = readStorage<string[]>(STORAGE_KEYS.favorites, []).filter(
+      (id) => !isLegacyDemoOrYouTubeId(id)
+    );
+    const savedAlbs = readStorage<string[]>(STORAGE_KEYS.savedAlbums, []).filter(
+      (id) => !LEGACY_DEMO_ALBUM_IDS.has(id)
+    );
+    const playlists = readStorage<Playlist[]>(STORAGE_KEYS.playlists, []).filter(
+      (pl) => pl && pl.id !== 'pl-late-night' && pl.id !== 'pl-daylight'
+    );
+    const lyricsOverrides = readStorage<Record<string, TrackLyricsOverride>>(
+      STORAGE_KEYS.lyricsOverrides,
+      {}
+    );
+    const metadataOverrides = readStorage<Record<string, TrackMetadataOverride>>(
+      STORAGE_KEYS.metadataOverrides,
+      {}
+    );
+    const trackCache = readStorage<Record<string, Track>>(
+      STORAGE_KEYS.trackCache,
+      {}
+    );
+    const parsedSettings = rawSettings
+      ? (JSON.parse(rawSettings) as VybeSettings)
+      : undefined;
+
+    const hasCustomSettings = Boolean(rawSettings);
+    if (
+      playlists.length === 0 &&
+      favs.length === 0 &&
+      savedAlbs.length === 0 &&
+      !hasCustomSettings
+    ) {
+      return null;
+    }
+
+    return {
+      summary: {
+        playlistsCount: playlists.length,
+        favoritesCount: favs.length,
+        savedAlbumsCount: savedAlbs.length,
+        hasCustomSettings,
+      },
+      payload: {
+        settings: parsedSettings,
+        favorites: favs,
+        savedAlbums: savedAlbs,
+        playlists,
+        lyricsOverrides,
+        metadataOverrides,
+        trackCache,
+      },
+    };
+  } catch {
+    return null;
   }
 }
 
@@ -986,6 +1136,8 @@ interface VybeContextValue {
   selectedArtistId: string | null;
   selectedArtistName: string | null;
   selectedPlaylistId: string | null;
+  libraryTab: LibraryTabId;
+  setLibraryTab: (tab: LibraryTabId) => void;
   searchQuery: string;
   setSearchQuery: (q: string) => void;
   canGoBack: boolean;
@@ -997,6 +1149,7 @@ interface VybeContextValue {
       artistId?: string;
       artistName?: string;
       playlistId?: string;
+      libraryTab?: LibraryTabId;
     }
   ) => void;
 
@@ -1008,9 +1161,11 @@ interface VybeContextValue {
   replaceSettings: (next: VybeSettings) => void;
   resetAllSettings: () => void;
   setVisualMode: (mode: VisualMode) => void;
+  setCanvasBackgroundMode: (mode: CanvasBackgroundMode) => void;
   setBackgroundMode: (mode: BackgroundMode) => void;
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
+  isMobileViewport: boolean;
 
   // Modular Interface Presets, Live Previews, Drag-and-Drop Editor, Clock & Playback Bar Customization
   isEditingLayout: boolean;
@@ -1056,6 +1211,48 @@ interface VybeContextValue {
   revealControls: () => void;
   hideControlsManually: () => void;
   setMenuInteracting: (interacting: boolean) => void;
+
+  // Multi-User Account, Session & Migration
+  user: VybeUserProfile | null;
+  authLoading: boolean;
+  authModalOpen: 'login' | 'signup' | 'forgot' | null;
+  setAuthModalOpen: (mode: 'login' | 'signup' | 'forgot' | null) => void;
+  accountModalOpen: boolean;
+  setAccountModalOpen: (open: boolean) => void;
+  pendingRecoveryKey: string | null;
+  dismissPendingRecoveryKey: () => void;
+  pendingLocalMigration: LocalMigrationSummary | null;
+  importLocalDataToAccount: () => Promise<boolean>;
+  dismissLocalMigration: () => void;
+  login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  register: (
+    displayName: string,
+    email: string,
+    password: string
+  ) => Promise<{ ok: boolean; recoveryKey?: string; error?: string }>;
+  logout: () => Promise<void>;
+  forgotPassword: (email: string) => Promise<{
+    ok: boolean;
+    emailConfigured?: boolean;
+    canResetWithRecoveryKey?: boolean;
+    message?: string;
+    error?: string;
+  }>;
+  resetPassword: (params: {
+    email?: string;
+    recoveryKey?: string;
+    resetToken?: string;
+    newPassword: string;
+  }) => Promise<{ ok: boolean; recoveryKey?: string; error?: string }>;
+  updateProfile: (patch: {
+    displayName?: string;
+    email?: string;
+    currentPassword?: string;
+    newPassword?: string;
+    regenerateRecoveryKey?: boolean;
+  }) => Promise<{ ok: boolean; recoveryKey?: string; error?: string }>;
+  exportAccountData: () => Promise<boolean>;
+  deleteAccount: (password: string) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const VybeContext = createContext<VybeContextValue | null>(null);
@@ -1066,41 +1263,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     return true;
   }, []);
 
-  const [settings, setSettings] = useState<VybeSettings>(() =>
-    readNormalizedSettings()
-  );
+  const [user, setUser] = useState<VybeUserProfile | null>(null);
+  const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [authModalOpen, setAuthModalOpen] = useState<
+    'login' | 'signup' | 'forgot' | null
+  >(null);
+  const [accountModalOpen, setAccountModalOpen] = useState<boolean>(false);
+  const [pendingRecoveryKey, setPendingRecoveryKey] = useState<string | null>(null);
+  const [pendingLocalMigration, setPendingLocalMigration] =
+    useState<LocalMigrationSummary | null>(null);
+  const hydratedUserIdRef = useRef<string | null>(null);
+
+  const [settings, setSettings] = useState<VybeSettings>(() => ({
+    ...DEFAULT_SETTINGS,
+    language: readPreferredLanguage(),
+  }));
   const [previewSettings, setPreviewSettings] = useState<VybeSettings | null>(
     null
   );
   const effectiveSettings = previewSettings ?? settings;
-  const [favorites, setFavorites] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.favorites, [])
-  );
-  const [savedAlbums, setSavedAlbums] = useState<string[]>(() =>
-    readStorage<string[]>(STORAGE_KEYS.savedAlbums, [])
-  );
-  const [playlists, setPlaylists] = useState<Playlist[]>(() =>
-    readStorage<Playlist[]>(STORAGE_KEYS.playlists, [])
-  );
-  const [savedTrackMap, setSavedTrackMap] = useState<Record<string, Track>>(
-    () => readStorage<Record<string, Track>>(STORAGE_KEYS.trackCache, {})
-  );
+  const [favorites, setFavorites] = useState<string[]>([]);
+  const [savedAlbums, setSavedAlbums] = useState<string[]>([]);
+  const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [savedTrackMap, setSavedTrackMap] = useState<Record<string, Track>>({});
   const [lyricsOverrides, setLyricsOverrides] = useState<
     Record<string, TrackLyricsOverride>
-  >(() =>
-    readStorage<Record<string, TrackLyricsOverride>>(
-      STORAGE_KEYS.lyricsOverrides,
-      {}
-    )
-  );
+  >({});
   const [metadataOverrides, setMetadataOverrides] = useState<
     Record<string, TrackMetadataOverride>
-  >(() =>
-    readStorage<Record<string, TrackMetadataOverride>>(
-      STORAGE_KEYS.metadataOverrides,
-      {}
-    )
-  );
+  >({});
 
   // Spotify status, SDK, DRM Compatibility, Connect devices, Home Feed & active artist releases
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusInfo | null>(
@@ -1185,7 +1376,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [shuffle, setShuffle] = useState<boolean>(false);
   const [repeat, setRepeat] = useState<RepeatMode>('all');
   const [isMuted, setIsMuted] = useState<boolean>(false);
-  const [isQueueOpen, setIsQueueOpen] = useState<boolean>(true);
+  const [isQueueOpen, setIsQueueOpen] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  );
+  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
+    typeof window !== 'undefined' ? window.innerWidth < 768 : false
+  );
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    window.addEventListener('resize', onResize, { passive: true });
+    return () => window.removeEventListener('resize', onResize);
+  }, []);
   const [carouselIndex, setCarouselIndex] = useState<number>(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [lastPlaylistContext, setLastPlaylistContext] =
@@ -1210,6 +1412,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
     null
   );
+  const [libraryTab, setLibraryTab] = useState<LibraryTabId>('favorites');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
 
@@ -1601,111 +1804,332 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
 
-  // Initial Spotify status, DRM capability probe & home feed load
+  const pruneTrackMapForPersistence = useCallback(
+    (
+      trackMap: Record<string, Track>,
+      favIds: string[],
+      plList: Playlist[]
+    ): Record<string, Track> => {
+      const keepIds = new Set<string>([
+        ...favIds,
+        ...manualQueue.map((m) => m.trackId),
+        ...queue,
+        ...(currentTrackId ? [currentTrackId] : []),
+        ...plList.flatMap((p) => p.trackIds),
+      ]);
+      const pruned: Record<string, Track> = {};
+      for (const id of keepIds) {
+        const tr = trackMap[id];
+        if (tr) pruned[id] = tr;
+      }
+      return pruned;
+    },
+    [manualQueue, queue, currentTrackId]
+  );
+
+  const resetClientSessionState = useCallback((preserveLanguage = true) => {
+    hydratedUserIdRef.current = null;
+    try {
+      if (spotifySdkRef.current) {
+        spotifySdkRef.current.destroy();
+        spotifySdkRef.current = null;
+      }
+    } catch {
+      // Ignore SDK disconnect error
+    }
+    if (previewAudioRef.current) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.src = '';
+    }
+    if (audioRef.current) {
+      audioRef.current.pause();
+    }
+    spotifyActiveModeRef.current = 'none';
+    loadedSpotifyTrackIdRef.current = null;
+    liveRegisteredTracksRef.current.clear();
+    queueRef.current = [];
+    queueIndexRef.current = -1;
+    setQueue([]);
+    setQueueIndex(-1);
+    setManualQueue([]);
+    setCurrentTrackId(null);
+    setIsPlaying(false);
+    setCurrentTime(0);
+    setDuration(0);
+    setPlaybackError(null);
+    setSpotifyStatus(null);
+    setSpotifyDevices([]);
+    setSelectedConnectDeviceId(null);
+    setHomeFeed(null);
+    setHomeFeedError(null);
+    setRecentlyPlayedHistory([]);
+    setArtistReleases([]);
+    setActiveView('home');
+    setHomeSurfaceMode('stage');
+    setHistory([]);
+    setPreviewSettings(null);
+    setFavorites([]);
+    setSavedAlbums([]);
+    setPlaylists([]);
+    setSavedTrackMap({});
+    setLyricsOverrides({});
+    setMetadataOverrides({});
+    setPendingLocalMigration(null);
+    setSettings((prev) => ({
+      ...DEFAULT_SETTINGS,
+      language: preserveLanguage ? prev.language : readPreferredLanguage(),
+    }));
+  }, []);
+
+  const hydrateUserAccount = useCallback(
+    async (nextUser: VybeUserProfile) => {
+      hydratedUserIdRef.current = null;
+      await clearAllPersistentCache();
+
+      const preferredLang = readPreferredLanguage();
+      let appliedServerState = false;
+
+      try {
+        const res = await fetch('/api/user/data', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (res.ok) {
+          const data = (await res.json()) as UserAccountDataPayload & {
+            hasSavedState?: boolean;
+          };
+          if (data.hasSavedState) {
+            appliedServerState = true;
+            setSettings(
+              normalizeVybeSettings(
+                data.settings ?? { ...DEFAULT_SETTINGS, language: preferredLang }
+              )
+            );
+            setFavorites(Array.isArray(data.favorites) ? data.favorites : []);
+            setSavedAlbums(Array.isArray(data.savedAlbums) ? data.savedAlbums : []);
+            setPlaylists(Array.isArray(data.playlists) ? data.playlists : []);
+            setLyricsOverrides(
+              data.lyricsOverrides && typeof data.lyricsOverrides === 'object'
+                ? data.lyricsOverrides
+                : {}
+            );
+            setMetadataOverrides(
+              data.metadataOverrides && typeof data.metadataOverrides === 'object'
+                ? data.metadataOverrides
+                : {}
+            );
+            setSavedTrackMap(
+              data.trackCache && typeof data.trackCache === 'object'
+                ? data.trackCache
+                : {}
+            );
+          }
+        }
+      } catch {
+        // Fallback to user-scoped offline cache if server transiently unavailable
+        const cachedSettings = readUserScopedStorage<VybeSettings | null>(
+          nextUser.id,
+          'settings',
+          null
+        );
+        if (cachedSettings) {
+          appliedServerState = true;
+          setSettings(normalizeVybeSettings(cachedSettings));
+          setFavorites(readUserScopedStorage<string[]>(nextUser.id, 'favorites', []));
+          setSavedAlbums(
+            readUserScopedStorage<string[]>(nextUser.id, 'savedAlbums', [])
+          );
+          setPlaylists(readUserScopedStorage<Playlist[]>(nextUser.id, 'playlists', []));
+          setLyricsOverrides(
+            readUserScopedStorage<Record<string, TrackLyricsOverride>>(
+              nextUser.id,
+              'lyricsOverrides',
+              {}
+            )
+          );
+          setMetadataOverrides(
+            readUserScopedStorage<Record<string, TrackMetadataOverride>>(
+              nextUser.id,
+              'metadataOverrides',
+              {}
+            )
+          );
+          setSavedTrackMap(
+            readUserScopedStorage<Record<string, Track>>(nextUser.id, 'trackCache', {})
+          );
+        }
+      }
+
+      if (!appliedServerState) {
+        setSettings({ ...DEFAULT_SETTINGS, language: preferredLang });
+        setFavorites([]);
+        setSavedAlbums([]);
+        setPlaylists([]);
+        setLyricsOverrides({});
+        setMetadataOverrides({});
+        setSavedTrackMap({});
+
+        let dismissed = false;
+        try {
+          dismissed = Boolean(
+            localStorage.getItem(`vybe_mig_done_${nextUser.id}`) ||
+              localStorage.getItem('vybe_mig_imported_global')
+          );
+        } catch {
+          dismissed = false;
+        }
+        if (!dismissed) {
+          const legacy = readLegacyMigrationBundle();
+          if (legacy) {
+            setPendingLocalMigration(legacy.summary);
+          }
+        }
+      } else {
+        setPendingLocalMigration(null);
+      }
+
+      hydratedUserIdRef.current = nextUser.id;
+      setUser(nextUser);
+      await refreshSpotifyStatus();
+    },
+    [refreshSpotifyStatus]
+  );
+
+  // Initial auth bootstrap, DRM capability probe & session hydration
   useEffect(() => {
+    let active = true;
     const controller = new AbortController();
     void refreshSpotifyCompatibility();
-    fetchSpotifyStatus(controller.signal).then((st) => {
-      if (controller.signal.aborted) return;
-      setSpotifyStatus(st);
-      if (st.authenticated) {
-        void refreshHomeFeed(false);
-        void refreshRecentlyPlayed(false);
-        void refreshSpotifyDevices();
-      }
-    });
-    return () => controller.abort();
-  }, [
-    refreshHomeFeed,
-    refreshRecentlyPlayed,
-    refreshSpotifyCompatibility,
-    refreshSpotifyDevices,
-  ]);
 
-  // Keep <html lang="..."> synced with active/previewed language
+    (async () => {
+      try {
+        const res = await fetch('/api/auth/me', {
+          credentials: 'include',
+          cache: 'no-store',
+          signal: controller.signal,
+        });
+        if (!active) return;
+        if (res.ok) {
+          const body = (await res.json()) as {
+            authenticated?: boolean;
+            user?: VybeUserProfile | null;
+          };
+          if (body.authenticated && body.user) {
+            await hydrateUserAccount(body.user);
+          } else {
+            setUser(null);
+          }
+        }
+      } catch {
+        // Offline or aborted
+      } finally {
+        if (active) setAuthLoading(false);
+      }
+    })();
+
+    return () => {
+      active = false;
+      controller.abort();
+    };
+  }, [hydrateUserAccount, refreshSpotifyCompatibility]);
+
+  // Keep <html lang="..."> & preferred landing language synced
   useEffect(() => {
     if (typeof document !== 'undefined') {
       document.documentElement.lang = effectiveSettings.language === 'es' ? 'es' : 'en';
     }
-  }, [effectiveSettings.language]);
-
-  // Persist committed settings only (never persist transient live preview)
-  useEffect(() => {
     try {
-      localStorage.setItem(STORAGE_KEYS.settings, JSON.stringify(settings));
+      localStorage.setItem(LANG_PREF_KEY, settings.language);
     } catch {
       // Ignore
     }
-  }, [settings]);
+  }, [effectiveSettings.language, settings.language]);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.favorites, JSON.stringify(favorites));
-    } catch {
-      // Ignore
-    }
-  }, [favorites]);
+  const syncUserPayloadRef = useRef<{
+    userId: string;
+    payload: UserAccountDataPayload;
+  } | null>(null);
 
+  // Auto-save authenticated user preferences & library to DB + user-scoped offline backup
   useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.savedAlbums,
-        JSON.stringify(savedAlbums)
-      );
-    } catch {
-      // Ignore
-    }
-  }, [savedAlbums]);
+    if (!user || hydratedUserIdRef.current !== user.id) return;
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(STORAGE_KEYS.playlists, JSON.stringify(playlists));
-    } catch {
-      // Ignore
-    }
-  }, [playlists]);
+    const prunedTracks = pruneTrackMapForPersistence(
+      savedTrackMap,
+      favorites,
+      playlists
+    );
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.lyricsOverrides,
-        JSON.stringify(lyricsOverrides)
-      );
-    } catch {
-      // Ignore
-    }
-  }, [lyricsOverrides]);
+    writeUserScopedStorage(user.id, 'settings', settings);
+    writeUserScopedStorage(user.id, 'favorites', favorites);
+    writeUserScopedStorage(user.id, 'savedAlbums', savedAlbums);
+    writeUserScopedStorage(user.id, 'playlists', playlists);
+    writeUserScopedStorage(user.id, 'lyricsOverrides', lyricsOverrides);
+    writeUserScopedStorage(user.id, 'metadataOverrides', metadataOverrides);
+    writeUserScopedStorage(user.id, 'trackCache', prunedTracks);
 
-  useEffect(() => {
-    try {
-      localStorage.setItem(
-        STORAGE_KEYS.metadataOverrides,
-        JSON.stringify(metadataOverrides)
-      );
-    } catch {
-      // Ignore
-    }
-  }, [metadataOverrides]);
+    const payload: UserAccountDataPayload = {
+      settings,
+      favorites,
+      savedAlbums,
+      playlists,
+      lyricsOverrides,
+      metadataOverrides,
+      trackCache: prunedTracks,
+    };
 
-  useEffect(() => {
-    try {
-      const keepIds = new Set<string>([
-        ...favorites,
-        ...manualQueue.map((m) => m.trackId),
-        ...queue,
-        ...(currentTrackId ? [currentTrackId] : []),
-        ...playlists.flatMap((p) => p.trackIds),
-      ]);
-      const pruned: Record<string, Track> = {};
-      for (const id of keepIds) {
-        const tr = savedTrackMap[id];
-        if (tr) pruned[id] = tr;
+    syncUserPayloadRef.current = { userId: user.id, payload };
+
+    const timer = window.setTimeout(() => {
+      if (!syncUserPayloadRef.current || syncUserPayloadRef.current.userId !== user.id) {
+        return;
       }
-      localStorage.setItem(STORAGE_KEYS.trackCache, JSON.stringify(pruned));
-    } catch {
-      // Ignore
-    }
-  }, [savedTrackMap, favorites, manualQueue, queue, currentTrackId, playlists]);
+      void fetch('/api/user/data', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify(payload),
+      }).catch(() => {
+        // Offline resilient; retry on next edit or tab close
+      });
+    }, 850);
+
+    return () => window.clearTimeout(timer);
+  }, [
+    user,
+    settings,
+    favorites,
+    savedAlbums,
+    playlists,
+    lyricsOverrides,
+    metadataOverrides,
+    savedTrackMap,
+    pruneTrackMapForPersistence,
+  ]);
+
+  // Flush pending preferences reliably when page hides/closes
+  useEffect(() => {
+    const flushNow = () => {
+      const pending = syncUserPayloadRef.current;
+      if (!pending || hydratedUserIdRef.current !== pending.userId) return;
+      void fetch('/api/user/data', {
+        method: 'PUT',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        keepalive: true,
+        body: JSON.stringify(pending.payload),
+      }).catch(() => {});
+    };
+    const onVis = () => {
+      if (document.visibilityState === 'hidden') flushNow();
+    };
+    document.addEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', flushNow);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', flushNow);
+    };
+  }, []);
 
   // Load Spotify artist discography for the Carousel & Orbit Player with race-condition protection
   const artistReleasesReqSeqRef = useRef<number>(0);
@@ -5196,6 +5620,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         artistId?: string;
         artistName?: string;
         playlistId?: string;
+        libraryTab?: LibraryTabId;
       }
     ) => {
       setHistory((prev) => [
@@ -5213,6 +5638,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedArtistId(params?.artistId ?? null);
       setSelectedArtistName(params?.artistName ?? null);
       setSelectedPlaylistId(params?.playlistId ?? null);
+      if (view === 'library' && params?.libraryTab) {
+        setLibraryTab(params.libraryTab);
+      }
 
       if (view === 'playlist' && params?.playlistId) {
         const isSp = params.playlistId.startsWith('sp-pl-');
@@ -5329,6 +5757,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSettings((prev) => ({ ...prev, visualMode }));
   }, []);
 
+  const setCanvasBackgroundMode = useCallback(
+    (canvasBackgroundMode: CanvasBackgroundMode) => {
+      setSettings((prev) => ({ ...prev, canvasBackgroundMode }));
+    },
+    []
+  );
+
   const setBackgroundMode = useCallback((backgroundMode: BackgroundMode) => {
     setSettings((prev) => ({ ...prev, backgroundMode }));
   }, []);
@@ -5393,21 +5828,53 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const getModuleGeometry = useCallback(
     (moduleId: LayoutModuleId): PanelGeometry => {
       const preset = effectiveLayoutPreset;
+      if (isMobileViewport) {
+        const mobileCustom =
+          effectiveSettings.mobileLayoutsByPreset?.[preset]?.[moduleId];
+        const base =
+          mobileCustom ?? getModuleDefaultGeometry(preset, moduleId, true);
+        return clampGeometry(moduleId, base, true);
+      }
       const custom = effectiveSettings.layoutsByPreset?.[preset]?.[moduleId];
-      const base = custom ?? getModuleDefaultGeometry(preset, moduleId);
-      return clampGeometry(moduleId, base);
+      const base = custom ?? getModuleDefaultGeometry(preset, moduleId, false);
+      return clampGeometry(moduleId, base, false);
     },
-    [effectiveLayoutPreset, effectiveSettings.layoutsByPreset]
+    [
+      effectiveLayoutPreset,
+      effectiveSettings.layoutsByPreset,
+      effectiveSettings.mobileLayoutsByPreset,
+      isMobileViewport,
+    ]
   );
 
   const updateModuleGeometry = useCallback(
     (moduleId: LayoutModuleId, patch: Partial<PanelGeometry>) => {
       setSettings((prev) => {
         const preset = prev.layoutPreset;
+        if (isMobileViewport) {
+          const current =
+            prev.mobileLayoutsByPreset?.[preset]?.[moduleId] ??
+            getModuleDefaultGeometry(preset, moduleId, true);
+          const merged = clampGeometry(
+            moduleId,
+            { ...current, ...patch },
+            true
+          );
+          return {
+            ...prev,
+            mobileLayoutsByPreset: {
+              ...(prev.mobileLayoutsByPreset ?? {}),
+              [preset]: {
+                ...(prev.mobileLayoutsByPreset?.[preset] ?? {}),
+                [moduleId]: merged,
+              },
+            },
+          };
+        }
         const current =
           prev.layoutsByPreset?.[preset]?.[moduleId] ??
-          getModuleDefaultGeometry(preset, moduleId);
-        const merged = clampGeometry(moduleId, { ...current, ...patch });
+          getModuleDefaultGeometry(preset, moduleId, false);
+        const merged = clampGeometry(moduleId, { ...current, ...patch }, false);
         return {
           ...prev,
           layoutsByPreset: {
@@ -5420,13 +5887,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         };
       });
     },
-    []
+    [isMobileViewport]
   );
 
   const resetSelectedModule = useCallback(() => {
     if (!selectedLayoutModule) return;
     setSettings((prev) => {
       const preset = prev.layoutPreset;
+      if (isMobileViewport) {
+        const existingMap = {
+          ...(prev.mobileLayoutsByPreset?.[preset] ?? {}),
+        };
+        delete existingMap[selectedLayoutModule];
+        return {
+          ...prev,
+          mobileLayoutsByPreset: {
+            ...(prev.mobileLayoutsByPreset ?? {}),
+            [preset]: existingMap,
+          },
+        };
+      }
       const existingMap = { ...(prev.layoutsByPreset?.[preset] ?? {}) };
       delete existingMap[selectedLayoutModule];
       return {
@@ -5437,12 +5917,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         },
       };
     });
-  }, [selectedLayoutModule]);
+  }, [selectedLayoutModule, isMobileViewport]);
 
   const resetCurrentLayout = useCallback(() => {
     setSelectedLayoutModule(null);
     setSettings((prev) => {
       const preset = prev.layoutPreset;
+      if (isMobileViewport) {
+        const nextMobileLayouts = { ...(prev.mobileLayoutsByPreset ?? {}) };
+        delete nextMobileLayouts[preset];
+        return {
+          ...prev,
+          mobileLayoutsByPreset: nextMobileLayouts,
+        };
+      }
       const nextLayouts = { ...prev.layoutsByPreset };
       delete nextLayouts[preset];
       return {
@@ -5450,15 +5938,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         layoutsByPreset: nextLayouts,
       };
     });
-  }, []);
+  }, [isMobileViewport]);
 
   const resetAllLayouts = useCallback(() => {
     setSelectedLayoutModule(null);
-    setSettings((prev) => ({
-      ...prev,
-      layoutsByPreset: {},
-    }));
-  }, []);
+    setSettings((prev) =>
+      isMobileViewport
+        ? { ...prev, mobileLayoutsByPreset: {} }
+        : { ...prev, layoutsByPreset: {} }
+    );
+  }, [isMobileViewport]);
 
   const activeClockConfig: ClockConfig = useMemo(() => {
     const preset = effectiveLayoutPreset;
@@ -5866,6 +6355,331 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   void DEFAULT_LAYOUT_GEOMETRIES;
 
+  const dismissPendingRecoveryKey = useCallback(() => {
+    setPendingRecoveryKey(null);
+  }, []);
+
+  const login = useCallback(
+    async (
+      email: string,
+      password: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/auth/login', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ email, password }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          user?: VybeUserProfile;
+          message?: string;
+        };
+        if (!res.ok || !data.user) {
+          return { ok: false, error: data.message || 'Unable to log in.' };
+        }
+        resetClientSessionState(true);
+        await hydrateUserAccount(data.user);
+        setAuthModalOpen(null);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while logging in.' };
+      }
+    },
+    [hydrateUserAccount, resetClientSessionState]
+  );
+
+  const register = useCallback(
+    async (
+      displayName: string,
+      email: string,
+      password: string
+    ): Promise<{ ok: boolean; recoveryKey?: string; error?: string }> => {
+      try {
+        const res = await fetch('/api/auth/register', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ displayName, email, password }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          user?: VybeUserProfile;
+          recoveryKey?: string;
+          message?: string;
+        };
+        if (!res.ok || !data.user) {
+          return {
+            ok: false,
+            error: data.message || 'Unable to create account.',
+          };
+        }
+        resetClientSessionState(true);
+        await hydrateUserAccount(data.user);
+        if (data.recoveryKey) {
+          setPendingRecoveryKey(data.recoveryKey);
+        } else {
+          setAuthModalOpen(null);
+        }
+        return { ok: true, recoveryKey: data.recoveryKey };
+      } catch {
+        return { ok: false, error: 'Network error while creating account.' };
+      }
+    },
+    [hydrateUserAccount, resetClientSessionState]
+  );
+
+  const logout = useCallback(async () => {
+    try {
+      const pending = syncUserPayloadRef.current;
+      if (pending && hydratedUserIdRef.current === pending.userId) {
+        await fetch('/api/user/data', {
+          method: 'PUT',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(pending.payload),
+        }).catch(() => {});
+      }
+      await fetch('/api/auth/logout', {
+        method: 'POST',
+        credentials: 'include',
+      });
+    } catch {
+      // Ignore network errors during logout cleanup
+    }
+    syncUserPayloadRef.current = null;
+    await clearAllPersistentCache();
+    resetClientSessionState(true);
+    setAccountModalOpen(false);
+    setPendingRecoveryKey(null);
+    setUser(null);
+  }, [resetClientSessionState]);
+
+  const forgotPassword = useCallback(async (email: string) => {
+    try {
+      const res = await fetch('/api/auth/forgot-password', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({ email }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        emailConfigured?: boolean;
+        canResetWithRecoveryKey?: boolean;
+        message?: string;
+      };
+      if (!res.ok) {
+        return { ok: false, error: data.message || 'Recovery request failed.' };
+      }
+      return {
+        ok: true,
+        emailConfigured: Boolean(data.emailConfigured),
+        canResetWithRecoveryKey: Boolean(data.canResetWithRecoveryKey),
+        message: data.message,
+      };
+    } catch {
+      return { ok: false, error: 'Network error during password recovery.' };
+    }
+  }, []);
+
+  const resetPassword = useCallback(
+    async (params: {
+      email?: string;
+      recoveryKey?: string;
+      resetToken?: string;
+      newPassword: string;
+    }) => {
+      try {
+        const res = await fetch('/api/auth/reset-password', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(params),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          ok?: boolean;
+          user?: VybeUserProfile;
+          recoveryKey?: string;
+          message?: string;
+        };
+        if (!res.ok || !data.user) {
+          return {
+            ok: false,
+            error: data.message || 'Password reset failed.',
+          };
+        }
+        resetClientSessionState(true);
+        await hydrateUserAccount(data.user);
+        if (data.recoveryKey) {
+          setPendingRecoveryKey(data.recoveryKey);
+        } else {
+          setAuthModalOpen(null);
+        }
+        return { ok: true, recoveryKey: data.recoveryKey };
+      } catch {
+        return { ok: false, error: 'Network error during password reset.' };
+      }
+    },
+    [hydrateUserAccount, resetClientSessionState]
+  );
+
+  const updateProfile = useCallback(
+    async (patch: {
+      displayName?: string;
+      email?: string;
+      currentPassword?: string;
+      newPassword?: string;
+      regenerateRecoveryKey?: boolean;
+    }) => {
+      try {
+        const res = await fetch('/api/account/profile', {
+          method: 'PATCH',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify(patch),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          user?: VybeUserProfile;
+          recoveryKey?: string;
+          message?: string;
+        };
+        if (!res.ok || !data.user) {
+          return {
+            ok: false,
+            error: data.message || 'Unable to update profile.',
+          };
+        }
+        setUser(data.user);
+        return { ok: true, recoveryKey: data.recoveryKey };
+      } catch {
+        return { ok: false, error: 'Network error updating profile.' };
+      }
+    },
+    []
+  );
+
+  const exportAccountData = useCallback(async (): Promise<boolean> => {
+    try {
+      const res = await fetch('/api/account/export', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!res.ok) return false;
+      const jsonText = await res.text();
+      const blob = new Blob([jsonText], { type: 'application/json' });
+      const url = URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = `vybe-account-export-${new Date().toISOString().slice(0, 10)}.json`;
+      document.body.appendChild(a);
+      a.click();
+      a.remove();
+      URL.revokeObjectURL(url);
+      return true;
+    } catch {
+      return false;
+    }
+  }, []);
+
+  const deleteAccount = useCallback(
+    async (password: string): Promise<{ ok: boolean; error?: string }> => {
+      const deletingUserId = user?.id;
+      try {
+        const res = await fetch('/api/account', {
+          method: 'DELETE',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({ password }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          message?: string;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: data.message || 'Unable to delete account.',
+          };
+        }
+        syncUserPayloadRef.current = null;
+        if (deletingUserId) {
+          try {
+            const prefix = `vybe_u_${deletingUserId}_`;
+            for (const key of Object.keys(localStorage)) {
+              if (key.startsWith(prefix)) localStorage.removeItem(key);
+            }
+            localStorage.removeItem(`vybe_mig_done_${deletingUserId}`);
+          } catch {
+            // Ignore
+          }
+        }
+        await clearAllPersistentCache();
+        resetClientSessionState(true);
+        setAccountModalOpen(false);
+        setUser(null);
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error deleting account.' };
+      }
+    },
+    [resetClientSessionState, user?.id]
+  );
+
+  const importLocalDataToAccount = useCallback(async (): Promise<boolean> => {
+    if (!user) return false;
+    const bundle = readLegacyMigrationBundle();
+    if (!bundle) {
+      setPendingLocalMigration(null);
+      return false;
+    }
+    try {
+      const res = await fetch('/api/user/data/import', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        credentials: 'include',
+        body: JSON.stringify({
+          ...bundle.payload,
+          includeSettings: bundle.summary.hasCustomSettings,
+        }),
+      });
+      if (!res.ok) return false;
+      const merged = (await res.json()) as UserAccountDataPayload;
+      if (merged.settings) {
+        setSettings(normalizeVybeSettings(merged.settings));
+      }
+      if (Array.isArray(merged.favorites)) setFavorites(merged.favorites);
+      if (Array.isArray(merged.savedAlbums)) setSavedAlbums(merged.savedAlbums);
+      if (Array.isArray(merged.playlists)) setPlaylists(merged.playlists);
+      if (merged.lyricsOverrides) setLyricsOverrides(merged.lyricsOverrides);
+      if (merged.metadataOverrides) setMetadataOverrides(merged.metadataOverrides);
+      if (merged.trackCache) setSavedTrackMap(merged.trackCache);
+      try {
+        localStorage.setItem('vybe_mig_imported_global', '1');
+        localStorage.setItem(`vybe_mig_done_${user.id}`, '1');
+      } catch {
+        // Ignore
+      }
+      setPendingLocalMigration(null);
+      showQueueNotice(
+        'success',
+        translate(languageRef.current, 'migration.done')
+      );
+      return true;
+    } catch {
+      return false;
+    }
+  }, [showQueueNotice, user]);
+
+  const dismissLocalMigration = useCallback(() => {
+    if (user) {
+      try {
+        localStorage.setItem(`vybe_mig_done_${user.id}`, '1');
+      } catch {
+        // Ignore
+      }
+    }
+    setPendingLocalMigration(null);
+  }, [user]);
+
   const value: VybeContextValue = {
     tracks,
     albums,
@@ -5981,6 +6795,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     selectedArtistId,
     selectedArtistName,
     selectedPlaylistId,
+    libraryTab,
+    setLibraryTab,
     searchQuery,
     setSearchQuery,
     canGoBack: history.length > 0 || activeView !== 'home',
@@ -5993,9 +6809,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     replaceSettings,
     resetAllSettings,
     setVisualMode,
+    setCanvasBackgroundMode,
     setBackgroundMode,
     setVisibilityMode,
     activePalette,
+    isMobileViewport,
     isEditingLayout,
     setIsEditingLayout,
     selectedLayoutModule,
@@ -6032,6 +6850,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     revealControls,
     hideControlsManually,
     setMenuInteracting,
+    user,
+    authLoading,
+    authModalOpen,
+    setAuthModalOpen,
+    accountModalOpen,
+    setAccountModalOpen,
+    pendingRecoveryKey,
+    dismissPendingRecoveryKey,
+    pendingLocalMigration,
+    importLocalDataToAccount,
+    dismissLocalMigration,
+    login,
+    register,
+    logout,
+    forgotPassword,
+    resetPassword,
+    updateProfile,
+    exportAccountData,
+    deleteAccount,
   };
 
   return <VybeContext.Provider value={value}>{children}</VybeContext.Provider>;

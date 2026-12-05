@@ -1,6 +1,12 @@
 export type VisualMode = 'normal' | 'canvas-lyrics' | 'lyrics-only';
 
+export type CanvasLayout = 'original' | 'lateral' | 'diffuse' | 'stage' | 'fullscreen';
+
+export type CanvasBackgroundMode = 'spotify-canvas' | 'reactive';
+
 export type BackgroundMode = 'visualizer' | 'static-artwork' | 'video';
+
+export type LibraryTabId = 'favorites' | 'playlists' | 'albums' | 'history' | 'local';
 
 export type VisibilityMode =
   | 'always'
@@ -570,10 +576,15 @@ export type AppLanguage = 'en' | 'es';
 export interface VybeSettings {
   language: AppLanguage;
   visualMode: VisualMode;
+  canvasLayout?: CanvasLayout;
+  canvasBackgroundMode?: CanvasBackgroundMode;
   backgroundMode: BackgroundMode;
   visibilityMode: VisibilityMode;
   layoutPreset: LayoutPresetId;
   layoutsByPreset: Partial<
+    Record<LayoutPresetId, Partial<Record<LayoutModuleId, PanelGeometry>>>
+  >;
+  mobileLayoutsByPreset?: Partial<
     Record<LayoutPresetId, Partial<Record<LayoutModuleId, PanelGeometry>>>
   >;
   clockByPreset: Partial<Record<LayoutPresetId, ClockConfig>>;
@@ -669,3 +680,32 @@ export interface VybeDiagnosticsSnapshot {
   };
   timestamp: number;
 }
+
+export interface VybeUserProfile {
+  id: string;
+  email: string;
+  displayName: string;
+  avatarColor: string;
+  createdAt: number;
+  updatedAt: number;
+  hasRecoveryKey: boolean;
+}
+
+export interface UserAccountDataPayload {
+  settings?: VybeSettings;
+  favorites?: string[];
+  savedAlbums?: string[];
+  playlists?: Playlist[];
+  lyricsOverrides?: Record<string, TrackLyricsOverride>;
+  metadataOverrides?: Record<string, TrackMetadataOverride>;
+  trackCache?: Record<string, Track>;
+  updatedAt?: number;
+}
+
+export interface LocalMigrationSummary {
+  playlistsCount: number;
+  favoritesCount: number;
+  savedAlbumsCount: number;
+  hasCustomSettings: boolean;
+}
+

@@ -5,6 +5,21 @@ import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
+import {
+  getAuthenticatedUser,
+  registerAuthAndAccountRoutes,
+  requireAuth,
+} from './server/auth.ts';
+import { getDb } from './server/db.ts';
+import {
+  consumePendingSpotifyAuth,
+  deleteUserSpotifyConnection,
+  getUserSpotifyConnection,
+  registerUserDataRoutes,
+  savePendingSpotifyAuth,
+  upsertUserSpotifyConnection,
+  type StoredSpotifySession,
+} from './server/userData.ts';
 
 const __filename = fileURLToPath(import.meta.url);
 const __dirname = path.dirname(__filename);
@@ -411,39 +426,16 @@ function handleApiError(res: Response, err: unknown): void {
 }
 
 // -----------------------------------------------------------------------------
-// Spotify OAuth 2.0 PKCE Configuration & Persistent Session Store (No Secrets Exposed)
+// Spotify OAuth 2.0 PKCE Configuration & Per-User SQLite Session Store
 // -----------------------------------------------------------------------------
-interface SpotifyPendingAuth {
-  codeVerifier: string;
-  redirectUri: string;
-  openerOrigin: string;
-  createdAt: number;
-}
-
-interface SpotifySession {
-  accessToken: string;
-  refreshToken?: string;
-  expiresAt: number;
-  scope: string;
-  userId?: string;
-  displayName?: string;
-  product?: string;
-  country?: string;
-}
+type SpotifySession = StoredSpotifySession;
 
 interface SpotifyClaimEntry {
-  sid: string;
+  vybeUserId: string;
   openerOrigin: string;
   createdAt: number;
 }
 
-const SPOTIFY_SESSION_FILE = path.resolve(CACHE_DIR, 'spotify-sessions.json');
-if (!SPOTIFY_SESSION_FILE.startsWith(`${CACHE_DIR}${path.sep}`)) {
-  throw new Error('Invalid Spotify session store path configuration');
-}
-
-const spotifyPendingAuth = new Map<string, SpotifyPendingAuth>();
-const spotifySessions = new Map<string, SpotifySession>();
 const spotifyClaimCodes = new Map<string, SpotifyClaimEntry>();
 
 function cleanEnvSecret(raw?: string): string {
@@ -457,85 +449,12 @@ function cleanEnvSecret(raw?: string): string {
   return trimmed;
 }
 
-function saveSpotifySessionStore(): void {
-  try {
-    fs.mkdirSync(CACHE_DIR, { recursive: true });
-    const now = Date.now();
-    const pendingObj: Record<string, SpotifyPendingAuth> = {};
-    for (const [k, v] of spotifyPendingAuth.entries()) {
-      if (now - v.createdAt <= 10 * 60 * 1000) {
-        pendingObj[k] = v;
-      } else {
-        spotifyPendingAuth.delete(k);
-      }
-    }
-
-    const sessionsObj: Record<string, SpotifySession> = {};
-    for (const [sid, sess] of spotifySessions.entries()) {
-      if (now < sess.expiresAt || Boolean(sess.refreshToken)) {
-        sessionsObj[sid] = sess;
-      } else {
-        spotifySessions.delete(sid);
-      }
-    }
-
-    const tmpFile = path.resolve(CACHE_DIR, 'spotify-sessions.json.tmp');
-    fs.writeFileSync(
-      tmpFile,
-      JSON.stringify({
-        version: 1,
-        savedAt: now,
-        pendingAuth: pendingObj,
-        sessions: sessionsObj,
-      }),
-      { encoding: 'utf8', mode: 0o600 }
-    );
-    fs.renameSync(tmpFile, SPOTIFY_SESSION_FILE);
-  } catch {
-    // Non-fatal on ephemeral or read-only filesystems
-  }
+function clearSpotifyCachesForUser(vybeUserId: string): void {
+  if (!vybeUserId) return;
+  deleteCachedByPrefix(`sp:home:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:recent:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:playlist:v2:${vybeUserId}`);
 }
-
-function loadSpotifySessionStore(): void {
-  try {
-    if (!fs.existsSync(SPOTIFY_SESSION_FILE)) return;
-    const raw = fs.readFileSync(SPOTIFY_SESSION_FILE, 'utf8');
-    const parsed = JSON.parse(raw) as {
-      pendingAuth?: Record<string, SpotifyPendingAuth>;
-      sessions?: Record<string, SpotifySession>;
-    };
-    const now = Date.now();
-    if (parsed.pendingAuth && typeof parsed.pendingAuth === 'object') {
-      for (const [k, v] of Object.entries(parsed.pendingAuth)) {
-        if (
-          v &&
-          typeof v.codeVerifier === 'string' &&
-          typeof v.redirectUri === 'string' &&
-          typeof v.createdAt === 'number' &&
-          now - v.createdAt <= 10 * 60 * 1000
-        ) {
-          spotifyPendingAuth.set(k, v);
-        }
-      }
-    }
-    if (parsed.sessions && typeof parsed.sessions === 'object') {
-      for (const [sid, sess] of Object.entries(parsed.sessions)) {
-        if (
-          sess &&
-          typeof sess.accessToken === 'string' &&
-          typeof sess.expiresAt === 'number' &&
-          (now < sess.expiresAt || typeof sess.refreshToken === 'string')
-        ) {
-          spotifySessions.set(sid, sess);
-        }
-      }
-    }
-  } catch {
-    // Ignore corrupted session file cleanly
-  }
-}
-
-loadSpotifySessionStore();
 
 function getSpotifyConfig() {
   const clientId = cleanEnvSecret(process.env.SPOTIFY_CLIENT_ID);
@@ -739,11 +658,10 @@ function getSpotifySessionFromReq(req: Request): {
   sid: string | null;
   session: SpotifySession | null;
 } {
-  const cookies = parseCookies(req);
-  const sid = cookies.vybe_sp_sid || null;
-  if (!sid) return { sid: null, session: null };
-  const sess = spotifySessions.get(sid) || null;
-  return { sid, session: sess };
+  const authUser = getAuthenticatedUser(req);
+  if (!authUser) return { sid: null, session: null };
+  const sess = getUserSpotifyConnection(authUser.id);
+  return { sid: authUser.id, session: sess };
 }
 
 const SPOTIFY_REQUIRED_SCOPES = [
@@ -901,6 +819,29 @@ async function createServer() {
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
   app.use(express.json({ limit: '32kb' }));
+
+  getDb();
+
+  const checkPostOrigin = (req: Request) =>
+    assertAllowedPostOrigin(req, getSpotifyConfig().redirectOrigin);
+
+  registerAuthAndAccountRoutes(app, {
+    assertAllowedPostOrigin: checkPostOrigin,
+    clearSpotifyCachesForUser,
+    clearLegacySpotifyCookie: (req: Request, res: Response) => {
+      const existingCookies = parseCookies(req);
+      if (existingCookies.vybe_sp_sid) {
+        res.append(
+          'Set-Cookie',
+          buildSpotifySessionCookie('', req, {
+            maxAge: 0,
+            partitioned: isHttpsRequest(req),
+          })
+        );
+      }
+    },
+  });
+  registerUserDataRoutes(app, checkPostOrigin);
 
   // Curated, authorized music-video catalogue. Only add clips with permission
   // to reproduce as a muted looping background; no scraping or third-party previews.
@@ -1346,14 +1287,14 @@ async function createServer() {
   });
 
   // 12. Modular Spotify OAuth 2.0 PKCE + Web API Proxy Routes
-  // Strictly disabled until SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI are explicitly configured.
+  // Strictly isolated per authenticated VYBE user account in SQLite.
   async function refreshSpotifySessionBySid(
     sid: string,
     session: SpotifySession
   ): Promise<string | null> {
     if (!session.refreshToken) {
-      spotifySessions.delete(sid);
-      saveSpotifySessionStore();
+      deleteUserSpotifyConnection(sid);
+      clearSpotifyCachesForUser(sid);
       return null;
     }
     const cfg = getSpotifyConfig();
@@ -1373,8 +1314,8 @@ async function createServer() {
         signal: AbortSignal.timeout(8000),
       });
       if (!r.ok) {
-        spotifySessions.delete(sid);
-        saveSpotifySessionStore();
+        deleteUserSpotifyConnection(sid);
+        clearSpotifyCachesForUser(sid);
         return null;
       }
       const data = (await r.json()) as {
@@ -1387,7 +1328,7 @@ async function createServer() {
       if (data.refresh_token) session.refreshToken = data.refresh_token;
       if (data.scope) session.scope = data.scope;
       session.expiresAt = Date.now() + Number(data.expires_in || 3600) * 1000;
-      saveSpotifySessionStore();
+      upsertUserSpotifyConnection(sid, session);
       return session.accessToken;
     } catch {
       return null;
@@ -1412,8 +1353,17 @@ async function createServer() {
     res.json(getSpotifyPublicStatus(req));
   });
 
-  app.get('/api/spotify/auth/url', (req: Request, res: Response) => {
+  app.get('/api/spotify/auth/url', requireAuth, (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({
+        error: 'AUTH_REQUIRED',
+        message: 'Sign in to VYBE before connecting Spotify.',
+      });
+      return;
+    }
+
     const cfg = getSpotifyConfig();
     if (!cfg.configured) {
       res.status(503).json({
@@ -1426,12 +1376,7 @@ async function createServer() {
       return;
     }
 
-    // Prune expired pending auth states
     const now = Date.now();
-    for (const [k, v] of spotifyPendingAuth.entries()) {
-      if (now - v.createdAt > 10 * 60 * 1000) spotifyPendingAuth.delete(k);
-    }
-
     const requestedOpenerOrigin = String(
       req.query.openerOrigin || req.get('origin') || ''
     ).trim();
@@ -1452,13 +1397,14 @@ async function createServer() {
       .update(codeVerifier)
       .digest('base64url');
 
-    spotifyPendingAuth.set(state, {
+    savePendingSpotifyAuth({
+      state,
+      vybeUserId: authUser.id,
       codeVerifier,
       redirectUri: cfg.redirectUri,
       openerOrigin,
       createdAt: now,
     });
-    saveSpotifySessionStore();
 
     const scopes = SPOTIFY_REQUIRED_SCOPES.join(' ');
 
@@ -1490,16 +1436,12 @@ async function createServer() {
     const code = String(req.query.code || '').trim();
     const state = String(req.query.state || '').trim();
 
-    const pending = state ? spotifyPendingAuth.get(state) : undefined;
-    if (state && pending) {
-      spotifyPendingAuth.delete(state);
-      saveSpotifySessionStore();
-    }
+    const pending = state ? consumePendingSpotifyAuth(state) : null;
 
     const targetOrigin =
-      pending?.openerOrigin &&
-      isAllowedAppOrigin(pending.openerOrigin, cfg.redirectOrigin, req)
-        ? pending.openerOrigin
+      pending?.opener_origin &&
+      isAllowedAppOrigin(pending.opener_origin, cfg.redirectOrigin, req)
+        ? pending.opener_origin
         : fallbackTargetOrigin;
 
     if (errParam) {
@@ -1513,7 +1455,7 @@ async function createServer() {
       return;
     }
 
-    if (!pending || Date.now() - pending.createdAt > 10 * 60 * 1000) {
+    if (!pending || Date.now() - pending.created_at > 10 * 60 * 1000) {
       res.status(400).send(
         renderOAuthPopupHtml({
           type: 'SPOTIFY_AUTH_ERROR',
@@ -1542,9 +1484,9 @@ async function createServer() {
       const params = new URLSearchParams({
         grant_type: 'authorization_code',
         code,
-        redirect_uri: pending.redirectUri,
+        redirect_uri: pending.redirect_uri,
         client_id: cfg.clientId,
-        code_verifier: pending.codeVerifier,
+        code_verifier: pending.code_verifier,
       });
 
       const tokenRes = await fetch('https://accounts.spotify.com/api/token', {
@@ -1605,8 +1547,8 @@ async function createServer() {
         // Optional profile hydration
       }
 
-      const sid = crypto.randomBytes(24).toString('base64url');
-      spotifySessions.set(sid, {
+      clearSpotifyCachesForUser(pending.vybeUserId);
+      upsertUserSpotifyConnection(pending.vybeUserId, {
         accessToken: tokenJson.access_token,
         refreshToken: tokenJson.refresh_token,
         expiresAt: Date.now() + Number(tokenJson.expires_in || 3600) * 1000,
@@ -1616,24 +1558,18 @@ async function createServer() {
         product,
         country,
       });
-      saveSpotifySessionStore();
 
-      // Prune stale claim codes and create one-time handoff code (60s TTL) for iframe/cross-partition cookie sync
       const now = Date.now();
       for (const [ck, cv] of spotifyClaimCodes.entries()) {
         if (now - cv.createdAt > 60_000) spotifyClaimCodes.delete(ck);
       }
       const claimCode = crypto.randomBytes(24).toString('base64url');
       spotifyClaimCodes.set(claimCode, {
-        sid,
+        vybeUserId: pending.vybeUserId,
         openerOrigin: targetOrigin,
         createdAt: now,
       });
 
-      res.setHeader(
-        'Set-Cookie',
-        buildSpotifySessionCookie(sid, req, { maxAge: 2592000, partitioned: false })
-      );
       res.send(
         renderOAuthPopupHtml({
           type: 'SPOTIFY_AUTH_SUCCESS',
@@ -1665,12 +1601,18 @@ async function createServer() {
     handleSpotifyCallback
   );
 
-  // One-time claim endpoint so both top-level and cross-site iframe contexts receive the HttpOnly cookie
-  app.post('/api/spotify/claim', (req: Request, res: Response) => {
+  // One-time claim verification bound to authenticated VYBE user
+  app.post('/api/spotify/claim', requireAuth, (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = getSpotifyConfig();
     if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
       res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'AUTH_REQUIRED', message: 'Sign in required.' });
       return;
     }
 
@@ -1679,21 +1621,15 @@ async function createServer() {
     const entry = claimCode ? spotifyClaimCodes.get(claimCode) : undefined;
     if (claimCode) spotifyClaimCodes.delete(claimCode);
 
-    if (!entry || Date.now() - entry.createdAt > 60_000) {
-      // Fallback: if caller already holds a valid HttpOnly cookie from same-origin popup, return success
-      const existing = getSpotifySessionFromReq(req);
-      if (existing.session) {
-        res.json({ ok: true, status: getSpotifyPublicStatus(req) });
-        return;
-      }
-      res.status(400).json({
+    if (entry && (entry.vybeUserId !== authUser.id || Date.now() - entry.createdAt > 60_000)) {
+      res.status(403).json({
         error: 'INVALID_CLAIM_CODE',
-        message: 'Spotify session claim code expired or invalid.',
+        message: 'Spotify session claim code expired or belongs to another account.',
       });
       return;
     }
 
-    const session = spotifySessions.get(entry.sid);
+    const session = getUserSpotifyConnection(authUser.id);
     if (!session) {
       res.status(404).json({
         error: 'SESSION_NOT_FOUND',
@@ -1702,19 +1638,10 @@ async function createServer() {
       return;
     }
 
-    const isCrossSiteIframe =
-      String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site';
-    res.setHeader(
-      'Set-Cookie',
-      buildSpotifySessionCookie(entry.sid, req, {
-        maxAge: 2592000,
-        partitioned: isCrossSiteIframe,
-      })
-    );
     res.json({ ok: true, status: getSpotifyPublicStatusForSession(session) });
   });
 
-  app.post('/api/spotify/refresh', async (req: Request, res: Response) => {
+  app.post('/api/spotify/refresh', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = getSpotifyConfig();
     if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
@@ -1740,30 +1667,18 @@ async function createServer() {
     res.json({ ok: true, status: getSpotifyPublicStatus(req) });
   });
 
-  app.post('/api/spotify/disconnect', (req: Request, res: Response) => {
+  app.post('/api/spotify/disconnect', requireAuth, (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const cfg = getSpotifyConfig();
     if (!assertAllowedPostOrigin(req, cfg.redirectOrigin)) {
       res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
-    const { sid, session } = getSpotifySessionFromReq(req);
+    const { sid } = getSpotifySessionFromReq(req);
     if (sid) {
-      const userKey = session?.userId || sid;
-      deleteCachedByPrefix(`sp:home:${userKey}`);
-      deleteCachedByPrefix(`sp:recent:${userKey}`);
-      spotifySessions.delete(sid);
-      saveSpotifySessionStore();
+      clearSpotifyCachesForUser(sid);
+      deleteUserSpotifyConnection(sid);
     }
-    const isCrossSiteIframe =
-      String(req.headers['sec-fetch-site'] || '').toLowerCase() === 'cross-site';
-    res.setHeader(
-      'Set-Cookie',
-      buildSpotifySessionCookie('', req, {
-        maxAge: 0,
-        partitioned: isCrossSiteIframe,
-      })
-    );
     res.json({ ok: true });
   });
 
@@ -1832,8 +1747,8 @@ async function createServer() {
     }
 
     if (r.status === 401) {
-      spotifySessions.delete(sid);
-      saveSpotifySessionStore();
+      deleteUserSpotifyConnection(sid);
+      clearSpotifyCachesForUser(sid);
       throw new HttpError(
         401,
         'SPOTIFY_UNAUTHENTICATED',
@@ -1974,7 +1889,7 @@ async function createServer() {
         if (me.display_name) session.displayName = me.display_name;
         if (me.product) session.product = me.product;
         if (me.country) session.country = me.country;
-        saveSpotifySessionStore();
+        upsertUserSpotifyConnection(sid, session);
         return me.id;
       }
     } catch {
@@ -2196,14 +2111,13 @@ async function createServer() {
 
     const statusInfo = getSpotifyPublicStatusForSession(session);
     const scopeSet = getSessionScopeSet(session);
-    const userKey = session.userId || sid;
     const market =
       session.country && /^[A-Z]{2}$/.test(session.country)
         ? session.country
         : 'US';
     const forceRefresh = req.query.refresh === '1';
-    const cacheKey = `sp:home:${userKey}:${market}`;
-    if (forceRefresh) deleteCachedByPrefix(`sp:home:${userKey}`);
+    const cacheKey = `sp:home:${sid}:${market}`;
+    if (forceRefresh) deleteCachedByPrefix(`sp:home:${sid}`);
 
     try {
       const payload = await cachedFetch(
@@ -2354,9 +2268,8 @@ async function createServer() {
       return;
     }
 
-    const userKey = session.userId || sid;
     const forceRefresh = req.query.refresh === '1';
-    const cacheKey = `sp:recent:${userKey}`;
+    const cacheKey = `sp:recent:${sid}`;
     if (forceRefresh) {
       deleteCachedByPrefix(cacheKey);
     }
@@ -3319,7 +3232,7 @@ async function createServer() {
         `https://api.spotify.com/v1/me/albums?ids=${encodeURIComponent(id)}`,
         { method: 'PUT', allowEmpty: true }
       );
-      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      if (sid) deleteCachedByPrefix(`sp:home:${sid}`);
       res.json({ ok: true, isSaved: true });
     } catch (err) {
       handleApiError(res, err);
@@ -3348,7 +3261,7 @@ async function createServer() {
         `https://api.spotify.com/v1/me/albums?ids=${encodeURIComponent(id)}`,
         { method: 'DELETE', allowEmpty: true }
       );
-      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      if (sid) deleteCachedByPrefix(`sp:home:${sid}`);
       res.json({ ok: true, isSaved: false });
     } catch (err) {
       handleApiError(res, err);
@@ -3371,7 +3284,7 @@ async function createServer() {
     try {
       const currentUserId = await ensureSessionUserId(req, sid, session);
       const payload = await cachedFetch(
-        `sp:playlist:v2:${id}:${market}`,
+        `sp:playlist:v2:${sid || 'anon'}:${id}:${market}`,
         3 * 60 * 1000,
         async () => {
           const pl = await fetchSpotifyWithAuth<
@@ -3529,7 +3442,7 @@ async function createServer() {
         }),
       });
 
-      deleteCachedByPrefix(`sp:home:${session.userId || sid}`);
+      if (sid) deleteCachedByPrefix(`sp:home:${sid}`);
       const mapped = mapSpotifyPlaylistSummary(created, userId);
       res.status(201).json({
         ...mapped,
@@ -3597,8 +3510,10 @@ async function createServer() {
         }
       );
       deleteCachedByPrefix(`sp:playlist:v1:${id}`);
-      deleteCachedByPrefix(`sp:playlist:v2:${id}`);
-      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      if (sid) {
+        deleteCachedByPrefix(`sp:playlist:v2:${sid}:${id}`);
+        deleteCachedByPrefix(`sp:home:${sid}`);
+      }
       res.json({ ok: true });
     } catch (err) {
       handleApiError(res, err);
@@ -3687,7 +3602,10 @@ async function createServer() {
           }
         );
         deleteCachedByPrefix(`sp:playlist:v1:${id}`);
-        deleteCachedByPrefix(`sp:home:${session.userId || sid}`);
+        if (sid) {
+          deleteCachedByPrefix(`sp:playlist:v2:${sid}:${id}`);
+          deleteCachedByPrefix(`sp:home:${sid}`);
+        }
         res.json({ ok: true });
       } catch (err) {
         handleApiError(res, err);
@@ -3740,7 +3658,10 @@ async function createServer() {
         }
       );
       deleteCachedByPrefix(`sp:playlist:v1:${id}`);
-      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      if (sid) {
+        deleteCachedByPrefix(`sp:playlist:v2:${sid}:${id}`);
+        deleteCachedByPrefix(`sp:home:${sid}`);
+      }
       res.json({ ok: true, snapshotId: result?.snapshot_id || null });
     } catch (err) {
       handleApiError(res, err);
@@ -3816,7 +3737,10 @@ async function createServer() {
         }
       );
       deleteCachedByPrefix(`sp:playlist:v1:${id}`);
-      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      if (sid) {
+        deleteCachedByPrefix(`sp:playlist:v2:${sid}:${id}`);
+        deleteCachedByPrefix(`sp:home:${sid}`);
+      }
       res.json({ ok: true, snapshotId: result?.snapshot_id || null });
     } catch (err) {
       handleApiError(res, err);
@@ -3882,7 +3806,10 @@ async function createServer() {
         }
       );
       deleteCachedByPrefix(`sp:playlist:v1:${id}`);
-      if (sid) deleteCachedByPrefix(`sp:home:${session?.userId || sid}`);
+      if (sid) {
+        deleteCachedByPrefix(`sp:playlist:v2:${sid}:${id}`);
+        deleteCachedByPrefix(`sp:home:${sid}`);
+      }
       res.json({ ok: true, snapshotId: result?.snapshot_id || null });
     } catch (err) {
       handleApiError(res, err);

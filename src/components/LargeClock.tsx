@@ -165,18 +165,21 @@ export function LargeClock({
   const fontSizeCss =
     (embedded || previewMode) && containerSize
       ? `${effectivePx}px`
-      : `clamp(28px, ${(effectivePx * 0.068).toFixed(2)}vw, ${effectivePx}px)`;
+      : `clamp(26px, min(${(effectivePx * 0.072).toFixed(2)}vw, ${(effectivePx * 0.088).toFixed(2)}dvh), ${effectivePx}px)`;
 
   const glassAlpha = cfg.glassPanel
     ? Math.max(0.03, ((100 - cfg.glassTransparency) / 100) * 0.24)
     : 0;
 
   const fontClass = getClockFontClass(cfg.fontStyle);
+  const trailingSpaceOffset =
+    cfg.letterSpacingEm > 0 ? `${cfg.letterSpacingEm}em` : undefined;
 
   const digitStyle: React.CSSProperties = {
     fontSize: fontSizeCss,
     lineHeight: Math.max(0.95, cfg.lineHeight),
     letterSpacing: `${cfg.letterSpacingEm}em`,
+    paddingLeft: trailingSpaceOffset,
     transform:
       cfg.scaleX === 1 && cfg.scaleY === 1
         ? undefined
@@ -248,7 +251,7 @@ export function LargeClock({
     >
       <div
         className={`relative inline-flex flex-col items-center justify-center transition-all duration-500 overflow-visible ${
-          cfg.glassPanel ? 'rounded-3xl px-6 py-3 backdrop-blur-xl' : 'px-3 py-1'
+          cfg.glassPanel ? 'rounded-3xl px-4 sm:px-6 py-2 sm:py-3 backdrop-blur-xl' : 'px-2 sm:px-3 py-1'
         }`}
         style={
           cfg.glassPanel
@@ -268,9 +271,9 @@ export function LargeClock({
       >
         {cfg.showDate && (
           <span
-            className="font-medium tracking-wider uppercase text-zinc-200/85 mb-0.5"
+            className="font-medium tracking-wider pl-[0.05em] uppercase text-zinc-200/85 mb-0.5"
             style={{
-              fontSize: `${cfg.dateSize}px`,
+              fontSize: `clamp(10px, 2.8vw, ${cfg.dateSize}px)`,
               textShadow: '0 2px 10px rgba(0, 0, 0, 0.35)',
             }}
           >

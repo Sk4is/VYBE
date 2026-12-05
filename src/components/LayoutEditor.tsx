@@ -424,7 +424,7 @@ export function LayoutEditorStage({
           <div
             role="region"
             aria-label={t('layout.editorTitle')}
-            className="fixed top-[62px] left-1/2 -translate-x-1/2 z-[60] pointer-events-auto vybe-glass-floating rounded-2xl px-3 sm:px-3.5 py-2 flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 border border-white/25 shadow-2xl max-w-[calc(100vw-24px)]"
+            className="fixed top-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] sm:top-[62px] left-1/2 -translate-x-1/2 z-[60] pointer-events-auto vybe-glass-floating rounded-2xl px-3 sm:px-3.5 py-2 flex flex-wrap items-center justify-center gap-1.5 sm:gap-2 border border-white/25 shadow-2xl max-w-[calc(100vw-24px)] max-h-[34dvh] overflow-y-auto vybe-scroll"
           >
             <div className="flex items-center gap-1.5 pr-2 border-r border-white/15">
               <Move className="w-3.5 h-3.5 text-amber-300 shrink-0" />

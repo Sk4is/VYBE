@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Disc3, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useRef } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { ArtworkImage } from './ArtworkImage';
@@ -17,6 +18,7 @@ export function AetherStage() {
     settings,
   } = useVybe();
   const { t } = useTranslation();
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const total = carouselEntries.length;
   const safeIndex =
@@ -61,13 +63,33 @@ export function AetherStage() {
       />
 
       {/* Centered gallery artwork frame with subtle side release steppers when browsing */}
-      <div className="relative flex items-center justify-center gap-4 sm:gap-7 z-10">
+      <div
+        onPointerDown={(e) => {
+          if (e.pointerType !== 'touch' || currentTrack || total <= 1) return;
+          touchStartRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={(e) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          if (!start || e.pointerType !== 'touch' || currentTrack || total <= 1) return;
+          const dx = e.clientX - start.x;
+          const dy = e.clientY - start.y;
+          if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) {
+            setCarouselIndex((safeIndex + (dx < 0 ? 1 : -1) + total) % total);
+          }
+        }}
+        onPointerCancel={() => {
+          touchStartRef.current = null;
+        }}
+        style={{ touchAction: 'pan-y' }}
+        className="relative flex items-center justify-center gap-2.5 sm:gap-7 z-10"
+      >
         {!currentTrack && total > 1 && (
           <button
             type="button"
             onClick={() => setCarouselIndex((safeIndex - 1 + total) % total)}
             aria-label={t('carousel.prevRelease')}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors"
+            className="w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors shrink-0"
           >
             <ChevronLeft className="w-4 h-4" />
           </button>
@@ -123,7 +145,7 @@ export function AetherStage() {
             type="button"
             onClick={() => setCarouselIndex((safeIndex + 1) % total)}
             aria-label={t('carousel.nextRelease')}
-            className="w-8 h-8 rounded-full flex items-center justify-center text-white/55 hover:text-white hover:bg-white/10 transition-colors"
+            className="w-10 h-10 sm:w-8 sm:h-8 rounded-full flex items-center justify-center text-white/60 hover:text-white hover:bg-white/10 transition-colors shrink-0"
           >
             <ChevronRight className="w-4 h-4" />
           </button>
@@ -131,7 +153,7 @@ export function AetherStage() {
       </div>
 
       {/* Whisper-light unboxed gallery typography */}
-      <div className="mt-5 text-center max-w-md px-4 space-y-1 relative z-10">
+      <div className="mt-5 text-center max-w-[min(90vw,28rem)] px-4 space-y-1 relative z-10">
         <button
           type="button"
           onClick={() => {

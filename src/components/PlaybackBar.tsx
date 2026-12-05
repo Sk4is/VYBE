@@ -6,19 +6,24 @@ import {
   ListMusic,
   Mic2,
   MonitorSpeaker,
+  MoreHorizontal,
   Pause,
   Play,
   RefreshCw,
   Repeat,
   Repeat1,
+  Settings,
   Shuffle,
   SkipBack,
   SkipForward,
   Sparkles,
+  Upload,
   Volume2,
   VolumeX,
+  X,
 } from 'lucide-react';
-import { useState } from 'react';
+import { useEffect, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { TranslationKey } from '../i18n/translations';
@@ -112,17 +117,17 @@ export function PlaybackProgressBar({
       data-testid="playback-progress-bar"
       className={
         embedded
-          ? 'w-full h-full flex items-center gap-3 px-3 rounded-full'
-          : 'w-full max-w-[820px] flex items-center gap-3 px-2'
+          ? 'w-full h-full flex items-center gap-2 sm:gap-3 px-2 sm:px-3 rounded-full'
+          : 'w-full max-w-[820px] flex items-center gap-2 sm:gap-3 px-1.5 sm:px-2'
       }
     >
       <span
-        className={`${timeFontClass} text-zinc-200/80 w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
+        className={`${timeFontClass} text-zinc-200/80 w-8 sm:w-10 text-right shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
       >
         {formatTime(safeTime)}
       </span>
 
-      <div className="relative flex-1 h-4 flex items-center group">
+      <div className="relative flex-1 h-7 sm:h-4 flex items-center group">
         {cfg.progressStyle === 'segmented' ? (
           <div className="w-full flex items-center gap-[3px]">
             {Array.from({ length: segmentsCount }, (_, idx) => {
@@ -187,7 +192,7 @@ export function PlaybackProgressBar({
       </div>
 
       <span
-        className={`${timeFontClass} text-zinc-200/80 w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
+        className={`${timeFontClass} text-zinc-200/80 w-8 sm:w-10 shrink-0 drop-shadow-[0_1px_3px_rgba(0,0,0,0.8)] tabular-nums`}
       >
         {formatTime(safeDuration)}
       </span>
@@ -226,7 +231,10 @@ export function PlaybackControlsCapsule({
     isFavoriteTrack,
     toggleFavoriteTrack,
     setVisualMode,
+    setCanvasBackgroundMode,
     setBackgroundMode,
+    playLocalMediaFile,
+    isMobileViewport,
     navigateTo,
     activePlaybackBarConfig,
     activePalette,
@@ -239,14 +247,34 @@ export function PlaybackControlsCapsule({
     refreshSpotifyDevices,
     transferToConnectDevice,
     playOnConnectDevice,
+    setMenuInteracting,
   } = useVybe();
   const { t } = useTranslation();
 
   const [connectOpen, setConnectOpen] = useState(false);
-  const [mobileVolumeOpen, setMobileVolumeOpen] = useState(false);
+  const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const localMediaInputRef = useRef<HTMLInputElement | null>(null);
+
+  useEffect(() => {
+    setMenuInteracting(mobileMoreOpen || connectOpen);
+    return () => setMenuInteracting(false);
+  }, [mobileMoreOpen, connectOpen, setMenuInteracting]);
+
+  useEffect(() => {
+    if (!mobileMoreOpen && !connectOpen) return;
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMoreOpen(false);
+        setConnectOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [mobileMoreOpen, connectOpen]);
 
   const cfg = configOverride ?? activePlaybackBarConfig;
   const rgb = resolveBarRgb(cfg, activePalette);
+  const currentCanvasBg = settings.canvasBackgroundMode ?? 'spotify-canvas';
 
   const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
   const activeVol = isMuted ? 0 : settings.volume;
@@ -354,7 +382,9 @@ export function PlaybackControlsCapsule({
 
   const containerStyle: React.CSSProperties = {
     borderRadius: cornerRadiusCss,
-    height: `${cfg.heightPx}px`,
+    ...(isMobileViewport
+      ? { minHeight: `${Math.max(54, Math.min(68, cfg.heightPx))}px` }
+      : { height: `${cfg.heightPx}px` }),
     ...(embedded && !previewMode
       ? { width: '100%' }
       : { width: `${cfg.widthPct}%`, maxWidth: '100%' }),
@@ -456,7 +486,7 @@ export function PlaybackControlsCapsule({
       data-testid="playback-controls-capsule"
       data-bar-preset={cfg.preset}
       style={containerStyle}
-      className={`relative flex flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
+      className={`relative flex lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
         isTransparentFloat ? 'hover:bg-white/[0.03]' : ''
       } ${cfg.density === 'expanded' ? 'py-2' : 'py-1'}`}
     >
@@ -481,11 +511,7 @@ export function PlaybackControlsCapsule({
       )}
 
       {/* Left: Artwork, Track Info, Favorite & Playlist */}
-      <div
-        className={`flex items-center gap-2.5 min-w-0 flex-1 md:flex-initial ${
-          cfg.density === 'expanded' ? 'md:w-[270px]' : 'md:w-[240px]'
-        }`}
-      >
+      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial lg:w-full lg:max-w-[300px] lg:justify-self-start">
         {currentTrack || previewMode ? (
           <>
             <button
@@ -534,33 +560,35 @@ export function PlaybackControlsCapsule({
 
             {currentTrack && (
               <>
-              <button
-                type="button"
-                onClick={() =>
-                  toggleFavoriteTrack(currentTrack.id, currentTrack)
-                }
-                aria-label={
-                  liked ? t('common.removeFavorite') : t('common.favorite')
-                }
-                className={`p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
-                  liked
-                    ? 'text-rose-400 hover:bg-white/10'
-                    : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Heart
-                  className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
-                />
-              </button>
+                <button
+                  type="button"
+                  onClick={() =>
+                    toggleFavoriteTrack(currentTrack.id, currentTrack)
+                  }
+                  aria-label={
+                    liked ? t('common.removeFavorite') : t('common.favorite')
+                  }
+                  className={`hidden min-[380px]:inline-flex items-center justify-center p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
+                    liked
+                      ? 'text-rose-400 hover:bg-white/10'
+                      : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <Heart
+                    className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
+                  />
+                </button>
 
-              <AddToPlaylistButton
-                trackId={currentTrack.id}
-                trackObj={currentTrack}
-                compact
-              />
-            </>
-          )}
-        </>
+                <div className="hidden sm:inline-flex shrink-0">
+                  <AddToPlaylistButton
+                    trackId={currentTrack.id}
+                    trackObj={currentTrack}
+                    compact
+                  />
+                </div>
+              </>
+            )}
+          </>
         ) : (
           <button
             type="button"
@@ -589,9 +617,9 @@ export function PlaybackControlsCapsule({
 
       {/* Center: Sculpted Transport Well */}
       <div
-        className={`${transportWellClass} ${playBtnRadius} px-1.5 sm:px-2.5 py-1 flex items-center shrink-0 ${
+        className={`${transportWellClass} ${playBtnRadius} px-1 sm:px-2.5 py-0.5 sm:py-1 flex items-center shrink-0 ${
           cfg.spacing === 'spacious'
-            ? 'gap-1 sm:gap-3'
+            ? 'gap-0.5 sm:gap-3'
             : cfg.spacing === 'compact'
               ? 'gap-0.5 sm:gap-1.5'
               : 'gap-0.5 sm:gap-2.5'
@@ -619,7 +647,7 @@ export function PlaybackControlsCapsule({
           disabled={!canPlayOrControl && !previewMode}
           aria-label={t('player.previous')}
           title={t('player.previous')}
-          className={`p-1 sm:p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          className={`w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipBack className="w-4 h-4 fill-current" />
         </button>
@@ -630,7 +658,7 @@ export function PlaybackControlsCapsule({
           disabled={!canPlayOrControl && !previewMode}
           aria-label={isPlaying ? t('common.pause') : t('common.play')}
           className={`${
-            cfg.density === 'expanded' ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-8 h-8 sm:w-9 sm:h-9'
+            cfg.density === 'expanded' ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-9 sm:h-9'
           } ${playBtnRadius} flex items-center justify-center transition-transform active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none`}
           style={playButtonStyle}
         >
@@ -647,7 +675,7 @@ export function PlaybackControlsCapsule({
           disabled={!canPlayOrControl && !previewMode}
           aria-label={t('player.next')}
           title={t('player.next')}
-          className={`p-1 sm:p-1.5 rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          className={`w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
         >
           <SkipForward className="w-4 h-4 fill-current" />
         </button>
@@ -686,7 +714,7 @@ export function PlaybackControlsCapsule({
 
       {/* Right: Mode Selector, Lyrics, Local Video Bg, Queue, Volume */}
       <div
-        className={`flex items-center shrink-0 ${
+        className={`flex items-center justify-end shrink-0 lg:justify-self-end ${
           cfg.spacing === 'spacious' ? 'gap-1 sm:gap-2.5' : 'gap-1 sm:gap-2'
         }`}
       >
@@ -730,7 +758,7 @@ export function PlaybackControlsCapsule({
           }
           aria-label={t('player.toggleLyrics')}
           title={t('player.toggleLyrics')}
-          className={`p-1.5 rounded-full transition-colors shrink-0 ${
+          className={`hidden sm:inline-flex p-1.5 rounded-full transition-colors shrink-0 ${
             settings.visualMode !== 'normal'
               ? 'bg-white/20 text-white'
               : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
@@ -778,12 +806,12 @@ export function PlaybackControlsCapsule({
         </button>
 
         {spotifyStatus?.authenticated && !previewMode && (
-          <div className="relative">
+          <div className="relative hidden sm:block">
             <button
               type="button"
               onClick={() => {
                 const next = !connectOpen;
-                setMobileVolumeOpen(false);
+                setMobileMoreOpen(false);
                 setConnectOpen(next);
                 if (next) void refreshSpotifyDevices();
               }}
@@ -893,76 +921,47 @@ export function PlaybackControlsCapsule({
 
         <button
           type="button"
-          onClick={() => setIsQueueOpen(!isQueueOpen)}
+          data-testid="player-queue-btn"
+          onClick={() => {
+            setMobileMoreOpen(false);
+            setIsQueueOpen(!isQueueOpen);
+          }}
           aria-label={t('player.toggleQueue')}
           aria-pressed={isQueueOpen}
           title={t('player.toggleQueue')}
-          className={`flex p-1.5 rounded-full transition-colors shrink-0 ${
-            isQueueOpen && settings.visualMode !== 'lyrics-only'
+          className={`flex items-center justify-center w-9 h-9 sm:w-auto sm:h-auto sm:p-1.5 rounded-full transition-colors shrink-0 ${
+            isQueueOpen && (isMobileViewport || settings.visualMode !== 'lyrics-only')
               ? 'bg-white/20 text-white'
               : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
           }`}
         >
-          <ListMusic className="w-3.5 h-3.5" />
+          <ListMusic className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
         </button>
 
-        {/* Mobile Volume Popover (< sm) */}
-        <div className="relative flex sm:hidden items-center">
+        {/* Mobile More Player Controls Sheet Trigger (< sm) */}
+        {!previewMode && (
           <button
             type="button"
+            data-testid="mobile-player-options-btn"
             onClick={() => {
               setConnectOpen(false);
-              setMobileVolumeOpen((v) => !v);
+              const next = !mobileMoreOpen;
+              setMobileMoreOpen(next);
+              if (next && spotifyStatus?.authenticated) {
+                void refreshSpotifyDevices();
+              }
             }}
-            aria-label={t('player.volume')}
-            aria-expanded={mobileVolumeOpen}
-            className={`p-1.5 rounded-full transition-colors shrink-0 ${
-              mobileVolumeOpen
+            aria-label={t('player.moreControls')}
+            aria-expanded={mobileMoreOpen}
+            className={`sm:hidden flex items-center justify-center w-9 h-9 rounded-full transition-colors shrink-0 ${
+              mobileMoreOpen
                 ? 'bg-white/20 text-white'
                 : 'text-zinc-200/85 hover:text-white hover:bg-white/10'
             }`}
           >
-            {isMuted || activeVol === 0 ? (
-              <VolumeX className="w-3.5 h-3.5" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5" />
-            )}
+            <MoreHorizontal className="w-4 h-4" />
           </button>
-
-          {mobileVolumeOpen && (
-            <div
-              role="dialog"
-              aria-label={t('player.volume')}
-              className="absolute bottom-full right-0 mb-3 w-52 rounded-2xl vybe-glass-floating border border-white/15 px-3 py-2.5 shadow-2xl z-50 flex items-center gap-2.5"
-            >
-              <button
-                type="button"
-                onClick={toggleMute}
-                aria-label={isMuted ? t('player.unmute') : t('player.mute')}
-                className="p-1.5 rounded-full text-zinc-200 hover:text-white hover:bg-white/10 shrink-0"
-              >
-                {isMuted || activeVol === 0 ? (
-                  <VolumeX className="w-3.5 h-3.5" />
-                ) : (
-                  <Volume2 className="w-3.5 h-3.5" />
-                )}
-              </button>
-              <input
-                type="range"
-                min={0}
-                max={1}
-                step={0.01}
-                value={activeVol}
-                onChange={(e) => setVolume(Number(e.target.value))}
-                aria-label={t('player.volume')}
-                className="flex-1 accent-white"
-              />
-              <span className="text-[11px] font-mono-tabular text-zinc-200 w-8 text-right shrink-0">
-                {Math.round(activeVol * 100)}%
-              </span>
-            </div>
-          )}
-        </div>
+        )}
 
         {/* Desktop Inline Mute + Volume Slider (>= sm) */}
         <div className="hidden sm:flex items-center gap-1.5 pl-0.5">
@@ -999,6 +998,334 @@ export function PlaybackControlsCapsule({
           </div>
         </div>
       </div>
+
+      {/* Hidden local audio/video picker for Mobile More Options */}
+      <input
+        ref={localMediaInputRef}
+        type="file"
+        accept="audio/*,video/*"
+        className="hidden"
+        onChange={(e) => {
+          const file = e.target.files?.[0];
+          if (file) {
+            playLocalMediaFile(file);
+            setMobileMoreOpen(false);
+          }
+          e.target.value = '';
+        }}
+      />
+
+      {/* Mobile Player Options Bottom Sheet Portal (< sm) */}
+      {mobileMoreOpen &&
+        !previewMode &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div className="fixed inset-0 z-[125] sm:hidden flex flex-col justify-end">
+            <div
+              onClick={() => setMobileMoreOpen(false)}
+              className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+            />
+            <div
+              role="dialog"
+              aria-label={t('player.moreControls')}
+              data-testid="mobile-player-options-sheet"
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full rounded-t-3xl bg-[#0b0d16]/96 backdrop-blur-2xl border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto vybe-scroll space-y-4 shadow-2xl"
+            >
+              {/* Sheet Header */}
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-white/10 shrink-0">
+                    {currentTrack?.artwork ? (
+                      <ArtworkImage
+                        src={currentTrack.artwork}
+                        alt={currentTrack.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <Disc3 className="w-5 h-5 text-zinc-400" />
+                      </div>
+                    )}
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-white truncate">
+                      {displayTitle}
+                    </p>
+                    <p className="text-xs text-zinc-400 truncate">
+                      {artistDisplay || t('player.selectTrackHint')}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setMobileMoreOpen(false)}
+                  aria-label={t('common.close')}
+                  className="w-11 h-11 rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white shrink-0"
+                >
+                  <X className="w-4 h-4" />
+                </button>
+              </div>
+
+              {/* Track & Transport Actions */}
+              <div className="grid grid-cols-2 gap-2">
+                {currentTrack && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      toggleFavoriteTrack(currentTrack.id, currentTrack)
+                    }
+                    className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors ${
+                      liked
+                        ? 'bg-rose-500/20 border-rose-400/35 text-rose-200'
+                        : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400 text-rose-400' : ''}`} />
+                    <span>{liked ? t('common.removeFavorite') : t('common.favorite')}</span>
+                  </button>
+                )}
+
+                {currentTrack && (
+                  <div className="min-h-[44px] rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center px-2">
+                    <AddToPlaylistButton
+                      trackId={currentTrack.id}
+                      trackObj={currentTrack}
+                    />
+                  </div>
+                )}
+
+                <button
+                  type="button"
+                  onClick={toggleShuffle}
+                  aria-pressed={shuffle}
+                  className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors ${
+                    shuffle
+                      ? 'bg-white/18 border-white/25 text-white'
+                      : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                  }`}
+                >
+                  <Shuffle className="w-4 h-4" />
+                  <span>{shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={cycleRepeat}
+                  className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors ${
+                    repeat !== 'off'
+                      ? 'bg-white/18 border-white/25 text-white'
+                      : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                  }`}
+                >
+                  {repeat === 'one' ? (
+                    <Repeat1 className="w-4 h-4" />
+                  ) : (
+                    <Repeat className="w-4 h-4" />
+                  )}
+                  <span>
+                    {repeat === 'one'
+                      ? t('player.repeatOne')
+                      : repeat === 'all'
+                        ? t('player.repeatAll')
+                        : t('player.repeatOff')}
+                  </span>
+                </button>
+              </div>
+
+              {/* Visual Modes */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  {t('player.visualModeHeading')}
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {VISUAL_MODES.map((mode) => {
+                    const active = settings.visualMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setVisualMode(mode.id)}
+                        className={`min-h-[44px] px-2 py-2 rounded-2xl text-xs font-medium transition-colors ${
+                          active
+                            ? 'bg-white text-zinc-950'
+                            : 'bg-white/[0.07] text-zinc-200 border border-white/10'
+                        }`}
+                      >
+                        {t(mode.labelKey)}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+
+              {/* Canvas Background Switch */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  {t('canvasBg.title')}
+                </p>
+                <div className="grid grid-cols-2 gap-1.5">
+                  <button
+                    type="button"
+                    onClick={() => setCanvasBackgroundMode('spotify-canvas')}
+                    className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl text-xs font-medium transition-colors ${
+                      currentCanvasBg === 'spotify-canvas'
+                        ? 'bg-white text-zinc-950'
+                        : 'bg-white/[0.07] text-zinc-200 border border-white/10'
+                    }`}
+                  >
+                    <Film className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('canvasBg.spotifyCanvas')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCanvasBackgroundMode('reactive')}
+                    className={`min-h-[44px] flex items-center justify-center gap-1.5 px-2.5 py-2 rounded-2xl text-xs font-medium transition-colors ${
+                      currentCanvasBg === 'reactive'
+                        ? 'bg-white text-zinc-950'
+                        : 'bg-white/[0.07] text-zinc-200 border border-white/10'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5 shrink-0" />
+                    <span className="truncate">{t('canvasBg.reactive')}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Volume Control */}
+              <div className="space-y-1.5">
+                <div className="flex items-center justify-between text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  <span>{t('player.volumeControl')}</span>
+                  <span className="font-mono-tabular text-zinc-200">
+                    {Math.round(activeVol * 100)}%
+                  </span>
+                </div>
+                <div className="flex items-center gap-3 px-3 py-2 rounded-2xl bg-white/[0.06] border border-white/10">
+                  <button
+                    type="button"
+                    onClick={toggleMute}
+                    aria-label={isMuted ? t('player.unmute') : t('player.mute')}
+                    className="w-10 h-10 rounded-xl flex items-center justify-center bg-white/[0.08] text-white shrink-0"
+                  >
+                    {isMuted || activeVol === 0 ? (
+                      <VolumeX className="w-4 h-4" />
+                    ) : (
+                      <Volume2 className="w-4 h-4" />
+                    )}
+                  </button>
+                  <input
+                    type="range"
+                    min={0}
+                    max={1}
+                    step={0.01}
+                    value={activeVol}
+                    onChange={(e) => setVolume(Number(e.target.value))}
+                    aria-label={t('player.volume')}
+                    className="flex-1 h-8 accent-white"
+                  />
+                </div>
+              </div>
+
+              {/* Spotify Connect Devices */}
+              {spotifyStatus?.authenticated && (
+                <div className="space-y-2 rounded-2xl bg-white/[0.05] border border-white/10 p-3">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <MonitorSpeaker className="w-4 h-4 text-emerald-400" />
+                      <span>{t('player.connectDevices')}</span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void refreshSpotifyDevices()}
+                      disabled={spotifyDevicesLoading}
+                      className="min-h-[34px] flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] bg-white/10 text-zinc-200"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${spotifyDevicesLoading ? 'animate-spin' : ''}`}
+                      />
+                      <span>{t('common.refresh')}</span>
+                    </button>
+                  </div>
+
+                  {!spotifyCompatibility.drmSupported && (
+                    <p className="text-[11px] text-amber-200/90 leading-snug">
+                      {t('settings.drmFallbackDesc', {
+                        browser: spotifyCompatibility.browserName,
+                      })}
+                    </p>
+                  )}
+
+                  {spotifyDevices.length === 0 ? (
+                    <p className="text-xs text-zinc-400">
+                      {t('player.noDevicesFound')}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto vybe-scroll">
+                      {spotifyDevices.map((dev) => (
+                        <button
+                          key={dev.id}
+                          type="button"
+                          disabled={dev.isRestricted}
+                          onClick={() => {
+                            setSelectedConnectDeviceId(dev.id);
+                            if (currentTrack?.spotifyUri) {
+                              void playOnConnectDevice(currentTrack, dev.id);
+                            } else {
+                              void transferToConnectDevice(dev.id, true);
+                            }
+                            setMobileMoreOpen(false);
+                          }}
+                          className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs transition-colors ${
+                            dev.isActive || selectedConnectDeviceId === dev.id
+                              ? 'bg-emerald-500/20 text-white border border-emerald-400/35'
+                              : 'bg-white/[0.06] text-zinc-200'
+                          }`}
+                        >
+                          <div className="min-w-0 text-left">
+                            <p className="font-medium truncate">{dev.name}</p>
+                            <p className="text-[10px] text-zinc-400">
+                              {dev.type}
+                              {dev.isActive ? ` · ${t('player.deviceActive')}` : ''}
+                            </p>
+                          </div>
+                          <span className="text-[11px] font-semibold text-emerald-300 shrink-0">
+                            {currentTrack?.spotifyUri
+                              ? t('player.playHere')
+                              : t('player.useDevice')}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Bottom Shortcuts: Upload Local Media & Settings */}
+              <div className="grid grid-cols-2 gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => localMediaInputRef.current?.click()}
+                  className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl bg-white/[0.06] border border-white/10 text-xs font-medium text-zinc-200"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span className="truncate">{t('library.uploadLocal')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setMobileMoreOpen(false);
+                    navigateTo('settings');
+                  }}
+                  className="min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl bg-white/[0.06] border border-white/10 text-xs font-medium text-zinc-200"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span className="truncate">{t('nav.settings')}</span>
+                </button>
+              </div>
+            </div>
+          </div>,
+          document.body
+        )}
     </div>
   );
 }

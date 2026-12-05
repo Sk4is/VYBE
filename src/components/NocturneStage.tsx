@@ -1,5 +1,6 @@
 import { ChevronLeft, ChevronRight, Disc3, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
+import { useRef } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { ArtworkImage } from './ArtworkImage';
@@ -17,6 +18,7 @@ export function NocturneStage() {
     settings,
   } = useVybe();
   const { t } = useTranslation();
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   const total = carouselEntries.length;
   const safeIndex =
@@ -75,7 +77,27 @@ export function NocturneStage() {
       />
 
       {/* Precision Geometric Corner-Tick Architectural Frame */}
-      <div className="relative p-3 sm:p-4 z-10">
+      <div
+        onPointerDown={(e) => {
+          if (e.pointerType !== 'touch' || total <= 1) return;
+          touchStartRef.current = { x: e.clientX, y: e.clientY };
+        }}
+        onPointerUp={(e) => {
+          const start = touchStartRef.current;
+          touchStartRef.current = null;
+          if (!start || e.pointerType !== 'touch' || total <= 1) return;
+          const dx = e.clientX - start.x;
+          const dy = e.clientY - start.y;
+          if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) {
+            setCarouselIndex((safeIndex + (dx < 0 ? 1 : -1) + total) % total);
+          }
+        }}
+        onPointerCancel={() => {
+          touchStartRef.current = null;
+        }}
+        style={{ touchAction: 'pan-y' }}
+        className="relative p-3 sm:p-4 z-10"
+      >
         {/* Four hairline architectural corner ticks */}
         <span
           aria-hidden="true"
@@ -144,7 +166,7 @@ export function NocturneStage() {
       </div>
 
       {/* Editorial Cinema Hierarchy: Hairline Accent Rule + Serif Title + Monospace Index */}
-      <div className="mt-3 w-full max-w-[min(380px,78vw)] px-2 relative z-10">
+      <div className="mt-3 w-full max-w-[min(calc(100vw-32px),380px)] px-2 relative z-10">
         <div
           aria-hidden="true"
           className="w-full h-px mb-3"
@@ -153,7 +175,7 @@ export function NocturneStage() {
           }}
         />
 
-        <div className="flex items-start justify-between gap-3">
+        <div className="flex items-start justify-between gap-2 sm:gap-3">
           <div className="min-w-0 flex-1 text-left">
             <button
               type="button"
@@ -168,7 +190,7 @@ export function NocturneStage() {
                   navigateTo('search');
                 }
               }}
-              className="block font-clock-serif text-2xl sm:text-[28px] leading-tight font-normal tracking-[0.01em] text-white/95 hover:text-white truncate max-w-full text-left"
+              className="block font-clock-serif text-xl sm:text-[28px] leading-tight font-normal tracking-[0.01em] text-white/95 hover:text-white truncate max-w-full text-left"
             >
               {title}
             </button>
@@ -214,13 +236,13 @@ export function NocturneStage() {
           </div>
 
           {/* Release Index + Optional Stepper */}
-          <div className="flex items-center gap-1 pt-1 shrink-0">
+          <div className="flex items-center gap-0.5 sm:gap-1 pt-0.5 shrink-0">
             {total > 1 && (
               <button
                 type="button"
                 onClick={() => setCarouselIndex((safeIndex - 1 + total) % total)}
                 aria-label={t('carousel.prevRelease')}
-                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                className="w-9 h-9 sm:w-auto sm:h-auto sm:p-1 flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
               >
                 <ChevronLeft className="w-3.5 h-3.5" />
               </button>
@@ -233,7 +255,7 @@ export function NocturneStage() {
                 type="button"
                 onClick={() => setCarouselIndex((safeIndex + 1) % total)}
                 aria-label={t('carousel.nextRelease')}
-                className="p-1 rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
+                className="w-9 h-9 sm:w-auto sm:h-auto sm:p-1 flex items-center justify-center rounded text-zinc-400 hover:text-white hover:bg-white/10 transition-colors"
               >
                 <ChevronRight className="w-3.5 h-3.5" />
               </button>

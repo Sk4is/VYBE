@@ -38,6 +38,7 @@ export function AlbumCarousel3D({
   const total = carouselEntries.length;
   const safeIndex = total > 0 ? carouselIndex % total : 0;
   const wheelLockRef = useRef<number>(0);
+  const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const [stageWidth, setStageWidth] = useState<number>(860);
 
@@ -90,6 +91,22 @@ export function AlbumCarousel3D({
     if (Math.abs(dominantDelta) < 12) return;
     wheelLockRef.current = now;
     stepCarousel(dominantDelta > 0 ? 1 : -1);
+  };
+
+  const handlePointerDown = (e: React.PointerEvent) => {
+    if (e.pointerType !== 'touch' || total <= 1) return;
+    touchStartRef.current = { x: e.clientX, y: e.clientY };
+  };
+
+  const handlePointerUp = (e: React.PointerEvent) => {
+    const start = touchStartRef.current;
+    touchStartRef.current = null;
+    if (!start || e.pointerType !== 'touch' || total <= 1) return;
+    const dx = e.clientX - start.x;
+    const dy = e.clientY - start.y;
+    if (Math.abs(dx) > 36 && Math.abs(dx) > Math.abs(dy)) {
+      stepCarousel(dx < 0 ? 1 : -1);
+    }
   };
 
   if (artistReleasesLoading && total <= 1) {
@@ -209,17 +226,23 @@ export function AlbumCarousel3D({
     <section
       aria-label={t('panel.carousel')}
       onWheel={handleWheel}
-      className={`relative flex flex-col items-center justify-center w-full select-none ${
+      className={`relative flex flex-col items-center justify-center w-full select-none overflow-hidden ${
         embedded ? 'h-full' : 'py-1'
       }`}
     >
       {/* Compact Curved CoverFlow 3D Perspective Stage */}
       <div
         ref={stageRef}
+        onPointerDown={handlePointerDown}
+        onPointerUp={handlePointerUp}
+        onPointerCancel={() => {
+          touchStartRef.current = null;
+        }}
         className="relative w-full max-w-4xl h-[196px] sm:h-[214px] xl:h-[232px] flex items-center justify-center"
         style={{
           perspective: '1320px',
           transformStyle: 'preserve-3d',
+          touchAction: 'pan-y',
         }}
       >
         {/* Ambient spotlight behind centered cover */}
@@ -395,7 +418,7 @@ export function AlbumCarousel3D({
               type="button"
               onClick={() => stepCarousel(-1)}
               aria-label={t('carousel.prevRelease')}
-              className="absolute left-1 sm:left-3 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-75 hover:opacity-100"
+              className="absolute left-1.5 sm:left-3 z-50 w-10 h-10 sm:w-auto sm:h-auto sm:p-2 flex items-center justify-center rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-80 hover:opacity-100"
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -403,7 +426,7 @@ export function AlbumCarousel3D({
               type="button"
               onClick={() => stepCarousel(1)}
               aria-label={t('carousel.nextRelease')}
-              className="absolute right-1 sm:right-3 z-50 p-2 rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-75 hover:opacity-100"
+              className="absolute right-1.5 sm:right-3 z-50 w-10 h-10 sm:w-auto sm:h-auto sm:p-2 flex items-center justify-center rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-80 hover:opacity-100"
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -412,11 +435,11 @@ export function AlbumCarousel3D({
       </div>
 
       {/* Minimal Caption & Pagination Dots */}
-      <div className="mt-2 flex flex-col items-center gap-2 z-20 max-w-md px-4">
+      <div className="mt-2 flex flex-col items-center gap-2 z-20 max-w-[min(86vw,28rem)] px-4">
         <button
           type="button"
           onClick={handleActivateCenter}
-          className="text-[11px] font-medium tracking-wide text-zinc-200/90 hover:text-white transition-colors truncate max-w-xs drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
+          className="text-[11px] font-medium tracking-wide text-zinc-200/90 hover:text-white transition-colors truncate max-w-[min(86vw,20rem)] drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
         >
           {selected.title}
         </button>

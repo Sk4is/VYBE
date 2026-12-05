@@ -1,13 +1,21 @@
+import { Film, Sparkles } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
-import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCanvasDetailed, type CanvasLookupStatus } from '../services/authorizedCanvasProvider';
+import { useTranslation } from '../i18n/useTranslation';
+import {
+  canvasBelongsToCurrentTrack,
+  extractSpotifyTrackId,
+  lookupAuthorizedCanvasDetailed,
+  type CanvasLookupStatus,
+} from '../services/authorizedCanvasProvider';
+import { CanvasBackgroundMode, CanvasLayout } from '../types/music';
 
 /**
  * Spotify audio remains entirely in the Spotify SDK.
- * Canvas videos are muted decorative layers. When no Canvas is available,
- * the existing album-color-reactive WebGL visualizer remains unobstructed.
+ * Canvas videos are muted decorative layers. When no Canvas is available
+ * or the user switches to Reactive Background, VYBE's animated artwork-reactive
+ * background renders cleanly full-screen.
  */
-type CanvasLayout = 'original' | 'lateral' | 'diffuse' | 'stage' | 'fullscreen';
 const LAYOUT_OPTIONS: { id: CanvasLayout; label: string }[] = [
   { id: 'original', label: 'Original' },
   { id: 'lateral', label: 'Lateral' },
@@ -17,21 +25,58 @@ const LAYOUT_OPTIONS: { id: CanvasLayout; label: string }[] = [
 ];
 const CANVAS_LAYOUT_KEY = 'vybe_canvas_desktop_layout_v1';
 
+function readLegacyCanvasLayout(): CanvasLayout {
+  try {
+    const saved = localStorage.getItem(CANVAS_LAYOUT_KEY);
+    return LAYOUT_OPTIONS.some((option) => option.id === saved)
+      ? (saved as CanvasLayout)
+      : 'original';
+  } catch {
+    return 'original';
+  }
+}
+
 export function SpotifyCanvasBackground() {
-  const { currentTrack, activeView, settings, isPlaying } = useVybe();
+  const {
+    currentTrack,
+    activeView,
+    settings,
+    updateSettings,
+    setCanvasBackgroundMode,
+    isPlaying,
+    isUiHidden,
+  } = useVybe();
+  const { t } = useTranslation();
+
   const foregroundRef = useRef<HTMLVideoElement | null>(null);
   const backdropRef = useRef<HTMLVideoElement | null>(null);
-  const trackId = currentTrack?.sourceType === 'spotify'
-    ? (extractSpotifyTrackId(currentTrack.spotifyId) || extractSpotifyTrackId(currentTrack.id)) : null;
-  const canvasModeEnabled = settings.visualMode === 'canvas-lyrics' || settings.backgroundMode === 'video';
-  const [layout, setLayout] = useState<CanvasLayout>(() => {
-    try { const saved = localStorage.getItem(CANVAS_LAYOUT_KEY); return LAYOUT_OPTIONS.some(option => option.id === saved) ? saved as CanvasLayout : 'original'; }
-    catch { return 'original'; }
-  });
+  const trackId =
+    currentTrack?.sourceType === 'spotify'
+      ? extractSpotifyTrackId(currentTrack.spotifyId) ||
+        extractSpotifyTrackId(currentTrack.id)
+      : null;
+
+  // Isolate Spotify Canvas strictly to Canvas + Lyrics mode
+  const canvasModeEnabled = settings.visualMode === 'canvas-lyrics';
+  const canvasBgMode: CanvasBackgroundMode =
+    settings.canvasBackgroundMode === 'reactive' ? 'reactive' : 'spotify-canvas';
+  const wantsSpotifyCanvas = canvasBgMode === 'spotify-canvas';
+
+  const layout: CanvasLayout =
+    settings.canvasLayout &&
+    LAYOUT_OPTIONS.some((o) => o.id === settings.canvasLayout)
+      ? settings.canvasLayout
+      : readLegacyCanvasLayout();
+
   const changeLayout = (next: CanvasLayout) => {
-    setLayout(next);
-    try { localStorage.setItem(CANVAS_LAYOUT_KEY, next); } catch { /* Storage may be disabled */ }
+    updateSettings({ canvasLayout: next });
+    try {
+      localStorage.setItem(CANVAS_LAYOUT_KEY, next);
+    } catch {
+      // Storage may be disabled
+    }
   };
+
   const [canvas, setCanvas] = useState<{ id: string; url: string } | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -43,43 +88,60 @@ export function SpotifyCanvasBackground() {
     setReadyUrl(null);
     setFailedUrl(null);
     setLookupStatus('loading');
-    if (!trackId || !canvasModeEnabled) return;
-    const controller = new AbortController();
-    // Avoid hanging forever when an authorized provider is unreachable.
-    const requestTimeout = window.setTimeout(() => controller.abort(), 8000);
-    lookupAuthorizedCanvasDetailed({
-      trackId,
-      title: currentTrack?.title ?? '',
-      artist: currentTrack?.artistName ?? '',
-      album: currentTrack?.albumTitle,
-      durationMs: currentTrack?.duration ? currentTrack.duration * 1000 : undefined,
-    }, controller.signal).then(({ url, status }) => {
-      if (controller.signal.aborted) return;
-      setLookupStatus(status);
-      if (url) setCanvas({ id: trackId, url });
-    }).catch(() => { if (!controller.signal.aborted) setLookupStatus('network-error'); })
-      .finally(() => window.clearTimeout(requestTimeout));
-    return () => { window.clearTimeout(requestTimeout); controller.abort(); };
-  }, [trackId, currentTrack?.title, currentTrack?.artistName, currentTrack?.albumTitle,
-      currentTrack?.duration, canvasModeEnabled]);
+    if (!trackId || !canvasModeEnabled || !wantsSpotifyCanvas) return;
 
-  // Keep the Canvas frame visible while paused or when the browser throttles
-  // media in a background tab. Only an actual media error invalidates it.
+    const controller = new AbortController();
+    const requestTimeout = window.setTimeout(() => controller.abort(), 8000);
+    lookupAuthorizedCanvasDetailed(
+      {
+        trackId,
+        title: currentTrack?.title ?? '',
+        artist: currentTrack?.artistName ?? '',
+        album: currentTrack?.albumTitle,
+        durationMs: currentTrack?.duration ? currentTrack.duration * 1000 : undefined,
+      },
+      controller.signal
+    )
+      .then(({ url, status }) => {
+        if (controller.signal.aborted) return;
+        setLookupStatus(status);
+        if (url) setCanvas({ id: trackId, url });
+      })
+      .catch(() => {
+        if (!controller.signal.aborted) setLookupStatus('network-error');
+      })
+      .finally(() => window.clearTimeout(requestTimeout));
+
+    return () => {
+      window.clearTimeout(requestTimeout);
+      controller.abort();
+    };
+  }, [
+    trackId,
+    currentTrack?.title,
+    currentTrack?.artistName,
+    currentTrack?.albumTitle,
+    currentTrack?.duration,
+    canvasModeEnabled,
+    wantsSpotifyCanvas,
+  ]);
+
   useEffect(() => {
+    if (!wantsSpotifyCanvas) return;
     for (const video of [foregroundRef.current, backdropRef.current]) {
       if (!video) continue;
       if (!isPlaying) {
         video.pause();
       } else {
         void video.play().catch(() => {
-          // Background tabs can block playback; retain the last frame and
-          // retry when the tab becomes visible instead of hiding the Canvas.
+          // Retain last frame cleanly on background tab throttle
         });
       }
     }
-  }, [isPlaying, canvas?.url, layout]);
+  }, [isPlaying, canvas?.url, layout, wantsSpotifyCanvas]);
 
   useEffect(() => {
+    if (!wantsSpotifyCanvas) return;
     const resumeWhenVisible = () => {
       if (document.visibilityState !== 'visible' || !isPlaying) return;
       for (const video of [foregroundRef.current, backdropRef.current]) {
@@ -92,19 +154,29 @@ export function SpotifyCanvasBackground() {
       document.removeEventListener('visibilitychange', resumeWhenVisible);
       window.removeEventListener('focus', resumeWhenVisible);
     };
-  }, [isPlaying]);
+  }, [isPlaying, wantsSpotifyCanvas]);
 
-  // A slow or blocked media request must never leave the background waiting forever.
   useEffect(() => {
     if (!canvas?.url || readyUrl === canvas.url || failedUrl === canvas.url) return;
     const timeout = window.setTimeout(() => setFailedUrl(canvas.url), 12000);
     return () => window.clearTimeout(timeout);
   }, [canvas?.url, readyUrl, failedUrl]);
 
-  const visible = Boolean(trackId && currentTrack?.sourceType === 'spotify' &&
-    activeView === 'home' && canvasModeEnabled);
-  const videoUrl = canvasBelongsToCurrentTrack(canvas?.id, trackId) ? canvas!.url : null;
-  const showVideo = Boolean(videoUrl && readyUrl === videoUrl && failedUrl !== videoUrl);
+  const showControls = canvasModeEnabled && activeView === 'home' && !isUiHidden;
+  const visible = Boolean(
+    trackId &&
+      currentTrack?.sourceType === 'spotify' &&
+      activeView === 'home' &&
+      canvasModeEnabled &&
+      wantsSpotifyCanvas
+  );
+  const videoUrl =
+    wantsSpotifyCanvas && canvasBelongsToCurrentTrack(canvas?.id, trackId)
+      ? canvas!.url
+      : null;
+  const showVideo = Boolean(
+    visible && videoUrl && readyUrl === videoUrl && failedUrl !== videoUrl
+  );
 
   const isOriginal = layout === 'original';
   const isLateral = layout === 'lateral';
@@ -118,7 +190,6 @@ export function SpotifyCanvasBackground() {
       : isStage
         ? { width: 'min(76vw, 122vh)', height: 'min(60vh, 600px)' }
         : { width: '100%', height: '100%' };
-  const framePosition = 'none';
   const featherMask = isOriginal
     ? 'linear-gradient(to bottom, transparent 0%, black 9%, black 88%, transparent 100%)'
     : isLateral
@@ -129,91 +200,219 @@ export function SpotifyCanvasBackground() {
 
   return (
     <>
-      {visible && !showVideo && (
-        <div className="fixed top-14 right-4 z-[45] hidden sm:flex flex-col items-end gap-2 pointer-events-auto">
-          <button type="button" className="rounded-full border border-white/15 bg-black/55 px-3 py-1.5 text-[11px] text-white/75 backdrop-blur-xl" onClick={() => setShowDiagnostics(value => !value)} aria-expanded={showDiagnostics}>
-            Canvas · {lookupStatus === 'loading' ? 'Buscando vídeo…' : 'Sin vídeo'} · Diagnóstico
-          </button>
-          {showDiagnostics && <div role="status" className="max-w-xs rounded-xl border border-white/15 bg-black/80 p-3 text-xs text-white/85 backdrop-blur-xl">
-            {lookupStatus === 'endpoint-unavailable' ? 'El servicio /api/canvas/lookup no está disponible en este despliegue. Configura un proveedor de vídeos autorizado compatible con AI Studio.' :
-              lookupStatus === 'not-found' ? 'El proveedor respondió, pero no dispone de un vídeo autorizado para esta canción.' :
-              lookupStatus === 'invalid-response' ? 'El proveedor respondió con un formato no compatible.' :
-              lookupStatus === 'network-error' ? 'No se pudo consultar el proveedor de vídeos. Comprueba la red y el endpoint.' :
-              lookupStatus === 'not-configured' ? 'No hay proveedor de Canvas configurado.' :
-              lookupStatus === 'loading' ? 'Consultando el proveedor…' : 'El vídeo todavía no está disponible.'}
-          </div>}
-        </div>
-      )}
-      {visible && showVideo && (
-        <div className="fixed top-14 right-4 z-[45] hidden sm:flex max-w-[calc(100vw-2rem)] flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-black/65 p-1 shadow-xl backdrop-blur-xl" role="group" aria-label="Desktop Canvas layout">
-          {LAYOUT_OPTIONS.map((option) => (
-            <button key={option.id} type="button" onClick={() => changeLayout(option.id)}
-              aria-pressed={layout === option.id}
-              className={`pointer-events-auto rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${layout === option.id ? 'bg-white/25 text-white' : 'text-white/65 hover:bg-white/10 hover:text-white'}`}>
-              {option.label}
+      {showControls && (
+        <div
+          className="fixed top-[calc(env(safe-area-inset-top,0px)+58px)] sm:top-14 right-3 sm:right-5 z-[38] flex flex-col items-end gap-1.5 max-w-[calc(100vw-24px)] pointer-events-auto"
+          data-testid="canvas-background-controls"
+        >
+          {/* Canvas Background Mode Switch: Spotify Canvas vs Reactive Background */}
+          <div
+            role="group"
+            aria-label={t('canvasBg.title')}
+            className="inline-flex items-center gap-0.5 rounded-2xl border border-white/15 bg-black/55 p-1 backdrop-blur-xl shadow-xl"
+          >
+            <button
+              type="button"
+              data-testid="canvas-bg-spotify-btn"
+              aria-pressed={wantsSpotifyCanvas}
+              onClick={() => setCanvasBackgroundMode('spotify-canvas')}
+              className={`flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3 min-h-[34px] max-md:min-h-[38px] text-[11px] font-medium transition-colors whitespace-nowrap ${
+                wantsSpotifyCanvas
+                  ? 'bg-white/22 text-white shadow-sm'
+                  : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Film className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('canvasBg.spotifyCanvas')}</span>
             </button>
-          ))}
+            <button
+              type="button"
+              data-testid="canvas-bg-reactive-btn"
+              aria-pressed={!wantsSpotifyCanvas}
+              onClick={() => setCanvasBackgroundMode('reactive')}
+              className={`flex items-center gap-1.5 rounded-xl px-2.5 sm:px-3 min-h-[34px] max-md:min-h-[38px] text-[11px] font-medium transition-colors whitespace-nowrap ${
+                !wantsSpotifyCanvas
+                  ? 'bg-white/22 text-white shadow-sm'
+                  : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Sparkles className="w-3.5 h-3.5 shrink-0" />
+              <span>{t('canvasBg.reactive')}</span>
+            </button>
+          </div>
+
+          {/* Desktop 5-Layout Selector when Spotify Canvas video is active */}
+          {visible && showVideo && (
+            <div
+              className="hidden sm:flex flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-black/60 p-1 shadow-xl backdrop-blur-xl"
+              role="group"
+              aria-label="Desktop Canvas layout"
+            >
+              {LAYOUT_OPTIONS.map((option) => (
+                <button
+                  key={option.id}
+                  type="button"
+                  onClick={() => changeLayout(option.id)}
+                  aria-pressed={layout === option.id}
+                  className={`rounded-xl px-2.5 py-1 text-[11px] font-medium transition-colors ${
+                    layout === option.id
+                      ? 'bg-white/25 text-white'
+                      : 'text-white/65 hover:bg-white/10 hover:text-white'
+                  }`}
+                >
+                  {option.label}
+                </button>
+              ))}
+            </div>
+          )}
+
+          {/* Subtle notice / desktop diagnostic when Spotify Canvas is selected but unavailable */}
+          {visible && !showVideo && lookupStatus !== 'loading' && (
+            <div className="flex flex-col items-end gap-1.5">
+              <button
+                type="button"
+                className="rounded-xl border border-white/12 bg-black/50 px-2.5 py-1 text-[10px] sm:text-[11px] text-zinc-300/85 backdrop-blur-xl hover:text-white transition-colors"
+                onClick={() => setShowDiagnostics((value) => !value)}
+                aria-expanded={showDiagnostics}
+              >
+                {t('canvasBg.unavailableFallback')}
+              </button>
+              {showDiagnostics && (
+                <div
+                  role="status"
+                  className="max-w-[260px] sm:max-w-xs rounded-xl border border-white/15 bg-black/85 p-3 text-[11px] text-white/85 backdrop-blur-xl leading-relaxed"
+                >
+                  {lookupStatus === 'endpoint-unavailable'
+                    ? 'El servicio /api/canvas/lookup no está disponible en este despliegue.'
+                    : lookupStatus === 'not-found'
+                      ? 'No hay vídeo Spotify Canvas disponible para esta canción; mostrando fondo reactivo.'
+                      : lookupStatus === 'invalid-response'
+                        ? 'El proveedor respondió con un formato no compatible.'
+                        : lookupStatus === 'network-error'
+                          ? 'No se pudo consultar el proveedor de Canvas; usando fondo reactivo.'
+                          : lookupStatus === 'not-configured'
+                            ? 'No hay proveedor de Canvas configurado; usando fondo reactivo.'
+                            : 'El vídeo todavía no está disponible.'}
+                </div>
+              )}
+            </div>
+          )}
         </div>
       )}
-      <div
-        className={`fixed inset-0 z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${visible && showVideo ? 'opacity-100' : 'opacity-0'}`}
-        aria-hidden="true"
-        data-spotify-canvas={showVideo && visible ? 'video' : 'hidden'}
-        data-canvas-layout={layout}
-      >
-        {visible && videoUrl && failedUrl !== videoUrl && (
-          <>
-            {/* The background always uses the same song's Canvas, not stock footage. */}
-            <div className={`absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
-              <video ref={backdropRef} src={videoUrl} autoPlay={isPlaying} loop muted playsInline preload="metadata" aria-hidden="true"
-                className={`h-full w-full scale-125 object-cover saturate-125 transition-all duration-700 ${
-                  isDiffuse ? 'blur-[24px] opacity-90' : isStage ? 'blur-[45px] opacity-65' : isLateral ? 'blur-[60px] opacity-50' : isOriginal ? 'blur-[70px] opacity-65' : 'blur-[65px] opacity-30'
-                }`} />
-              <div className={`absolute inset-0 transition-colors duration-700 ${isDiffuse ? 'bg-black/45' : isLateral ? 'bg-black/45' : 'bg-black/30'}`} />
-              {isLateral && <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/45 to-transparent" />}
-              {isDiffuse && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.48)_0%,transparent_80%)]" />}
-              {isStage && <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-black/50" />}
-            </div>
-            <div className={`absolute inset-0 flex items-center transition-opacity duration-700 ${isLateral ? 'justify-end pr-[max(3vw,24px)]' : 'justify-center'} ${isStage ? 'pt-[6vh]' : ''} ${showVideo && showForeground ? 'opacity-100' : 'opacity-0'} max-sm:!justify-center max-sm:!p-0 max-sm:!opacity-100`}>
+
+      {wantsSpotifyCanvas && (
+        <div
+          className={`fixed inset-0 z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${
+            visible && showVideo ? 'opacity-100' : 'opacity-0'
+          }`}
+          aria-hidden="true"
+          data-spotify-canvas={showVideo && visible ? 'video' : 'hidden'}
+          data-canvas-layout={layout}
+        >
+          {visible && videoUrl && failedUrl !== videoUrl && (
+            <>
               <div
-                className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
-                  isOriginal ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
-                  : isLateral ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
-                  : isStage ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
-                  : 'h-full w-full'
+                className={`hidden sm:block absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${
+                  showVideo ? 'opacity-100' : 'opacity-0'
                 }`}
-                style={{
-                  ...frameStyle,
-                  transform: framePosition,
-                  ...(featherMask ? { maskImage: featherMask, WebkitMaskImage: featherMask } : {}),
-                }}>
-                <video ref={foregroundRef} key={videoUrl} src={videoUrl} autoPlay={isPlaying} loop muted playsInline preload="auto"
-                  onCanPlay={() => setReadyUrl(videoUrl)}
-                  onLoadedData={() => setReadyUrl(videoUrl)}
-                  onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); }}
-                  className="h-full w-full object-cover" />
-                {isStage && <div className="absolute inset-0 bg-black/15" />}
+              >
+                <video
+                  ref={backdropRef}
+                  src={videoUrl}
+                  autoPlay={isPlaying}
+                  loop
+                  muted
+                  playsInline
+                  preload="metadata"
+                  aria-hidden="true"
+                  className={`h-full w-full scale-125 object-cover saturate-125 transition-all duration-700 ${
+                    isDiffuse
+                      ? 'blur-[24px] opacity-90'
+                      : isStage
+                        ? 'blur-[45px] opacity-65'
+                        : isLateral
+                          ? 'blur-[60px] opacity-50'
+                          : isOriginal
+                            ? 'blur-[70px] opacity-65'
+                            : 'blur-[65px] opacity-30'
+                  }`}
+                />
+                <div
+                  className={`absolute inset-0 transition-colors duration-700 ${
+                    isDiffuse || isLateral ? 'bg-black/45' : 'bg-black/30'
+                  }`}
+                />
+                {isLateral && (
+                  <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/45 to-transparent" />
+                )}
+                {isDiffuse && (
+                  <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.48)_0%,transparent_80%)]" />
+                )}
+                {isStage && (
+                  <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-black/50" />
+                )}
               </div>
-            </div>
-          </>
-        )}
-        <div className="absolute inset-0" style={{
-          background: 'radial-gradient(circle at 50% 48%, rgba(4,6,10,0.03) 0%, rgba(4,6,10,0.34) 100%)',
-        }} />
-        <style>{`
-          @keyframes vybe-artwork-drift {
-            from { transform: scale(1) translate(-1%, -1%); }
-            to { transform: scale(1.13) translate(2%, 1%); }
-          }
-          @keyframes vybe-artwork-float {
-            from { transform: translate(-50%, -50%) scale(0.94) rotate(-1deg); }
-            to { transform: translate(-50%, -50%) scale(1.04) rotate(1deg); }
-          }
-          @media (prefers-reduced-motion: reduce) {
-            [data-spotify-canvas] img { animation: none !important; }
-          }
-        `}</style>
-      </div>
+
+              <div
+                className={`absolute inset-0 flex items-center transition-opacity duration-700 ${
+                  isLateral ? 'justify-end pr-[max(3vw,24px)]' : 'justify-center'
+                } ${isStage ? 'pt-[6vh]' : ''} ${
+                  showVideo && showForeground ? 'opacity-100' : 'opacity-0'
+                } max-sm:!justify-center max-sm:!p-0 max-sm:!opacity-100`}
+              >
+                <div
+                  className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
+                    isOriginal
+                      ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
+                      : isLateral
+                        ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
+                        : isStage
+                          ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
+                          : 'h-full w-full'
+                  }`}
+                  style={{
+                    ...frameStyle,
+                    ...(featherMask
+                      ? { maskImage: featherMask, WebkitMaskImage: featherMask }
+                      : {}),
+                  }}
+                >
+                  <video
+                    ref={foregroundRef}
+                    key={videoUrl}
+                    src={videoUrl}
+                    autoPlay={isPlaying}
+                    loop
+                    muted
+                    playsInline
+                    preload="auto"
+                    onCanPlay={() => setReadyUrl(videoUrl)}
+                    onLoadedData={() => setReadyUrl(videoUrl)}
+                    onError={() => {
+                      setFailedUrl(videoUrl);
+                      setReadyUrl(null);
+                    }}
+                    className="h-full w-full object-cover object-center"
+                  />
+                  {isStage && <div className="hidden sm:block absolute inset-0 bg-black/15" />}
+                </div>
+              </div>
+
+              {/* Adaptive mobile readability scrim over full-bleed Canvas video */}
+              <div className="sm:hidden absolute inset-0 bg-gradient-to-b from-black/45 via-black/15 to-black/60 pointer-events-none" />
+            </>
+          )}
+
+          <div
+            className="absolute inset-0"
+            style={{
+              background:
+                'radial-gradient(circle at 50% 48%, rgba(4,6,10,0.04) 0%, rgba(4,6,10,0.38) 100%)',
+            }}
+          />
+        </div>
+      )}
     </>
   );
 }
+

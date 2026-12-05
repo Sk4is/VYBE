@@ -182,9 +182,9 @@ export function LibraryView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(144px,19vh,184px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
-      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-5 sm:p-8 space-y-6">
+      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
         <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 border-b border-white/10 pb-5">
           <div>
             <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white">
@@ -199,14 +199,14 @@ export function LibraryView() {
             </p>
           </div>
 
-          <div className="flex items-center gap-3 flex-wrap">
-            <div className="flex flex-wrap items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08]">
+          <div className="flex flex-col sm:flex-row sm:items-center gap-2.5 sm:gap-3 w-full md:w-auto">
+            <div className="flex flex-nowrap sm:flex-wrap items-center gap-1 p-1 rounded-xl bg-white/[0.06] border border-white/[0.08] overflow-x-auto no-scrollbar max-w-full">
               {tabOptions.map((item) => (
                 <button
                   key={item.id}
                   type="button"
                   onClick={() => setTab(item.id)}
-                  className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                  className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
                     tab === item.id
                       ? 'bg-white/15 text-white'
                       : 'text-zinc-400 hover:text-white'
@@ -223,7 +223,7 @@ export function LibraryView() {
                 setTab('playlists');
                 setCreatorOpen(true);
               }}
-              className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold text-white transition-transform active:scale-95 whitespace-nowrap"
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold text-white transition-transform active:scale-95 whitespace-nowrap self-start sm:self-auto min-h-[40px] sm:min-h-0"
               style={{ backgroundColor: 'rgb(var(--vybe-primary))' }}
             >
               <Plus className="w-4 h-4" />
@@ -395,7 +395,7 @@ export function LibraryView() {
                         isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'
                       }`}
                     >
-                      <div className="flex items-center gap-3 min-w-0">
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
                         <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
                           <ArtworkImage
                             src={track.artwork}
@@ -410,7 +410,7 @@ export function LibraryView() {
                             )}
                           </div>
                         </div>
-                        <div className="min-w-0">
+                        <div className="min-w-0 flex-1">
                           <p className="text-sm font-medium text-white truncate">
                             {track.title}
                           </p>
@@ -428,7 +428,7 @@ export function LibraryView() {
                           type="button"
                           onClick={() => toggleFavoriteTrack(track.id)}
                           aria-label={t('common.removeFavorite')}
-                          className="p-1.5 rounded-lg text-rose-400 hover:bg-white/10"
+                          className="p-2 sm:p-1.5 rounded-lg text-rose-400 hover:bg-white/10"
                         >
                           <Heart className="w-4 h-4 fill-rose-400" />
                         </button>
@@ -437,7 +437,7 @@ export function LibraryView() {
                           onClick={() => playNext(track.id, track)}
                           title={t('common.playNext')}
                           aria-label={t('common.playNext')}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                          className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                         >
                           <CornerDownRight className="w-4 h-4" />
                         </button>
@@ -446,7 +446,7 @@ export function LibraryView() {
                           onClick={() => addToQueue(track.id, track)}
                           title={t('common.addToQueue')}
                           aria-label={t('common.addToQueue')}
-                          className="p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
+                          className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
                         >
                           <ListPlus className="w-4 h-4" />
                         </button>
@@ -455,7 +455,7 @@ export function LibraryView() {
                           trackObj={track}
                           compact
                         />
-                        <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden xs:inline-block sm:inline-block">
+                        <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                           {formatTime(track.duration)}
                         </span>
                       </div>
@@ -752,7 +752,7 @@ export function LibraryView() {
                             onClick={() => playNext(track.id, track)}
                             title={t('common.playNext')}
                             aria-label={t('common.playNext')}
-                            className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10"
+                            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10"
                           >
                             <CornerDownRight className="w-4 h-4" />
                           </button>
@@ -761,7 +761,7 @@ export function LibraryView() {
                             onClick={() => addToQueue(track.id, track)}
                             title={t('common.addToQueue')}
                             aria-label={t('common.addToQueue')}
-                            className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10"
+                            className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10"
                           >
                             <ListPlus className="w-4 h-4" />
                           </button>

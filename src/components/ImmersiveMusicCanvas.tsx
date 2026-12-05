@@ -271,10 +271,11 @@ export function ImmersiveMusicCanvas({
   const pointerRef = useRef({ nx: 0, ny: 0, tx: 0, ty: 0 });
 
   const isLyricsOnly = !previewMode && settings.visualMode === 'lyrics-only';
+  const isCanvasLyricsMode = !previewMode && settings.visualMode === 'canvas-lyrics';
   const hasHtml5Video = Boolean(currentTrack?.videoUrl);
   const isStaticArtworkBg =
     !previewMode && settings.backgroundMode === 'static-artwork' &&
-    settings.visualMode !== 'canvas-lyrics';
+    !isCanvasLyricsMode;
   const isVideoBg =
     !previewMode &&
     activeView === 'home' &&
@@ -282,7 +283,7 @@ export function ImmersiveMusicCanvas({
     hasHtml5Video;
 
   const isVisualizerActive =
-    visConfig.enabled && !isVideoBg && !isStaticArtworkBg;
+    (visConfig.enabled || isCanvasLyricsMode) && !isVideoBg && !isStaticArtworkBg;
   const effectiveReducedMotion =
     visConfig.reducedMotionMode === 'always'
       ? true
@@ -383,7 +384,8 @@ export function ImmersiveMusicCanvas({
       const resize2d = () => {
         const bounds = getMeasureBounds();
         const prof = stateRef.current.performanceProfile;
-        const dprCap = prof === 'performance' ? 0.85 : prof === 'quality' ? 1.35 : 1.05;
+        const rawCap = prof === 'performance' ? 0.85 : prof === 'quality' ? 1.35 : 1.05;
+        const dprCap = bounds.w < 768 ? Math.min(rawCap, 0.92) : rawCap;
         const dpr = Math.min(window.devicePixelRatio || 1, dprCap);
         width = bounds.w;
         height = bounds.h;
@@ -554,8 +556,9 @@ export function ImmersiveMusicCanvas({
     const applyResize = () => {
       const bounds = getMeasureBounds();
       const prof = stateRef.current.performanceProfile;
-      const profileDpr =
+      const rawCap =
         prof === 'performance' ? 0.78 : prof === 'quality' ? 1.32 : 1.04;
+      const profileDpr = bounds.w < 768 ? Math.min(rawCap, 0.95) : rawCap;
       const baseDpr = Math.min(window.devicePixelRatio || 1, profileDpr);
       const scale = Math.max(0.55, baseDpr * adaptiveScale);
       const w = Math.max(200, Math.floor(bounds.w * scale));
@@ -704,7 +707,8 @@ export function ImmersiveMusicCanvas({
     };
   }, [isVisualizerActive, readAudioBands, getPlaybackTimingSnapshot]);
 
-  const isCenteredMode = visConfig.presentation === 'centered';
+  const isCenteredMode =
+    visConfig.presentation === 'centered' && !isCanvasLyricsMode;
 
   const staticArtworkSrc =
     currentTrack?.officialArtwork || currentTrack?.artwork || '';

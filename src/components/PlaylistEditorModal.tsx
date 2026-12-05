@@ -316,7 +316,7 @@ export function PlaylistEditorModal({
 
   return createPortal(
     <div
-      className="fixed inset-0 z-[120] flex items-center justify-center p-4 bg-black/70 backdrop-blur-md"
+      className="fixed inset-0 z-[120] flex items-center justify-center p-3 sm:p-4 pt-[max(12px,env(safe-area-inset-top,0px))] pb-[max(12px,env(safe-area-inset-bottom,0px))] bg-black/70 backdrop-blur-md"
       onClick={() => {
         if (!saving) onClose();
       }}
@@ -326,7 +326,7 @@ export function PlaylistEditorModal({
         aria-modal="true"
         aria-labelledby="playlist-editor-title"
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-[95vw] sm:max-w-xl max-h-[90vh] overflow-y-auto vybe-scroll rounded-3xl vybe-glass-strong border border-white/15 p-5 sm:p-6 shadow-2xl"
+        className="w-full max-w-[95vw] sm:max-w-xl max-h-[90dvh] overflow-y-auto vybe-scroll rounded-3xl vybe-glass-strong border border-white/15 p-4 sm:p-6 shadow-2xl"
       >
         <div className="flex items-center justify-between gap-3 mb-5">
           <div>
@@ -559,7 +559,7 @@ export function PlaylistEditorModal({
                   onChange={(e) => setName(e.target.value)}
                   placeholder={t('playlist.namePlaceholder')}
                   autoFocus
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white/30"
+                  className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/10 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white/30"
                 />
               </div>
 
@@ -577,7 +577,7 @@ export function PlaylistEditorModal({
                   value={description}
                   onChange={(e) => setDescription(e.target.value)}
                   placeholder={t('playlist.descPlaceholder')}
-                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/10 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white/30 resize-none"
+                  className="w-full px-3.5 py-2.5 rounded-xl bg-white/10 border border-white/10 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:ring-2 focus:ring-white/30 resize-none"
                 />
               </div>
 

@@ -372,10 +372,10 @@ export function SearchView() {
           onClick={() =>
             navigateTo('artist', { artistId: a.id, artistName: a.name })
           }
-          className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
+          className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-4 sm:p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
         >
-          <div className="flex items-center gap-4">
-            <div className="w-20 h-20 sm:w-24 sm:h-24 rounded-full overflow-hidden bg-zinc-900 ring-1 ring-white/20 shrink-0">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div className="w-16 h-16 sm:w-24 sm:h-24 rounded-full overflow-hidden bg-zinc-900 ring-1 ring-white/20 shrink-0">
               <ArtworkImage
                 src={a.artwork}
                 alt={a.name}
@@ -387,7 +387,7 @@ export function SearchView() {
               <span className="inline-block px-2.5 py-0.5 rounded-full bg-white/10 text-[10px] font-medium uppercase tracking-wider text-zinc-300">
                 {t('common.artist')}
               </span>
-              <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
+              <h3 className="font-display text-lg sm:text-2xl font-semibold text-white truncate mt-1.5">
                 {a.name}
               </h3>
               {a.genres.length > 0 && (
@@ -417,10 +417,10 @@ export function SearchView() {
           onClick={() =>
             active ? togglePlay() : playTrack(tr.id, [tr.id], tr)
           }
-          className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
+          className="group vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-4 sm:p-5 cursor-pointer transition-all flex flex-col justify-between gap-4 border border-white/10"
         >
-          <div className="flex items-center gap-4">
-            <div className="relative w-20 h-20 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-zinc-900 shrink-0 shadow-lg">
+          <div className="flex items-center gap-3.5 sm:gap-4">
+            <div className="relative w-16 h-16 sm:w-24 sm:h-24 rounded-xl overflow-hidden bg-zinc-900 shrink-0 shadow-lg">
               <ArtworkImage
                 src={tr.artwork}
                 alt={tr.title}
@@ -563,14 +563,14 @@ export function SearchView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.28 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[100px] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[clamp(172px,23vh,224px)]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(84px,calc(env(safe-area-inset-top,0px)+74px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
-      <div className="max-w-5xl mx-auto space-y-6">
+      <div className="max-w-5xl mx-auto space-y-5 sm:space-y-6">
         {/* Atmospheric Search Header & Input */}
         <div className="rounded-3xl bg-white/[0.04] backdrop-blur-2xl border border-white/[0.10] shadow-[0_24px_60px_-24px_rgba(0,0,0,0.65)] p-4 sm:p-6 space-y-4">
           <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
-            <div>
-              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)]">
+            <div className="min-w-0">
+              <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight drop-shadow-[0_2px_10px_rgba(0,0,0,0.45)] truncate">
                 {q
                   ? t('search.resultsFor', { query: q })
                   : t('search.discoverMusic')}
@@ -584,7 +584,7 @@ export function SearchView() {
               <div
                 role="tablist"
                 aria-label={t('search.filterAria')}
-                className="flex flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-white/[0.05] border border-white/10 self-start sm:self-auto"
+                className="flex flex-nowrap sm:flex-wrap items-center gap-1 p-1 rounded-2xl sm:rounded-full bg-white/[0.05] border border-white/10 overflow-x-auto no-scrollbar max-w-full self-stretch sm:self-auto"
               >
                 {filterTabs.map((tab) => {
                   const active = filter === tab.id;
@@ -595,7 +595,7 @@ export function SearchView() {
                       role="tab"
                       aria-selected={active}
                       onClick={() => setFilter(tab.id)}
-                      className={`px-3 sm:px-3.5 py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap ${
+                      className={`px-3 sm:px-3.5 py-2 sm:py-1.5 rounded-full text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
                         active
                           ? 'bg-white text-zinc-950 shadow-sm'
                           : 'text-zinc-300 hover:text-white hover:bg-white/10'
@@ -654,7 +654,7 @@ export function SearchView() {
               aria-label={t('search.inputAria')}
               aria-expanded={searchFocused && quickSuggestions.length > 0}
               aria-autocomplete="list"
-              className="w-full pl-11 pr-20 py-3.5 rounded-full bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.11] border border-white/15 focus:border-white/35 text-sm text-white placeholder:text-zinc-400 focus:outline-none focus:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] transition-all backdrop-blur-xl"
+              className="w-full min-h-[46px] pl-11 pr-20 py-3 rounded-full bg-white/[0.06] hover:bg-white/[0.09] focus:bg-white/[0.11] border border-white/15 focus:border-white/35 text-base sm:text-sm text-white placeholder:text-zinc-400 focus:outline-none focus:shadow-[0_0_0_3px_rgba(255,255,255,0.08)] transition-all backdrop-blur-xl"
             />
             <div className="absolute right-3.5 top-1/2 -translate-y-1/2 flex items-center gap-1.5 z-10">
               {loading && (
@@ -1006,7 +1006,7 @@ export function SearchView() {
                                       : 'opacity-50 cursor-not-allowed'
                                   } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
                                 >
-                                  <div className="flex items-center gap-3 min-w-0">
+                                  <div className="flex items-center gap-3 min-w-0 flex-1">
                                     <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
                                       <ArtworkImage
                                         src={track.artwork}
@@ -1076,7 +1076,7 @@ export function SearchView() {
                                       onClick={() => playNext(track.id, track)}
                                       aria-label={t('common.playNext')}
                                       title={t('common.playNext')}
-                                      className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                      className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                                     >
                                       <CornerDownRight className="w-3.5 h-3.5" />
                                     </button>
@@ -1085,7 +1085,7 @@ export function SearchView() {
                                       onClick={() => addToQueue(track.id, track)}
                                       aria-label={t('common.addToQueue')}
                                       title={t('common.addToQueue')}
-                                      className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                      className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                                     >
                                       <ListPlus className="w-3.5 h-3.5" />
                                     </button>
@@ -1228,7 +1228,7 @@ export function SearchView() {
                                 onClick={() => playNext(track.id, track)}
                                 aria-label={t('common.playNext')}
                                 title={t('common.playNext')}
-                                className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                               >
                                 <CornerDownRight className="w-4 h-4" />
                               </button>
@@ -1237,7 +1237,7 @@ export function SearchView() {
                                 onClick={() => addToQueue(track.id, track)}
                                 aria-label={t('common.addToQueue')}
                                 title={t('common.addToQueue')}
-                                className="p-1.5 rounded-lg text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
+                                className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
                               >
                                 <ListPlus className="w-4 h-4" />
                               </button>
