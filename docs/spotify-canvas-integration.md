@@ -84,7 +84,7 @@ Only configure a partner after confirming its contract explicitly permits muted,
 
 ## Local automatic discovery (experimental, opt-in)
 
-The server has an experimental HTML-based Canvas Downloader discovery path, keyed by the exact Spotify track ID. It runs only for requests made to `localhost` or `127.0.0.1`, only if both `VYBE_CANVAS_DOWNLOADER_ENABLED=true` and `VYBE_CANVAS_DOWNLOADER_PERMISSION_CONFIRMED=true` are set, and only if no authorized catalogue or partner video was found. The permission flag is an explicit declaration that you have verified permission; personal use alone does not establish that permission.
+The server has an experimental HTML-based Canvas Downloader discovery path, keyed by the exact Spotify track ID. It runs only for requests made to `localhost` or `127.0.0.1`, only if `VYBE_CANVAS_DOWNLOADER_ENABLED=true` is set, and only if no authorized catalogue or partner video was found. This local-only experiment does not establish permission to reuse or publicly redistribute third-party video; review applicable rights and service terms.
 
 The flower video is a separate smoke test, controlled by `VYBE_CANVAS_DEMO_ENABLED=true`, and only maps to the Creeping test track. Disable that flag to avoid overriding discovery for that song.
 
