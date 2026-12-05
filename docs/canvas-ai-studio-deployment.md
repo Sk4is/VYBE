@@ -1,63 +1,50 @@
-# Canvas in Google AI Studio: deployment checklist
+# VYBE: dynamic Spotify Canvas lookup for a private deployment
 
-The Canvas renderer is installed in VYBE, but it does not itself provide Spotify Canvas media.
-A Spotify Premium login does not authorize redistribution of Spotify Canvas clips.
+VYBE's original local Canvas implementation automatically discovers a video
+for each Spotify track ID via Canvas Downloader. It does **not** rely on a
+handwritten song-to-video catalogue. The optional static catalogue remains
+empty.
 
-## Why the existing main can show only the animated background
+## Running the dynamic lookup
 
-The frontend calls `/api/canvas/lookup` by default. This is an Express route in
-`server.ts`. If the Google AI Studio preview or deployment does not run that
-Express server, the endpoint can return 404 or the HTML SPA shell instead of JSON.
-Even when Express is running, the curated catalogue is empty by default. The
-experimental third-party Canvas discovery is intentionally restricted to
-localhost and is not a production source.
+The same experimental lookup is now available from an Express deployment
+running on a non-local host. Set this **server-side** environment variable:
 
-## Deployment paths
+```env
+VYBE_CANVAS_DOWNLOADER_ENABLED=true
+```
 
-**A. Same-origin Express:** deploy VYBE with `server.ts` serving the SPA and
-`/api/canvas/lookup`. Supply a catalogue containing only media you have rights
-to play as an ambient background, or configure the server-side licensed partner
-environment variables `VYBE_LICENSED_VIDEO_LOOKUP_URL` and
-`VYBE_LICENSED_VIDEO_API_TOKEN`.
+The VYBE browser calls `GET /api/canvas/lookup?trackId=...&title=...&artist=...`.
+The Express server requests the Canvas Downloader page for that track,
+extracts a single matching MP4 URL and returns a candidate for the existing
+Canvas renderer. Results are cached for one hour. If no video is found, the
+original reactive visualizer remains visible. This does not change Spotify
+OAuth, audio playback, lyrics, queues or playlists.
 
-**B. Static/AI Studio preview:** run a separate authorized HTTPS lookup service
-with appropriate CORS permissions and set
-`VITE_AUTHORIZED_CANVAS_ENDPOINT=https://your-authorized-service.example/lookup`
-at build time. The frontend expects either
-`{ "candidates": [{ "trackId": "...", "videoUrl": "https://..." }] }`
-or `{ "videoUrl": "https://..." }` for exact-ID queries. The server must
-validate access and licensing. Never put provider secrets in `VITE_*` variables.
+## Important deployment distinction
 
-## Verify
+The dynamic lookup **requires the Express backend** from `server.ts` to
+actually run. A static Google AI Studio preview or published static site may
+serve only frontend assets; setting the environment variable in that case
+cannot activate the server route.
 
-1. Play a Spotify track in **Lienzo + Letras**.
-2. When no video appears, click **Canvas · Sin vídeo · Diagnóstico** in the top-right.
-3. `endpoint-unavailable` means the backend route is not deployed; `not-found`
-   means the endpoint answered but no authorized clip matched; `network-error`
-   suggests network/CORS/service failure.
-4. Verify the browser Network request to `/api/canvas/lookup` or the configured
-   endpoint returns JSON, not the SPA HTML.
-5. Test a licensed clip for the exact Spotify track ID; then test a track without
-   a clip and confirm the original reactive background stays visible.
+To confirm the backend is present, open `/api/health` on the deployed
+origin and expect JSON with `ok: true`. Then check
+`/api/canvas/lookup?trackId=6hxWB5a6jxTmi9etW4Iw62&title=girls&artist=Lil%20Peep`
+while the opt-in environment variable is enabled. If the route is absent,
+run the Express backend on a private server and point the frontend to an
+authorized HTTPS API endpoint using `VITE_AUTHORIZED_CANVAS_ENDPOINT` with
+appropriate CORS settings. A static-only frontend cannot scrape HTML from
+Canvas Downloader directly and reliably.
 
-Do not turn on the experimental Canvas Downloader in a public deployment without
-appropriate permissions. This branch does not enable it or modify unrelated
-music playback, library, queue, or lyrics functionality.
+Keep the instance private and access-controlled. This feature is
+experimental; access to a downloadable Spotify-hosted MP4 does not itself
+establish permission for reuse, and provider terms should be checked.
 
-## Static fallback implemented
+## Visual checks
 
-When the default Express `/api/canvas/lookup` has no matching candidates, is missing (404/405),
-returns SPA HTML rather than the expected JSON, or cannot be reached,
-the frontend now checks `/canvas-catalog.json`. Vite copies
-`public/canvas-catalog.json` into the built site. This lets a static
-AI Studio deployment display track-matched videos **without an Express
-server**, provided that authorized MP4 URLs have been added to the catalog.
-
-The static catalog currently contains five exact Spotify Track ID to Canvas MP4
-URL mappings previously verified in local testing. These are externally hosted
-Spotify media URLs, not copied or rehosted video files. Their continued
-availability, browser playback in Google AI Studio, and permission for public
-use have **not** been verified. Do not treat successful local playback as
-proof of a license. Tracks without a match continue to use the reactive
-background. The diagnostic distinguishes a missing backend from a working-but-
-empty lookup.
+Select Lienzo + Letras while playing Spotify audio. When a Canvas loads,
+the five desktop layouts (Original, Lateral, Difuso, Escenario, Fullscreen)
+appear. When none loads, the background remains the original visualizer and
+the diagnostic control explains whether the backend is missing, unreachable,
+or returned no match.
