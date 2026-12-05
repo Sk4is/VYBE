@@ -934,6 +934,23 @@ async function createServer() {
           normalized(item.title) === normalized(title) && normalized(item.artist) === normalized(artist)));
     };
     const candidates: unknown[] = [];
+    // Local-only visual smoke test: CC0 flower footage, NOT a Spotify Canvas.
+    // Requires explicit opt-in and a request originating from localhost.
+    // Never serve this demo for the public deployment.
+    const demoEnabled = process.env.VYBE_CANVAS_DEMO_ENABLED === 'true';
+    const requestHost = String(req.headers.host || '').split(':')[0].toLowerCase();
+    const isLocalRequest = requestHost === '127.0.0.1' || requestHost === 'localhost';
+    if (demoEnabled && isLocalRequest &&
+        trackId === '7ms3VzLTfr7fXNOqA4Mkx9') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ candidates: [{
+        trackId,
+        videoUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+        title,
+        artist,
+      }], demo: true });
+      return;
+    }
     try {
       const file = path.resolve(__dirname, 'data/authorized-canvas-catalog.json');
       const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
