@@ -20,6 +20,9 @@ export interface CanvasCandidate {
   durationMs?: number;
 }
 const cache = new Map<string, string>();
+export type CanvasLookupStatus = 'ready' | 'not-found' | 'endpoint-unavailable' | 'invalid-response' | 'network-error' | 'not-configured';
+export interface CanvasLookupResult { url: string | null; status: CanvasLookupStatus; endpoint: string; }
+const canvasResult = (url: string | null, status: CanvasLookupStatus, endpoint: string): CanvasLookupResult => ({ url, status, endpoint });
 const spotifyIdPattern = /^[A-Za-z0-9]{22}$/;
 const normalize = (value?: string) => (value ?? '')
   .normalize('NFKD').replace(/[\u0300-\u036f]/g, '')
@@ -56,56 +59,60 @@ export function safeCanvasVideoUrl(raw: unknown): string | null {
   } catch { return null; }
 }
 
-export async function lookupAuthorizedCanvas(
+export async function lookupAuthorizedCanvasDetailed(
   query: CanvasTrackQuery,
   signal?: AbortSignal,
-): Promise<string | null> {
+): Promise<CanvasLookupResult> {
   const trackId = query.trackId && spotifyIdPattern.test(query.trackId)
     ? query.trackId : undefined;
   const key = [trackId, query.isrc, normalize(query.title),
     normalize(query.artist), normalize(query.album)].join('|');
-  if (signal?.aborted) return null;
-  if (cache.has(key)) return cache.get(key)!;
-
   const endpoint = (import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT || '/api/canvas/lookup') as string;
-  if (!endpoint) return null;
+  if (signal?.aborted) return canvasResult(null, 'network-error', endpoint);
+  if (cache.has(key)) return canvasResult(cache.get(key)!, 'ready', endpoint);
+  if (!endpoint) return canvasResult(null, 'not-configured', endpoint);
   let url: URL;
   try {
     url = new URL(endpoint, window.location.origin);
     if (url.origin !== window.location.origin &&
-        (url.protocol !== 'https:' || !import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT)) return null;
+        (url.protocol !== 'https:' || !import.meta.env.VITE_AUTHORIZED_CANVAS_ENDPOINT)) return canvasResult(null, 'not-configured', endpoint);
     if (trackId) url.searchParams.set('trackId', trackId);
     if (query.isrc) url.searchParams.set('isrc', query.isrc);
     url.searchParams.set('title', query.title);
     url.searchParams.set('artist', query.artist);
     if (query.album) url.searchParams.set('album', query.album);
     if (query.durationMs) url.searchParams.set('durationMs', String(query.durationMs));
-  } catch { return null; }
+  } catch { return canvasResult(null, 'not-configured', endpoint); }
 
   try {
     const response = await fetch(url.toString(), { signal, credentials: 'omit' });
-    if (signal?.aborted || !response.ok) return null;
+    if (signal?.aborted) return canvasResult(null, 'network-error', endpoint);
+    if (!response.ok) return canvasResult(null, response.status === 404 || response.status === 405 ? 'endpoint-unavailable' : 'network-error', endpoint);
     const payload: unknown = await response.json();
-    if (signal?.aborted) return null;
-    if (!payload || typeof payload !== 'object') return null;
+    if (signal?.aborted) return canvasResult(null, 'network-error', endpoint);
+    if (!payload || typeof payload !== 'object') return canvasResult(null, 'invalid-response', endpoint);
     const body = payload as { videoUrl?: unknown; candidates?: unknown };
     // Legacy exact-ID provider contract: only trust when a valid ID was requested.
     const direct = trackId ? safeCanvasVideoUrl(body.videoUrl) : null;
     if (direct) {
       cache.set(key, direct);
-      return direct;
+      return canvasResult(direct, 'ready', endpoint);
     }
-    if (!Array.isArray(body.candidates)) return null;
+    if (!Array.isArray(body.candidates)) return canvasResult(null, 'invalid-response', endpoint);
     const matches = body.candidates
       .filter((c): c is CanvasCandidate => Boolean(c && typeof c === 'object'))
       .map(c => ({ candidate: c, rank: scoreCanvasCandidate(c, { ...query, trackId }) }))
       .filter(x => x.rank >= 80 && safeCanvasVideoUrl(x.candidate.videoUrl))
       .sort((a, b) => b.rank - a.rank);
-    if (!matches.length || (matches.length > 1 && matches[0].rank === matches[1].rank)) return null;
+    if (!matches.length || (matches.length > 1 && matches[0].rank === matches[1].rank)) return canvasResult(null, 'not-found', endpoint);
     const selected = safeCanvasVideoUrl(matches[0].candidate.videoUrl);
     if (selected) cache.set(key, selected);
-    return selected;
-  } catch { return null; }
+    return canvasResult(selected, selected ? 'ready' : 'not-found', endpoint);
+  } catch { return canvasResult(null, 'network-error', endpoint); }
+}
+
+export async function lookupAuthorizedCanvas(query: CanvasTrackQuery, signal?: AbortSignal): Promise<string | null> {
+  return (await lookupAuthorizedCanvasDetailed(query, signal)).url;
 }
 
 /** Accept the Spotify track ID, Spotify URI or Spotify URL; reject internal IDs. */
