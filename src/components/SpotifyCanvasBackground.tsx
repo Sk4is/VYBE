@@ -146,7 +146,6 @@ export function SpotifyCanvasBackground() {
                   transform: framePosition,
                   ...(featherMask ? { maskImage: featherMask, WebkitMaskImage: featherMask } : {}),
                 }}>
-                {(isStage || layout === 'fullscreen') && <video src={videoUrl} autoPlay loop muted playsInline preload="metadata" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-[35px] opacity-50" />}
                 <video key={videoUrl} src={videoUrl} autoPlay loop muted playsInline preload="auto"
                   onCanPlay={() => setReadyUrl(videoUrl)}
                   onPlaying={() => setPlayingUrl(videoUrl)}
@@ -154,7 +153,7 @@ export function SpotifyCanvasBackground() {
                   onWaiting={() => setPlayingUrl(null)}
                   onPause={() => setPlayingUrl(null)}
                   onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
-                  className={`h-full w-full ${isStage || layout === 'fullscreen' ? 'object-contain' : 'object-cover'}`} />
+                  className="h-full w-full object-cover" />
                 {isStage && <div className="absolute inset-0 bg-black/15" />}
               </div>
             </div>
