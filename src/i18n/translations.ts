@@ -337,6 +337,11 @@ export const EN_TRANSLATIONS = {
   'carousel.emptyTitle': 'Your Stage Awaits',
   'carousel.emptyBody':
     'Connect Spotify or search any artist, album, or song to illuminate the stage.',
+  'carousel.connectPromptTitle': 'Connect Spotify to discover your albums',
+  'carousel.connectCta': 'Connect Spotify',
+  'carousel.loadingAlbums': 'Loading your Spotify albums...',
+  'carousel.errorTitle': 'Could not load your Spotify albums',
+  'carousel.retryBtn': 'Retry',
   'carousel.loadingReleases': 'Loading artist discography...',
   'carousel.prevRelease': 'Previous release',
   'carousel.nextRelease': 'Next release',
@@ -594,6 +599,12 @@ export const EN_TRANSLATIONS = {
   'settings.unsavedDiscardAndExit': 'Discard Changes',
   'settings.unsavedCancel': 'Cancel',
   'settings.unsavedSaveError': 'Could not save settings. Please try again.',
+  'settings.saveErrorAuth': 'Please sign in to your VYBE account to save settings.',
+  'settings.saveErrorOrigin': 'Settings update blocked by origin security policy.',
+  'settings.saveErrorPayload': 'Settings data exceeds the maximum allowed size.',
+  'settings.saveErrorValidation': 'Some settings values could not be validated.',
+  'settings.saveErrorDatabase': 'Server error while saving settings. Please try again.',
+  'settings.saveErrorNetwork': 'Network error while saving settings. Check your connection.',
   'settings.saving': 'Saving...',
 
   'settings.languageTitle': 'Language',
@@ -705,6 +716,18 @@ export const EN_TRANSLATIONS = {
   'settings.backgroundTitle': 'Background Mode',
   'settings.backgroundArchNote':
     'Official Spotify Canvas looping track videos are not exposed by Spotify’s public Web API, so VYBE pairs Spotify playback with its live artwork-adaptive Ambient Canvas, Centered 1:1 Visualizer Frame, Static Artwork Backdrop, or local HTML5 videos (.mp4, .webm, .mov).',
+
+  'settings.carouselTitle': '3D Album Carousel',
+  'settings.carouselMode': 'Discovery mix',
+  'settings.carouselModeDesc':
+    'Balance personal listening history, saved library albums, and fresh artist releases',
+  'settings.carouselModePersonalized': 'Personalized',
+  'settings.carouselModeLibrary': 'Library',
+  'settings.carouselModeDiscover': 'Discovery',
+  'settings.carouselModeRandom': 'Random',
+  'settings.carouselAutoRotate': 'Periodic carousel variation',
+  'settings.carouselAutoRotateDesc':
+    'Gently rotate and refresh unplayed albums every ~12 minutes while idle',
 
   'settings.lyricsTitle': 'Lyrics Appearance',
   'settings.lyricsNote':
@@ -1628,6 +1651,11 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'carousel.emptyTitle': 'Tu escenario te espera',
   'carousel.emptyBody':
     'Conecta tu cuenta de Spotify o busca cualquier artista, álbum o canción para empezar.',
+  'carousel.connectPromptTitle': 'Conecta Spotify para descubrir tus álbumes',
+  'carousel.connectCta': 'Conectar Spotify',
+  'carousel.loadingAlbums': 'Cargando tus álbumes de Spotify...',
+  'carousel.errorTitle': 'No pudimos cargar tus álbumes',
+  'carousel.retryBtn': 'Reintentar',
   'carousel.loadingReleases': 'Cargando discografía del artista...',
   'carousel.prevRelease': 'Lanzamiento anterior',
   'carousel.nextRelease': 'Siguiente lanzamiento',
@@ -1888,6 +1916,12 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'settings.unsavedCancel': 'Cancelar',
   'settings.unsavedSaveError':
     'No se pudieron guardar los ajustes. Inténtalo de nuevo.',
+  'settings.saveErrorAuth': 'Inicia sesión en tu cuenta de VYBE para guardar los ajustes.',
+  'settings.saveErrorOrigin': 'El guardado de ajustes fue bloqueado por seguridad de origen.',
+  'settings.saveErrorPayload': 'Los datos de configuración superan el tamaño máximo permitido.',
+  'settings.saveErrorValidation': 'Algunos valores de configuración no son válidos.',
+  'settings.saveErrorDatabase': 'Error del servidor al guardar los ajustes. Inténtalo de nuevo.',
+  'settings.saveErrorNetwork': 'Error de red al guardar los ajustes. Revisa tu conexión.',
   'settings.saving': 'Guardando...',
 
   'settings.languageTitle': 'Idioma',
@@ -2000,6 +2034,18 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'settings.backgroundTitle': 'Modo de fondo',
   'settings.backgroundArchNote':
     'La API pública de Spotify no proporciona vídeos en bucle oficiales de Spotify Canvas, por lo que VYBE combina tu música de Spotify con el Lienzo ambiental reactivo, el marco 1:1, la carátula estática o vídeos HTML5 locales (.mp4, .webm, .mov).',
+
+  'settings.carouselTitle': 'Carrusel de álbumes 3D',
+  'settings.carouselMode': 'Mezcla de descubrimiento',
+  'settings.carouselModeDesc':
+    'Equilibra tu historial de escucha, tu biblioteca guardada y nuevos lanzamientos',
+  'settings.carouselModePersonalized': 'Personalizado',
+  'settings.carouselModeLibrary': 'Biblioteca',
+  'settings.carouselModeDiscover': 'Descubrir',
+  'settings.carouselModeRandom': 'Aleatorio',
+  'settings.carouselAutoRotate': 'Variación periódica del carrusel',
+  'settings.carouselAutoRotateDesc':
+    'Rota y renueva suavemente álbumes en reposo cada ~12 minutos sin interrumpir',
 
   'settings.lyricsTitle': 'Apariencia de las letras',
   'settings.lyricsNote':

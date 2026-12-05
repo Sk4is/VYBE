@@ -1202,8 +1202,16 @@ async function createServer() {
   // Personalized 3D Carousel Discovery Pool (respects granted scopes & gracefully adapts)
   app.get('/api/spotify/carousel-pool', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { sid, session } = getSpotifySessionFromReq(req);
-    const token = await ensureFreshSpotifyToken(req);
+    const tokenRes = await ensureFreshSpotifyTokenResult(req);
+    if (tokenRes.transientError) {
+      res.status(503).json({
+        error: 'SPOTIFY_TEMP_UNAVAILABLE',
+        retryable: true,
+        message: 'Spotify is temporarily unreachable. Please retry.',
+      });
+      return;
+    }
+    const { sid, session, accessToken: token } = tokenRes;
     if (!sid || !session || !token) {
       res.status(401).json({
         error: 'SPOTIFY_UNAUTHENTICATED',
@@ -1218,7 +1226,8 @@ async function createServer() {
         ? session.country
         : 'US';
     const forceRefresh = req.query.refresh === '1';
-    const cacheKey = `sp:carousel-pool:${sid}:${market}`;
+    const spAccountKey = session.userId || 'sp';
+    const cacheKey = `sp:carousel-pool:${sid}:${spAccountKey}:${market}`;
     if (forceRefresh) deleteCachedByPrefix(`sp:carousel-pool:${sid}`);
 
     try {
@@ -1342,7 +1351,7 @@ async function createServer() {
             await Promise.all(
               pickedPlaylists.map(async (pl) => {
                 const plTracks = await cachedFetch(
-                  `sp:pl-albums:${sid}:${pl.id}`,
+                  `sp:pl-albums:${sid}:${spAccountKey}:${pl.id}`,
                   10 * 60 * 1000,
                   () =>
                     fetchSpotifyWithAuth<{
@@ -1362,12 +1371,14 @@ async function createServer() {
             );
           }
 
-          // Sample varied releases from user's top + followed artists
+          // Sample varied releases from user's top + followed + recently-played artists
           const artistIdsPool: string[] = [];
           const seenArtists = new Set<string>();
           for (const a of [
             ...(topArtistsShortRes?.items || []),
             ...(followedArtistsRes?.artists?.items || []),
+            ...(topTracksRes?.items || []).flatMap((t) => t?.artists || []),
+            ...(recentRes?.items || []).flatMap((it) => it?.track?.artists || []),
           ]) {
             if (a?.id && !seenArtists.has(a.id)) {
               seenArtists.add(a.id);
@@ -2768,8 +2779,16 @@ async function createServer() {
   // Dynamic Personalized Spotify Home Feed
   app.get('/api/spotify/home', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { sid, session } = getSpotifySessionFromReq(req);
-    const token = await ensureFreshSpotifyToken(req);
+    const tokenRes = await ensureFreshSpotifyTokenResult(req);
+    if (tokenRes.transientError) {
+      res.status(503).json({
+        error: 'SPOTIFY_TEMP_UNAVAILABLE',
+        retryable: true,
+        message: 'Spotify is temporarily unreachable. Please retry.',
+      });
+      return;
+    }
+    const { sid, session, accessToken: token } = tokenRes;
     if (!sid || !session || !token) {
       res.status(401).json({
         error: 'SPOTIFY_UNAUTHENTICATED',
@@ -2785,7 +2804,8 @@ async function createServer() {
         ? session.country
         : 'US';
     const forceRefresh = req.query.refresh === '1';
-    const cacheKey = `sp:home:${sid}:${market}`;
+    const spAccountKey = session.userId || 'sp';
+    const cacheKey = `sp:home:${sid}:${spAccountKey}:${market}`;
     if (forceRefresh) deleteCachedByPrefix(`sp:home:${sid}`);
 
     try {

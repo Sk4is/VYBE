@@ -1219,6 +1219,87 @@ export function SettingsView() {
                 </button>
               </div>
             )}
+
+            {/* Personalized 3D Album Carousel Settings */}
+            <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
+              <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-white">
+                    {t('settings.carouselMode')}
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    {t('settings.carouselModeDesc')}
+                  </p>
+                </div>
+                <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10 shrink-0">
+                  {(
+                    [
+                      {
+                        id: 'personalized',
+                        label: t('settings.carouselModePersonalized'),
+                      },
+                      {
+                        id: 'library',
+                        label: t('settings.carouselModeLibrary'),
+                      },
+                      {
+                        id: 'discover',
+                        label: t('settings.carouselModeDiscover'),
+                      },
+                      {
+                        id: 'random',
+                        label: t('settings.carouselModeRandom'),
+                      },
+                    ] as const
+                  ).map((opt) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => updateDraft({ carouselMode: opt.id })}
+                      className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                        draft.carouselMode === opt.id
+                          ? 'bg-white/20 text-white'
+                          : 'text-zinc-400 hover:text-white'
+                      }`}
+                    >
+                      {opt.label}
+                    </button>
+                  ))}
+                </div>
+              </div>
+
+              <div className="p-4 flex items-center justify-between gap-4">
+                <div className="min-w-0">
+                  <p className="text-sm font-medium text-white">
+                    {t('settings.carouselAutoRotate')}
+                  </p>
+                  <p className="text-xs text-zinc-400">
+                    {t('settings.carouselAutoRotateDesc')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={draft.carouselAutoRotate}
+                  onClick={() =>
+                    updateDraft({
+                      carouselAutoRotate: !draft.carouselAutoRotate,
+                    })
+                  }
+                  className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                    draft.carouselAutoRotate ? 'bg-white/80' : 'bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                      draft.carouselAutoRotate
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
           </section>
         )}
 

@@ -1,9 +1,3 @@
-import albumChromeImg from '../assets/images/album_chrome_horizon_1796294970730.jpg';
-import albumEclipseImg from '../assets/images/album_eclipse_violet_1796294971623.jpg';
-import albumMossImg from '../assets/images/album_moss_nocturne_1796294969976.jpg';
-import albumSolsticeImg from '../assets/images/album_solstice_amber_1796294968843.jpg';
-import albumTidalImg from '../assets/images/album_tidal_indigo_1796294969162.jpg';
-import albumVermilionImg from '../assets/images/album_vermilion_echo_1796294969331.jpg';
 import {
   CarouselDiscoveryMode,
   SpotifyAlbumSummary,
@@ -16,8 +10,7 @@ export type CarouselSourceBucket =
   | 'preference'
   | 'library'
   | 'discovery'
-  | 'current'
-  | 'fallback';
+  | 'current';
 
 export interface DiscoveryAlbumCandidate {
   id: string;
@@ -30,57 +23,6 @@ export interface DiscoveryAlbumCandidate {
   isCurrentRelease?: boolean;
   bucket: CarouselSourceBucket;
 }
-
-const FALLBACK_GALLERY_ALBUMS: DiscoveryAlbumCandidate[] = [
-  {
-    id: 'vybe-gallery-solstice',
-    title: 'Solstice in Amber',
-    subtitle: 'VYBE Curated Edition',
-    artwork: albumSolsticeImg,
-    kind: 'track-fallback',
-    bucket: 'fallback',
-  },
-  {
-    id: 'vybe-gallery-tidal',
-    title: 'Tidal Indigo',
-    subtitle: 'VYBE Curated Edition',
-    artwork: albumTidalImg,
-    kind: 'track-fallback',
-    bucket: 'fallback',
-  },
-  {
-    id: 'vybe-gallery-vermilion',
-    title: 'Vermilion Echo',
-    subtitle: 'VYBE Curated Edition',
-    artwork: albumVermilionImg,
-    kind: 'track-fallback',
-    bucket: 'fallback',
-  },
-  {
-    id: 'vybe-gallery-moss',
-    title: 'Moss Nocturne',
-    subtitle: 'VYBE Curated Edition',
-    artwork: albumMossImg,
-    kind: 'track-fallback',
-    bucket: 'fallback',
-  },
-  {
-    id: 'vybe-gallery-eclipse',
-    title: 'Eclipse Violet',
-    subtitle: 'VYBE Curated Edition',
-    artwork: albumEclipseImg,
-    kind: 'track-fallback',
-    bucket: 'fallback',
-  },
-  {
-    id: 'vybe-gallery-chrome',
-    title: 'Chrome Horizon',
-    subtitle: 'VYBE Curated Edition',
-    artwork: albumChromeImg,
-    kind: 'track-fallback',
-    bucket: 'fallback',
-  },
-];
 
 const MAX_RECENT_DISPLAYED = 48;
 
@@ -103,7 +45,14 @@ export function readRecentCarouselAlbumIds(
     if (!raw) return [];
     const parsed = JSON.parse(raw);
     return Array.isArray(parsed)
-      ? parsed.filter((x): x is string => typeof x === 'string' && x.length > 0).slice(0, MAX_RECENT_DISPLAYED)
+      ? parsed
+          .filter(
+            (x): x is string =>
+              typeof x === 'string' &&
+              x.length > 0 &&
+              !x.startsWith('vybe-gallery-')
+          )
+          .slice(0, MAX_RECENT_DISPLAYED)
       : [];
   } catch {
     return [];
@@ -120,7 +69,10 @@ export function recordShownCarouselAlbumIds(
   }
   const existing = readRecentCarouselAlbumIds(vybeUserId, spotifyUserId);
   const merged = Array.from(
-    new Set([...shownIds.filter((id) => !id.startsWith('vybe-gallery-')), ...existing])
+    new Set([
+      ...shownIds.filter((id) => Boolean(id) && !id.startsWith('vybe-gallery-')),
+      ...existing,
+    ])
   ).slice(0, MAX_RECENT_DISPLAYED);
   try {
     localStorage.setItem(
@@ -131,6 +83,18 @@ export function recordShownCarouselAlbumIds(
     // Ignore storage quota restrictions
   }
   return merged;
+}
+
+export function clearRecentCarouselAlbumIds(
+  vybeUserId?: string | null,
+  spotifyUserId?: string | null
+): void {
+  if (typeof localStorage === 'undefined') return;
+  try {
+    localStorage.removeItem(recentStorageKey(vybeUserId, spotifyUserId));
+  } catch {
+    // Ignore storage quota restrictions
+  }
 }
 
 // Fast deterministic PRNG (Mulberry32) so session shuffles are reproducible per seed yet distinct across sessions
@@ -155,12 +119,28 @@ function normalizeTitleArtistKey(title?: string, artist?: string): string {
   return `${t}::${a}`;
 }
 
+function isValidArtworkUrl(url?: string | null): url is string {
+  if (!url || typeof url !== 'string') return false;
+  const trimmed = url.trim();
+  if (!trimmed) return false;
+  if (trimmed.includes('vybe-gallery') || trimmed.includes('album_solstice_')) {
+    return false;
+  }
+  return (
+    trimmed.startsWith('https://') ||
+    trimmed.startsWith('http://') ||
+    trimmed.startsWith('blob:') ||
+    trimmed.startsWith('data:image/')
+  );
+}
+
 function albumToCandidate(
   alb: SpotifyAlbumSummary,
   bucket: CarouselSourceBucket,
   isCurrentRelease = false
 ): DiscoveryAlbumCandidate | null {
-  if (!alb?.id || !alb.artwork) return null;
+  if (!alb?.id || !alb.title || !isValidArtworkUrl(alb.artwork)) return null;
+  if (!alb.id.startsWith('sp-alb-')) return null;
   return {
     id: alb.id,
     title: alb.title,
@@ -176,13 +156,21 @@ function albumToCandidate(
 function trackToCandidate(
   tr: Track,
   bucket: CarouselSourceBucket,
-  isCurrentRelease = false
+  isCurrentRelease = false,
+  requireSpotifyAlbumId = false
 ): DiscoveryAlbumCandidate | null {
   const artwork = tr.officialArtwork || tr.artwork;
-  if (!artwork) return null;
+  if (!isValidArtworkUrl(artwork)) {
+    return null;
+  }
   const albumId = tr.albumId || tr.id;
-  const isSpAlbum = albumId.startsWith('sp-alb-');
+  const isSpAlbum = Boolean(albumId && albumId.startsWith('sp-alb-'));
+  if (requireSpotifyAlbumId && !isSpAlbum) {
+    return null;
+  }
   const title = tr.albumTitle || tr.title;
+  if (!title) return null;
+
   return {
     id: albumId,
     title,
@@ -230,9 +218,12 @@ function dedupeCandidates(
   const out: DiscoveryAlbumCandidate[] = [];
 
   for (const c of candidates) {
-    if (!c.id || !c.artwork) continue;
+    if (!c.id || !isValidArtworkUrl(c.artwork)) continue;
     const artKey = normalizeArtworkKey(c.artwork);
-    const nameKey = normalizeTitleArtistKey(c.title, c.spotifyAlbum?.artistName || c.subtitle);
+    const nameKey = normalizeTitleArtistKey(
+      c.title,
+      c.spotifyAlbum?.artistName || c.subtitle
+    );
     if (seenId.has(c.id) || (artKey && seenArt.has(artKey)) || seenName.has(nameKey)) {
       continue;
     }
@@ -287,6 +278,7 @@ export interface BuildCarouselSelectionParams {
   recentlyShownIds: string[];
   sessionSeed: number;
   targetCount?: number;
+  spotifyAuthenticated?: boolean;
 }
 
 export interface BuildCarouselSelectionResult {
@@ -308,6 +300,7 @@ export function buildPersonalizedCarouselSelection(
     recentlyShownIds,
     sessionSeed,
     targetCount = 14,
+    spotifyAuthenticated = Boolean(carouselPool || homeFeed),
   } = params;
 
   const rng = createRng(sessionSeed);
@@ -316,11 +309,11 @@ export function buildPersonalizedCarouselSelection(
     if (!recentIndexMap.has(id)) recentIndexMap.set(id, idx);
   });
 
-  // 1. Always anchor the currently playing album / track if active
+  // 1. Anchor the currently playing album / track when active
   const anchored: DiscoveryAlbumCandidate[] = [];
   if (currentTrack) {
     if (currentTrack.sourceType === 'local') {
-      const localEntry = trackToCandidate(currentTrack, 'current', true);
+      const localEntry = trackToCandidate(currentTrack, 'current', true, false);
       if (localEntry) {
         anchored.push(localEntry);
       } else {
@@ -328,7 +321,9 @@ export function buildPersonalizedCarouselSelection(
           id: currentTrack.id,
           title: currentTrack.title,
           subtitle: currentTrack.artistName,
-          artwork: currentTrack.artwork || albumSolsticeImg,
+          artwork: isValidArtworkUrl(currentTrack.artwork)
+            ? currentTrack.artwork
+            : '',
           kind: 'track-fallback',
           track: currentTrack,
           isCurrentRelease: true,
@@ -338,29 +333,38 @@ export function buildPersonalizedCarouselSelection(
       return { entries: anchored, reservePool: [] };
     }
 
-    const normAlbum = (currentTrack.albumTitle || '').toLowerCase();
-    const matchingRelease = artistReleases.find(
-      (alb) =>
-        (currentTrack.albumId && alb.id === currentTrack.albumId) ||
-        (normAlbum && alb.title.toLowerCase() === normAlbum)
-    );
-    if (matchingRelease) {
-      const c = albumToCandidate(matchingRelease, 'current', true);
-      if (c) anchored.push(c);
-    } else {
-      const fallbackCurrent = trackToCandidate(currentTrack, 'current', true);
-      if (fallbackCurrent) anchored.push(fallbackCurrent);
+    if (spotifyAuthenticated && currentTrack.sourceType === 'spotify') {
+      const normAlbum = (currentTrack.albumTitle || '').toLowerCase();
+      const matchingRelease = artistReleases.find(
+        (alb) =>
+          (currentTrack.albumId && alb.id === currentTrack.albumId) ||
+          (normAlbum && alb.title.toLowerCase() === normAlbum)
+      );
+      if (matchingRelease) {
+        const c = albumToCandidate(matchingRelease, 'current', true);
+        if (c) anchored.push(c);
+      } else {
+        const fallbackCurrent = trackToCandidate(currentTrack, 'current', true, false);
+        if (fallbackCurrent) anchored.push(fallbackCurrent);
+      }
     }
+  }
+
+  // Strictly require authenticated Spotify session for Spotify carousel discovery
+  if (!spotifyAuthenticated) {
+    return { entries: anchored, reservePool: [] };
   }
 
   // Track currently anchored keys so we never duplicate the playing album
   const blockedIds = new Set(anchored.map((a) => a.id));
   const blockedArt = new Set(anchored.map((a) => normalizeArtworkKey(a.artwork)));
   const blockedNames = new Set(
-    anchored.map((a) => normalizeTitleArtistKey(a.title, a.spotifyAlbum?.artistName || a.subtitle))
+    anchored.map((a) =>
+      normalizeTitleArtistKey(a.title, a.spotifyAlbum?.artistName || a.subtitle)
+    )
   );
 
-  // 2. Build raw preference / library / discovery candidate pools from authorized sources
+  // 2. Build raw preference / library / discovery candidate pools from real Spotify sources only
   const rawPreference: DiscoveryAlbumCandidate[] = [];
   const rawLibrary: DiscoveryAlbumCandidate[] = [];
   const rawDiscovery: DiscoveryAlbumCandidate[] = [];
@@ -382,11 +386,11 @@ export function buildPersonalizedCarouselSelection(
 
   if (homeFeed) {
     for (const tr of homeFeed.recentlyPlayed || []) {
-      const c = trackToCandidate(tr, 'preference');
+      const c = trackToCandidate(tr, 'preference', false, true);
       if (c) rawPreference.push(c);
     }
     for (const tr of homeFeed.topTracks || []) {
-      const c = trackToCandidate(tr, 'preference');
+      const c = trackToCandidate(tr, 'preference', false, true);
       if (c) rawPreference.push(c);
     }
     for (const alb of homeFeed.savedAlbums || []) {
@@ -410,11 +414,11 @@ export function buildPersonalizedCarouselSelection(
     });
   }
 
-  // Include VYBE user favorites & saved track albums when Spotify pool is sparse
+  // Include authenticated VYBE user Spotify favorites when pool is sparse
   for (const favId of favorites) {
     const tr = savedTrackMap[favId];
-    if (tr) {
-      const c = trackToCandidate(tr, 'library');
+    if (tr && tr.sourceType === 'spotify') {
+      const c = trackToCandidate(tr, 'library', false, true);
       if (c) rawLibrary.push(c);
     }
   }
@@ -423,7 +427,9 @@ export function buildPersonalizedCarouselSelection(
   const prefIds = new Set(prefPool.map((p) => p.id));
   const prefArt = new Set(prefPool.map((p) => normalizeArtworkKey(p.artwork)));
   const prefNames = new Set(
-    prefPool.map((p) => normalizeTitleArtistKey(p.title, p.spotifyAlbum?.artistName || p.subtitle))
+    prefPool.map((p) =>
+      normalizeTitleArtistKey(p.title, p.spotifyAlbum?.artistName || p.subtitle)
+    )
   );
 
   const libPool = dedupeCandidates(
@@ -435,7 +441,9 @@ export function buildPersonalizedCarouselSelection(
   const libIds = new Set(libPool.map((p) => p.id));
   const libArt = new Set(libPool.map((p) => normalizeArtworkKey(p.artwork)));
   const libNames = new Set(
-    libPool.map((p) => normalizeTitleArtistKey(p.title, p.spotifyAlbum?.artistName || p.subtitle))
+    libPool.map((p) =>
+      normalizeTitleArtistKey(p.title, p.spotifyAlbum?.artistName || p.subtitle)
+    )
   );
 
   const discPool = dedupeCandidates(
@@ -447,16 +455,10 @@ export function buildPersonalizedCarouselSelection(
 
   const totalSpotifyAvailable = prefPool.length + libPool.length + discPool.length;
 
-  // 3. Fallback gallery when Spotify isn't connected or zero personalized albums are available
+  // Never show default/demo/mock albums if Spotify has zero albums available
   if (totalSpotifyAvailable === 0) {
-    const fallbackShuffled = weightedSampleFromPool(
-      dedupeCandidates(FALLBACK_GALLERY_ALBUMS, blockedIds, blockedArt, blockedNames),
-      Math.max(0, targetCount - anchored.length),
-      recentIndexMap,
-      rng
-    );
     return {
-      entries: [...anchored, ...fallbackShuffled],
+      entries: anchored,
       reservePool: [],
     };
   }
@@ -478,9 +480,12 @@ export function buildPersonalizedCarouselSelection(
 
     let prefQuota = Math.min(prefPool.length, Math.round(remainingSlots * weights.pref));
     let libQuota = Math.min(libPool.length, Math.round(remainingSlots * weights.lib));
-    let discQuota = Math.min(discPool.length, Math.max(0, remainingSlots - prefQuota - libQuota));
+    let discQuota = Math.min(
+      discPool.length,
+      Math.max(0, remainingSlots - prefQuota - libQuota)
+    );
 
-    // Redistribute unused quota flexibly when any bucket has fewer albums
+    // Redistribute unused quota cleanly when any bucket has fewer albums
     let deficit = remainingSlots - (prefQuota + libQuota + discQuota);
     while (deficit > 0) {
       let assigned = false;
@@ -563,7 +568,13 @@ export function buildPersonalizedCarouselSelection(
 }
 
 export function pickNextCarouselReserveCandidate(
-  currentEntries: DiscoveryAlbumCandidate[],
+  currentEntries: Array<{
+    id: string;
+    title: string;
+    subtitle: string;
+    artwork: string;
+    spotifyAlbum?: SpotifyAlbumSummary;
+  }>,
   reservePool: DiscoveryAlbumCandidate[],
   recentlyShownIds: string[]
 ): DiscoveryAlbumCandidate | null {
@@ -580,7 +591,11 @@ export function pickNextCarouselReserveCandidate(
   const fresh = reservePool.filter((c) => {
     if (shownIds.has(c.id)) return false;
     if (shownArt.has(normalizeArtworkKey(c.artwork))) return false;
-    if (shownNames.has(normalizeTitleArtistKey(c.title, c.spotifyAlbum?.artistName || c.subtitle))) {
+    if (
+      shownNames.has(
+        normalizeTitleArtistKey(c.title, c.spotifyAlbum?.artistName || c.subtitle)
+      )
+    ) {
       return false;
     }
     return true;

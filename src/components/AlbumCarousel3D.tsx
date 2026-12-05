@@ -1,4 +1,4 @@
-import { ChevronLeft, ChevronRight, Disc3, Loader2, Search, Sparkles } from 'lucide-react';
+import { ChevronLeft, ChevronRight, Disc3, Loader2, RefreshCw, Search } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
@@ -20,14 +20,20 @@ export function AlbumCarousel3D({
   embedded?: boolean;
 }) {
   const {
+    user,
+    authLoading,
     carouselEntries,
     carouselIndex,
     setCarouselIndex,
+    carouselPoolLoading,
+    carouselPoolError,
+    refreshCarouselDiscovery,
+    notifyCarouselInteraction,
     artistReleasesLoading,
-    currentTrack,
     spotifyStatus,
     refreshSpotifyStatus,
     homeFeedLoading,
+    homeFeedError,
     setHomeSurfaceMode,
     navigateTo,
     togglePlay,
@@ -40,7 +46,16 @@ export function AlbumCarousel3D({
   const wheelLockRef = useRef<number>(0);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const preloadedArtworkRef = useRef<Set<string>>(new Set());
   const [stageWidth, setStageWidth] = useState<number>(860);
+
+  const isCheckingSpotifyAuth =
+    authLoading || (Boolean(user) && spotifyStatus === null);
+  const isSpotifyConnected = Boolean(spotifyStatus?.authenticated);
+  const isLoadingCarouselData =
+    isCheckingSpotifyAuth ||
+    (isSpotifyConnected &&
+      (carouselPoolLoading || homeFeedLoading || artistReleasesLoading));
 
   useEffect(() => {
     const el = stageRef.current;
@@ -54,7 +69,25 @@ export function AlbumCarousel3D({
     });
     ro.observe(el);
     return () => ro.disconnect();
-  }, [total, artistReleasesLoading]);
+  }, [total, isLoadingCarouselData]);
+
+  // Preload nearby cover artwork (offset <= 4) so swiping/stepping feels instantaneous
+  useEffect(() => {
+    if (total === 0 || typeof Image === 'undefined') return;
+    for (let idx = 0; idx < total; idx++) {
+      const absOffset = Math.abs(getCircularOffset(idx, safeIndex, total));
+      if (absOffset > 4) continue;
+      const src = carouselEntries[idx]?.artwork;
+      if (!src || preloadedArtworkRef.current.has(src)) continue;
+      preloadedArtworkRef.current.add(src);
+      const img = new Image();
+      img.referrerPolicy = 'no-referrer';
+      img.src = src;
+    }
+    if (preloadedArtworkRef.current.size > 80) {
+      preloadedArtworkRef.current.clear();
+    }
+  }, [carouselEntries, safeIndex, total]);
 
   const spacingScale =
     stageWidth > 0 ? Math.min(1, Math.max(0.58, stageWidth / 860)) : 1;
@@ -62,9 +95,10 @@ export function AlbumCarousel3D({
   const stepCarousel = useCallback(
     (delta: number) => {
       if (total <= 1) return;
+      notifyCarouselInteraction();
       setCarouselIndex((safeIndex + delta + total) % total);
     },
-    [safeIndex, setCarouselIndex, total]
+    [notifyCarouselInteraction, safeIndex, setCarouselIndex, total]
   );
 
   useEffect(() => {
@@ -84,6 +118,7 @@ export function AlbumCarousel3D({
   }, [stepCarousel]);
 
   const handleWheel = (e: React.WheelEvent) => {
+    notifyCarouselInteraction();
     const now = performance.now();
     if (now - wheelLockRef.current < 150) return;
     const dominantDelta =
@@ -94,11 +129,13 @@ export function AlbumCarousel3D({
   };
 
   const handlePointerDown = (e: React.PointerEvent) => {
+    notifyCarouselInteraction(true);
     if (e.pointerType !== 'touch' || total <= 1) return;
     touchStartRef.current = { x: e.clientX, y: e.clientY };
   };
 
   const handlePointerUp = (e: React.PointerEvent) => {
+    notifyCarouselInteraction(false);
     const start = touchStartRef.current;
     touchStartRef.current = null;
     if (!start || e.pointerType !== 'touch' || total <= 1) return;
@@ -109,90 +146,87 @@ export function AlbumCarousel3D({
     }
   };
 
-  if (artistReleasesLoading && total <= 1) {
-    return (
-      <section
-        aria-label={t('carousel.loadingReleases')}
-        className={`relative flex flex-col items-center justify-center w-full ${
-          embedded ? 'h-full' : 'py-6'
-        }`}
-      >
-        <div className="w-[172px] h-[172px] sm:w-[186px] sm:h-[186px] xl:w-[200px] xl:h-[200px] rounded-xl vybe-glass-subtle flex flex-col items-center justify-center gap-2.5">
-          <Loader2 className="w-6 h-6 text-zinc-200 animate-spin" />
-          <span className="text-[11px] text-zinc-300 px-3 text-center">
-            {t('carousel.loadingReleases')}
-          </span>
-        </div>
-      </section>
-    );
-  }
-
+  // Preserve exact carousel stage dimensions during loading, unauthenticated, or empty states (prevents layout shifts)
   if (total === 0) {
     return (
       <section
-        aria-label={t('carousel.emptyTitle')}
-        className={`relative flex flex-col items-center justify-center w-full ${
-          embedded ? 'h-full' : 'py-6'
+        aria-label={
+          isLoadingCarouselData
+            ? t('carousel.loadingAlbums')
+            : !isSpotifyConnected
+              ? t('carousel.connectPromptTitle')
+              : t('carousel.emptyTitle')
+        }
+        className={`relative flex flex-col items-center justify-center w-full select-none ${
+          embedded ? 'h-full' : 'py-1'
         }`}
       >
-        <div className="w-[270px] sm:w-[310px] rounded-3xl vybe-glass-floating p-5 text-center space-y-3">
-          {!spotifyStatus?.authenticated ? (
-            <>
-              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
-                <Sparkles className="w-5 h-5 text-emerald-300" />
+        <div className="relative w-full max-w-4xl h-[196px] sm:h-[214px] xl:h-[232px] flex items-center justify-center px-4">
+          {isLoadingCarouselData ? (
+            <div className="w-[154px] h-[154px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl bg-[#14111F]/70 border border-[#7969F5]/25 backdrop-blur-xl flex flex-col items-center justify-center gap-3 shadow-[0_22px_54px_-16px_rgba(74,59,209,0.38)]">
+              <Loader2 className="w-6 h-6 text-[#B9AEFF] animate-spin" />
+              <span className="text-[11px] text-[#F8F7FF]/80 px-3 text-center leading-snug">
+                {t('carousel.loadingAlbums')}
+              </span>
+            </div>
+          ) : !isSpotifyConnected ? (
+            <div
+              data-testid="carousel-connect-spotify"
+              className="w-[min(88vw,320px)] rounded-3xl bg-[#14111F]/80 border border-[#7969F5]/28 backdrop-blur-xl px-5 py-6 text-center space-y-4 shadow-[0_24px_60px_-16px_rgba(33,24,61,0.75)]"
+            >
+              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-[#4A3BD1]/25 border border-[#7969F5]/35">
+                <Disc3 className="w-5 h-5 text-[#B9AEFF]" />
               </div>
-              <div className="space-y-1">
-                <p className="font-display text-sm font-semibold text-white">
-                  {t('nav.connectSpotify')}
-                </p>
-                <p className="text-[11px] text-zinc-300/85 leading-relaxed">
-                  {t('carousel.emptyBody')}
-                </p>
-              </div>
-              <div className="flex items-center justify-center gap-2 pt-1">
+              <p className="font-display text-sm font-medium text-[#F8F7FF] leading-snug">
+                {t('carousel.connectPromptTitle')}
+              </p>
+              <div className="flex items-center justify-center">
                 <button
                   type="button"
                   onClick={() => {
-                    void startSpotifyAuthPopup().then(() =>
-                      refreshSpotifyStatus()
-                    );
+                    void startSpotifyAuthPopup().then((res) => {
+                      if (res.ok) {
+                        void refreshSpotifyStatus();
+                      }
+                    });
                   }}
-                  className="px-4 py-1.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors"
+                  className="px-5 py-2 rounded-full bg-[#4A3BD1] hover:bg-[#7969F5] text-[#F8F7FF] text-xs font-semibold transition-colors shadow-[0_8px_24px_-6px_rgba(74,59,209,0.7)]"
                 >
-                  {t('nav.connectSpotify')}
-                </button>
-                <button
-                  type="button"
-                  onClick={() => navigateTo('settings')}
-                  className="px-3.5 py-1.5 rounded-full vybe-glass-subtle hover:bg-white/15 text-zinc-200 text-xs font-medium transition-colors"
-                >
-                  {t('nav.settings')}
+                  {t('carousel.connectCta')}
                 </button>
               </div>
-            </>
-          ) : homeFeedLoading ? (
-            <div className="flex flex-col items-center gap-2 py-4">
-              <Loader2 className="w-5 h-5 text-zinc-200 animate-spin" />
-              <p className="text-xs text-zinc-300">{t('common.loading')}</p>
             </div>
           ) : (
-            <>
-              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-white/10">
-                <Disc3 className="w-5 h-5 text-zinc-200" />
+            <div
+              data-testid="carousel-empty-retry"
+              className="w-[min(88vw,330px)] rounded-3xl bg-[#14111F]/80 border border-[#7969F5]/25 backdrop-blur-xl p-5 text-center space-y-3 shadow-[0_24px_60px_-16px_rgba(33,24,61,0.7)]"
+            >
+              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-[#4A3BD1]/20 border border-[#7969F5]/30">
+                <Disc3 className="w-5 h-5 text-[#B9AEFF]" />
               </div>
               <div className="space-y-1">
-                <p className="font-display text-sm font-semibold text-white">
-                  {t('carousel.emptyTitle')}
+                <p className="font-display text-sm font-semibold text-[#F8F7FF]">
+                  {carouselPoolError || homeFeedError
+                    ? t('carousel.errorTitle')
+                    : t('carousel.emptyTitle')}
                 </p>
                 <p className="text-[11px] text-zinc-300/85 leading-relaxed">
-                  {t('carousel.emptyBody')}
+                  {carouselPoolError || homeFeedError || t('carousel.emptyBody')}
                 </p>
               </div>
-              <div className="flex items-center justify-center gap-2 pt-1">
+              <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+                <button
+                  type="button"
+                  onClick={() => refreshCarouselDiscovery()}
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#4A3BD1] hover:bg-[#7969F5] text-[#F8F7FF] text-xs font-semibold transition-colors"
+                >
+                  <RefreshCw className="w-3.5 h-3.5" />
+                  <span>{t('carousel.retryBtn')}</span>
+                </button>
                 <button
                   type="button"
                   onClick={() => navigateTo('search')}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-full vybe-glass-subtle hover:bg-white/15 text-zinc-200 text-xs font-medium transition-colors"
                 >
                   <Search className="w-3.5 h-3.5" />
                   <span>{t('nav.search')}</span>
@@ -205,9 +239,11 @@ export function AlbumCarousel3D({
                   {t('nav.forYou')}
                 </button>
               </div>
-            </>
+            </div>
           )}
         </div>
+        {/* Reserve matching caption/dots vertical footprint so layout never jumps */}
+        <div className="mt-2 h-[34px]" aria-hidden="true" />
       </section>
     );
   }
@@ -215,6 +251,7 @@ export function AlbumCarousel3D({
   const selected = carouselEntries[safeIndex] ?? carouselEntries[0];
 
   const handleActivateCenter = () => {
+    notifyCarouselInteraction();
     if (selected.kind === 'spotify-album' && selected.spotifyAlbum) {
       navigateTo('album', { albumId: selected.spotifyAlbum.id });
     } else if (selected.kind === 'track-fallback') {
@@ -226,6 +263,8 @@ export function AlbumCarousel3D({
     <section
       aria-label={t('panel.carousel')}
       onWheel={handleWheel}
+      onPointerEnter={() => notifyCarouselInteraction(true)}
+      onPointerLeave={() => notifyCarouselInteraction(false)}
       className={`relative flex flex-col items-center justify-center w-full select-none overflow-hidden ${
         embedded ? 'h-full' : 'py-1'
       }`}
@@ -237,6 +276,7 @@ export function AlbumCarousel3D({
         onPointerUp={handlePointerUp}
         onPointerCancel={() => {
           touchStartRef.current = null;
+          notifyCarouselInteraction(false);
         }}
         className="relative w-full max-w-4xl h-[196px] sm:h-[214px] xl:h-[232px] flex items-center justify-center"
         style={{
@@ -328,6 +368,7 @@ export function AlbumCarousel3D({
                     }
               }
               onClick={() => {
+                notifyCarouselInteraction();
                 if (isCenter) {
                   handleActivateCenter();
                 } else {
@@ -354,6 +395,7 @@ export function AlbumCarousel3D({
               onKeyDown={(e) => {
                 if (e.key === 'Enter' || e.key === ' ') {
                   e.preventDefault();
+                  notifyCarouselInteraction();
                   if (isCenter) {
                     handleActivateCenter();
                   } else {
@@ -381,6 +423,7 @@ export function AlbumCarousel3D({
                   src={entry.artwork}
                   alt={`${entry.title} — ${entry.subtitle}`}
                   fallbackLabel={entry.title}
+                  eager={absOffset <= 2}
                   className="w-full h-full object-cover object-center"
                 />
 
@@ -464,7 +507,10 @@ export function AlbumCarousel3D({
                   role="tab"
                   aria-selected={active}
                   aria-label={t('carousel.selectReleaseAria', { title: entry.title })}
-                  onClick={() => setCarouselIndex(idx)}
+                  onClick={() => {
+                    notifyCarouselInteraction();
+                    setCarouselIndex(idx);
+                  }}
                   className={`rounded-full transition-all ${
                     active
                       ? 'w-4 h-1.5 bg-white'

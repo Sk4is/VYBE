@@ -26,6 +26,7 @@ import {
   fetchSpotifyRemoteQueue,
   fetchSpotifyStatusStrict,
   playSpotifyOnDevice,
+  refreshSpotifySession,
   setSpotifyConnectVolume,
   SpotifyServiceError,
   startSpotifyAuthPopup,
@@ -986,6 +987,7 @@ interface VybeContextValue {
   localAudioTracks: Track[];
   carouselEntries: CarouselEntry[];
   carouselPoolLoading: boolean;
+  carouselPoolError: string | null;
   refreshCarouselDiscovery: () => void;
   notifyCarouselInteraction: (hoveringOrTouching?: boolean) => void;
   artistReleasesLoading: boolean;
@@ -1382,9 +1384,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [homeFeedError, setHomeFeedError] = useState<string | null>(null);
   const [carouselPool, setCarouselPool] = useState<SpotifyCarouselPool | null>(null);
   const [carouselPoolLoading, setCarouselPoolLoading] = useState<boolean>(false);
+  const [carouselPoolError, setCarouselPoolError] = useState<string | null>(null);
   const carouselPoolReqSeqRef = useRef<number>(0);
   const carouselPoolAbortRef = useRef<AbortController | null>(null);
   const lastSpotifyAccountIdRef = useRef<string | null>(null);
+  const wasSpotifyAuthRef = useRef<boolean>(false);
   const [carouselSessionSeed, setCarouselSessionSeed] = useState<number>(
     () => (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
   );
@@ -1781,6 +1785,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const reqSeq = ++carouselPoolReqSeqRef.current;
 
     setCarouselPoolLoading(true);
+    setCarouselPoolError(null);
     try {
       const pool = await fetchSpotifyCarouselPool(force, controller.signal);
       if (controller.signal.aborted || carouselPoolReqSeqRef.current !== reqSeq) {
@@ -1792,8 +1797,44 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       if (err instanceof SpotifyServiceError && err.status === 401) {
+        const refreshed = await refreshSpotifySession().catch(() => false);
+        if (controller.signal.aborted || carouselPoolReqSeqRef.current !== reqSeq) {
+          return;
+        }
+        if (refreshed) {
+          try {
+            const retriedPool = await fetchSpotifyCarouselPool(true, controller.signal);
+            if (!controller.signal.aborted && carouselPoolReqSeqRef.current === reqSeq) {
+              setCarouselPool(retriedPool);
+              setCarouselPoolError(null);
+            }
+            return;
+          } catch (retryErr) {
+            if (controller.signal.aborted || carouselPoolReqSeqRef.current !== reqSeq) {
+              return;
+            }
+            if (retryErr instanceof SpotifyServiceError && retryErr.status === 401) {
+              setCarouselPool(null);
+              setCarouselPoolError(null);
+              return;
+            }
+            setCarouselPoolError(
+              retryErr instanceof Error
+                ? retryErr.message
+                : 'Unable to load Spotify carousel.'
+            );
+            return;
+          }
+        }
         setCarouselPool(null);
+        setCarouselPoolError(null);
+        return;
       }
+      setCarouselPoolError(
+        err instanceof Error
+          ? err.message
+          : 'Unable to load Spotify carousel right now.'
+      );
     } finally {
       if (!controller.signal.aborted && carouselPoolReqSeqRef.current === reqSeq) {
         setCarouselPoolLoading(false);
@@ -1846,11 +1887,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const refreshCarouselDiscovery = useCallback(() => {
+    setCarouselPoolError(null);
     setCarouselSessionSeed(
       (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
     );
-    void refreshCarouselPool(true);
-  }, [refreshCarouselPool]);
+    void refreshHomeFeed(true);
+  }, [refreshHomeFeed]);
 
   const refreshSpotifyCompatibility = useCallback(async () => {
     const compat = await probeDrmPlaybackCapabilities();
@@ -1917,30 +1959,39 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSpotifyStatus(st);
     if (st.authenticated) {
       const nextSpUserId = st.userId || null;
-      if (
+      const accountSwitched = Boolean(
         lastSpotifyAccountIdRef.current &&
-        nextSpUserId &&
-        lastSpotifyAccountIdRef.current !== nextSpUserId
-      ) {
+          nextSpUserId &&
+          lastSpotifyAccountIdRef.current !== nextSpUserId
+      );
+      const justConnected = !wasSpotifyAuthRef.current;
+      if (accountSwitched || justConnected) {
+        if (accountSwitched) {
+          await clearAllPersistentCache();
+        }
         setCarouselPool(null);
+        setCarouselPoolError(null);
         setCarouselSessionSeed(
           (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
         );
       }
+      wasSpotifyAuthRef.current = true;
       lastSpotifyAccountIdRef.current = nextSpUserId;
       await Promise.all([
-        refreshHomeFeed(false),
-        refreshRecentlyPlayed(false),
-        refreshCarouselPool(false),
+        refreshHomeFeed(accountSwitched || justConnected),
+        refreshRecentlyPlayed(accountSwitched || justConnected),
       ]);
       void refreshSpotifyDevices();
     } else {
       if (carouselPoolAbortRef.current) {
         carouselPoolAbortRef.current.abort();
       }
+      wasSpotifyAuthRef.current = false;
       lastSpotifyAccountIdRef.current = null;
+      await clearAllPersistentCache();
       setCarouselPool(null);
       setCarouselPoolLoading(false);
+      setCarouselPoolError(null);
       setHomeFeed(null);
       setHomeFeedError(null);
       setRecentlyPlayedHistory([]);
@@ -1950,12 +2001,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setArtistReleases([]);
       setSpotifyDevices([]);
     }
-  }, [
-    refreshCarouselPool,
-    refreshHomeFeed,
-    refreshRecentlyPlayed,
-    refreshSpotifyDevices,
-  ]);
+  }, [refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
 
   const pruneTrackMapForPersistence = useCallback(
     (
@@ -2016,9 +2062,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (carouselPoolAbortRef.current) {
       carouselPoolAbortRef.current.abort();
     }
+    wasSpotifyAuthRef.current = false;
     lastSpotifyAccountIdRef.current = null;
     setCarouselPool(null);
     setCarouselPoolLoading(false);
+    setCarouselPoolError(null);
     setCarouselSessionSeed(
       (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
     );
@@ -2467,6 +2515,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         recentlyShownIds: sessionRecentCarouselIds,
         sessionSeed: carouselSessionSeed,
         targetCount: 14,
+        spotifyAuthenticated: Boolean(spotifyStatus?.authenticated),
       }),
     [
       effectiveSettings.carouselMode,
@@ -2478,6 +2527,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       favorites,
       sessionRecentCarouselIds,
       carouselSessionSeed,
+      spotifyStatus?.authenticated,
     ]
   );
 
@@ -2490,7 +2540,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const lastRecordedCarouselSigRef = useRef<string>('');
   const carouselHoveringRef = useRef<boolean>(false);
   const lastCarouselInteractMsRef = useRef<number>(0);
-  const carouselRotationStepRef = useRef<number>(0);
 
   const notifyCarouselInteraction = useCallback((hoveringOrTouching?: boolean) => {
     if (typeof hoveringOrTouching === 'boolean') {
@@ -2504,9 +2553,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     carouselReservePoolRef.current = baseCarouselSelection.reservePool;
 
     const shownRealIds = baseCarouselSelection.entries
-      .filter((e) => !e.id.startsWith('vybe-gallery-'))
+      .filter((e) => e.id.startsWith('sp-alb-'))
       .map((e) => e.id);
-    if (shownRealIds.length > 0) {
+    if (shownRealIds.length > 0 && spotifyStatus?.authenticated) {
       const sig = `${user?.id || 'anon'}::${spotifyStatus?.userId || 'no-sp'}::${carouselSessionSeed}::${shownRealIds.join(',')}`;
       if (lastRecordedCarouselSigRef.current !== sig) {
         lastRecordedCarouselSigRef.current = sig;
@@ -2517,12 +2566,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         );
       }
     }
-  }, [baseCarouselSelection, user?.id, spotifyStatus?.userId, carouselSessionSeed]);
+  }, [
+    baseCarouselSelection,
+    user?.id,
+    spotifyStatus?.authenticated,
+    spotifyStatus?.userId,
+    carouselSessionSeed,
+  ]);
 
-  // Smooth non-intrusive automatic rotation (pauses on user interaction and preserves currently playing album)
+  // Smooth non-disruptive automatic variation every ~12 minutes (pauses during interaction or active playback)
   useEffect(() => {
     if (
       !effectiveSettings.carouselAutoRotate ||
+      !spotifyStatus?.authenticated ||
       activeView !== 'home' ||
       homeSurfaceMode !== 'stage' ||
       isEditingLayout ||
@@ -2531,29 +2587,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const CAROUSEL_AUTO_VARIATION_MS = 12 * 60 * 1000;
     const timer = window.setInterval(() => {
       if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
         return;
       }
       if (carouselHoveringRef.current) return;
-      if (Date.now() - lastCarouselInteractMsRef.current < 16000) return;
+      if (Date.now() - lastCarouselInteractMsRef.current < 30_000) return;
 
-      carouselRotationStepRef.current += 1;
       const total = carouselEntries.length;
-      const nextIndex = currentTrack
-        ? carouselIndex
-        : (carouselIndex + 1) % total;
-
-      if (!currentTrack) {
-        setCarouselIndex(nextIndex);
-      }
-
-      // Every 2nd cycle, swap one distant off-center non-playing album from the reserve pool (no API calls)
-      if (
-        carouselRotationStepRef.current % 2 === 0 &&
-        carouselReservePoolRef.current.length > 0 &&
-        total >= 6
-      ) {
+      if (carouselReservePoolRef.current.length > 0 && total >= 6) {
         const recent = readRecentCarouselAlbumIds(
           user?.id ?? null,
           spotifyStatus?.userId ?? null
@@ -2568,7 +2611,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           for (let i = 0; i < total; i++) {
             const entry = carouselEntries[i];
             if (!entry || entry.isCurrentRelease) continue;
-            let diff = Math.abs(i - nextIndex);
+            let diff = Math.abs(i - carouselIndex);
             if (diff > total / 2) diff = total - diff;
             if (diff >= 3) {
               replaceSlot = i;
@@ -2594,11 +2637,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           }
         }
       }
-    }, 18000);
+
+      if (!currentTrack) {
+        setCarouselIndex((prevIdx) => (prevIdx + 1) % total);
+      }
+    }, CAROUSEL_AUTO_VARIATION_MS);
 
     return () => window.clearInterval(timer);
   }, [
     effectiveSettings.carouselAutoRotate,
+    spotifyStatus?.authenticated,
     activeView,
     homeSurfaceMode,
     isEditingLayout,
@@ -2968,6 +3016,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const currentTrackRef = useRef(currentTrack);
+  currentTrackRef.current = currentTrack;
+
   // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from local audio/video
   const readAudioBands = useCallback((): AudioBandLevels => {
     const emptyBands: AudioBandLevels = {
@@ -2980,11 +3031,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       live: false,
     };
 
-    if (!currentTrack || currentTrack.sourceType !== 'local') {
+    const activeTrack = currentTrackRef.current;
+    if (!activeTrack || activeTrack.sourceType !== 'local') {
       return emptyBands;
     }
 
-    const isLocalVideo = Boolean(currentTrack.videoUrl);
+    const isLocalVideo = Boolean(activeTrack.videoUrl);
     const analyser = isLocalVideo
       ? connectedVideoAnalyserRef.current
       : analyserRef.current;
@@ -3105,7 +3157,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       spectrum: tr.spectrum,
       live: true,
     };
-  }, [currentTrack?.sourceType, currentTrack?.videoUrl]);
+  }, []);
 
   const playbackTimingRef = useRef<{
     isPlaying: boolean;
@@ -3179,8 +3231,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const currentTrackRef = useRef(currentTrack);
-  currentTrackRef.current = currentTrack;
   const repeatRef = useRef(repeat);
   repeatRef.current = repeat;
   const spotifyStatusRef = useRef(spotifyStatus);
@@ -7476,6 +7526,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     localAudioTracks,
     carouselEntries,
     carouselPoolLoading,
+    carouselPoolError,
     refreshCarouselDiscovery,
     notifyCarouselInteraction,
     artistReleasesLoading,

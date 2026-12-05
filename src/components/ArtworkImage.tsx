@@ -6,6 +6,7 @@ interface ArtworkImageProps {
   alt: string;
   className?: string;
   fallbackLabel?: string;
+  eager?: boolean;
 }
 
 export function ArtworkImage({
@@ -13,6 +14,7 @@ export function ArtworkImage({
   alt,
   className = '',
   fallbackLabel,
+  eager = false,
 }: ArtworkImageProps) {
   const [failed, setFailed] = useState(false);
 
@@ -42,7 +44,8 @@ export function ArtworkImage({
       src={src}
       alt={alt}
       referrerPolicy="no-referrer"
-      loading="lazy"
+      loading={eager ? 'eager' : 'lazy'}
+      decoding="async"
       onError={() => setFailed(true)}
       className={`block ${className}`}
     />
