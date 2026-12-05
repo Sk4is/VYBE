@@ -272,8 +272,11 @@ export function ImmersiveMusicCanvas({
 
   const isLyricsOnly = !previewMode && settings.visualMode === 'lyrics-only';
   const hasHtml5Video = Boolean(currentTrack?.videoUrl);
+  // Canvas + Lyrics falls back to the original reactive background, never
+  // the static album cover, even when no Canvas exists for the track.
   const isStaticArtworkBg =
-    !previewMode && settings.backgroundMode === 'static-artwork';
+    !previewMode && settings.backgroundMode === 'static-artwork' &&
+    settings.visualMode !== 'canvas-lyrics';
   const isVideoBg =
     !previewMode &&
     activeView === 'home' &&

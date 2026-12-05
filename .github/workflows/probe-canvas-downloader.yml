@@ -1,0 +1,60 @@
+name: Probe Canvas Downloader track-to-MP4 lookup
+
+on:
+  push:
+    branches:
+      - feature/canvas-background-foundation
+    paths:
+      - '.github/workflows/probe-canvas-downloader.yml'
+  workflow_dispatch:
+
+permissions:
+  contents: read
+
+jobs:
+  external-lookup:
+    runs-on: ubuntu-latest
+    timeout-minutes: 5
+    steps:
+      - name: Fetch public track result HTML and inspect Canvas URL
+        shell: bash
+        run: |
+          python3 - <<'PY'
+          import html, re, urllib.parse, urllib.request, urllib.error
+          track_id = '2RTkEYOLYDQtjWFGNZtvpT'
+          expected_video_id = 'ed30fbbb438d4bae91256ab7f1d4e8f7'
+          page = 'https://www.canvasdownloader.com/canvas?' + urllib.parse.urlencode({
+              'link': 'https://open.spotify.com/track/' + track_id
+          })
+          request = urllib.request.Request(page, headers={
+              'User-Agent': 'Mozilla/5.0 (compatible; VYBE-research/1.0)',
+              'Accept': 'text/html'
+          })
+          try:
+              with urllib.request.urlopen(request, timeout=15) as response:
+                  body = response.read(2_000_000).decode('utf-8', 'replace')
+                  print('HTTP:', response.status, 'HTML bytes:', len(body))
+          except Exception as error:
+              print('LOOKUP_FAILED:', type(error).__name__, str(error)[:250])
+              raise SystemExit(1)
+          body = html.unescape(body).replace('\\/', '/')
+          print('HTML diagnostics: video tag=', bool(re.search(r'<video\\b', body, re.I)),
+                'source tag=', bool(re.search(r'<source\\b', body, re.I)),
+                'cdn domain=', 'canvaz.scdn.co' in body,
+                'known video id=', expected_video_id in body,
+                'captcha=', bool(re.search(r'captcha|cloudflare|verify you are human', body, re.I)))
+          title_match = re.search(r'<title[^>]*>(.*?)</title>', body, re.I | re.S)
+          print('Page title:', re.sub(r'\\s+', ' ', title_match.group(1)).strip()[:140] if title_match else 'not found')
+          print('HTML video references:', len(re.findall(r'\\.mp4|canvasUrl|canvas_url|videoUrl', body, re.I)))
+          urls = re.findall("https://canvaz[.]scdn[.]co/[^\\\"'<>]+?[.]mp4", body)
+          print('Canvas MP4 links in HTML:', len(urls))
+          if not urls:
+              print('NO_MP4_IN_HTML')
+              raise SystemExit(1)
+          for url in urls[:5]:
+              print('Candidate:', url[:250])
+          if not any(expected_video_id in url for url in urls):
+              print('EXPECTED_TRACK_CANVAS_NOT_FOUND')
+              raise SystemExit(1)
+          print('MATCH_CONFIRMED:', track_id, expected_video_id)
+          PY

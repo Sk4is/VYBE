@@ -7,6 +7,7 @@ import { AudioReactiveBorder } from './components/AudioReactiveBorder';
 import { DraggablePanel } from './components/DraggablePanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthorizedHtml5VideoBackground } from './components/FullscreenVideoStage';
+import { SpotifyCanvasBackground } from './components/SpotifyCanvasBackground';
 import { ImmersiveMusicCanvas } from './components/ImmersiveMusicCanvas';
 import { LargeClock } from './components/LargeClock';
 import { LayoutEditorStage } from './components/LayoutEditor';
@@ -342,6 +343,8 @@ function VybeShell() {
 
       {/* Fullscreen Authorized HTML5 Video Background (z-[1], edge-to-edge behind HUD when playing authorized HTML5 video files) */}
       <AuthorizedHtml5VideoBackground />
+      {/* Silent Spotify Canvas layer; independent from local video/audio playback. */}
+      <SpotifyCanvasBackground />
 
       {/* Organic Audio-Reactive Screen Perimeter Waves (z-10, always visible) */}
       <AudioReactiveBorder />

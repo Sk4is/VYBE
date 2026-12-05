@@ -5324,6 +5324,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setVisualMode = useCallback((visualMode: VisualMode) => {
+    // Visual modes are the home stage. Selecting one directly from Search,
+    // Library or an album must navigate home without an extra Stage click.
+    if (visualMode !== 'normal') setActiveView('home');
     setSettings((prev) => ({ ...prev, visualMode }));
   }, []);
 

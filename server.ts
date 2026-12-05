@@ -902,6 +902,124 @@ async function createServer() {
   app.disable('x-powered-by');
   app.use(express.json({ limit: '32kb' }));
 
+  // Curated, authorized music-video catalogue. Only add clips with permission
+  // to reproduce as a muted looping background; no scraping or third-party previews.
+  app.get('/api/canvas/lookup', async (req: Request, res: Response) => {
+    const trackId = String(req.query.trackId || '').trim();
+    const isrc = String(req.query.isrc || '').trim().toUpperCase();
+    const title = String(req.query.title || '').trim();
+    const artist = String(req.query.artist || '').trim();
+    const album = String(req.query.album || '').trim();
+    if (!title || !artist || title.length > 220 || artist.length > 220 ||
+        album.length > 220 || (trackId && !/^[a-zA-Z0-9]{22}$/.test(trackId)) ||
+        (isrc && !/^[A-Z]{2}[A-Z0-9]{3}[0-9]{7}$/.test(isrc))) {
+      res.status(400).json({ candidates: [] });
+      return;
+    }
+    const normalized = (value: string) => value.normalize('NFKD')
+      .replace(/[\\u0300-\\u036f]/g, '').toLowerCase().replace(/[^a-z0-9]+/g, ' ').trim();
+    const matches = (entry: unknown): boolean => {
+      if (!entry || typeof entry !== 'object') return false;
+      const item = entry as Record<string, unknown>;
+      if (typeof item.videoUrl !== 'string') return false;
+      try { if (new URL(item.videoUrl).protocol !== 'https:') return false; }
+      catch { return false; }
+      // Never trust a provider's ID alone when its available metadata contradicts the song.
+      if (typeof item.title === 'string' && normalized(item.title) !== normalized(title)) return false;
+      if (typeof item.artist === 'string' && normalized(item.artist) !== normalized(artist)) return false;
+      if (album && typeof item.album === 'string' && normalized(item.album) !== normalized(album)) return false;
+      return Boolean((trackId && item.trackId === trackId) ||
+        (isrc && typeof item.isrc === 'string' && item.isrc.toUpperCase() === isrc) ||
+        (typeof item.title === 'string' && typeof item.artist === 'string' &&
+          normalized(item.title) === normalized(title) && normalized(item.artist) === normalized(artist)));
+    };
+    const candidates: unknown[] = [];
+    // Local-only visual smoke test: CC0 flower footage, NOT a Spotify Canvas.
+    // Requires explicit opt-in and a request originating from localhost.
+    // Never serve this demo for the public deployment.
+    const demoEnabled = process.env.VYBE_CANVAS_DEMO_ENABLED === 'true';
+    const requestHost = String(req.headers.host || '').split(':')[0].toLowerCase();
+    const isLocalRequest = requestHost === '127.0.0.1' || requestHost === 'localhost';
+    if (demoEnabled && isLocalRequest &&
+        trackId === '7ms3VzLTfr7fXNOqA4Mkx9') {
+      res.setHeader('Cache-Control', 'no-store');
+      res.json({ candidates: [{
+        trackId,
+        videoUrl: 'https://interactive-examples.mdn.mozilla.net/media/cc0-videos/flower.mp4',
+        title,
+        artist,
+      }], demo: true });
+      return;
+    }
+    try {
+      const file = path.resolve(__dirname, 'data/authorized-canvas-catalog.json');
+      const parsed: unknown = JSON.parse(fs.readFileSync(file, 'utf8'));
+      if (Array.isArray(parsed)) candidates.push(...parsed.filter(matches).slice(0, 20));
+    } catch { /* Optional local catalogue */ }
+
+    // Optional licensed partner endpoint. Server-side only: no partner token in the browser.
+    // Configure only with a provider contract permitting ambient background video playback.
+    const providerUrl = process.env.VYBE_LICENSED_VIDEO_LOOKUP_URL;
+    const providerToken = process.env.VYBE_LICENSED_VIDEO_API_TOKEN;
+    if (providerUrl) {
+      try {
+        const upstream = new URL(providerUrl);
+        if (upstream.protocol === 'https:') {
+          if (trackId) upstream.searchParams.set('trackId', trackId);
+          if (isrc) upstream.searchParams.set('isrc', isrc);
+          upstream.searchParams.set('title', title);
+          upstream.searchParams.set('artist', artist);
+          if (album) upstream.searchParams.set('album', album);
+          const response = await fetch(upstream, {
+            headers: providerToken ? { Authorization: `Bearer ${providerToken}` } : {},
+            signal: AbortSignal.timeout(6000),
+            redirect: 'error',
+          });
+          if (response.ok) {
+            const payload: unknown = await response.json();
+            const body = payload as { candidates?: unknown };
+            if (body && Array.isArray(body.candidates)) {
+              candidates.push(...body.candidates.filter(matches).slice(0, 20));
+            }
+          }
+        }
+      } catch { /* Unavailable provider: preserve animated artwork fallback */ }
+    }
+    // Experimental Canvas Downloader HTML lookup, explicitly opted in by the local user.
+    // Third-party video access does not imply a license for public redistribution.
+    // The browser never contacts the third-party site or receives credentials.
+    // Experimental discovery is restricted to the user's local instance.
+    // Do not turn this on for a publicly deployed VYBE instance.
+    if (isLocalRequest && trackId && process.env.VYBE_CANVAS_DOWNLOADER_ENABLED === 'true' &&
+        !candidates.length) {
+      try {
+        const cacheKey = `canvas-downloader:${trackId}`;
+        const discovered = await cachedFetch<string | null>(
+          cacheKey, 60 * 60 * 1000, async () => {
+            const page = new URL('https://www.canvasdownloader.com/canvas');
+            page.searchParams.set('link', `https://open.spotify.com/track/${trackId}`);
+            const response = await fetch(page, {
+              headers: { Accept: 'text/html', 'User-Agent': 'VYBE/1.0 (Canvas lookup)' },
+              signal: AbortSignal.timeout(6000),
+              redirect: 'error',
+            });
+            if (!response.ok || !(response.headers.get('content-type') || '').includes('text/html')) return null;
+            const html = (await response.text()).slice(0, 250_000)
+              .replaceAll('\\\\/', '/').replaceAll('&amp;', '&');
+            const links = [...html.matchAll(/https:\/\/canvaz[.]scdn[.]co\/[^\s"'<>]+?[.]mp4/g)]
+              .map(match => match[0]);
+            const unique = [...new Set(links)];
+            // Reject ambiguous pages rather than attach another track's video.
+            return unique.length === 1 ? unique[0] : null;
+          }
+        );
+        if (discovered) candidates.push({ videoUrl: discovered, trackId });
+      } catch { /* Network failure: fall back to actual album artwork */ }
+    }
+    res.setHeader('Cache-Control', 'private, max-age=60');
+    res.json({ candidates: candidates.slice(0, 20) });
+  });
+
   // Health & configuration status (never exposes secret values)
   app.get('/api/health', (_req: Request, res: Response) => {
     res.json({
