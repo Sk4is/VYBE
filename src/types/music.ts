@@ -296,6 +296,20 @@ export interface SpotifySearchResponse {
   nextOffset: number | null;
 }
 
+export type CarouselDiscoveryMode =
+  | 'personalized'
+  | 'library'
+  | 'discover'
+  | 'random';
+
+export interface SpotifyCarouselPool {
+  preferenceAlbums: SpotifyAlbumSummary[];
+  libraryAlbums: SpotifyAlbumSummary[];
+  discoveryAlbums: SpotifyAlbumSummary[];
+  spotifyUserId: string | null;
+  fetchedAt: number;
+}
+
 export interface SpotifyHomeFeed {
   recentlyPlayed: Track[];
   playlists: SpotifyPlaylistSummary[];
@@ -607,6 +621,8 @@ export interface VybeSettings {
   lyricsInactiveOpacity: number;
   reducedMotion: boolean;
   volume: number;
+  carouselMode: CarouselDiscoveryMode;
+  carouselAutoRotate: boolean;
 }
 
 export type ProviderId = 'spotify' | 'local';

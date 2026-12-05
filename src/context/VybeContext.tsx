@@ -18,6 +18,7 @@ import { fetchLyricsForTrack } from '../services/lyricsService';
 import {
   enqueueSpotifyPlaybackQueue,
   fetchSpotifyArtistProfile,
+  fetchSpotifyCarouselPool,
   fetchSpotifyDevices,
   fetchSpotifyHome,
   fetchSpotifyPlayerState,
@@ -30,6 +31,14 @@ import {
   startSpotifyAuthPopup,
   transferSpotifyPlayback,
 } from '../services/spotifyProvider';
+import {
+  buildPersonalizedCarouselSelection,
+  CarouselSourceBucket,
+  DiscoveryAlbumCandidate,
+  pickNextCarouselReserveCandidate,
+  readRecentCarouselAlbumIds,
+  recordShownCarouselAlbumIds,
+} from '../services/carouselDiscovery';
 import {
   probeDrmPlaybackCapabilities,
   SpotifySdkFailureCode,
@@ -75,6 +84,7 @@ import {
   BackgroundMode,
   CanvasBackgroundMode,
   CanvasLayout,
+  CarouselDiscoveryMode,
   ClockConfig,
   HomeSurfaceMode,
   LayoutModuleId,
@@ -103,6 +113,7 @@ import {
   RepeatMode,
   RGBTuple,
   SpotifyAlbumSummary,
+  SpotifyCarouselPool,
   SpotifyConnectDevice,
   SpotifyHomeFeed,
   SpotifyPlaybackCompatibility,
@@ -215,6 +226,8 @@ const DEFAULT_SETTINGS: VybeSettings = {
   lyricsInactiveOpacity: 42,
   reducedMotion: prefersReducedMotionOS(),
   volume: 0.75,
+  carouselMode: 'personalized',
+  carouselAutoRotate: true,
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -748,6 +761,13 @@ function normalizeVybeSettings(
     const validCanvasBackgroundMode: CanvasBackgroundMode =
       parsed.canvasBackgroundMode === 'reactive' ? 'reactive' : 'spotify-canvas';
 
+    const validCarouselMode: CarouselDiscoveryMode =
+      parsed.carouselMode === 'library' ||
+      parsed.carouselMode === 'discover' ||
+      parsed.carouselMode === 'random'
+        ? parsed.carouselMode
+        : 'personalized';
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -787,6 +807,11 @@ function normalizeVybeSettings(
       lyricsAnimationIntensity: validAnimInt,
       lyricsBackdropContrast: validContrast,
       backgroundIntensity: normalizedActiveVis.intensity,
+      carouselMode: validCarouselMode,
+      carouselAutoRotate:
+        typeof parsed.carouselAutoRotate === 'boolean'
+          ? parsed.carouselAutoRotate
+          : DEFAULT_SETTINGS.carouselAutoRotate,
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -936,6 +961,7 @@ export interface CarouselEntry {
   spotifyAlbum?: SpotifyAlbumSummary;
   track?: Track;
   isCurrentRelease?: boolean;
+  bucket?: CarouselSourceBucket;
 }
 
 interface HistoryEntry {
@@ -959,6 +985,9 @@ interface VybeContextValue {
   artists: Artist[];
   localAudioTracks: Track[];
   carouselEntries: CarouselEntry[];
+  carouselPoolLoading: boolean;
+  refreshCarouselDiscovery: () => void;
+  notifyCarouselInteraction: (hoveringOrTouching?: boolean) => void;
   artistReleasesLoading: boolean;
   homeFeed: SpotifyHomeFeed | null;
   homeFeedLoading: boolean;
@@ -1351,6 +1380,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [homeFeed, setHomeFeed] = useState<SpotifyHomeFeed | null>(null);
   const [homeFeedLoading, setHomeFeedLoading] = useState<boolean>(false);
   const [homeFeedError, setHomeFeedError] = useState<string | null>(null);
+  const [carouselPool, setCarouselPool] = useState<SpotifyCarouselPool | null>(null);
+  const [carouselPoolLoading, setCarouselPoolLoading] = useState<boolean>(false);
+  const carouselPoolReqSeqRef = useRef<number>(0);
+  const carouselPoolAbortRef = useRef<AbortController | null>(null);
+  const lastSpotifyAccountIdRef = useRef<string | null>(null);
+  const [carouselSessionSeed, setCarouselSessionSeed] = useState<number>(
+    () => (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
+  );
   const [recentlyPlayedHistory, setRecentlyPlayedHistory] = useState<Track[]>([]);
   const [recentlyPlayedLoading, setRecentlyPlayedLoading] =
     useState<boolean>(false);
@@ -1735,10 +1772,45 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [registerTracks]
   );
 
+  const refreshCarouselPool = useCallback(async (force = false) => {
+    if (carouselPoolAbortRef.current) {
+      carouselPoolAbortRef.current.abort();
+    }
+    const controller = new AbortController();
+    carouselPoolAbortRef.current = controller;
+    const reqSeq = ++carouselPoolReqSeqRef.current;
+
+    setCarouselPoolLoading(true);
+    try {
+      const pool = await fetchSpotifyCarouselPool(force, controller.signal);
+      if (controller.signal.aborted || carouselPoolReqSeqRef.current !== reqSeq) {
+        return;
+      }
+      setCarouselPool(pool);
+    } catch (err) {
+      if (controller.signal.aborted || carouselPoolReqSeqRef.current !== reqSeq) {
+        return;
+      }
+      if (err instanceof SpotifyServiceError && err.status === 401) {
+        setCarouselPool(null);
+      }
+    } finally {
+      if (!controller.signal.aborted && carouselPoolReqSeqRef.current === reqSeq) {
+        setCarouselPoolLoading(false);
+      }
+    }
+  }, []);
+
   const refreshHomeFeed = useCallback(
     async (force = false) => {
       setHomeFeedLoading(true);
       setHomeFeedError(null);
+      if (force) {
+        setCarouselSessionSeed(
+          (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
+        );
+      }
+      void refreshCarouselPool(force);
       try {
         const feed = await fetchSpotifyHome(force);
         setHomeFeed(feed);
@@ -1770,8 +1842,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setHomeFeedLoading(false);
       }
     },
-    [registerTracks]
+    [refreshCarouselPool, registerTracks]
   );
+
+  const refreshCarouselDiscovery = useCallback(() => {
+    setCarouselSessionSeed(
+      (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
+    );
+    void refreshCarouselPool(true);
+  }, [refreshCarouselPool]);
 
   const refreshSpotifyCompatibility = useCallback(async () => {
     const compat = await probeDrmPlaybackCapabilities();
@@ -1837,9 +1916,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     lastSpotifyStatusSyncAtRef.current = Date.now();
     setSpotifyStatus(st);
     if (st.authenticated) {
-      await Promise.all([refreshHomeFeed(false), refreshRecentlyPlayed(false)]);
+      const nextSpUserId = st.userId || null;
+      if (
+        lastSpotifyAccountIdRef.current &&
+        nextSpUserId &&
+        lastSpotifyAccountIdRef.current !== nextSpUserId
+      ) {
+        setCarouselPool(null);
+        setCarouselSessionSeed(
+          (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
+        );
+      }
+      lastSpotifyAccountIdRef.current = nextSpUserId;
+      await Promise.all([
+        refreshHomeFeed(false),
+        refreshRecentlyPlayed(false),
+        refreshCarouselPool(false),
+      ]);
       void refreshSpotifyDevices();
     } else {
+      if (carouselPoolAbortRef.current) {
+        carouselPoolAbortRef.current.abort();
+      }
+      lastSpotifyAccountIdRef.current = null;
+      setCarouselPool(null);
+      setCarouselPoolLoading(false);
       setHomeFeed(null);
       setHomeFeedError(null);
       setRecentlyPlayedHistory([]);
@@ -1849,7 +1950,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setArtistReleases([]);
       setSpotifyDevices([]);
     }
-  }, [refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
+  }, [
+    refreshCarouselPool,
+    refreshHomeFeed,
+    refreshRecentlyPlayed,
+    refreshSpotifyDevices,
+  ]);
 
   const pruneTrackMapForPersistence = useCallback(
     (
@@ -1907,6 +2013,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSpotifyStatus(null);
     setSpotifyDevices([]);
     setSelectedConnectDeviceId(null);
+    if (carouselPoolAbortRef.current) {
+      carouselPoolAbortRef.current.abort();
+    }
+    lastSpotifyAccountIdRef.current = null;
+    setCarouselPool(null);
+    setCarouselPoolLoading(false);
+    setCarouselSessionSeed(
+      (Date.now() ^ Math.floor(Math.random() * 0xffffffff)) >>> 0
+    );
     setHomeFeed(null);
     setHomeFeedError(null);
     setRecentlyPlayedHistory([]);
@@ -2091,7 +2206,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const syncUserPayloadRef = useRef<{
     userId: string;
     payload: UserAccountDataPayload;
+    signature: string;
   } | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const lastSyncedSettingsJsonRef = useRef<string | null>(null);
+  const lastSyncedRestSigRef = useRef<string | null>(null);
+  const clientWriteSeqRef = useRef<number>(0);
+  const settingsSaveInFlightRef = useRef<boolean>(false);
 
   // Auto-save authenticated user preferences & library to DB + user-scoped offline backup
   useEffect(() => {
@@ -2121,23 +2242,70 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       trackCache: prunedTracks,
     };
 
-    syncUserPayloadRef.current = { userId: user.id, payload };
+    const settingsJson = JSON.stringify(settings);
+    const restSig = JSON.stringify({
+      favorites,
+      savedAlbums,
+      playlists,
+      lyricsOverrides,
+      metadataOverrides,
+      trackCache: prunedTracks,
+    });
+    const fullSig = `${settingsJson}::${restSig}`;
 
-    const timer = window.setTimeout(() => {
-      if (!syncUserPayloadRef.current || syncUserPayloadRef.current.userId !== user.id) {
+    syncUserPayloadRef.current = { userId: user.id, payload, signature: fullSig };
+
+    if (
+      settingsJson === lastSyncedSettingsJsonRef.current &&
+      restSig === lastSyncedRestSigRef.current
+    ) {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      return;
+    }
+
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+    }
+
+    autoSaveTimerRef.current = window.setTimeout(() => {
+      autoSaveTimerRef.current = null;
+      if (
+        !syncUserPayloadRef.current ||
+        syncUserPayloadRef.current.userId !== user.id ||
+        settingsSaveInFlightRef.current
+      ) {
         return;
       }
+      const seq = ++clientWriteSeqRef.current;
       void fetch('/api/user/data', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         credentials: 'include',
-        body: JSON.stringify(payload),
-      }).catch(() => {
-        // Offline resilient; retry on next edit or tab close
-      });
+        body: JSON.stringify({ ...payload, clientWriteSeq: seq }),
+      })
+        .then((res) => {
+          if (res.ok) {
+            lastSyncedSettingsJsonRef.current = settingsJson;
+            lastSyncedRestSigRef.current = restSig;
+          }
+        })
+        .catch(() => {
+          // Offline resilient; retry on next edit or tab close
+        });
     }, 850);
 
-    return () => window.clearTimeout(timer);
+    return () => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+    };
   }, [
     user,
     settings,
@@ -2155,12 +2323,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const flushNow = () => {
       const pending = syncUserPayloadRef.current;
       if (!pending || hydratedUserIdRef.current !== pending.userId) return;
+      const currentSyncedSig =
+        lastSyncedSettingsJsonRef.current !== null &&
+        lastSyncedRestSigRef.current !== null
+          ? `${lastSyncedSettingsJsonRef.current}::${lastSyncedRestSigRef.current}`
+          : null;
+      if (pending.signature === currentSyncedSig) return;
       void fetch('/api/user/data', {
         method: 'PUT',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         credentials: 'include',
         keepalive: true,
-        body: JSON.stringify(pending.payload),
+        body: JSON.stringify({
+          ...pending.payload,
+          clientWriteSeq: ++clientWriteSeqRef.current,
+        }),
       }).catch(() => {});
     };
     const onVis = () => {
@@ -2267,143 +2447,167 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     spotifyStatus?.authenticated,
   ]);
 
-  // Build Carousel Entries: always preserve current track's album + active artist releases (or Spotify Home albums when idle)
-  const carouselEntries: CarouselEntry[] = useMemo(() => {
-    if (currentTrack?.sourceType === 'spotify') {
-      const normAlbum = (currentTrack.albumTitle || '').toLowerCase();
-      const entries: CarouselEntry[] = artistReleases.map((alb) => {
-        const isCurrent = Boolean(
-          (currentTrack.albumId && alb.id === currentTrack.albumId) ||
-            (normAlbum && alb.title.toLowerCase() === normAlbum)
-        );
-        return {
-          id: alb.id,
-          title: alb.title,
-          subtitle: `${alb.artistName} · ${alb.primaryType}`,
-          artwork:
-            alb.artwork ||
-            (isCurrent
-              ? currentTrack.officialArtwork || currentTrack.artwork
-              : ''),
-          kind: 'spotify-album',
-          spotifyAlbum: alb,
-          isCurrentRelease: isCurrent,
-        };
-      });
+  // Read recently displayed carousel album IDs once per user/Spotify account/session seed
+  const sessionRecentCarouselIds = useMemo(
+    () => readRecentCarouselAlbumIds(user?.id ?? null, spotifyStatus?.userId ?? null),
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+    [user?.id, spotifyStatus?.userId, carouselSessionSeed]
+  );
 
-      const hasCurrentMatch = entries.some((e) => e.isCurrentRelease);
-      if (!hasCurrentMatch) {
-        const fallbackAlbumId = currentTrack.albumId || currentTrack.id;
-        const isSpAlbum = fallbackAlbumId.startsWith('sp-alb-');
-        entries.unshift({
-          id: fallbackAlbumId,
-          title: currentTrack.albumTitle || currentTrack.title,
-          subtitle: currentTrack.artistName,
-          artwork: currentTrack.officialArtwork || currentTrack.artwork,
-          kind: isSpAlbum ? 'spotify-album' : 'track-fallback',
-          ...(isSpAlbum
-            ? {
-                spotifyAlbum: {
-                  id: fallbackAlbumId,
-                  spotifyId: fallbackAlbumId.replace(/^sp-alb-/, ''),
-                  title: currentTrack.albumTitle || currentTrack.title,
-                  artistId: currentTrack.artistId,
-                  artistName: currentTrack.artistName,
-                  artists: currentTrack.artists || [
-                    {
-                      id: currentTrack.artistId,
-                      spotifyId: currentTrack.artistId.replace(/^sp-art-/, ''),
-                      name: currentTrack.artistName,
-                    },
-                  ],
-                  primaryType: 'Album',
-                  releaseDate: currentTrack.releaseDate || '',
-                  artwork: currentTrack.officialArtwork || currentTrack.artwork,
-                  totalTracks: 0,
-                  externalUrl: currentTrack.externalUrl || null,
-                },
-              }
-            : {}),
-          track: currentTrack,
-          isCurrentRelease: true,
-        });
+  const baseCarouselSelection = useMemo(
+    () =>
+      buildPersonalizedCarouselSelection({
+        mode: effectiveSettings.carouselMode,
+        carouselPool,
+        homeFeed,
+        currentTrack,
+        artistReleases,
+        savedTrackMap,
+        favorites,
+        recentlyShownIds: sessionRecentCarouselIds,
+        sessionSeed: carouselSessionSeed,
+        targetCount: 14,
+      }),
+    [
+      effectiveSettings.carouselMode,
+      carouselPool,
+      homeFeed,
+      currentTrack,
+      artistReleases,
+      savedTrackMap,
+      favorites,
+      sessionRecentCarouselIds,
+      carouselSessionSeed,
+    ]
+  );
+
+  const [carouselEntries, setCarouselEntries] = useState<CarouselEntry[]>(
+    () => baseCarouselSelection.entries
+  );
+  const carouselReservePoolRef = useRef<DiscoveryAlbumCandidate[]>(
+    baseCarouselSelection.reservePool
+  );
+  const lastRecordedCarouselSigRef = useRef<string>('');
+  const carouselHoveringRef = useRef<boolean>(false);
+  const lastCarouselInteractMsRef = useRef<number>(0);
+  const carouselRotationStepRef = useRef<number>(0);
+
+  const notifyCarouselInteraction = useCallback((hoveringOrTouching?: boolean) => {
+    if (typeof hoveringOrTouching === 'boolean') {
+      carouselHoveringRef.current = hoveringOrTouching;
+    }
+    lastCarouselInteractMsRef.current = Date.now();
+  }, []);
+
+  useEffect(() => {
+    setCarouselEntries(baseCarouselSelection.entries);
+    carouselReservePoolRef.current = baseCarouselSelection.reservePool;
+
+    const shownRealIds = baseCarouselSelection.entries
+      .filter((e) => !e.id.startsWith('vybe-gallery-'))
+      .map((e) => e.id);
+    if (shownRealIds.length > 0) {
+      const sig = `${user?.id || 'anon'}::${spotifyStatus?.userId || 'no-sp'}::${carouselSessionSeed}::${shownRealIds.join(',')}`;
+      if (lastRecordedCarouselSigRef.current !== sig) {
+        lastRecordedCarouselSigRef.current = sig;
+        recordShownCarouselAlbumIds(
+          user?.id ?? null,
+          spotifyStatus?.userId ?? null,
+          shownRealIds
+        );
+      }
+    }
+  }, [baseCarouselSelection, user?.id, spotifyStatus?.userId, carouselSessionSeed]);
+
+  // Smooth non-intrusive automatic rotation (pauses on user interaction and preserves currently playing album)
+  useEffect(() => {
+    if (
+      !effectiveSettings.carouselAutoRotate ||
+      activeView !== 'home' ||
+      homeSurfaceMode !== 'stage' ||
+      isEditingLayout ||
+      carouselEntries.length <= 1
+    ) {
+      return;
+    }
+
+    const timer = window.setInterval(() => {
+      if (typeof document !== 'undefined' && document.visibilityState === 'hidden') {
+        return;
+      }
+      if (carouselHoveringRef.current) return;
+      if (Date.now() - lastCarouselInteractMsRef.current < 16000) return;
+
+      carouselRotationStepRef.current += 1;
+      const total = carouselEntries.length;
+      const nextIndex = currentTrack
+        ? carouselIndex
+        : (carouselIndex + 1) % total;
+
+      if (!currentTrack) {
+        setCarouselIndex(nextIndex);
       }
 
-      return entries;
-    }
-
-    if (currentTrack?.sourceType === 'local') {
-      return [
-        {
-          id: currentTrack.id,
-          title: currentTrack.title,
-          subtitle: currentTrack.artistName,
-          artwork: currentTrack.artwork,
-          kind: 'track-fallback',
-          track: currentTrack,
-          isCurrentRelease: true,
-        },
-      ];
-    }
-
-    // Idle state: build dynamic discovery carousel from user's Spotify Home feed
-    if (homeFeed) {
-      const seen = new Set<string>();
-      const entries: CarouselEntry[] = [];
-      const addAlbum = (alb: SpotifyAlbumSummary) => {
-        if (!alb.id || seen.has(alb.id)) return;
-        seen.add(alb.id);
-        entries.push({
-          id: alb.id,
-          title: alb.title,
-          subtitle: `${alb.artistName} · ${alb.primaryType}`,
-          artwork: alb.artwork,
-          kind: 'spotify-album',
-          spotifyAlbum: alb,
-          isCurrentRelease: false,
-        });
-      };
-
-      for (const alb of homeFeed.savedAlbums) addAlbum(alb);
-      for (const alb of homeFeed.newReleases) addAlbum(alb);
-      for (const tr of homeFeed.recentlyPlayed) {
-        if (tr.albumId && !seen.has(tr.albumId) && tr.artwork) {
-          seen.add(tr.albumId);
-          entries.push({
-            id: tr.albumId,
-            title: tr.albumTitle || tr.title,
-            subtitle: tr.artistName,
-            artwork: tr.artwork,
-            kind: 'spotify-album',
-            spotifyAlbum: {
-              id: tr.albumId,
-              spotifyId: tr.albumId.replace(/^sp-alb-/, ''),
-              title: tr.albumTitle || tr.title,
-              artistId: tr.artistId,
-              artistName: tr.artistName,
-              artists: tr.artists || [
-                {
-                  id: tr.artistId,
-                  spotifyId: tr.artistId.replace(/^sp-art-/, ''),
-                  name: tr.artistName,
-                },
-              ],
-              primaryType: 'Album',
-              releaseDate: tr.releaseDate || '',
-              artwork: tr.artwork,
-              totalTracks: 0,
-              externalUrl: null,
-            },
-            track: tr,
-            isCurrentRelease: false,
-          });
+      // Every 2nd cycle, swap one distant off-center non-playing album from the reserve pool (no API calls)
+      if (
+        carouselRotationStepRef.current % 2 === 0 &&
+        carouselReservePoolRef.current.length > 0 &&
+        total >= 6
+      ) {
+        const recent = readRecentCarouselAlbumIds(
+          user?.id ?? null,
+          spotifyStatus?.userId ?? null
+        );
+        const replacement = pickNextCarouselReserveCandidate(
+          carouselEntries,
+          carouselReservePoolRef.current,
+          recent
+        );
+        if (replacement) {
+          let replaceSlot = -1;
+          for (let i = 0; i < total; i++) {
+            const entry = carouselEntries[i];
+            if (!entry || entry.isCurrentRelease) continue;
+            let diff = Math.abs(i - nextIndex);
+            if (diff > total / 2) diff = total - diff;
+            if (diff >= 3) {
+              replaceSlot = i;
+              break;
+            }
+          }
+          if (replaceSlot !== -1) {
+            setCarouselEntries((prev) => {
+              if (replaceSlot < 0 || replaceSlot >= prev.length) return prev;
+              if (prev[replaceSlot]?.isCurrentRelease) return prev;
+              const next = [...prev];
+              next[replaceSlot] = replacement;
+              return next;
+            });
+            carouselReservePoolRef.current = carouselReservePoolRef.current.filter(
+              (c) => c.id !== replacement.id
+            );
+            recordShownCarouselAlbumIds(
+              user?.id ?? null,
+              spotifyStatus?.userId ?? null,
+              [replacement.id]
+            );
+          }
         }
       }
-      return entries.slice(0, 14);
-    }
+    }, 18000);
 
-    return [];
-  }, [currentTrack, artistReleases, homeFeed]);
+    return () => window.clearInterval(timer);
+  }, [
+    effectiveSettings.carouselAutoRotate,
+    activeView,
+    homeSurfaceMode,
+    isEditingLayout,
+    carouselEntries,
+    carouselIndex,
+    currentTrack,
+    user?.id,
+    spotifyStatus?.userId,
+  ]);
 
   // Keep carouselIndex anchored on the active track's release whenever the active track changes
   useEffect(() => {
@@ -5928,55 +6132,88 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const commitUserSettingsNow = useCallback(
     async (next: VybeSettings): Promise<{ ok: boolean; error?: string }> => {
-      if (user && hydratedUserIdRef.current === user.id) {
+      const normalizedNext = normalizeVybeSettings(next);
+      const errLang: AppLanguage =
+        normalizedNext.language === 'en' || normalizedNext.language === 'es'
+          ? normalizedNext.language
+          : languageRef.current;
+
+      if (settingsSaveInFlightRef.current) {
+        return { ok: false, error: translate(errLang, 'settings.saving') };
+      }
+
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+
+      if (user) {
+        settingsSaveInFlightRef.current = true;
         try {
-          const prunedTracks = pruneTrackMapForPersistence(
-            savedTrackMap,
-            favorites,
-            playlists
-          );
-          const payload: UserAccountDataPayload = {
-            settings: next,
-            favorites,
-            savedAlbums,
-            playlists,
-            lyricsOverrides,
-            metadataOverrides,
-            trackCache: prunedTracks,
-          };
+          const seq = ++clientWriteSeqRef.current;
           const res = await fetch('/api/user/data', {
             method: 'PUT',
-            headers: { 'Content-Type': 'application/json' },
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
             credentials: 'include',
-            body: JSON.stringify(payload),
+            body: JSON.stringify({
+              settings: normalizedNext,
+              clientWriteSeq: seq,
+            }),
           });
+
           if (!res.ok) {
+            const body = (await res.json().catch(() => ({}))) as {
+              error?: string;
+              message?: string;
+            };
+            const code = body.error || '';
+            if (res.status === 401 || code === 'AUTH_REQUIRED') {
+              return { ok: false, error: translate(errLang, 'settings.saveErrorAuth') };
+            }
+            if (res.status === 403 || code === 'FORBIDDEN_ORIGIN') {
+              return { ok: false, error: translate(errLang, 'settings.saveErrorOrigin') };
+            }
+            if (res.status === 413 || code === 'PAYLOAD_TOO_LARGE') {
+              return { ok: false, error: translate(errLang, 'settings.saveErrorPayload') };
+            }
+            if (
+              res.status === 400 ||
+              code === 'VALIDATION_ERROR' ||
+              code === 'INVALID_JSON'
+            ) {
+              return {
+                ok: false,
+                error: body.message || translate(errLang, 'settings.saveErrorValidation'),
+              };
+            }
+            if (res.status >= 500 || code === 'DATABASE_ERROR') {
+              return { ok: false, error: translate(errLang, 'settings.saveErrorDatabase') };
+            }
             return {
               ok: false,
-              error: `HTTP ${res.status}`,
+              error: body.message || translate(errLang, 'settings.unsavedSaveError'),
             };
           }
-        } catch (err) {
+
+          writeUserScopedStorage(user.id, 'settings', normalizedNext);
+          lastSyncedSettingsJsonRef.current = JSON.stringify(normalizedNext);
+        } catch {
           return {
             ok: false,
-            error: err instanceof Error ? err.message : 'Network error',
+            error: translate(errLang, 'settings.saveErrorNetwork'),
           };
+        } finally {
+          settingsSaveInFlightRef.current = false;
         }
       }
-      replaceSettings(next);
+
+      replaceSettings(normalizedNext);
       return { ok: true };
     },
-    [
-      user,
-      favorites,
-      savedAlbums,
-      playlists,
-      lyricsOverrides,
-      metadataOverrides,
-      savedTrackMap,
-      pruneTrackMapForPersistence,
-      replaceSettings,
-    ]
+    [user, replaceSettings]
   );
 
   const resetAllSettings = useCallback(() => {
@@ -6724,12 +6961,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const logout = useCallback(async () => {
     try {
       const pending = syncUserPayloadRef.current;
-      if (pending && hydratedUserIdRef.current === pending.userId) {
+      const syncedSig =
+        lastSyncedSettingsJsonRef.current !== null &&
+        lastSyncedRestSigRef.current !== null
+          ? `${lastSyncedSettingsJsonRef.current}::${lastSyncedRestSigRef.current}`
+          : null;
+      if (
+        pending &&
+        hydratedUserIdRef.current === pending.userId &&
+        pending.signature !== syncedSig
+      ) {
         await fetch('/api/user/data', {
           method: 'PUT',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
           credentials: 'include',
-          body: JSON.stringify(pending.payload),
+          body: JSON.stringify({
+            ...pending.payload,
+            clientWriteSeq: ++clientWriteSeqRef.current,
+          }),
         }).catch(() => {});
       }
       await fetch('/api/auth/logout', {
@@ -6740,6 +6992,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       // Ignore network errors during logout cleanup
     }
     syncUserPayloadRef.current = null;
+    lastSyncedSettingsJsonRef.current = null;
+    lastSyncedRestSigRef.current = null;
     await clearAllPersistentCache();
     resetClientSessionState(true);
     setAccountModalOpen(false);
@@ -7221,6 +7475,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     artists,
     localAudioTracks,
     carouselEntries,
+    carouselPoolLoading,
+    refreshCarouselDiscovery,
+    notifyCarouselInteraction,
     artistReleasesLoading,
     homeFeed,
     homeFeedLoading,

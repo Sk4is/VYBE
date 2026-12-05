@@ -68,142 +68,291 @@ function sanitizePlainRecord(
   return out;
 }
 
+const MAX_SETTINGS_JSON_BYTES = 512 * 1024;
+
+function validateSettingsPayload(raw: unknown):
+  | { ok: true; provided: false }
+  | { ok: true; provided: true; json: string }
+  | { ok: false; message: string } {
+  if (raw === undefined) {
+    return { ok: true, provided: false };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, message: 'Settings payload must be a JSON object.' };
+  }
+  const candidate = raw as Record<string, unknown>;
+  if (
+    candidate.language !== undefined &&
+    candidate.language !== 'es' &&
+    candidate.language !== 'en'
+  ) {
+    return { ok: false, message: 'Invalid language preference in settings.' };
+  }
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(candidate);
+  } catch {
+    return { ok: false, message: 'Settings payload could not be serialized.' };
+  }
+  if (!serialized || Buffer.byteLength(serialized, 'utf8') > MAX_SETTINGS_JSON_BYTES) {
+    return {
+      ok: false,
+      message: 'Settings payload exceeds the maximum allowed size.',
+    };
+  }
+  return { ok: true, provided: true, json: serialized };
+}
+
 export function registerUserDataRoutes(
   app: Express,
   assertAllowedPostOrigin: (req: Request) => boolean
 ): void {
-  const largeJson = express.json({ limit: '2mb' });
+  const largeJson = express.json({ limit: '4mb' });
+  const handleBodyParserError = (
+    err: unknown,
+    _req: Request,
+    res: Response,
+    next: express.NextFunction
+  ) => {
+    if (!err) {
+      next();
+      return;
+    }
+    const errObj = err as { type?: string; status?: number; message?: string };
+    if (errObj.type === 'entity.too.large' || errObj.status === 413) {
+      res.status(413).json({
+        error: 'PAYLOAD_TOO_LARGE',
+        message: 'Account data payload exceeds the maximum allowed request size.',
+      });
+      return;
+    }
+    if (errObj.type === 'entity.parse.failed' || errObj.status === 400) {
+      res.status(400).json({
+        error: 'INVALID_JSON',
+        message: 'Invalid JSON settings payload.',
+      });
+      return;
+    }
+    next(err);
+  };
 
   app.get('/api/user/data', requireAuth, (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const authUser = getReqAuthUser(req)!;
-    const db = getDb();
-    const row = db
-      .prepare('SELECT * FROM user_state WHERE user_id = ?')
-      .get(authUser.id) as DbUserStateRow | undefined;
+    try {
+      const authUser = getReqAuthUser(req)!;
+      const db = getDb();
+      const row = db
+        .prepare('SELECT * FROM user_state WHERE user_id = ?')
+        .get(authUser.id) as DbUserStateRow | undefined;
 
-    const hasSavedState = Boolean(
-      row &&
-        (row.settings_json ||
-          row.favorites_json ||
-          row.saved_albums_json ||
-          row.playlists_json ||
-          row.lyrics_overrides_json ||
-          row.metadata_overrides_json)
-    );
+      const hasSavedState = Boolean(
+        row &&
+          (row.settings_json ||
+            row.favorites_json ||
+            row.saved_albums_json ||
+            row.playlists_json ||
+            row.lyrics_overrides_json ||
+            row.metadata_overrides_json)
+      );
 
-    res.json({
-      hasSavedState,
-      settings: parseJsonSafe(row?.settings_json, null),
-      favorites: parseJsonSafe<string[]>(row?.favorites_json, []),
-      savedAlbums: parseJsonSafe<string[]>(row?.saved_albums_json, []),
-      playlists: parseJsonSafe<unknown[]>(row?.playlists_json, []),
-      lyricsOverrides: parseJsonSafe<Record<string, unknown>>(
-        row?.lyrics_overrides_json,
-        {}
-      ),
-      metadataOverrides: parseJsonSafe<Record<string, unknown>>(
-        row?.metadata_overrides_json,
-        {}
-      ),
-      trackCache: parseJsonSafe<Record<string, unknown>>(row?.track_cache_json, {}),
-      updatedAt: row?.updated_at ?? 0,
-    });
-  });
-
-  app.put('/api/user/data', largeJson, requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
+      res.json({
+        hasSavedState,
+        settings: parseJsonSafe(row?.settings_json, null),
+        favorites: parseJsonSafe<string[]>(row?.favorites_json, []),
+        savedAlbums: parseJsonSafe<string[]>(row?.saved_albums_json, []),
+        playlists: parseJsonSafe<unknown[]>(row?.playlists_json, []),
+        lyricsOverrides: parseJsonSafe<Record<string, unknown>>(
+          row?.lyrics_overrides_json,
+          {}
+        ),
+        metadataOverrides: parseJsonSafe<Record<string, unknown>>(
+          row?.metadata_overrides_json,
+          {}
+        ),
+        trackCache: parseJsonSafe<Record<string, unknown>>(row?.track_cache_json, {}),
+        updatedAt: row?.updated_at ?? 0,
+      });
+    } catch (err) {
+      console.error(
+        '[VYBE UserData] GET /api/user/data failed:',
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Unable to load saved user settings right now.',
+      });
     }
-
-    const authUser = getReqAuthUser(req)!;
-    const body = (req.body || {}) as {
-      settings?: unknown;
-      favorites?: unknown;
-      savedAlbums?: unknown;
-      playlists?: unknown;
-      lyricsOverrides?: unknown;
-      metadataOverrides?: unknown;
-      trackCache?: unknown;
-    };
-
-    const db = getDb();
-    const existing = db
-      .prepare('SELECT * FROM user_state WHERE user_id = ?')
-      .get(authUser.id) as DbUserStateRow | undefined;
-
-    const settingsJson =
-      body.settings && typeof body.settings === 'object' && !Array.isArray(body.settings)
-        ? JSON.stringify(body.settings)
-        : existing?.settings_json ?? null;
-
-    const favs = sanitizeStringArray(body.favorites, 2000);
-    const favoritesJson = favs ? JSON.stringify(favs) : existing?.favorites_json ?? null;
-
-    const albs = sanitizeStringArray(body.savedAlbums, 1000);
-    const savedAlbumsJson = albs ? JSON.stringify(albs) : existing?.saved_albums_json ?? null;
-
-    const playlistsJson = Array.isArray(body.playlists)
-      ? JSON.stringify(body.playlists.slice(0, 250))
-      : existing?.playlists_json ?? null;
-
-    const lyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500);
-    const lyricsOverridesJson = lyricsOv
-      ? JSON.stringify(lyricsOv)
-      : existing?.lyrics_overrides_json ?? null;
-
-    const metaOv = sanitizePlainRecord(body.metadataOverrides, 500);
-    const metadataOverridesJson = metaOv
-      ? JSON.stringify(metaOv)
-      : existing?.metadata_overrides_json ?? null;
-
-    const trackCache = sanitizePlainRecord(body.trackCache, 400);
-    const trackCacheJson = trackCache
-      ? JSON.stringify(trackCache)
-      : existing?.track_cache_json ?? null;
-
-    const now = Date.now();
-    db.prepare(
-      `INSERT INTO user_state (
-         user_id, settings_json, favorites_json, saved_albums_json,
-         playlists_json, lyrics_overrides_json, metadata_overrides_json,
-         track_cache_json, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         settings_json = excluded.settings_json,
-         favorites_json = excluded.favorites_json,
-         saved_albums_json = excluded.saved_albums_json,
-         playlists_json = excluded.playlists_json,
-         lyrics_overrides_json = excluded.lyrics_overrides_json,
-         metadata_overrides_json = excluded.metadata_overrides_json,
-         track_cache_json = excluded.track_cache_json,
-         updated_at = excluded.updated_at`
-    ).run(
-      authUser.id,
-      settingsJson,
-      favoritesJson,
-      savedAlbumsJson,
-      playlistsJson,
-      lyricsOverridesJson,
-      metadataOverridesJson,
-      trackCacheJson,
-      now
-    );
-
-    res.json({ ok: true, updatedAt: now });
   });
+
+  app.put(
+    '/api/user/data',
+    largeJson,
+    handleBodyParserError,
+    requireAuth,
+    (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res.status(403).json({
+          error: 'FORBIDDEN_ORIGIN',
+          message: 'Request origin is not permitted for saving settings.',
+        });
+        return;
+      }
+
+      const authUser = getReqAuthUser(req)!;
+      const body = (req.body || {}) as {
+        settings?: unknown;
+        favorites?: unknown;
+        savedAlbums?: unknown;
+        playlists?: unknown;
+        lyricsOverrides?: unknown;
+        metadataOverrides?: unknown;
+        trackCache?: unknown;
+        clientWriteSeq?: unknown;
+      };
+
+      const settingsValidation = validateSettingsPayload(body.settings);
+      if (!settingsValidation.ok) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: settingsValidation.message,
+        });
+        return;
+      }
+
+      if (body.favorites !== undefined && !Array.isArray(body.favorites)) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Favorites must be an array.',
+        });
+        return;
+      }
+      if (body.savedAlbums !== undefined && !Array.isArray(body.savedAlbums)) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Saved albums must be an array.',
+        });
+        return;
+      }
+      if (body.playlists !== undefined && !Array.isArray(body.playlists)) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: 'Playlists must be an array.',
+        });
+        return;
+      }
+
+      const db = getDb();
+      let txOpen = false;
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        txOpen = true;
+
+        const existing = db
+          .prepare('SELECT * FROM user_state WHERE user_id = ?')
+          .get(authUser.id) as DbUserStateRow | undefined;
+
+        const settingsJson = settingsValidation.provided
+          ? settingsValidation.json
+          : existing?.settings_json ?? null;
+
+        const favs = sanitizeStringArray(body.favorites, 2000);
+        const favoritesJson = favs ? JSON.stringify(favs) : existing?.favorites_json ?? null;
+
+        const albs = sanitizeStringArray(body.savedAlbums, 1000);
+        const savedAlbumsJson = albs ? JSON.stringify(albs) : existing?.saved_albums_json ?? null;
+
+        const playlistsJson = Array.isArray(body.playlists)
+          ? JSON.stringify(body.playlists.slice(0, 250))
+          : existing?.playlists_json ?? null;
+
+        const lyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500);
+        const lyricsOverridesJson = lyricsOv
+          ? JSON.stringify(lyricsOv)
+          : existing?.lyrics_overrides_json ?? null;
+
+        const metaOv = sanitizePlainRecord(body.metadataOverrides, 500);
+        const metadataOverridesJson = metaOv
+          ? JSON.stringify(metaOv)
+          : existing?.metadata_overrides_json ?? null;
+
+        const trackCache = sanitizePlainRecord(body.trackCache, 400);
+        const trackCacheJson = trackCache
+          ? JSON.stringify(trackCache)
+          : existing?.track_cache_json ?? null;
+
+        const now = Date.now();
+        db.prepare(
+          `INSERT INTO user_state (
+             user_id, settings_json, favorites_json, saved_albums_json,
+             playlists_json, lyrics_overrides_json, metadata_overrides_json,
+             track_cache_json, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             settings_json = excluded.settings_json,
+             favorites_json = excluded.favorites_json,
+             saved_albums_json = excluded.saved_albums_json,
+             playlists_json = excluded.playlists_json,
+             lyrics_overrides_json = excluded.lyrics_overrides_json,
+             metadata_overrides_json = excluded.metadata_overrides_json,
+             track_cache_json = excluded.track_cache_json,
+             updated_at = excluded.updated_at`
+        ).run(
+          authUser.id,
+          settingsJson,
+          favoritesJson,
+          savedAlbumsJson,
+          playlistsJson,
+          lyricsOverridesJson,
+          metadataOverridesJson,
+          trackCacheJson,
+          now
+        );
+
+        db.exec('COMMIT');
+        txOpen = false;
+
+        res.json({
+          ok: true,
+          updatedAt: now,
+          clientWriteSeq:
+            typeof body.clientWriteSeq === 'number' && Number.isFinite(body.clientWriteSeq)
+              ? body.clientWriteSeq
+              : undefined,
+        });
+      } catch (err) {
+        if (txOpen) {
+          try {
+            db.exec('ROLLBACK');
+          } catch {
+            // Ignore rollback error
+          }
+        }
+        console.error(
+          `[VYBE UserData] PUT /api/user/data failed for user=${authUser.id}:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({
+          error: 'DATABASE_ERROR',
+          message: 'Failed to persist user settings to the database.',
+        });
+      }
+    }
+  );
 
   // Safe local data merge import (preserves existing account items, dedupes cleanly)
   app.post(
     '/api/user/data/import',
     largeJson,
+    handleBodyParserError,
     requireAuth,
     (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
       if (!assertAllowedPostOrigin(req)) {
-        res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        res.status(403).json({
+          error: 'FORBIDDEN_ORIGIN',
+          message: 'Request origin is not permitted.',
+        });
         return;
       }
 
@@ -219,106 +368,138 @@ export function registerUserDataRoutes(
         includeSettings?: boolean;
       };
 
-      const db = getDb();
-      const existing = db
-        .prepare('SELECT * FROM user_state WHERE user_id = ?')
-        .get(authUser.id) as DbUserStateRow | undefined;
-
-      const curFavs = parseJsonSafe<string[]>(existing?.favorites_json, []);
-      const incFavs = sanitizeStringArray(body.favorites, 2000) || [];
-      const mergedFavs = Array.from(new Set([...curFavs, ...incFavs])).slice(0, 2000);
-
-      const curAlbums = parseJsonSafe<string[]>(existing?.saved_albums_json, []);
-      const incAlbums = sanitizeStringArray(body.savedAlbums, 1000) || [];
-      const mergedAlbums = Array.from(new Set([...curAlbums, ...incAlbums])).slice(0, 1000);
-
-      type PlLike = { id?: string; name?: string; [k: string]: unknown };
-      const curPlaylists = parseJsonSafe<PlLike[]>(existing?.playlists_json, []);
-      const incPlaylists = Array.isArray(body.playlists)
-        ? (body.playlists as PlLike[])
-        : [];
-      const existingPlIds = new Set(curPlaylists.map((p) => p.id).filter(Boolean));
-      const mergedPlaylists = [...curPlaylists];
-      for (const pl of incPlaylists) {
-        if (pl && typeof pl === 'object' && pl.id && !existingPlIds.has(pl.id)) {
-          existingPlIds.add(pl.id);
-          mergedPlaylists.push(pl);
-          if (mergedPlaylists.length >= 250) break;
-        }
+      const settingsValidation = body.includeSettings
+        ? validateSettingsPayload(body.settings)
+        : ({ ok: true, provided: false } as const);
+      if (!settingsValidation.ok) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: settingsValidation.message,
+        });
+        return;
       }
 
-      const curLyricsOv = parseJsonSafe<Record<string, unknown>>(
-        existing?.lyrics_overrides_json,
-        {}
-      );
-      const incLyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500) || {};
-      const mergedLyricsOv = { ...incLyricsOv, ...curLyricsOv };
+      const db = getDb();
+      let txOpen = false;
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        txOpen = true;
 
-      const curMetaOv = parseJsonSafe<Record<string, unknown>>(
-        existing?.metadata_overrides_json,
-        {}
-      );
-      const incMetaOv = sanitizePlainRecord(body.metadataOverrides, 500) || {};
-      const mergedMetaOv = { ...incMetaOv, ...curMetaOv };
+        const existing = db
+          .prepare('SELECT * FROM user_state WHERE user_id = ?')
+          .get(authUser.id) as DbUserStateRow | undefined;
 
-      const curCache = parseJsonSafe<Record<string, unknown>>(
-        existing?.track_cache_json,
-        {}
-      );
-      const incCache = sanitizePlainRecord(body.trackCache, 400) || {};
-      const mergedCacheEntries = Object.entries({ ...incCache, ...curCache }).slice(
-        0,
-        400
-      );
-      const mergedCache = Object.fromEntries(mergedCacheEntries);
+        const curFavs = parseJsonSafe<string[]>(existing?.favorites_json, []);
+        const incFavs = sanitizeStringArray(body.favorites, 2000) || [];
+        const mergedFavs = Array.from(new Set([...curFavs, ...incFavs])).slice(0, 2000);
 
-      const settingsJson =
-        body.includeSettings &&
-        body.settings &&
-        typeof body.settings === 'object' &&
-        !Array.isArray(body.settings)
-          ? JSON.stringify(body.settings)
+        const curAlbums = parseJsonSafe<string[]>(existing?.saved_albums_json, []);
+        const incAlbums = sanitizeStringArray(body.savedAlbums, 1000) || [];
+        const mergedAlbums = Array.from(new Set([...curAlbums, ...incAlbums])).slice(0, 1000);
+
+        type PlLike = { id?: string; name?: string; [k: string]: unknown };
+        const curPlaylists = parseJsonSafe<PlLike[]>(existing?.playlists_json, []);
+        const incPlaylists = Array.isArray(body.playlists)
+          ? (body.playlists as PlLike[])
+          : [];
+        const existingPlIds = new Set(curPlaylists.map((p) => p.id).filter(Boolean));
+        const mergedPlaylists = [...curPlaylists];
+        for (const pl of incPlaylists) {
+          if (pl && typeof pl === 'object' && pl.id && !existingPlIds.has(pl.id)) {
+            existingPlIds.add(pl.id);
+            mergedPlaylists.push(pl);
+            if (mergedPlaylists.length >= 250) break;
+          }
+        }
+
+        const curLyricsOv = parseJsonSafe<Record<string, unknown>>(
+          existing?.lyrics_overrides_json,
+          {}
+        );
+        const incLyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500) || {};
+        const mergedLyricsOv = { ...incLyricsOv, ...curLyricsOv };
+
+        const curMetaOv = parseJsonSafe<Record<string, unknown>>(
+          existing?.metadata_overrides_json,
+          {}
+        );
+        const incMetaOv = sanitizePlainRecord(body.metadataOverrides, 500) || {};
+        const mergedMetaOv = { ...incMetaOv, ...curMetaOv };
+
+        const curCache = parseJsonSafe<Record<string, unknown>>(
+          existing?.track_cache_json,
+          {}
+        );
+        const incCache = sanitizePlainRecord(body.trackCache, 400) || {};
+        const mergedCacheEntries = Object.entries({ ...incCache, ...curCache }).slice(
+          0,
+          400
+        );
+        const mergedCache = Object.fromEntries(mergedCacheEntries);
+
+        const settingsJson = settingsValidation.provided
+          ? settingsValidation.json
           : existing?.settings_json ?? null;
 
-      const now = Date.now();
-      db.prepare(
-        `INSERT INTO user_state (
-           user_id, settings_json, favorites_json, saved_albums_json,
-           playlists_json, lyrics_overrides_json, metadata_overrides_json,
-           track_cache_json, updated_at
-         ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET
-           settings_json = excluded.settings_json,
-           favorites_json = excluded.favorites_json,
-           saved_albums_json = excluded.saved_albums_json,
-           playlists_json = excluded.playlists_json,
-           lyrics_overrides_json = excluded.lyrics_overrides_json,
-           metadata_overrides_json = excluded.metadata_overrides_json,
-           track_cache_json = excluded.track_cache_json,
-           updated_at = excluded.updated_at`
-      ).run(
-        authUser.id,
-        settingsJson,
-        JSON.stringify(mergedFavs),
-        JSON.stringify(mergedAlbums),
-        JSON.stringify(mergedPlaylists),
-        JSON.stringify(mergedLyricsOv),
-        JSON.stringify(mergedMetaOv),
-        JSON.stringify(mergedCache),
-        now
-      );
+        const now = Date.now();
+        db.prepare(
+          `INSERT INTO user_state (
+             user_id, settings_json, favorites_json, saved_albums_json,
+             playlists_json, lyrics_overrides_json, metadata_overrides_json,
+             track_cache_json, updated_at
+           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             settings_json = excluded.settings_json,
+             favorites_json = excluded.favorites_json,
+             saved_albums_json = excluded.saved_albums_json,
+             playlists_json = excluded.playlists_json,
+             lyrics_overrides_json = excluded.lyrics_overrides_json,
+             metadata_overrides_json = excluded.metadata_overrides_json,
+             track_cache_json = excluded.track_cache_json,
+             updated_at = excluded.updated_at`
+        ).run(
+          authUser.id,
+          settingsJson,
+          JSON.stringify(mergedFavs),
+          JSON.stringify(mergedAlbums),
+          JSON.stringify(mergedPlaylists),
+          JSON.stringify(mergedLyricsOv),
+          JSON.stringify(mergedMetaOv),
+          JSON.stringify(mergedCache),
+          now
+        );
 
-      res.json({
-        ok: true,
-        settings: parseJsonSafe(settingsJson, null),
-        favorites: mergedFavs,
-        savedAlbums: mergedAlbums,
-        playlists: mergedPlaylists,
-        lyricsOverrides: mergedLyricsOv,
-        metadataOverrides: mergedMetaOv,
-        trackCache: mergedCache,
-        updatedAt: now,
-      });
+        db.exec('COMMIT');
+        txOpen = false;
+
+        res.json({
+          ok: true,
+          settings: parseJsonSafe(settingsJson, null),
+          favorites: mergedFavs,
+          savedAlbums: mergedAlbums,
+          playlists: mergedPlaylists,
+          lyricsOverrides: mergedLyricsOv,
+          metadataOverrides: mergedMetaOv,
+          trackCache: mergedCache,
+          updatedAt: now,
+        });
+      } catch (err) {
+        if (txOpen) {
+          try {
+            db.exec('ROLLBACK');
+          } catch {
+            // Ignore rollback error
+          }
+        }
+        console.error(
+          `[VYBE UserData] POST /api/user/data/import failed for user=${authUser.id}:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({
+          error: 'DATABASE_ERROR',
+          message: 'Failed to import account data.',
+        });
+      }
     }
   );
 }

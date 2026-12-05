@@ -6,6 +6,7 @@ import {
   SpotifyArtistAlbumGroup,
   SpotifyArtistProfileData,
   SpotifyArtistTrackSearchResponse,
+  SpotifyCarouselPool,
   SpotifyConnectDevice,
   SpotifyHomeFeed,
   SpotifyPlaylistDetailData,
@@ -417,6 +418,37 @@ export async function fetchSpotifyHome(
     await setPersistentCache(cacheKey, 'home', data);
     return data;
   });
+}
+
+export async function fetchSpotifyCarouselPool(
+  forceRefresh = false,
+  signal?: AbortSignal
+): Promise<SpotifyCarouselPool> {
+  const cacheKey = 'sp:carousel-pool:v1';
+  if (!forceRefresh) {
+    const hit = await getPersistentCache<SpotifyCarouselPool>(cacheKey);
+    if (hit) return hit;
+  }
+
+  return dedupeInflight(
+    `carousel-pool:${forceRefresh ? 'fresh' : 'cached'}`,
+    async () => {
+      const res = await fetch(
+        `/api/spotify/carousel-pool${forceRefresh ? '?refresh=1' : ''}`,
+        {
+          signal,
+          credentials: 'include',
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) {
+        throw await parseSpotifyErrorResponse(res);
+      }
+      const data = (await res.json()) as SpotifyCarouselPool;
+      await setPersistentCache(cacheKey, 'home', data);
+      return data;
+    }
+  );
 }
 
 export async function fetchSpotifyRecentlyPlayed(

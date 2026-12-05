@@ -125,6 +125,10 @@ export function getDb(): DatabaseSync {
   }
 
   dbInstance = db;
+  const isCustomPath = Boolean((process.env.VYBE_DB_PATH || '').trim());
+  console.log(
+    `[VYBE DB] SQLite ready at ${VYBE_DB_PATH} (${isCustomPath ? 'persistent VYBE_DB_PATH' : 'default .vybe-cache; set VYBE_DB_PATH for persistent volume across redeployments'})`
+  );
   return db;
 }
 
