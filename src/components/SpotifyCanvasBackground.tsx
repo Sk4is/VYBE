@@ -33,17 +33,18 @@ export function SpotifyCanvasBackground() {
       durationMs: currentTrack?.duration ? currentTrack.duration * 1000 : undefined,
     }, controller.signal).then((url) => {
       if (!controller.signal.aborted && url) setCanvas({ id: trackId, url });
-    }).finally(() => window.clearTimeout(requestTimeout));
+    }).catch(() => { /* Preserve artwork on provider failure */ })
+      .finally(() => window.clearTimeout(requestTimeout));
     return () => { window.clearTimeout(requestTimeout); controller.abort(); };
   }, [trackId, currentTrack?.title, currentTrack?.artistName, currentTrack?.albumTitle,
       currentTrack?.duration, settings.backgroundMode]);
 
   // A slow or blocked media request must never leave the background waiting forever.
   useEffect(() => {
-    if (!canvas?.url || readyUrl === canvas.url || failedUrl === canvas.url) return;
+    if (!canvas?.url || playingUrl === canvas.url || failedUrl === canvas.url) return;
     const timeout = window.setTimeout(() => setFailedUrl(canvas.url), 12000);
     return () => window.clearTimeout(timeout);
-  }, [canvas?.url, readyUrl, failedUrl]);
+  }, [canvas?.url, playingUrl, failedUrl]);
 
   const visible = Boolean(trackId && currentTrack?.sourceType === 'spotify' &&
     activeView === 'home' && settings.backgroundMode === 'video');
