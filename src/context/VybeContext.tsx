@@ -5324,6 +5324,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const setVisualMode = useCallback((visualMode: VisualMode) => {
+    // Enter immersive home directly when selecting Canvas + Lyrics from Search.
+    if (visualMode === 'canvas-lyrics') setActiveView('home');
     setSettings((prev) => ({ ...prev, visualMode }));
   }, []);
 

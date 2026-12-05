@@ -273,7 +273,8 @@ export function ImmersiveMusicCanvas({
   const isLyricsOnly = !previewMode && settings.visualMode === 'lyrics-only';
   const hasHtml5Video = Boolean(currentTrack?.videoUrl);
   const isStaticArtworkBg =
-    !previewMode && settings.backgroundMode === 'static-artwork';
+    !previewMode && settings.backgroundMode === 'static-artwork' &&
+    settings.visualMode !== 'canvas-lyrics';
   const isVideoBg =
     !previewMode &&
     activeView === 'home' &&
