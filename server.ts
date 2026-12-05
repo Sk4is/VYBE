@@ -740,6 +740,7 @@ function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
     userId: authenticated ? session?.userId || null : null,
     displayName: authenticated ? session?.displayName || null : null,
     product: authenticated ? session?.product || null : null,
+    avatarUrl: authenticated ? session?.avatarUrl || null : null,
     expiresAt: authenticated ? session?.expiresAt || null : null,
     grantedScopes,
     canPersonalize,
@@ -1288,67 +1289,317 @@ async function createServer() {
 
   // 12. Modular Spotify OAuth 2.0 PKCE + Web API Proxy Routes
   // Strictly isolated per authenticated VYBE user account in SQLite.
-  async function refreshSpotifySessionBySid(
-    sid: string,
-    session: SpotifySession
-  ): Promise<string | null> {
-    if (!session.refreshToken) {
-      deleteUserSpotifyConnection(sid);
-      clearSpotifyCachesForUser(sid);
-      return null;
-    }
-    const cfg = getSpotifyConfig();
-    if (!cfg.clientId) return null;
+  interface SpotifyRefreshResult {
+    ok: boolean;
+    accessToken: string | null;
+    revoked: boolean;
+    transientError: boolean;
+    message?: string;
+  }
 
+  const inflightSpotifyRefreshes = new Map<string, Promise<SpotifyRefreshResult>>();
+  const hydratedSpotifyProfileAt = new Map<string, number>();
+
+  async function fetchSpotifyMeProfile(accessToken: string): Promise<{
+    userId?: string;
+    displayName?: string;
+    product?: string;
+    country?: string;
+    avatarUrl?: string;
+  } | null> {
     try {
-      // Pure PKCE refresh request (client_id + refresh_token, no client_secret required)
-      const params = new URLSearchParams({
-        grant_type: 'refresh_token',
-        refresh_token: session.refreshToken,
-        client_id: cfg.clientId,
+      const meRes = await fetch('https://api.spotify.com/v1/me', {
+        headers: { Authorization: `Bearer ${accessToken}` },
+        signal: AbortSignal.timeout(4500),
       });
-      const r = await fetch('https://accounts.spotify.com/api/token', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
-        body: params.toString(),
-        signal: AbortSignal.timeout(8000),
-      });
-      if (!r.ok) {
-        deleteUserSpotifyConnection(sid);
-        clearSpotifyCachesForUser(sid);
-        return null;
-      }
-      const data = (await r.json()) as {
-        access_token: string;
-        refresh_token?: string;
-        expires_in?: number;
-        scope?: string;
+      if (!meRes.ok) return null;
+      const me = (await meRes.json()) as {
+        id?: string;
+        display_name?: string;
+        product?: string;
+        country?: string;
+        images?: Array<{ url?: string; width?: number | null }>;
       };
-      session.accessToken = data.access_token;
-      if (data.refresh_token) session.refreshToken = data.refresh_token;
-      if (data.scope) session.scope = data.scope;
-      session.expiresAt = Date.now() + Number(data.expires_in || 3600) * 1000;
-      upsertUserSpotifyConnection(sid, session);
-      return session.accessToken;
+      const imgs = Array.isArray(me.images)
+        ? [...me.images].filter((img) => typeof img?.url === 'string' && img.url)
+        : [];
+      imgs.sort((a, b) => (b.width || 0) - (a.width || 0));
+      return {
+        userId: me.id,
+        displayName: me.display_name,
+        product: me.product,
+        country: me.country,
+        avatarUrl: imgs[0]?.url || undefined,
+      };
     } catch {
       return null;
     }
   }
 
-  async function ensureFreshSpotifyToken(req: Request): Promise<string | null> {
-    const { sid, session } = getSpotifySessionFromReq(req);
-    if (!sid || !session) return null;
-    if (Date.now() < session.expiresAt - 60_000) {
-      return session.accessToken;
+  async function hydrateSpotifyProfileIfNeeded(
+    sid: string,
+    session: SpotifySession
+  ): Promise<void> {
+    if (!session.accessToken || Date.now() >= session.expiresAt) return;
+    if (session.avatarUrl && session.displayName) return;
+    const lastChecked = hydratedSpotifyProfileAt.get(sid) || 0;
+    if (Date.now() - lastChecked < 10 * 60 * 1000) return;
+    hydratedSpotifyProfileAt.set(sid, Date.now());
+    const me = await fetchSpotifyMeProfile(session.accessToken);
+    if (!me) return;
+    const updated: SpotifySession = {
+      ...session,
+      userId: me.userId ?? session.userId,
+      displayName: me.displayName ?? session.displayName,
+      product: me.product ?? session.product,
+      country: me.country ?? session.country,
+      avatarUrl: me.avatarUrl ?? session.avatarUrl ?? null,
+    };
+    upsertUserSpotifyConnection(sid, updated);
+  }
+
+  async function refreshSpotifySessionBySidResult(
+    sid: string,
+    sessionHint?: SpotifySession | null,
+    force = false
+  ): Promise<SpotifyRefreshResult> {
+    const existingInflight = inflightSpotifyRefreshes.get(sid);
+    if (existingInflight) {
+      return existingInflight;
     }
-    return refreshSpotifySessionBySid(sid, session);
+
+    const promise = (async (): Promise<SpotifyRefreshResult> => {
+      const latest = getUserSpotifyConnection(sid) || sessionHint || null;
+      if (!latest) {
+        return {
+          ok: false,
+          accessToken: null,
+          revoked: false,
+          transientError: false,
+          message: 'Spotify session not found.',
+        };
+      }
+
+      if (
+        !force &&
+        latest.accessToken &&
+        Date.now() < latest.expiresAt - 90_000
+      ) {
+        return {
+          ok: true,
+          accessToken: latest.accessToken,
+          revoked: false,
+          transientError: false,
+        };
+      }
+
+      if (!latest.refreshToken) {
+        if (latest.accessToken && Date.now() < latest.expiresAt) {
+          return {
+            ok: true,
+            accessToken: latest.accessToken,
+            revoked: false,
+            transientError: false,
+          };
+        }
+        deleteUserSpotifyConnection(sid);
+        clearSpotifyCachesForUser(sid);
+        return {
+          ok: false,
+          accessToken: null,
+          revoked: true,
+          transientError: false,
+          message: 'Spotify refresh token missing.',
+        };
+      }
+
+      const cfg = getSpotifyConfig();
+      if (!cfg.clientId) {
+        return {
+          ok: false,
+          accessToken: null,
+          revoked: false,
+          transientError: true,
+          message: 'Spotify client configuration unavailable.',
+        };
+      }
+
+      for (let attempt = 0; attempt < 2; attempt++) {
+        try {
+          const params = new URLSearchParams({
+            grant_type: 'refresh_token',
+            refresh_token: latest.refreshToken,
+            client_id: cfg.clientId,
+          });
+          const r = await fetch('https://accounts.spotify.com/api/token', {
+            method: 'POST',
+            headers: { 'Content-Type': 'application/x-www-form-urlencoded' },
+            body: params.toString(),
+            signal: AbortSignal.timeout(8000),
+          });
+
+          if (r.ok) {
+            const data = (await r.json()) as {
+              access_token: string;
+              refresh_token?: string;
+              expires_in?: number;
+              scope?: string;
+            };
+            const updated: SpotifySession = {
+              ...latest,
+              accessToken: data.access_token,
+              refreshToken: data.refresh_token || latest.refreshToken,
+              scope: data.scope || latest.scope,
+              expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000,
+            };
+            if (!updated.avatarUrl || !updated.displayName) {
+              const me = await fetchSpotifyMeProfile(updated.accessToken);
+              if (me) {
+                updated.userId = me.userId ?? updated.userId;
+                updated.displayName = me.displayName ?? updated.displayName;
+                updated.product = me.product ?? updated.product;
+                updated.country = me.country ?? updated.country;
+                updated.avatarUrl = me.avatarUrl ?? updated.avatarUrl ?? null;
+              }
+            }
+            upsertUserSpotifyConnection(sid, updated);
+            return {
+              ok: true,
+              accessToken: updated.accessToken,
+              revoked: false,
+              transientError: false,
+            };
+          }
+
+          const errBody = (await r.json().catch(() => null)) as {
+            error?: string;
+            error_description?: string;
+          } | null;
+          const errCode = (errBody?.error || '').toLowerCase();
+          const isRevoked =
+            (r.status === 400 || r.status === 401) &&
+            (errCode === 'invalid_grant' ||
+              errCode === 'invalid_client' ||
+              errCode === 'unauthorized_client');
+
+          if (isRevoked) {
+            deleteUserSpotifyConnection(sid);
+            clearSpotifyCachesForUser(sid);
+            return {
+              ok: false,
+              accessToken: null,
+              revoked: true,
+              transientError: false,
+              message:
+                errBody?.error_description ||
+                'Spotify authorization was revoked. Please reconnect.',
+            };
+          }
+
+          if (attempt === 0 && (r.status === 429 || r.status >= 500)) {
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            continue;
+          }
+
+          return {
+            ok: false,
+            accessToken: null,
+            revoked: false,
+            transientError: true,
+            message:
+              errBody?.error_description ||
+              'Temporary issue communicating with Spotify authentication.',
+          };
+        } catch {
+          if (attempt === 0) {
+            await new Promise((resolve) => setTimeout(resolve, 350));
+            continue;
+          }
+          return {
+            ok: false,
+            accessToken: null,
+            revoked: false,
+            transientError: true,
+            message: 'Network timeout refreshing Spotify session.',
+          };
+        }
+      }
+
+      return {
+        ok: false,
+        accessToken: null,
+        revoked: false,
+        transientError: true,
+      };
+    })().finally(() => {
+      inflightSpotifyRefreshes.delete(sid);
+    });
+
+    inflightSpotifyRefreshes.set(sid, promise);
+    return promise;
+  }
+
+  async function refreshSpotifySessionBySid(
+    sid: string,
+    session: SpotifySession,
+    force = false
+  ): Promise<string | null> {
+    const result = await refreshSpotifySessionBySidResult(sid, session, force);
+    return result.accessToken;
+  }
+
+  async function ensureFreshSpotifyTokenResult(req: Request): Promise<{
+    sid: string | null;
+    session: SpotifySession | null;
+    accessToken: string | null;
+    transientError: boolean;
+    revoked: boolean;
+  }> {
+    const { sid, session } = getSpotifySessionFromReq(req);
+    if (!sid || !session) {
+      return {
+        sid: null,
+        session: null,
+        accessToken: null,
+        transientError: false,
+        revoked: false,
+      };
+    }
+    if (session.accessToken && Date.now() < session.expiresAt - 90_000) {
+      return {
+        sid,
+        session,
+        accessToken: session.accessToken,
+        transientError: false,
+        revoked: false,
+      };
+    }
+    const refreshed = await refreshSpotifySessionBySidResult(sid, session);
+    return {
+      sid,
+      session: getUserSpotifyConnection(sid) || session,
+      accessToken: refreshed.accessToken,
+      transientError: refreshed.transientError,
+      revoked: refreshed.revoked,
+    };
+  }
+
+  async function ensureFreshSpotifyToken(req: Request): Promise<string | null> {
+    const res = await ensureFreshSpotifyTokenResult(req);
+    return res.accessToken;
   }
 
   app.get('/api/spotify/status', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const { sid, session } = getSpotifySessionFromReq(req);
-    if (sid && session && Date.now() >= session.expiresAt - 60_000) {
-      await refreshSpotifySessionBySid(sid, session);
+    if (sid && session) {
+      if (Date.now() >= session.expiresAt - 90_000) {
+        await refreshSpotifySessionBySidResult(sid, session);
+      }
+      const latest = getUserSpotifyConnection(sid);
+      if (latest && (!latest.avatarUrl || !latest.displayName)) {
+        await hydrateSpotifyProfileIfNeeded(sid, latest);
+      }
     }
     res.json(getSpotifyPublicStatus(req));
   });
@@ -1407,6 +1658,10 @@ async function createServer() {
     });
 
     const scopes = SPOTIFY_REQUIRED_SCOPES.join(' ');
+    const switchAccount =
+      req.query.switchAccount === '1' ||
+      req.query.switchAccount === 'true' ||
+      req.query.showDialog === '1';
 
     const authUrl = new URL('https://accounts.spotify.com/authorize');
     authUrl.searchParams.set('response_type', 'code');
@@ -1416,12 +1671,66 @@ async function createServer() {
     authUrl.searchParams.set('state', state);
     authUrl.searchParams.set('code_challenge_method', 'S256');
     authUrl.searchParams.set('code_challenge', codeChallenge);
+    if (switchAccount) {
+      authUrl.searchParams.set('show_dialog', 'true');
+    }
 
     res.json({
       url: authUrl.toString(),
       state,
       callbackOrigin: cfg.redirectOrigin,
       openerOrigin,
+    });
+  });
+
+  interface SpotifyAuthAttemptOutcome {
+    vybeUserId: string;
+    status: 'success' | 'error';
+    message: string;
+    displayName?: string | null;
+    createdAt: number;
+  }
+  const spotifyAuthOutcomes = new Map<string, SpotifyAuthAttemptOutcome>();
+
+  const recordAuthOutcome = (
+    state: string,
+    vybeUserId: string,
+    status: 'success' | 'error',
+    message: string,
+    displayName?: string | null
+  ) => {
+    if (!state || !vybeUserId) return;
+    const now = Date.now();
+    for (const [k, v] of spotifyAuthOutcomes.entries()) {
+      if (now - v.createdAt > 5 * 60_000) spotifyAuthOutcomes.delete(k);
+    }
+    spotifyAuthOutcomes.set(state, {
+      vybeUserId,
+      status,
+      message,
+      displayName: displayName ?? null,
+      createdAt: now,
+    });
+  };
+
+  app.get('/api/spotify/auth/check', requireAuth, (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = getAuthenticatedUser(req);
+    if (!authUser) {
+      res.status(401).json({ error: 'AUTH_REQUIRED' });
+      return;
+    }
+    const state = String(req.query.state || '').trim();
+    const outcome = state ? spotifyAuthOutcomes.get(state) : undefined;
+    if (!outcome || outcome.vybeUserId !== authUser.id) {
+      res.json({ status: 'pending' });
+      return;
+    }
+    spotifyAuthOutcomes.delete(state);
+    res.json({
+      status: outcome.status,
+      message: outcome.message,
+      displayName: outcome.displayName,
     });
   });
 
@@ -1445,6 +1754,14 @@ async function createServer() {
         : fallbackTargetOrigin;
 
     if (errParam) {
+      if (pending) {
+        recordAuthOutcome(
+          state,
+          pending.vybeUserId,
+          'error',
+          `Spotify authorization denied: ${errParam}`
+        );
+      }
       res.status(400).send(
         renderOAuthPopupHtml({
           type: 'SPOTIFY_AUTH_ERROR',
@@ -1505,10 +1822,12 @@ async function createServer() {
           errBody?.error_description ||
           errBody?.error ||
           'Verify redirect URI & Client ID match Spotify Developer Dashboard.';
+        const errMsg = `Spotify token exchange failed: ${safeErrDesc}`;
+        recordAuthOutcome(state, pending.vybeUserId, 'error', errMsg);
         res.status(400).send(
           renderOAuthPopupHtml({
             type: 'SPOTIFY_AUTH_ERROR',
-            message: `Spotify token exchange failed: ${safeErrDesc}`,
+            message: errMsg,
             targetOrigin,
           })
         );
@@ -1522,42 +1841,30 @@ async function createServer() {
         scope?: string;
       };
 
-      let userId: string | undefined;
-      let displayName: string | undefined;
-      let product: string | undefined;
-      let country: string | undefined;
-      try {
-        const meRes = await fetch('https://api.spotify.com/v1/me', {
-          headers: { Authorization: `Bearer ${tokenJson.access_token}` },
-          signal: AbortSignal.timeout(5000),
-        });
-        if (meRes.ok) {
-          const me = (await meRes.json()) as {
-            id?: string;
-            display_name?: string;
-            product?: string;
-            country?: string;
-          };
-          userId = me.id;
-          displayName = me.display_name;
-          product = me.product;
-          country = me.country;
-        }
-      } catch {
-        // Optional profile hydration
-      }
+      const me = await fetchSpotifyMeProfile(tokenJson.access_token);
+      const userId = me?.userId;
+      const displayName = me?.displayName;
+      const product = me?.product;
+      const country = me?.country;
+      const avatarUrl = me?.avatarUrl ?? null;
 
       clearSpotifyCachesForUser(pending.vybeUserId);
-      upsertUserSpotifyConnection(pending.vybeUserId, {
-        accessToken: tokenJson.access_token,
-        refreshToken: tokenJson.refresh_token,
-        expiresAt: Date.now() + Number(tokenJson.expires_in || 3600) * 1000,
-        scope: tokenJson.scope || '',
-        userId,
-        displayName,
-        product,
-        country,
-      });
+      hydratedSpotifyProfileAt.set(pending.vybeUserId, Date.now());
+      upsertUserSpotifyConnection(
+        pending.vybeUserId,
+        {
+          accessToken: tokenJson.access_token,
+          refreshToken: tokenJson.refresh_token,
+          expiresAt: Date.now() + Number(tokenJson.expires_in || 3600) * 1000,
+          scope: tokenJson.scope || '',
+          userId,
+          displayName,
+          product,
+          country,
+          avatarUrl,
+        },
+        { replaceProfile: true }
+      );
 
       const now = Date.now();
       for (const [ck, cv] of spotifyClaimCodes.entries()) {
@@ -1570,17 +1877,32 @@ async function createServer() {
         createdAt: now,
       });
 
+      const successMsg = displayName
+        ? `Connected to Spotify as ${displayName}. Returning to VYBE...`
+        : 'Spotify connected cleanly. Returning to VYBE...';
+      recordAuthOutcome(
+        state,
+        pending.vybeUserId,
+        'success',
+        successMsg,
+        displayName ?? null
+      );
+
       res.send(
         renderOAuthPopupHtml({
           type: 'SPOTIFY_AUTH_SUCCESS',
-          message: displayName
-            ? `Connected to Spotify as ${displayName}. Returning to VYBE...`
-            : 'Spotify connected cleanly. Returning to VYBE...',
+          message: successMsg,
           targetOrigin,
           claimCode,
         })
       );
     } catch {
+      recordAuthOutcome(
+        state,
+        pending.vybeUserId,
+        'error',
+        'Network error completing Spotify authorization.'
+      );
       res.status(502).send(
         renderOAuthPopupHtml({
           type: 'SPOTIFY_AUTH_ERROR',
@@ -1656,11 +1978,27 @@ async function createServer() {
       });
       return;
     }
-    const token = await refreshSpotifySessionBySid(sid, session);
-    if (!token) {
+    const refreshResult = await refreshSpotifySessionBySidResult(
+      sid,
+      session,
+      true
+    );
+    if (!refreshResult.ok) {
+      if (refreshResult.transientError) {
+        res.status(503).json({
+          error: 'SPOTIFY_TEMP_UNAVAILABLE',
+          retryable: true,
+          message:
+            refreshResult.message ||
+            'Temporary Spotify error while refreshing session.',
+        });
+        return;
+      }
       res.status(401).json({
         error: 'SPOTIFY_UNAUTHENTICATED',
-        message: 'Spotify session expired or revoked. Please reconnect.',
+        message:
+          refreshResult.message ||
+          'Spotify session expired or revoked. Please reconnect.',
       });
       return;
     }
@@ -1677,6 +2015,7 @@ async function createServer() {
     const { sid } = getSpotifySessionFromReq(req);
     if (sid) {
       clearSpotifyCachesForUser(sid);
+      hydratedSpotifyProfileAt.delete(sid);
       deleteUserSpotifyConnection(sid);
     }
     res.json({ ok: true });
@@ -1684,18 +2023,25 @@ async function createServer() {
 
   app.get('/api/spotify/token', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const token = await ensureFreshSpotifyToken(req);
-    if (!token) {
+    const tokenRes = await ensureFreshSpotifyTokenResult(req);
+    if (tokenRes.transientError) {
+      res.status(503).json({
+        error: 'SPOTIFY_TEMP_UNAVAILABLE',
+        retryable: true,
+        message: 'Temporary error refreshing Spotify access token.',
+      });
+      return;
+    }
+    if (!tokenRes.accessToken) {
       res.status(401).json({
         error: 'SPOTIFY_UNAUTHENTICATED',
         message: 'Spotify session is not connected.',
       });
       return;
     }
-    const { session } = getSpotifySessionFromReq(req);
     res.json({
-      accessToken: token,
-      expiresAt: session?.expiresAt || Date.now() + 3600_000,
+      accessToken: tokenRes.accessToken,
+      expiresAt: tokenRes.session?.expiresAt || Date.now() + 3600_000,
     });
   });
 
@@ -1710,8 +2056,18 @@ async function createServer() {
       allowEmpty?: boolean;
     } = {}
   ): Promise<T> {
-    const { sid, session } = getSpotifySessionFromReq(req);
-    let token = await ensureFreshSpotifyToken(req);
+    const tokenRes = await ensureFreshSpotifyTokenResult(req);
+    const { sid, session } = tokenRes;
+    let token = tokenRes.accessToken;
+
+    if (tokenRes.transientError) {
+      throw new HttpError(
+        503,
+        'SPOTIFY_TEMP_UNAVAILABLE',
+        'Spotify is temporarily unreachable. Your connection remains active.',
+        true
+      );
+    }
     if (!sid || !session || !token) {
       throw new HttpError(
         401,
@@ -1739,16 +2095,32 @@ async function createServer() {
     let r = await doFetch(token);
 
     if (r.status === 401 && session.refreshToken) {
-      const refreshed = await refreshSpotifySessionBySid(sid, session);
-      if (refreshed) {
-        token = refreshed;
+      const refreshed = await refreshSpotifySessionBySidResult(sid, session, true);
+      if (refreshed.ok && refreshed.accessToken) {
+        token = refreshed.accessToken;
         r = await doFetch(token);
+      } else if (refreshed.transientError) {
+        throw new HttpError(
+          503,
+          'SPOTIFY_TEMP_UNAVAILABLE',
+          'Spotify is temporarily unreachable while refreshing access. Your session stays connected.',
+          true
+        );
+      } else if (refreshed.revoked) {
+        throw new HttpError(
+          401,
+          'SPOTIFY_UNAUTHENTICATED',
+          refreshed.message ||
+            'Spotify session expired or was revoked. Please reconnect.'
+        );
       }
     }
 
     if (r.status === 401) {
-      deleteUserSpotifyConnection(sid);
-      clearSpotifyCachesForUser(sid);
+      if (!session.refreshToken) {
+        deleteUserSpotifyConnection(sid);
+        clearSpotifyCachesForUser(sid);
+      }
       throw new HttpError(
         401,
         'SPOTIFY_UNAUTHENTICATED',

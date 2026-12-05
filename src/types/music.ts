@@ -639,6 +639,7 @@ export interface SpotifyStatusInfo {
   userId?: string | null;
   displayName: string | null;
   product: string | null;
+  avatarUrl?: string | null;
   expiresAt: number | null;
   grantedScopes: string[];
   canPersonalize: boolean;
@@ -677,6 +678,8 @@ export interface VybeUserProfile {
   email: string;
   displayName: string;
   avatarColor: string;
+  hasCustomAvatar?: boolean;
+  avatarUpdatedAt?: number;
   createdAt: number;
   updatedAt: number;
   hasRecoveryKey: boolean;

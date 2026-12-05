@@ -1,29 +1,65 @@
 import crypto from 'crypto';
-import type { Express, NextFunction, Request, Response } from 'express';
-import { getDb, type DbUserRow } from './db.ts';
+import express, { type Express, type NextFunction, type Request, type Response } from 'express';
+import { getDb, type DbUserAvatarRow, type DbUserRow } from './db.ts';
 import { getUserStateSummary, parseJsonSafe } from './userData.ts';
 
 export const SESSION_COOKIE_NAME = 'vybe_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
 const RESET_TOKEN_TTL_MS = 15 * 60 * 1000;
+const MAX_AVATAR_BYTES = 1_500_000;
 
 export interface AuthUser {
   id: string;
   email: string;
   displayName: string;
   avatarColor: string;
+  hasCustomAvatar: boolean;
+  avatarUpdatedAt: number;
   createdAt: number;
   updatedAt: number;
   hasRecoveryKey: boolean;
 }
 
+export function detectAvatarMimeFromMagicBytes(
+  buf: Buffer
+): 'image/jpeg' | 'image/png' | 'image/webp' | null {
+  if (!buf || buf.length < 12 || buf.length > MAX_AVATAR_BYTES) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  return null;
+}
+
 const AVATAR_COLORS = [
+  '#4A3BD1',
+  '#7969F5',
   '#4800FF',
   '#5B21B6',
   '#4F46E5',
-  '#2563EB',
   '#7C3AED',
-  '#3B82F6',
+  '#2563EB',
+  '#6D28D9',
 ];
 
 function pickAvatarColor(seed: string): string {
@@ -109,11 +145,14 @@ function normalizeRecoveryKeyInput(raw: unknown): string {
 }
 
 function toPublicUser(row: DbUserRow): AuthUser {
+  const avatarUpdatedAt = Number(row.avatar_updated_at || 0);
   return {
     id: row.id,
     email: row.email,
     displayName: row.display_name,
     avatarColor: row.avatar_color,
+    hasCustomAvatar: avatarUpdatedAt > 0,
+    avatarUpdatedAt,
     createdAt: row.created_at,
     updatedAt: row.updated_at,
     hasRecoveryKey: Boolean(row.recovery_key_hash),
@@ -726,6 +765,7 @@ export function registerAuthAndAccountRoutes(
     const body = (req.body || {}) as {
       displayName?: unknown;
       email?: unknown;
+      avatarColor?: unknown;
       currentPassword?: unknown;
       newPassword?: unknown;
       regenerateRecoveryKey?: unknown;
@@ -735,6 +775,15 @@ export function registerAuthAndAccountRoutes(
       body.displayName !== undefined
         ? sanitizeDisplayName(body.displayName, currentRow.email)
         : currentRow.display_name;
+
+    let nextAvatarColor = currentRow.avatar_color;
+    if (typeof body.avatarColor === 'string') {
+      const candidateColor = body.avatarColor.trim().toUpperCase();
+      const matched = AVATAR_COLORS.find((c) => c.toUpperCase() === candidateColor);
+      if (matched) {
+        nextAvatarColor = matched;
+      }
+    }
 
     let nextEmail = currentRow.email;
     if (body.email !== undefined) {
@@ -789,11 +838,12 @@ export function registerAuthAndAccountRoutes(
     const now = Date.now();
     db.prepare(
       `UPDATE users
-       SET display_name = ?, email = ?, password_hash = ?, recovery_key_hash = ?, updated_at = ?
+       SET display_name = ?, email = ?, avatar_color = ?, password_hash = ?, recovery_key_hash = ?, updated_at = ?
        WHERE id = ?`
     ).run(
       nextDisplayName,
       nextEmail,
+      nextAvatarColor,
       nextPasswordHash,
       nextRecoveryKeyHash,
       now,
@@ -810,6 +860,135 @@ export function registerAuthAndAccountRoutes(
       ...(issuedRecoveryKey ? { recoveryKey: issuedRecoveryKey } : {}),
     });
   });
+
+  const rawAvatarParser = express.raw({
+    type: ['image/jpeg', 'image/png', 'image/webp'],
+    limit: '1536kb',
+  });
+
+  app.put(
+    '/api/account/avatar',
+    requireAuth,
+    rawAvatarParser,
+    (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+
+      const authUser = getReqAuthUser(req)!;
+      if (!Buffer.isBuffer(req.body) || req.body.length === 0) {
+        res.status(400).json({
+          error: 'INVALID_AVATAR_PAYLOAD',
+          message: 'Please provide a valid JPEG, PNG, or WebP image.',
+        });
+        return;
+      }
+
+      if (req.body.length > MAX_AVATAR_BYTES) {
+        res.status(413).json({
+          error: 'AVATAR_TOO_LARGE',
+          message: 'Profile photo exceeds the 1.5 MB processed upload limit.',
+        });
+        return;
+      }
+
+      const detectedMime = detectAvatarMimeFromMagicBytes(req.body);
+      if (!detectedMime) {
+        res.status(415).json({
+          error: 'UNSUPPORTED_AVATAR_FORMAT',
+          message: 'Only JPEG, PNG, and WebP images are supported.',
+        });
+        return;
+      }
+
+      const db = getDb();
+      const now = Date.now();
+      db.prepare(
+        `INSERT INTO user_avatars (user_id, mime_type, image_data, byte_size, updated_at)
+         VALUES (?, ?, ?, ?, ?)
+         ON CONFLICT(user_id) DO UPDATE SET
+           mime_type = excluded.mime_type,
+           image_data = excluded.image_data,
+           byte_size = excluded.byte_size,
+           updated_at = excluded.updated_at`
+      ).run(authUser.id, detectedMime, req.body, req.body.length, now);
+
+      db.prepare(
+        'UPDATE users SET avatar_updated_at = ?, updated_at = ? WHERE id = ?'
+      ).run(now, now, authUser.id);
+
+      const updatedRow = db
+        .prepare('SELECT * FROM users WHERE id = ?')
+        .get(authUser.id) as unknown as DbUserRow;
+
+      res.json({
+        ok: true,
+        user: toPublicUser(updatedRow),
+      });
+    }
+  );
+
+  app.delete('/api/account/avatar', requireAuth, (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const authUser = getReqAuthUser(req)!;
+    const db = getDb();
+    const now = Date.now();
+    db.prepare('DELETE FROM user_avatars WHERE user_id = ?').run(authUser.id);
+    db.prepare(
+      'UPDATE users SET avatar_updated_at = 0, updated_at = ? WHERE id = ?'
+    ).run(now, authUser.id);
+
+    const updatedRow = db
+      .prepare('SELECT * FROM users WHERE id = ?')
+      .get(authUser.id) as unknown as DbUserRow;
+
+    res.json({
+      ok: true,
+      user: toPublicUser(updatedRow),
+    });
+  });
+
+  app.get(
+    '/api/account/avatar/:userId',
+    requireAuth,
+    (req: Request, res: Response) => {
+      const authUser = getReqAuthUser(req)!;
+      const requestedId = String(req.params.userId || '').trim();
+      if (!requestedId || requestedId !== authUser.id) {
+        res.status(403).json({
+          error: 'FORBIDDEN',
+          message: 'You can only access your own profile photo.',
+        });
+        return;
+      }
+
+      const db = getDb();
+      const row = db
+        .prepare(
+          'SELECT mime_type, image_data, updated_at FROM user_avatars WHERE user_id = ?'
+        )
+        .get(authUser.id) as
+        | Pick<DbUserAvatarRow, 'mime_type' | 'image_data' | 'updated_at'>
+        | undefined;
+
+      if (!row || !row.image_data) {
+        res.status(404).end();
+        return;
+      }
+
+      res.setHeader('Content-Type', row.mime_type);
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.send(Buffer.from(row.image_data));
+    }
+  );
 
   app.get('/api/account/export', requireAuth, (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');

@@ -23,10 +23,11 @@ import {
   fetchSpotifyPlayerState,
   fetchSpotifyRecentlyPlayed,
   fetchSpotifyRemoteQueue,
-  fetchSpotifyStatus,
+  fetchSpotifyStatusStrict,
   playSpotifyOnDevice,
   setSpotifyConnectVolume,
   SpotifyServiceError,
+  startSpotifyAuthPopup,
   transferSpotifyPlayback,
 } from '../services/spotifyProvider';
 import {
@@ -979,6 +980,11 @@ interface VybeContextValue {
   transferToConnectDevice: (deviceId: string, play?: boolean) => Promise<boolean>;
   playOnConnectDevice: (track: Track, deviceId?: string | null) => Promise<boolean>;
   refreshSpotifyStatus: () => Promise<void>;
+  switchSpotifyAccount: () => Promise<{
+    ok: boolean;
+    cancelled?: boolean;
+    message: string;
+  }>;
   registerTracks: (newTracks: Track[], overwrite?: boolean) => void;
   getTrackById: (id: string) => Track | undefined;
 
@@ -1235,10 +1241,13 @@ interface VybeContextValue {
   updateProfile: (patch: {
     displayName?: string;
     email?: string;
+    avatarColor?: string;
     currentPassword?: string;
     newPassword?: string;
     regenerateRecoveryKey?: boolean;
   }) => Promise<{ ok: boolean; recoveryKey?: string; error?: string }>;
+  uploadAvatar: (blob: Blob) => Promise<{ ok: boolean; error?: string }>;
+  deleteAvatar: () => Promise<{ ok: boolean; error?: string }>;
   exportAccountData: () => Promise<boolean>;
   deleteAccount: (password: string) => Promise<{ ok: boolean; error?: string }>;
 }
@@ -1774,8 +1783,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [refreshSpotifyDevices]
   );
 
+  const lastSpotifyStatusSyncAtRef = useRef<number>(0);
+
   const refreshSpotifyStatus = useCallback(async () => {
-    const st = await fetchSpotifyStatus();
+    const st = await fetchSpotifyStatusStrict();
+    // Preserve current state on transient network / 5xx server hiccups so Spotify never falsely disconnects
+    if (!st) return;
+    lastSpotifyStatusSyncAtRef.current = Date.now();
     setSpotifyStatus(st);
     if (st.authenticated) {
       await Promise.all([refreshHomeFeed(false), refreshRecentlyPlayed(false)]);
@@ -6563,6 +6577,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     async (patch: {
       displayName?: string;
       email?: string;
+      avatarColor?: string;
       currentPassword?: string;
       newPassword?: string;
       regenerateRecoveryKey?: boolean;
@@ -6601,6 +6616,216 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     },
     []
   );
+
+  const uploadAvatar = useCallback(
+    async (blob: Blob): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const mime =
+          blob.type === 'image/png' || blob.type === 'image/webp'
+            ? blob.type
+            : 'image/jpeg';
+        const res = await fetch('/api/account/avatar', {
+          method: 'PUT',
+          headers: { 'Content-Type': mime },
+          credentials: 'include',
+          body: blob,
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          user?: VybeUserProfile;
+          error?: string;
+          message?: string;
+        };
+        if (!res.ok || !data.user) {
+          return {
+            ok: false,
+            error: mapAuthServerError(
+              data.error,
+              data.message,
+              'auth.errProfileGeneric'
+            ),
+          };
+        }
+        setUser(data.user);
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errProfileNetwork'),
+        };
+      }
+    },
+    []
+  );
+
+  const deleteAvatar = useCallback(
+    async (): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch('/api/account/avatar', {
+          method: 'DELETE',
+          credentials: 'include',
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          user?: VybeUserProfile;
+          error?: string;
+          message?: string;
+        };
+        if (!res.ok || !data.user) {
+          return {
+            ok: false,
+            error: mapAuthServerError(
+              data.error,
+              data.message,
+              'auth.errProfileGeneric'
+            ),
+          };
+        }
+        setUser(data.user);
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errProfileNetwork'),
+        };
+      }
+    },
+    []
+  );
+
+  const switchSpotifyAccount = useCallback(async (): Promise<{
+    ok: boolean;
+    cancelled?: boolean;
+    message: string;
+  }> => {
+    const res = await startSpotifyAuthPopup({ switchAccount: true });
+    if (!res.ok) {
+      return res;
+    }
+
+    // Reset active Spotify SDK player & Spotify-sourced playback cleanly before loading new account
+    clearSdkNearEndTimer();
+    try {
+      if (spotifySdkRef.current) {
+        spotifySdkRef.current.destroy();
+        spotifySdkRef.current = null;
+      }
+    } catch {
+      // Ignore cleanup error
+    }
+    setSpotifySdkStatus('idle');
+
+    if (
+      currentTrackRef.current?.sourceType === 'spotify' &&
+      previewAudioRef.current
+    ) {
+      previewAudioRef.current.pause();
+      previewAudioRef.current.src = '';
+    }
+    if (currentTrackRef.current?.sourceType === 'spotify') {
+      setIsPlaying(false);
+    }
+
+    spotifyActiveModeRef.current = 'none';
+    loadedSpotifyTrackIdRef.current = null;
+    pendingSpotifyTargetRef.current = null;
+    endedCycleKeyRef.current = null;
+    autoSkipBurstRef.current = { count: 0, windowStartMs: 0 };
+    setSelectedConnectDeviceId(null);
+    setSpotifyDevices([]);
+    setSpotifyRemoteQueue([]);
+    setArtistReleases([]);
+
+    await refreshSpotifyStatus();
+
+    const latestStatus = await fetchSpotifyStatusStrict();
+    if (latestStatus?.authenticated && latestStatus.product === 'premium') {
+      const compat = await refreshSpotifyCompatibility();
+      if (compat.drmSupported) {
+        const sdk = ensureSpotifySdkController();
+        const gain = toPerceptualGain(
+          isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
+        );
+        void sdk.init(gain).catch(() => {});
+      }
+    }
+
+    return res;
+  }, [
+    clearSdkNearEndTimer,
+    ensureSpotifySdkController,
+    refreshSpotifyCompatibility,
+    refreshSpotifyStatus,
+  ]);
+
+  // Proactive background token keep-alive & inactivity/sleep wake recovery for Spotify
+  useEffect(() => {
+    if (!user || !spotifyStatus?.authenticated) return;
+
+    let cancelled = false;
+    const recoverSpotifyAfterWake = async () => {
+      if (cancelled) return;
+      const elapsed = Date.now() - lastSpotifyStatusSyncAtRef.current;
+      const sdkErr = spotifySdkRef.current?.getStatus() === 'error';
+      if (elapsed < 90_000 && !sdkErr) return;
+
+      await refreshSpotifyStatus();
+      if (cancelled) return;
+
+      const latest = await fetchSpotifyStatusStrict();
+      if (
+        latest?.authenticated &&
+        latest.product === 'premium' &&
+        spotifySdkRef.current?.getStatus() === 'error'
+      ) {
+        try {
+          spotifySdkRef.current.destroy();
+        } catch {
+          // Ignore
+        }
+        spotifySdkRef.current = null;
+        const sdk = ensureSpotifySdkController();
+        const gain = toPerceptualGain(
+          isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
+        );
+        void sdk.init(gain).catch(() => {});
+      }
+    };
+
+    const expiresAt = spotifyStatus.expiresAt || Date.now() + 3600_000;
+    const delayMs = Math.max(
+      60_000,
+      Math.min(25 * 60_000, expiresAt - Date.now() - 120_000)
+    );
+
+    const proactiveTimer = window.setTimeout(() => {
+      if (!cancelled) {
+        void refreshSpotifyStatus();
+      }
+    }, delayMs);
+
+    const onVisChange = () => {
+      if (document.visibilityState === 'visible') {
+        void recoverSpotifyAfterWake();
+      }
+    };
+    const onOnline = () => {
+      void recoverSpotifyAfterWake();
+    };
+
+    document.addEventListener('visibilitychange', onVisChange);
+    window.addEventListener('online', onOnline);
+    return () => {
+      cancelled = true;
+      window.clearTimeout(proactiveTimer);
+      document.removeEventListener('visibilitychange', onVisChange);
+      window.removeEventListener('online', onOnline);
+    };
+  }, [
+    user,
+    spotifyStatus?.authenticated,
+    spotifyStatus?.expiresAt,
+    ensureSpotifySdkController,
+    refreshSpotifyStatus,
+  ]);
 
   const exportAccountData = useCallback(async (): Promise<boolean> => {
     try {
@@ -6764,6 +6989,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     transferToConnectDevice,
     playOnConnectDevice,
     refreshSpotifyStatus,
+    switchSpotifyAccount,
     registerTracks,
     getTrackById,
     currentTrack,
@@ -6919,6 +7145,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     forgotPassword,
     resetPassword,
     updateProfile,
+    uploadAvatar,
+    deleteAvatar,
     exportAccountData,
     deleteAccount,
   };

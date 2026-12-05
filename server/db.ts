@@ -36,7 +36,16 @@ export function getDb(): DatabaseSync {
       password_hash TEXT NOT NULL,
       recovery_key_hash TEXT NOT NULL,
       avatar_color TEXT NOT NULL,
+      avatar_updated_at INTEGER NOT NULL DEFAULT 0,
       created_at INTEGER NOT NULL,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS user_avatars (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      mime_type TEXT NOT NULL,
+      image_data BLOB NOT NULL,
+      byte_size INTEGER NOT NULL,
       updated_at INTEGER NOT NULL
     );
 
@@ -83,6 +92,7 @@ export function getDb(): DatabaseSync {
       display_name TEXT,
       product TEXT,
       country TEXT,
+      avatar_url TEXT,
       updated_at INTEGER NOT NULL
     );
 
@@ -97,6 +107,23 @@ export function getDb(): DatabaseSync {
     CREATE INDEX IF NOT EXISTS idx_spotify_pending_created ON spotify_pending_auth(created_at);
   `);
 
+  // Safe forward-compatible column migrations for pre-existing databases
+  const userCols = db.prepare('PRAGMA table_info(users)').all() as Array<{
+    name?: string;
+  }>;
+  if (!userCols.some((c) => c.name === 'avatar_updated_at')) {
+    db.exec(
+      'ALTER TABLE users ADD COLUMN avatar_updated_at INTEGER NOT NULL DEFAULT 0;'
+    );
+  }
+
+  const spCols = db
+    .prepare('PRAGMA table_info(spotify_connections)')
+    .all() as Array<{ name?: string }>;
+  if (!spCols.some((c) => c.name === 'avatar_url')) {
+    db.exec('ALTER TABLE spotify_connections ADD COLUMN avatar_url TEXT;');
+  }
+
   dbInstance = db;
   return db;
 }
@@ -108,7 +135,16 @@ export interface DbUserRow {
   password_hash: string;
   recovery_key_hash: string;
   avatar_color: string;
+  avatar_updated_at: number;
   created_at: number;
+  updated_at: number;
+}
+
+export interface DbUserAvatarRow {
+  user_id: string;
+  mime_type: string;
+  image_data: Uint8Array;
+  byte_size: number;
   updated_at: number;
 }
 
@@ -122,6 +158,7 @@ export interface DbSpotifyConnectionRow {
   display_name: string | null;
   product: string | null;
   country: string | null;
+  avatar_url: string | null;
   updated_at: number;
 }
 

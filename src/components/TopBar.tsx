@@ -1,5 +1,7 @@
 import {
+  Check,
   ChevronDown,
+  ChevronRight,
   Disc3,
   EyeOff,
   Film,
@@ -25,14 +27,8 @@ import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { CanvasBackgroundMode, VisualMode } from '../types/music';
+import { UserAvatar } from './UserAvatar';
 import { VybeLogo } from './VybeLogo';
-
-function getInitials(name: string): string {
-  const parts = name.trim().split(/\s+/).filter(Boolean);
-  if (parts.length === 0) return 'V';
-  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
-  return `${parts[0][0]}${parts[parts.length - 1][0]}`.toUpperCase();
-}
 
 export function TopBar() {
   const {
@@ -104,6 +100,10 @@ export function TopBar() {
   const [profileOpen, setProfileOpen] = useState(false);
   const [mobileMenuOpen, setMobileMenuOpen] = useState(false);
   const profileMenuRef = useRef<HTMLDivElement | null>(null);
+  const mobileHamburgerBtnRef = useRef<HTMLButtonElement | null>(null);
+  const drawerRef = useRef<HTMLElement | null>(null);
+  const drawerCloseBtnRef = useRef<HTMLButtonElement | null>(null);
+  const wasMobileDrawerOpenRef = useRef(false);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
 
   useEffect(() => {
@@ -133,12 +133,60 @@ export function TopBar() {
   }, [profileOpen]);
 
   useEffect(() => {
-    if (!mobileMenuOpen) return;
-    const handleEsc = (e: KeyboardEvent) => {
-      if (e.key === 'Escape') setMobileMenuOpen(false);
+    if (!mobileMenuOpen) {
+      if (wasMobileDrawerOpenRef.current) {
+        wasMobileDrawerOpenRef.current = false;
+        mobileHamburgerBtnRef.current?.focus();
+      }
+      return;
+    }
+
+    wasMobileDrawerOpenRef.current = true;
+    const prevOverflow = document.body.style.overflow;
+    document.body.style.overflow = 'hidden';
+
+    const raf = window.requestAnimationFrame(() => {
+      drawerCloseBtnRef.current?.focus();
+    });
+
+    const handleKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape') {
+        setMobileMenuOpen(false);
+        return;
+      }
+      if (e.key === 'Tab' && drawerRef.current) {
+        const focusables = Array.from(
+          drawerRef.current.querySelectorAll<HTMLElement>(
+            'button:not([disabled]), input:not([disabled]), select:not([disabled]), a[href], [tabindex]:not([tabindex="-1"])'
+          )
+        ).filter((el) => el.offsetParent !== null);
+        if (focusables.length === 0) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (e.shiftKey) {
+          if (
+            document.activeElement === first ||
+            !drawerRef.current.contains(document.activeElement)
+          ) {
+            e.preventDefault();
+            last.focus();
+          }
+        } else if (
+          document.activeElement === last ||
+          !drawerRef.current.contains(document.activeElement)
+        ) {
+          e.preventDefault();
+          first.focus();
+        }
+      }
     };
-    window.addEventListener('keydown', handleEsc);
-    return () => window.removeEventListener('keydown', handleEsc);
+
+    window.addEventListener('keydown', handleKeyDown);
+    return () => {
+      window.cancelAnimationFrame(raf);
+      document.body.style.overflow = prevOverflow;
+      window.removeEventListener('keydown', handleKeyDown);
+    };
   }, [mobileMenuOpen]);
 
   const ghostBtnClass = isUltraMinimal
@@ -149,6 +197,112 @@ export function TopBar() {
 
   const canvasBgMode: CanvasBackgroundMode =
     settings.canvasBackgroundMode === 'reactive' ? 'reactive' : 'spotify-canvas';
+
+  const primaryNavItems = [
+    {
+      id: 'stage',
+      label: t('nav.stage'),
+      icon: Disc3,
+      active:
+        activeView === 'home' &&
+        homeSurfaceMode === 'stage' &&
+        settings.visualMode === 'normal',
+      onClick: () => {
+        cancelPreviewLayoutPreset();
+        setHomeSurfaceMode('stage');
+        navigateTo('home');
+        closeMobileMenu();
+      },
+    },
+    {
+      id: 'forYou',
+      label: t('nav.forYou'),
+      icon: Home,
+      active: activeView === 'home' && homeSurfaceMode === 'feed',
+      onClick: () => {
+        if (isEditingLayout) setIsEditingLayout(false);
+        cancelPreviewLayoutPreset();
+        setHomeSurfaceMode('feed');
+        navigateTo('home');
+        closeMobileMenu();
+      },
+    },
+    {
+      id: 'search',
+      label: t('nav.search'),
+      icon: Search,
+      active: activeView === 'search',
+      onClick: () => {
+        cancelPreviewLayoutPreset();
+        navigateTo('search');
+        closeMobileMenu();
+      },
+    },
+    {
+      id: 'library',
+      label: t('nav.library'),
+      icon: Library,
+      active:
+        activeView === 'library' &&
+        libraryTab !== 'playlists' &&
+        libraryTab !== 'favorites',
+      onClick: () => {
+        cancelPreviewLayoutPreset();
+        navigateTo('library', { libraryTab: 'albums' });
+        closeMobileMenu();
+      },
+    },
+    {
+      id: 'playlists',
+      label: t('nav.playlists'),
+      icon: ListMusic,
+      active:
+        (activeView === 'library' && libraryTab === 'playlists') ||
+        activeView === 'playlist',
+      onClick: () => {
+        cancelPreviewLayoutPreset();
+        navigateTo('library', { libraryTab: 'playlists' });
+        closeMobileMenu();
+      },
+    },
+    {
+      id: 'favorites',
+      label: t('nav.favorites'),
+      icon: Heart,
+      active: activeView === 'library' && libraryTab === 'favorites',
+      onClick: () => {
+        cancelPreviewLayoutPreset();
+        navigateTo('library', { libraryTab: 'favorites' });
+        closeMobileMenu();
+      },
+    },
+  ];
+
+  const visualModeItems: {
+    id: VisualMode;
+    label: string;
+    desc: string;
+    icon: typeof Disc3;
+  }[] = [
+    {
+      id: 'normal',
+      label: t('player.modeNormalShort'),
+      desc: t('nav.modeNormalDesc'),
+      icon: Disc3,
+    },
+    {
+      id: 'canvas-lyrics',
+      label: t('mode.canvasLyrics'),
+      desc: t('nav.modeCanvasDesc'),
+      icon: Film,
+    },
+    {
+      id: 'lyrics-only',
+      label: t('player.modeLyricsShort'),
+      desc: t('nav.modeLyricsDesc'),
+      icon: Type,
+    },
+  ];
 
   const mobileDrawer =
     typeof document !== 'undefined'
@@ -168,14 +322,15 @@ export function TopBar() {
                   exit={settings.reducedMotion ? undefined : { opacity: 0 }}
                   transition={{ duration: 0.2 }}
                   onClick={closeMobileMenu}
-                  className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+                  className="absolute inset-0 bg-[#08070D]/78 backdrop-blur-md"
                 />
 
                 <motion.aside
+                  ref={drawerRef}
                   initial={settings.reducedMotion ? false : { x: '-100%' }}
                   animate={{ x: 0 }}
                   exit={settings.reducedMotion ? undefined : { x: '-100%' }}
-                  transition={{ type: 'spring', damping: 30, stiffness: 320 }}
+                  transition={{ type: 'spring', damping: 32, stiffness: 340 }}
                   onTouchStart={(e) => {
                     const t0 = e.touches[0];
                     if (t0) touchStartRef.current = { x: t0.clientX, y: t0.clientY };
@@ -191,10 +346,20 @@ export function TopBar() {
                       closeMobileMenu();
                     }
                   }}
-                  className="relative h-full w-[min(320px,86vw)] vybe-glass-strong border-r border-white/15 flex flex-col pt-[max(14px,env(safe-area-inset-top))] pb-[max(16px,env(safe-area-inset-bottom))] shadow-2xl"
+                  className="relative h-full w-[min(336px,88vw)] bg-gradient-to-b from-[#14111F]/98 via-[#0D0A16]/98 to-[#08070D]/99 border-r border-[#B9AEFF]/15 flex flex-col pt-[max(14px,env(safe-area-inset-top))] pb-[max(16px,env(safe-area-inset-bottom))] shadow-[24px_0_64px_rgba(0,0,0,0.88),0_0_50px_-20px_rgba(74,59,209,0.4)] overflow-hidden"
                 >
-                  {/* Drawer Header */}
-                  <div className="px-4 pb-3 border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+                  {/* Subtle Top Atmospheric Purple Glow */}
+                  <div
+                    aria-hidden="true"
+                    className="pointer-events-none absolute -top-20 -left-16 w-64 h-64 rounded-full opacity-45 blur-3xl"
+                    style={{
+                      background:
+                        'radial-gradient(circle, rgba(121,105,245,0.42) 0%, rgba(74,59,209,0.16) 48%, transparent 75%)',
+                    }}
+                  />
+
+                  {/* Branded Drawer Header */}
+                  <div className="relative z-10 px-4 pb-3.5 border-b border-[#B9AEFF]/12 flex items-center justify-between gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -202,49 +367,52 @@ export function TopBar() {
                         closeMobileMenu();
                       }}
                       aria-label={t('nav.returnHome')}
-                      className="px-1 min-h-[44px] flex items-center"
+                      className="px-1 min-h-[44px] flex items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7969F5]/60"
                     >
                       <VybeLogo size="sm" withWordmark />
                     </button>
                     <button
+                      ref={drawerCloseBtnRef}
                       type="button"
                       onClick={closeMobileMenu}
                       aria-label={t('nav.closeMenu')}
                       data-testid="mobile-drawer-close-btn"
-                      className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                      className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-[#21183D]/55 hover:bg-[#4A3BD1]/35 border border-[#B9AEFF]/15 text-[#B9AEFF] hover:text-[#F8F7FF] transition-colors"
                     >
                       <X className="w-5 h-5" />
                     </button>
                   </div>
 
                   {/* Scrollable Drawer Body */}
-                  <div className="flex-1 min-h-0 overflow-y-auto vybe-scroll px-3 py-3 space-y-4">
-                    {/* User Identity Card */}
+                  <div className="relative z-10 flex-1 min-h-0 overflow-y-auto vybe-scroll-purple px-3.5 py-3.5 space-y-5">
+                    {/* Personalized User Shortcut */}
                     {user && (
                       <button
                         type="button"
                         onClick={() => {
+                          wasMobileDrawerOpenRef.current = false;
                           closeMobileMenu();
                           setAccountModalOpen(true);
                         }}
-                        className="w-full rounded-2xl bg-white/[0.05] hover:bg-white/[0.09] border border-white/10 p-3 flex items-center gap-3 text-left transition-colors"
+                        className="w-full rounded-2xl bg-gradient-to-r from-[#21183D]/70 to-[#14111F]/90 hover:from-[#21183D]/90 hover:to-[#21183D]/60 border border-[#7969F5]/25 hover:border-[#7969F5]/50 p-3 flex items-center gap-3 text-left transition-all"
                       >
-                        <span
-                          className="w-10 h-10 rounded-xl flex items-center justify-center text-sm font-display font-semibold text-white border border-white/20 shrink-0"
-                          style={{ backgroundColor: user.avatarColor || '#4800FF' }}
-                        >
-                          {getInitials(user.displayName)}
-                        </span>
+                        <UserAvatar
+                          user={user}
+                          sizeClass="w-10 h-10"
+                          roundedClass="rounded-xl"
+                          textClass="text-sm"
+                          className="border border-[#F8F7FF]/20 ring-2 ring-[#7969F5]/30"
+                        />
                         <div className="min-w-0 flex-1">
-                          <p className="text-sm font-semibold text-white truncate">
+                          <p className="font-display text-sm font-semibold text-[#F8F7FF] truncate">
                             {user.displayName}
                           </p>
-                          <p className="text-[11px] text-zinc-400 truncate flex items-center gap-1.5 mt-0.5">
+                          <p className="text-[11px] text-[#B9AEFF]/75 truncate flex items-center gap-1.5 mt-0.5">
                             <Music2
                               className={`w-3 h-3 shrink-0 ${
                                 spotifyStatus?.authenticated
                                   ? 'text-emerald-400'
-                                  : 'text-zinc-500'
+                                  : 'text-[#B9AEFF]/45'
                               }`}
                             />
                             <span className="truncate">
@@ -254,131 +422,57 @@ export function TopBar() {
                             </span>
                           </p>
                         </div>
-                        <ShieldCheck className="w-4 h-4 text-[#a78bfa] shrink-0" />
+                        <ChevronRight className="w-4 h-4 text-[#B9AEFF]/65 shrink-0" />
                       </button>
                     )}
 
                     {/* Primary Destinations */}
                     <nav className="space-y-1" aria-label={t('nav.primaryNav')}>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          cancelPreviewLayoutPreset();
-                          setHomeSurfaceMode('stage');
-                          navigateTo('home');
-                          closeMobileMenu();
-                        }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-                          activeView === 'home' && homeSurfaceMode === 'stage' && settings.visualMode === 'normal'
-                            ? 'bg-white/18 text-white'
-                            : 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <Disc3 className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.stage')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          if (isEditingLayout) setIsEditingLayout(false);
-                          cancelPreviewLayoutPreset();
-                          setHomeSurfaceMode('feed');
-                          navigateTo('home');
-                          closeMobileMenu();
-                        }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-                          activeView === 'home' && homeSurfaceMode === 'feed'
-                            ? 'bg-white/18 text-white'
-                            : 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <Home className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.forYou')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          cancelPreviewLayoutPreset();
-                          navigateTo('search');
-                          closeMobileMenu();
-                        }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-                          activeView === 'search'
-                            ? 'bg-white/18 text-white'
-                            : 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <Search className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.search')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          cancelPreviewLayoutPreset();
-                          navigateTo('library', { libraryTab: 'albums' });
-                          closeMobileMenu();
-                        }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-                          activeView === 'library' && libraryTab !== 'playlists' && libraryTab !== 'favorites'
-                            ? 'bg-white/18 text-white'
-                            : 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <Library className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.library')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          cancelPreviewLayoutPreset();
-                          navigateTo('library', { libraryTab: 'playlists' });
-                          closeMobileMenu();
-                        }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-                          (activeView === 'library' && libraryTab === 'playlists') || activeView === 'playlist'
-                            ? 'bg-white/18 text-white'
-                            : 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <ListMusic className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.playlists')}</span>
-                      </button>
-
-                      <button
-                        type="button"
-                        onClick={() => {
-                          cancelPreviewLayoutPreset();
-                          navigateTo('library', { libraryTab: 'favorites' });
-                          closeMobileMenu();
-                        }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
-                          activeView === 'library' && libraryTab === 'favorites'
-                            ? 'bg-white/18 text-white'
-                            : 'text-zinc-200 hover:bg-white/10 hover:text-white'
-                        }`}
-                      >
-                        <Heart className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.favorites')}</span>
-                      </button>
+                      {primaryNavItems.map((item, idx) => {
+                        const Icon = item.icon;
+                        return (
+                          <motion.button
+                            key={item.id}
+                            type="button"
+                            initial={
+                              settings.reducedMotion ? false : { opacity: 0, x: -10 }
+                            }
+                            animate={{ opacity: 1, x: 0 }}
+                            transition={{
+                              duration: 0.18,
+                              delay: settings.reducedMotion ? 0 : idx * 0.025,
+                            }}
+                            onClick={item.onClick}
+                            className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                              item.active
+                                ? 'bg-[#4A3BD1]/22 border border-[#7969F5]/30 text-[#F8F7FF]'
+                                : 'border border-transparent text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF]'
+                            }`}
+                          >
+                            {item.active ? (
+                              <span
+                                aria-hidden="true"
+                                className="w-1 h-4 rounded-full bg-[#7969F5] shrink-0"
+                              />
+                            ) : null}
+                            <Icon
+                              className={`w-4 h-4 shrink-0 ${
+                                item.active ? 'text-[#B9AEFF]' : 'text-[#B9AEFF]/65'
+                              }`}
+                            />
+                            <span className="truncate">{item.label}</span>
+                          </motion.button>
+                        );
+                      })}
                     </nav>
 
-                    {/* Visual Modes */}
-                    <div className="pt-2 border-t border-white/10 space-y-2">
-                      <p className="px-2 text-[11px] font-semibold uppercase tracking-[0.14em] text-zinc-400">
+                    {/* Visual Modes — Clear Non-Truncated Cards */}
+                    <div className="pt-4 border-t border-[#B9AEFF]/10 space-y-2">
+                      <p className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]/60">
                         {t('nav.visualModes')}
                       </p>
-                      <div className="grid grid-cols-3 gap-1.5">
-                        {(
-                          [
-                            { id: 'normal', label: t('player.modeNormalShort'), icon: Disc3 },
-                            { id: 'canvas-lyrics', label: t('mode.canvasLyrics'), icon: Film },
-                            { id: 'lyrics-only', label: t('player.modeLyricsShort'), icon: Type },
-                          ] as { id: VisualMode; label: string; icon: typeof Disc3 }[]
-                        ).map((m) => {
+                      <div className="space-y-1.5">
+                        {visualModeItems.map((m) => {
                           const Icon = m.icon;
                           const active = settings.visualMode === m.id;
                           return (
@@ -393,32 +487,51 @@ export function TopBar() {
                                 }
                                 closeMobileMenu();
                               }}
-                              className={`min-h-[48px] px-2 py-2 rounded-xl flex flex-col items-center justify-center gap-1 text-[11px] font-medium text-center transition-colors border ${
+                              aria-pressed={active}
+                              className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition-all border ${
                                 active
-                                  ? 'bg-white/18 border-white/30 text-white'
-                                  : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/10 hover:text-white'
+                                  ? 'bg-[#21183D]/90 border-[#7969F5]/55 text-[#F8F7FF] shadow-[0_6px_20px_rgba(74,59,209,0.25)]'
+                                  : 'bg-[#14111F]/65 border-[#B9AEFF]/10 text-[#B9AEFF]/85 hover:bg-[#14111F] hover:text-[#F8F7FF]'
                               }`}
                             >
-                              <Icon className="w-4 h-4 shrink-0" />
-                              <span className="leading-tight line-clamp-1">{m.label}</span>
+                              <span
+                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
+                                  active
+                                    ? 'bg-[#4A3BD1] border-[#7969F5]/60 text-[#F8F7FF]'
+                                    : 'bg-[#08070D]/60 border-[#B9AEFF]/12 text-[#B9AEFF]/70'
+                                }`}
+                              >
+                                <Icon className="w-4 h-4" />
+                              </span>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-semibold leading-snug text-[#F8F7FF]">
+                                  {m.label}
+                                </p>
+                                <p className="text-[11px] text-[#B9AEFF]/65 leading-tight mt-0.5">
+                                  {m.desc}
+                                </p>
+                              </div>
+                              {active && (
+                                <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+                              )}
                             </button>
                           );
                         })}
                       </div>
 
                       {settings.visualMode === 'canvas-lyrics' && (
-                        <div className="rounded-xl bg-white/[0.04] border border-white/10 p-2 space-y-1.5">
-                          <p className="text-[11px] font-medium text-zinc-300 px-1">
+                        <div className="rounded-xl bg-[#14111F]/90 border border-[#B9AEFF]/14 p-2.5 space-y-2 mt-1.5">
+                          <p className="text-[11px] font-medium text-[#B9AEFF]/80 px-1">
                             {t('canvasBg.title')}
                           </p>
                           <div className="grid grid-cols-2 gap-1.5">
                             <button
                               type="button"
                               onClick={() => setCanvasBackgroundMode('spotify-canvas')}
-                              className={`min-h-[40px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors ${
+                              className={`min-h-[42px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors ${
                                 canvasBgMode === 'spotify-canvas'
-                                  ? 'bg-white/22 text-white'
-                                  : 'bg-white/[0.04] text-zinc-300 hover:bg-white/10'
+                                  ? 'bg-[#4A3BD1] text-[#F8F7FF]'
+                                  : 'bg-[#08070D]/65 text-[#B9AEFF]/75 hover:text-[#F8F7FF]'
                               }`}
                             >
                               <Film className="w-3.5 h-3.5 shrink-0" />
@@ -427,10 +540,10 @@ export function TopBar() {
                             <button
                               type="button"
                               onClick={() => setCanvasBackgroundMode('reactive')}
-                              className={`min-h-[40px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors ${
+                              className={`min-h-[42px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors ${
                                 canvasBgMode === 'reactive'
-                                  ? 'bg-white/22 text-white'
-                                  : 'bg-white/[0.04] text-zinc-300 hover:bg-white/10'
+                                  ? 'bg-[#4A3BD1] text-[#F8F7FF]'
+                                  : 'bg-[#08070D]/65 text-[#B9AEFF]/75 hover:text-[#F8F7FF]'
                               }`}
                             >
                               <Sparkles className="w-3.5 h-3.5 shrink-0" />
@@ -441,8 +554,12 @@ export function TopBar() {
                       )}
                     </div>
 
-                    {/* Appearance, Layout & Settings */}
-                    <div className="pt-2 border-t border-white/10 space-y-1">
+                    {/* Settings & Customization */}
+                    <div className="pt-4 border-t border-[#B9AEFF]/10 space-y-1">
+                      <p className="px-1.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]/60">
+                        {t('nav.customizationSection')}
+                      </p>
+
                       <button
                         type="button"
                         onClick={() => {
@@ -451,14 +568,14 @@ export function TopBar() {
                           navigateTo('settings');
                           closeMobileMenu();
                         }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors ${
+                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
                           activeView === 'settings'
-                            ? 'bg-white/18 text-white'
-                            : 'text-zinc-200 hover:bg-white/10 hover:text-white'
+                            ? 'bg-[#4A3BD1]/22 border border-[#7969F5]/30 text-[#F8F7FF]'
+                            : 'border border-transparent text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF]'
                         }`}
                       >
-                        <Settings className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.appearance')}</span>
+                        <Settings className="w-4 h-4 shrink-0 text-[#B9AEFF]/70" />
+                        <span className="truncate">{t('nav.appearance')}</span>
                       </button>
 
                       <button
@@ -471,11 +588,26 @@ export function TopBar() {
                           setIsEditingLayout(true);
                           closeMobileMenu();
                         }}
-                        className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-zinc-200 hover:bg-white/10 hover:text-white transition-colors"
+                        className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF] transition-colors whitespace-nowrap"
                       >
-                        <LayoutGrid className="w-4 h-4 shrink-0" />
-                        <span>{t('nav.editLayout')}</span>
+                        <LayoutGrid className="w-4 h-4 shrink-0 text-[#B9AEFF]/70" />
+                        <span className="truncate">{t('nav.editLayout')}</span>
                       </button>
+
+                      {user && (
+                        <button
+                          type="button"
+                          onClick={() => {
+                            wasMobileDrawerOpenRef.current = false;
+                            closeMobileMenu();
+                            setAccountModalOpen(true);
+                          }}
+                          className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF] transition-colors whitespace-nowrap"
+                        >
+                          <ShieldCheck className="w-4 h-4 shrink-0 text-[#7969F5]" />
+                          <span className="truncate">{t('nav.accountSettings')}</span>
+                        </button>
+                      )}
 
                       {settings.visibilityMode === 'manual-immersive' && (
                         <button
@@ -484,25 +616,25 @@ export function TopBar() {
                             closeMobileMenu();
                             hideControlsManually();
                           }}
-                          className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-zinc-200 hover:bg-white/10 hover:text-white transition-colors"
+                          className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF] transition-colors whitespace-nowrap"
                         >
-                          <EyeOff className="w-4 h-4 shrink-0" />
-                          <span>{t('nav.hideUi')}</span>
+                          <EyeOff className="w-4 h-4 shrink-0 text-[#B9AEFF]/70" />
+                          <span className="truncate">{t('nav.hideUi')}</span>
                         </button>
                       )}
                     </div>
                   </div>
 
-                  {/* Drawer Footer: Language + Log Out */}
-                  <div className="px-3 pt-3 border-t border-white/10 space-y-2 shrink-0">
-                    <div className="flex items-center justify-between gap-2 px-2">
-                      <span className="text-xs text-zinc-400 font-medium">
+                  {/* Drawer Footer: Integrated Language Switcher & Restrained Log Out */}
+                  <div className="relative z-10 px-3.5 pt-3 border-t border-[#B9AEFF]/12 bg-[#08070D]/80 space-y-2.5 shrink-0">
+                    <div className="flex items-center justify-between gap-2 px-1.5">
+                      <span className="text-xs text-[#B9AEFF]/70 font-medium">
                         {t('nav.languageLabel')}
                       </span>
                       <div
                         role="group"
                         aria-label={t('nav.languageLabel')}
-                        className="inline-flex rounded-xl bg-white/[0.06] p-0.5 border border-white/10"
+                        className="inline-flex rounded-xl bg-[#14111F] p-0.5 border border-[#B9AEFF]/15"
                       >
                         <button
                           type="button"
@@ -511,7 +643,7 @@ export function TopBar() {
                           className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                             language === 'es'
                               ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                              : 'text-zinc-300 hover:text-white'
+                              : 'text-[#B9AEFF]/70 hover:text-[#F8F7FF]'
                           }`}
                         >
                           Español
@@ -523,7 +655,7 @@ export function TopBar() {
                           className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
                             language === 'en'
                               ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                              : 'text-zinc-300 hover:text-white'
+                              : 'text-[#B9AEFF]/70 hover:text-[#F8F7FF]'
                           }`}
                         >
                           English
@@ -535,12 +667,13 @@ export function TopBar() {
                       <button
                         type="button"
                         onClick={() => {
+                          wasMobileDrawerOpenRef.current = false;
                           closeMobileMenu();
                           void logout();
                         }}
-                        className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-rose-200 hover:bg-rose-500/15 transition-colors"
+                        className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-3 text-xs font-medium text-[#B9AEFF]/75 hover:text-rose-200 hover:bg-rose-500/12 transition-colors whitespace-nowrap"
                       >
-                        <LogOut className="w-4 h-4 text-rose-300 shrink-0" />
+                        <LogOut className="w-4 h-4 shrink-0" />
                         <span>{t('auth.logOut')}</span>
                       </button>
                     )}
@@ -568,6 +701,7 @@ export function TopBar() {
         {/* Left: Mobile Hamburger + Wordmark + Desktop Primary Navigation */}
         <div className="flex items-center gap-1.5 sm:gap-4 lg:gap-6 min-w-0">
           <button
+            ref={mobileHamburgerBtnRef}
             type="button"
             data-testid="mobile-hamburger-btn"
             onClick={() => setMobileMenuOpen(true)}
@@ -779,12 +913,13 @@ export function TopBar() {
                       : 'vybe-glass-subtle text-zinc-100 hover:bg-white/15'
                 }`}
               >
-                <span
-                  className="w-7 h-7 md:w-6 md:h-6 rounded-lg flex items-center justify-center text-[11px] font-display font-semibold text-white border border-white/20 shrink-0"
-                  style={{ backgroundColor: user.avatarColor || '#4800FF' }}
-                >
-                  {getInitials(user.displayName)}
-                </span>
+                <UserAvatar
+                  user={user}
+                  sizeClass="w-7 h-7 md:w-6 md:h-6"
+                  roundedClass="rounded-lg"
+                  textClass="text-[11px]"
+                  className="border border-white/20"
+                />
                 <span className="hidden lg:inline max-w-[100px] truncate text-xs font-medium">
                   {user.displayName}
                 </span>

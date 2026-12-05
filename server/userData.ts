@@ -1,5 +1,6 @@
 import express, { type Express, type Request, type Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
+import { decryptSecretToken, encryptSecretToken } from './crypto.ts';
 import {
   getDb,
   type DbSpotifyConnectionRow,
@@ -332,6 +333,7 @@ export interface StoredSpotifySession {
   displayName?: string;
   product?: string;
   country?: string;
+  avatarUrl?: string | null;
 }
 
 export function getUserSpotifyConnection(
@@ -342,34 +344,109 @@ export function getUserSpotifyConnection(
     .prepare('SELECT * FROM spotify_connections WHERE user_id = ?')
     .get(vybeUserId) as DbSpotifyConnectionRow | undefined;
   if (!row) return null;
-  const now = Date.now();
-  if (now >= row.expires_at && !row.refresh_token) {
+
+  const accessDec = decryptSecretToken(row.access_token);
+  const refreshDec = decryptSecretToken(row.refresh_token);
+
+  if (accessDec.decryptFailed || refreshDec.decryptFailed) {
+    // Ciphertext cannot be decrypted (e.g. encryption secret changed across restarts).
     db.prepare('DELETE FROM spotify_connections WHERE user_id = ?').run(vybeUserId);
     return null;
   }
+
+  const now = Date.now();
+  if (now >= row.expires_at && !refreshDec.value) {
+    db.prepare('DELETE FROM spotify_connections WHERE user_id = ?').run(vybeUserId);
+    return null;
+  }
+
+  // Transparently migrate legacy plaintext rows to encrypted-at-rest format
+  if (
+    (accessDec.wasPlaintext && accessDec.value) ||
+    (refreshDec.wasPlaintext && refreshDec.value)
+  ) {
+    const encAccess = encryptSecretToken(accessDec.value) || row.access_token;
+    const encRefresh = refreshDec.value
+      ? encryptSecretToken(refreshDec.value)
+      : row.refresh_token;
+    db.prepare(
+      'UPDATE spotify_connections SET access_token = ?, refresh_token = ? WHERE user_id = ?'
+    ).run(encAccess, encRefresh ?? null, vybeUserId);
+  }
+
   return {
-    accessToken: row.access_token,
-    refreshToken: row.refresh_token ?? undefined,
+    accessToken: accessDec.value || '',
+    refreshToken: refreshDec.value ?? undefined,
     expiresAt: row.expires_at,
     scope: row.scope || '',
     userId: row.spotify_user_id ?? undefined,
     displayName: row.display_name ?? undefined,
     product: row.product ?? undefined,
     country: row.country ?? undefined,
+    avatarUrl: row.avatar_url ?? null,
   };
 }
 
 export function upsertUserSpotifyConnection(
   vybeUserId: string,
-  session: StoredSpotifySession
+  session: StoredSpotifySession,
+  options?: { replaceProfile?: boolean }
 ): void {
   const db = getDb();
   const now = Date.now();
+  const encryptedAccess = encryptSecretToken(session.accessToken) || '';
+  const encryptedRefresh = session.refreshToken
+    ? encryptSecretToken(session.refreshToken)
+    : null;
+  const replaceProfile = options?.replaceProfile === true;
+
+  if (replaceProfile) {
+    db.prepare(
+      `INSERT INTO spotify_connections (
+         user_id, access_token, refresh_token, expires_at, scope,
+         spotify_user_id, display_name, product, country, avatar_url, updated_at
+       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       ON CONFLICT(user_id) DO UPDATE SET
+         access_token = excluded.access_token,
+         refresh_token = COALESCE(
+           excluded.refresh_token,
+           CASE
+             WHEN spotify_connections.spotify_user_id IS NOT NULL
+              AND excluded.spotify_user_id IS NOT NULL
+              AND spotify_connections.spotify_user_id = excluded.spotify_user_id
+             THEN spotify_connections.refresh_token
+             ELSE NULL
+           END
+         ),
+         expires_at = excluded.expires_at,
+         scope = excluded.scope,
+         spotify_user_id = excluded.spotify_user_id,
+         display_name = excluded.display_name,
+         product = excluded.product,
+         country = excluded.country,
+         avatar_url = excluded.avatar_url,
+         updated_at = excluded.updated_at`
+    ).run(
+      vybeUserId,
+      encryptedAccess,
+      encryptedRefresh,
+      session.expiresAt,
+      session.scope || '',
+      session.userId ?? null,
+      session.displayName ?? null,
+      session.product ?? null,
+      session.country ?? null,
+      session.avatarUrl ?? null,
+      now
+    );
+    return;
+  }
+
   db.prepare(
     `INSERT INTO spotify_connections (
        user_id, access_token, refresh_token, expires_at, scope,
-       spotify_user_id, display_name, product, country, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+       spotify_user_id, display_name, product, country, avatar_url, updated_at
+     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
      ON CONFLICT(user_id) DO UPDATE SET
        access_token = excluded.access_token,
        refresh_token = COALESCE(excluded.refresh_token, spotify_connections.refresh_token),
@@ -379,17 +456,19 @@ export function upsertUserSpotifyConnection(
        display_name = COALESCE(excluded.display_name, spotify_connections.display_name),
        product = COALESCE(excluded.product, spotify_connections.product),
        country = COALESCE(excluded.country, spotify_connections.country),
+       avatar_url = COALESCE(excluded.avatar_url, spotify_connections.avatar_url),
        updated_at = excluded.updated_at`
   ).run(
     vybeUserId,
-    session.accessToken,
-    session.refreshToken ?? null,
+    encryptedAccess,
+    encryptedRefresh,
     session.expiresAt,
     session.scope || '',
     session.userId ?? null,
     session.displayName ?? null,
     session.product ?? null,
     session.country ?? null,
+    session.avatarUrl ?? null,
     now
   );
 }

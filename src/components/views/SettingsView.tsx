@@ -1,5 +1,6 @@
 import {
   Activity,
+  ArrowLeftRight,
   Check,
   ChevronDown,
   ChevronUp,
@@ -42,9 +43,11 @@ import { fetchDiagnosticsSnapshot } from '../../services/musicSearchService';
 import { clearAllPersistentCache } from '../../services/persistentCache';
 import {
   disconnectSpotify,
+  fetchSpotifyStatusStrict,
   refreshSpotifySession,
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
+import { UserAvatar } from '../UserAvatar';
 import {
   AppLanguage,
   BackgroundMode,
@@ -131,6 +134,7 @@ export function SettingsView() {
     transferToConnectDevice,
     playOnConnectDevice,
     refreshSpotifyStatus,
+    switchSpotifyAccount,
     currentTrack,
     isPlaying,
     playLocalMediaFile,
@@ -187,6 +191,8 @@ export function SettingsView() {
   const [confirmResetAllSettings, setConfirmResetAllSettings] = useState(false);
   const [spotifyBusy, setSpotifyBusy] = useState(false);
   const [spotifyActionMsg, setSpotifyActionMsg] = useState<string | null>(null);
+  const [confirmSwitchSpotify, setConfirmSwitchSpotify] = useState(false);
+  const [spotifyAvatarFailed, setSpotifyAvatarFailed] = useState(false);
   const [diagOpen, setDiagOpen] = useState(false);
   const [diagLoading, setDiagLoading] = useState(false);
   const [diagSnapshot, setDiagSnapshot] =
@@ -245,10 +251,39 @@ export function SettingsView() {
     if (spotifyBusy) return;
     setSpotifyBusy(true);
     setSpotifyActionMsg(null);
+    setConfirmSwitchSpotify(false);
     try {
       await disconnectSpotify();
       await refreshSpotifyStatus();
       setSpotifyActionMsg(t('settings.spotifyDisconnectedMsg'));
+    } finally {
+      setSpotifyBusy(false);
+    }
+  };
+
+  const handleConfirmSwitchSpotify = async () => {
+    if (spotifyBusy) return;
+    setSpotifyBusy(true);
+    setSpotifyActionMsg(null);
+    try {
+      const res = await switchSpotifyAccount();
+      setConfirmSwitchSpotify(false);
+      if (res.cancelled) {
+        setSpotifyActionMsg(t('account.spotifySwitchCancelled'));
+        return;
+      }
+      if (!res.ok) {
+        setSpotifyActionMsg(res.message || t('account.spotifySwitchCancelled'));
+        return;
+      }
+      const latest = await fetchSpotifyStatusStrict();
+      if (latest?.authenticated && latest.displayName) {
+        setSpotifyActionMsg(
+          t('account.spotifySwitchSuccess', { name: latest.displayName })
+        );
+      } else {
+        setSpotifyActionMsg(t('account.spotifySwitchSuccessGeneric'));
+      }
     } finally {
       setSpotifyBusy(false);
     }
@@ -777,12 +812,13 @@ export function SettingsView() {
         {user && (activeTab === 'all' || activeTab === 'interface-audio') && (
           <section className="vybe-glass-subtle rounded-2xl p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/10">
             <div className="flex items-center gap-3 min-w-0">
-              <div
-                className="w-10 h-10 rounded-xl flex items-center justify-center text-xs font-display font-semibold text-white border border-white/20 shrink-0"
-                style={{ backgroundColor: user.avatarColor || '#4800FF' }}
-              >
-                {user.displayName.trim().slice(0, 2).toUpperCase()}
-              </div>
+              <UserAvatar
+                user={user}
+                sizeClass="w-10 h-10"
+                roundedClass="rounded-xl"
+                textClass="text-xs"
+                className="border border-white/20"
+              />
               <div className="min-w-0">
                 <h2 className="font-display text-sm font-semibold text-white truncate">
                   {user.displayName}
@@ -3114,19 +3150,33 @@ export function SettingsView() {
                         {provider.id === 'spotify' && (
                           <div className="space-y-1.5">
                             {spotifyStatus?.authenticated ? (
-                              <div className="space-y-1.5">
-                                <p className="text-[11px] text-emerald-200/90">
-                                  {t('settings.spotifyAccountLabel', {
-                                    name:
-                                      spotifyStatus.displayName ||
-                                      t('settings.spotifyUserFallback'),
-                                    product:
-                                      spotifyStatus.product === 'premium'
-                                        ? 'Premium'
-                                        : spotifyStatus.product ||
-                                          t('settings.freeTier'),
-                                  })}
-                                </p>
+                              <div className="space-y-2">
+                                <div className="flex items-center gap-2">
+                                  {spotifyStatus.avatarUrl && !spotifyAvatarFailed && (
+                                    <img
+                                      src={spotifyStatus.avatarUrl}
+                                      alt={
+                                        spotifyStatus.displayName ||
+                                        t('settings.spotifyUserFallback')
+                                      }
+                                      referrerPolicy="no-referrer"
+                                      onError={() => setSpotifyAvatarFailed(true)}
+                                      className="w-7 h-7 rounded-lg object-cover border border-emerald-400/35 shrink-0"
+                                    />
+                                  )}
+                                  <p className="text-[11px] text-emerald-200/90 truncate">
+                                    {t('settings.spotifyAccountLabel', {
+                                      name:
+                                        spotifyStatus.displayName ||
+                                        t('settings.spotifyUserFallback'),
+                                      product:
+                                        spotifyStatus.product === 'premium'
+                                          ? 'Premium'
+                                          : spotifyStatus.product ||
+                                            t('settings.freeTier'),
+                                    })}
+                                  </p>
+                                </div>
                                 {spotifyStatus.needsScopeReconnect && (
                                   <button
                                     type="button"
@@ -3140,6 +3190,15 @@ export function SettingsView() {
                                 <div className="flex flex-wrap items-center gap-1.5">
                                   <button
                                     type="button"
+                                    onClick={() => setConfirmSwitchSpotify(true)}
+                                    disabled={spotifyBusy}
+                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#4A3BD1]/80 hover:bg-[#7969F5] text-white disabled:opacity-50 transition-colors"
+                                  >
+                                    <ArrowLeftRight className="w-3 h-3" />
+                                    <span>{t('account.spotifySwitchBtn')}</span>
+                                  </button>
+                                  <button
+                                    type="button"
                                     onClick={handleSpotifyConnect}
                                     disabled={spotifyBusy}
                                     className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
@@ -3150,7 +3209,7 @@ export function SettingsView() {
                                     type="button"
                                     onClick={handleSpotifyRefresh}
                                     disabled={spotifyBusy}
-                                    className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
+                                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
                                   >
                                     {t('common.refresh')}
                                   </button>
@@ -3158,13 +3217,41 @@ export function SettingsView() {
                                     type="button"
                                     onClick={handleSpotifyDisconnect}
                                     disabled={spotifyBusy}
-                                    className="flex-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-rose-500/20 text-zinc-100 hover:text-rose-100 disabled:opacity-50 transition-colors"
+                                    className="px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-rose-500/20 text-zinc-100 hover:text-rose-100 disabled:opacity-50 transition-colors"
                                   >
                                     {spotifyBusy
                                       ? t('settings.spotifyWorking')
                                       : t('settings.spotifyDisconnect')}
                                   </button>
                                 </div>
+                                {confirmSwitchSpotify && (
+                                  <div className="rounded-xl bg-[#21183D]/70 border border-[#7969F5]/45 p-2.5 space-y-2">
+                                    <p className="text-[11px] font-semibold text-white">
+                                      {t('account.spotifySwitchConfirmTitle')}
+                                    </p>
+                                    <p className="text-[10px] text-zinc-300 leading-relaxed">
+                                      {t('account.spotifySwitchConfirmBody')}
+                                    </p>
+                                    <div className="flex items-center justify-end gap-1.5">
+                                      <button
+                                        type="button"
+                                        disabled={spotifyBusy}
+                                        onClick={() => setConfirmSwitchSpotify(false)}
+                                        className="px-2.5 py-1 rounded-lg text-[10px] font-medium bg-white/10 hover:bg-white/20 text-zinc-200"
+                                      >
+                                        {t('common.cancel')}
+                                      </button>
+                                      <button
+                                        type="button"
+                                        disabled={spotifyBusy}
+                                        onClick={() => void handleConfirmSwitchSpotify()}
+                                        className="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-white"
+                                      >
+                                        {t('account.spotifySwitchProceed')}
+                                      </button>
+                                    </div>
+                                  </div>
+                                )}
                               </div>
                             ) : (
                               <button

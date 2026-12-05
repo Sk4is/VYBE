@@ -43,6 +43,7 @@ const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   userId: null,
   displayName: null,
   product: null,
+  avatarUrl: null,
   expiresAt: null,
   grantedScopes: [],
   canPersonalize: false,
@@ -117,34 +118,50 @@ async function parseSpotifyErrorResponse(res: Response): Promise<SpotifyServiceE
   return new SpotifyServiceError(message, code, res.status, body?.retryAfterSec);
 }
 
-export async function fetchSpotifyStatus(
+export async function fetchSpotifyStatusStrict(
   signal?: AbortSignal
-): Promise<SpotifyStatusInfo> {
+): Promise<SpotifyStatusInfo | null> {
   try {
     const res = await fetch('/api/spotify/status', {
       signal,
       credentials: 'include',
       cache: 'no-store',
     });
-    if (!res.ok) return DEFAULT_SPOTIFY_STATUS;
+    if (!res.ok) return null;
     return (await res.json()) as SpotifyStatusInfo;
   } catch {
-    return DEFAULT_SPOTIFY_STATUS;
+    return null;
   }
 }
 
-export async function startSpotifyAuthPopup(): Promise<{
+export async function fetchSpotifyStatus(
+  signal?: AbortSignal
+): Promise<SpotifyStatusInfo> {
+  const status = await fetchSpotifyStatusStrict(signal);
+  return status ?? DEFAULT_SPOTIFY_STATUS;
+}
+
+export async function startSpotifyAuthPopup(options?: {
+  switchAccount?: boolean;
+}): Promise<{
   ok: boolean;
+  cancelled?: boolean;
   message: string;
 }> {
+  const isSwitch = Boolean(options?.switchAccount);
   try {
     const openerOrigin = window.location.origin;
-    const res = await fetch(
-      `/api/spotify/auth/url?openerOrigin=${encodeURIComponent(openerOrigin)}`,
-      { credentials: 'include', cache: 'no-store' }
-    );
+    const urlParams = new URLSearchParams({
+      openerOrigin,
+      ...(isSwitch ? { switchAccount: '1' } : {}),
+    });
+    const res = await fetch(`/api/spotify/auth/url?${urlParams.toString()}`, {
+      credentials: 'include',
+      cache: 'no-store',
+    });
     const data = (await res.json()) as {
       url?: string;
+      state?: string;
       callbackOrigin?: string | null;
       openerOrigin?: string;
       error?: string;
@@ -179,7 +196,13 @@ export async function startSpotifyAuthPopup(): Promise<{
       };
     }
 
-    return await new Promise<{ ok: boolean; message: string }>((resolve) => {
+    const authState = data.state || '';
+
+    return await new Promise<{
+      ok: boolean;
+      cancelled?: boolean;
+      message: string;
+    }>((resolve) => {
       let settled = false;
 
       const cleanup = () => {
@@ -188,7 +211,11 @@ export async function startSpotifyAuthPopup(): Promise<{
         window.removeEventListener('message', onMsg);
       };
 
-      const finish = (result: { ok: boolean; message: string }) => {
+      const finish = (result: {
+        ok: boolean;
+        cancelled?: boolean;
+        message: string;
+      }) => {
         if (settled) return;
         settled = true;
         cleanup();
@@ -210,8 +237,67 @@ export async function startSpotifyAuthPopup(): Promise<{
             window.setTimeout(async () => {
               if (settled) return;
               const curLang = getActiveLang();
-              const status = await fetchSpotifyStatus();
-              if (status.authenticated) {
+
+              // Verify exact OAuth state outcome on the server first so switching accounts
+              // never treats closing the popup as a successful switch.
+              if (authState) {
+                try {
+                  const chk = await fetch(
+                    `/api/spotify/auth/check?state=${encodeURIComponent(authState)}`,
+                    { credentials: 'include', cache: 'no-store' }
+                  );
+                  if (chk.ok) {
+                    const outcome = (await chk.json()) as {
+                      status?: 'pending' | 'success' | 'error';
+                      message?: string;
+                      displayName?: string | null;
+                    };
+                    if (outcome.status === 'success') {
+                      await deletePersistentCacheByPrefix('sp:');
+                      finish({
+                        ok: true,
+                        message: outcome.displayName
+                          ? translate(curLang, 'playback.errSpotifyConnectedAs', {
+                              name: outcome.displayName,
+                            })
+                          : outcome.message ||
+                            translate(curLang, 'playback.errSpotifyConnected'),
+                      });
+                      return;
+                    }
+                    if (outcome.status === 'error') {
+                      finish({
+                        ok: false,
+                        message:
+                          outcome.message ||
+                          translate(curLang, 'playback.errSpotifyAuthFailed'),
+                      });
+                      return;
+                    }
+                    // Still pending -> popup closed before finishing auth
+                    finish({
+                      ok: false,
+                      cancelled: true,
+                      message: translate(curLang, 'playback.errSpotifyWindowClosed'),
+                    });
+                    return;
+                  }
+                } catch {
+                  // Fallback below if /check fails transiently
+                }
+              }
+
+              if (isSwitch) {
+                finish({
+                  ok: false,
+                  cancelled: true,
+                  message: translate(curLang, 'playback.errSpotifyWindowClosed'),
+                });
+                return;
+              }
+
+              const status = await fetchSpotifyStatusStrict();
+              if (status?.authenticated) {
                 finish({
                   ok: true,
                   message: status.displayName
@@ -223,6 +309,7 @@ export async function startSpotifyAuthPopup(): Promise<{
               } else {
                 finish({
                   ok: false,
+                  cancelled: true,
                   message: translate(curLang, 'playback.errSpotifyWindowClosed'),
                 });
               }

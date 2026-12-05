@@ -297,17 +297,30 @@ function loadSpotifySdkScript(): Promise<boolean> {
 }
 
 async function fetchShortLivedToken(): Promise<string | null> {
-  try {
-    const res = await fetch('/api/spotify/token', {
-      credentials: 'include',
-      cache: 'no-store',
-    });
-    if (!res.ok) return null;
-    const data = (await res.json()) as { accessToken?: string };
-    return data.accessToken || null;
-  } catch {
-    return null;
+  for (let attempt = 0; attempt < 2; attempt++) {
+    try {
+      const res = await fetch('/api/spotify/token', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (res.ok) {
+        const data = (await res.json()) as { accessToken?: string };
+        return data.accessToken || null;
+      }
+      if ((res.status === 503 || res.status >= 500) && attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 550));
+        continue;
+      }
+      return null;
+    } catch {
+      if (attempt === 0) {
+        await new Promise((r) => window.setTimeout(r, 550));
+        continue;
+      }
+      return null;
+    }
   }
+  return null;
 }
 
 export class SpotifyWebPlaybackController {

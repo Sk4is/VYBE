@@ -232,7 +232,6 @@ export function PlaybackControlsCapsule({
     toggleFavoriteTrack,
     setVisualMode,
     setCanvasBackgroundMode,
-    setBackgroundMode,
     playLocalMediaFile,
     isMobileViewport,
     navigateTo,
@@ -318,8 +317,6 @@ export function PlaybackControlsCapsule({
       openArtist();
     }
   };
-
-  const hasLocalVideo = Boolean(currentTrack?.videoUrl);
 
   // Derived visual metrics from PlaybackBarConfig
   const isTransparentFloat =
@@ -712,10 +709,10 @@ export function PlaybackControlsCapsule({
         </button>
       </div>
 
-      {/* Right: Mode Selector, Lyrics, Local Video Bg, Queue, Volume */}
+      {/* Right: Mode Selector, Lyrics, Devices, Queue, Volume */}
       <div
         className={`flex items-center justify-end shrink-0 lg:justify-self-end ${
-          cfg.spacing === 'spacious' ? 'gap-1 sm:gap-2.5' : 'gap-1 sm:gap-2'
+          cfg.spacing === 'spacious' ? 'gap-1.5 sm:gap-2.5' : 'gap-1 sm:gap-2'
         }`}
       >
         <div
@@ -765,44 +762,6 @@ export function PlaybackControlsCapsule({
           }`}
         >
           <Mic2 className="w-3.5 h-3.5" />
-        </button>
-
-        <button
-          type="button"
-          disabled={!hasLocalVideo}
-          onClick={() => {
-            if (!hasLocalVideo) return;
-            setBackgroundMode(
-              settings.backgroundMode === 'video' ? 'visualizer' : 'video'
-            );
-          }}
-          aria-label={
-            !hasLocalVideo
-              ? t('bg.visualizer')
-              : settings.backgroundMode === 'video'
-                ? t('bg.visualizer')
-                : t('bg.video')
-          }
-          title={
-            !hasLocalVideo
-              ? t('bg.visualizer')
-              : settings.backgroundMode === 'video'
-                ? t('bg.visualizer')
-                : t('bg.video')
-          }
-          className={`relative p-1.5 rounded-full transition-colors shrink-0 hidden md:flex ${
-            !hasLocalVideo
-              ? 'opacity-30 cursor-not-allowed text-zinc-400'
-              : settings.backgroundMode === 'video'
-                ? 'bg-white/20 text-white'
-                : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-          }`}
-        >
-          {settings.backgroundMode === 'video' && hasLocalVideo ? (
-            <Sparkles className="w-3.5 h-3.5" />
-          ) : (
-            <Film className="w-3.5 h-3.5" />
-          )}
         </button>
 
         {spotifyStatus?.authenticated && !previewMode && (
