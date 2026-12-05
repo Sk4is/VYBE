@@ -7,11 +7,22 @@ import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCan
  * This is a muted, decorative video or animated *real album artwork*.
  * No YouTube embeds, stock footage or thematic videos.
  */
+type CanvasLayout = 'original' | 'ambient' | 'fullscreen';
+const CANVAS_LAYOUT_KEY = 'vybe_canvas_desktop_layout_v1';
+
 export function SpotifyCanvasBackground() {
   const { currentTrack, activeView, settings } = useVybe();
   const trackId = currentTrack?.sourceType === 'spotify'
     ? (extractSpotifyTrackId(currentTrack.spotifyId) || extractSpotifyTrackId(currentTrack.id)) : null;
   const canvasModeEnabled = settings.visualMode === 'canvas-lyrics' || settings.backgroundMode === 'video';
+  const [layout, setLayout] = useState<CanvasLayout>(() => {
+    try { const saved = localStorage.getItem(CANVAS_LAYOUT_KEY); return saved === 'ambient' || saved === 'fullscreen' ? saved : 'original'; }
+    catch { return 'original'; }
+  });
+  const changeLayout = (next: CanvasLayout) => {
+    setLayout(next);
+    try { localStorage.setItem(CANVAS_LAYOUT_KEY, next); } catch { /* Storage may be disabled */ }
+  };
   const [canvas, setCanvas] = useState<{ id: string; url: string } | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -53,62 +64,85 @@ export function SpotifyCanvasBackground() {
   const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
   const artwork = currentTrack?.officialArtwork || currentTrack?.artwork || null;
 
+  const portraitFrame = layout !== 'fullscreen';
+  const frameStyle = layout === 'original'
+    ? { width: 'min(49vw, 52vh, 500px)', height: 'min(82vh, 760px)' }
+    : { width: 'min(58vw, 60vh, 600px)', height: 'min(90vh, 860px)' };
+
   return (
-    <div
-      className={`fixed inset-0 z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${visible ? 'opacity-100' : 'opacity-0'}`}
-      aria-hidden="true"
-      data-spotify-canvas={showVideo && visible ? 'video' : visible ? 'artwork' : 'hidden'}
-    >
-      {visible && artwork && (
-        <div className="absolute inset-0">
-          <img
-            src={artwork}
-            alt=""
-            className="absolute inset-[-12%] w-[124%] h-[124%] object-cover blur-3xl opacity-70"
-            style={{ animation: 'vybe-artwork-drift 24s ease-in-out infinite alternate' }}
-          />
-          <img
-            src={artwork}
-            alt=""
-            className={`absolute left-1/2 top-1/2 w-[min(72vw,65vh)] max-w-[680px] aspect-square object-cover rounded-2xl shadow-2xl opacity-75 transition-opacity duration-700 ${showVideo ? 'opacity-0' : 'opacity-75'}`}
-            style={{ animation: 'vybe-artwork-float 18s ease-in-out infinite alternate' }}
-          />
+    <>
+      {visible && showVideo && (
+        <div className="fixed top-14 right-4 z-[45] hidden sm:flex items-center gap-1 rounded-full border border-white/15 bg-black/55 p-1 shadow-xl backdrop-blur-xl" role="group" aria-label="Desktop Canvas layout">
+          {(['original', 'ambient', 'fullscreen'] as const).map((option) => (
+            <button key={option} type="button" onClick={() => changeLayout(option)}
+              aria-pressed={layout === option}
+              className={`pointer-events-auto rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${layout === option ? 'bg-white/25 text-white' : 'text-white/65 hover:bg-white/10 hover:text-white'}`}>
+              {option === 'original' ? 'Original' : option === 'ambient' ? 'Ambient' : 'Fullscreen'}
+            </button>
+          ))}
         </div>
       )}
-      {visible && videoUrl && failedUrl !== videoUrl && (
-        <video
-          key={videoUrl}
-          src={videoUrl}
-          autoPlay
-          loop
-          muted
-          playsInline
-          preload="auto"
-          onCanPlay={() => setReadyUrl(videoUrl)}
-          onPlaying={() => setPlayingUrl(videoUrl)}
-          onStalled={() => setPlayingUrl(null)}
-          onWaiting={() => setPlayingUrl(null)}
-          onPause={() => setPlayingUrl(null)}
-          onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
-          className={`absolute inset-0 w-full h-full object-contain transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}
-        />
-      )}
-      <div className="absolute inset-0" style={{
-        background: 'radial-gradient(circle at 50% 48%, rgba(4,6,10,0.12) 0%, rgba(4,6,10,0.45) 100%)',
-      }} />
-      <style>{`
-        @keyframes vybe-artwork-drift {
-          from { transform: scale(1) translate(-1%, -1%); }
-          to { transform: scale(1.13) translate(2%, 1%); }
-        }
-        @keyframes vybe-artwork-float {
-          from { transform: translate(-50%, -50%) scale(0.94) rotate(-1deg); }
-          to { transform: translate(-50%, -50%) scale(1.04) rotate(1deg); }
-        }
-        @media (prefers-reduced-motion: reduce) {
-          [data-spotify-canvas] img { animation: none !important; }
-        }
-      `}</style>
-    </div>
+      <div
+        className={`fixed inset-0 z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${visible ? 'opacity-100' : 'opacity-0'}`}
+        aria-hidden="true"
+        data-spotify-canvas={showVideo && visible ? 'video' : visible ? 'artwork' : 'hidden'}
+        data-canvas-layout={layout}
+      >
+        {visible && artwork && (
+          <div className="absolute inset-0">
+            <img src={artwork} alt="" className="absolute inset-[-12%] h-[124%] w-[124%] object-cover blur-3xl opacity-70"
+              style={{ animation: 'vybe-artwork-drift 24s ease-in-out infinite alternate' }} />
+            <img src={artwork} alt=""
+              className={`absolute left-1/2 top-1/2 aspect-square w-[min(72vw,65vh)] max-w-[680px] rounded-2xl object-cover shadow-2xl transition-opacity duration-700 ${showVideo ? 'opacity-0' : 'opacity-75'}`}
+              style={{ animation: 'vybe-artwork-float 18s ease-in-out infinite alternate' }} />
+          </div>
+        )}
+        {visible && videoUrl && failedUrl !== videoUrl && (
+          <>
+            {/* The same Canvas fills the desktop edges softly, without unrelated stock footage. */}
+            <div className={`absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
+              <video src={videoUrl} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
+                className="h-full w-full scale-125 object-cover blur-[52px] opacity-60 saturate-125" />
+              <div className="absolute inset-0 bg-black/35" />
+            </div>
+            <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
+              <div className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!border-0 max-sm:!shadow-none ${
+                portraitFrame
+                  ? 'rounded-[32px] border border-white/15 shadow-[0_0_90px_20px_rgba(0,0,0,0.5)]'
+                  : 'h-full w-full'
+              }`}
+                style={portraitFrame ? frameStyle : undefined}>
+                <video key={videoUrl} src={videoUrl} autoPlay loop muted playsInline preload="auto"
+                  onCanPlay={() => setReadyUrl(videoUrl)}
+                  onPlaying={() => setPlayingUrl(videoUrl)}
+                  onStalled={() => setPlayingUrl(null)}
+                  onWaiting={() => setPlayingUrl(null)}
+                  onPause={() => setPlayingUrl(null)}
+                  onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
+                  className={`h-full w-full ${portraitFrame ? 'object-cover' : 'object-cover'}`} />
+                {portraitFrame && <div className="absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/10" />}
+                {layout === 'original' && <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/40 to-transparent" />}
+              </div>
+            </div>
+          </>
+        )}
+        <div className="absolute inset-0" style={{
+          background: 'radial-gradient(circle at 50% 48%, rgba(4,6,10,0.03) 0%, rgba(4,6,10,0.34) 100%)',
+        }} />
+        <style>{`
+          @keyframes vybe-artwork-drift {
+            from { transform: scale(1) translate(-1%, -1%); }
+            to { transform: scale(1.13) translate(2%, 1%); }
+          }
+          @keyframes vybe-artwork-float {
+            from { transform: translate(-50%, -50%) scale(0.94) rotate(-1deg); }
+            to { transform: translate(-50%, -50%) scale(1.04) rotate(1deg); }
+          }
+          @media (prefers-reduced-motion: reduce) {
+            [data-spotify-canvas] img { animation: none !important; }
+          }
+        `}</style>
+      </div>
+    </>
   );
 }
