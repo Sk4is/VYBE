@@ -11,6 +11,7 @@ export function SpotifyCanvasBackground() {
   const { currentTrack, activeView, settings } = useVybe();
   const trackId = currentTrack?.sourceType === 'spotify'
     ? (extractSpotifyTrackId(currentTrack.spotifyId) || extractSpotifyTrackId(currentTrack.id)) : null;
+  const canvasModeEnabled = settings.visualMode === 'canvas-lyrics' || settings.backgroundMode === 'video';
   const [canvas, setCanvas] = useState<{ id: string; url: string } | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
@@ -21,7 +22,7 @@ export function SpotifyCanvasBackground() {
     setReadyUrl(null);
     setFailedUrl(null);
     setPlayingUrl(null);
-    if (!trackId || settings.backgroundMode !== 'video') return;
+    if (!trackId || !canvasModeEnabled) return;
     const controller = new AbortController();
     // Avoid hanging forever when an authorized provider is unreachable.
     const requestTimeout = window.setTimeout(() => controller.abort(), 8000);
@@ -37,7 +38,7 @@ export function SpotifyCanvasBackground() {
       .finally(() => window.clearTimeout(requestTimeout));
     return () => { window.clearTimeout(requestTimeout); controller.abort(); };
   }, [trackId, currentTrack?.title, currentTrack?.artistName, currentTrack?.albumTitle,
-      currentTrack?.duration, settings.backgroundMode]);
+      currentTrack?.duration, canvasModeEnabled]);
 
   // A slow or blocked media request must never leave the background waiting forever.
   useEffect(() => {
@@ -47,7 +48,7 @@ export function SpotifyCanvasBackground() {
   }, [canvas?.url, playingUrl, failedUrl]);
 
   const visible = Boolean(trackId && currentTrack?.sourceType === 'spotify' &&
-    activeView === 'home' && settings.backgroundMode === 'video');
+    activeView === 'home' && canvasModeEnabled);
   const videoUrl = canvasBelongsToCurrentTrack(canvas?.id, trackId) ? canvas!.url : null;
   const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
   const artwork = currentTrack?.officialArtwork || currentTrack?.artwork || null;
