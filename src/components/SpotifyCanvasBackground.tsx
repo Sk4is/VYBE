@@ -35,13 +35,11 @@ export function SpotifyCanvasBackground() {
   const [canvas, setCanvas] = useState<{ id: string; url: string } | null>(null);
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
-  const [playingUrl, setPlayingUrl] = useState<string | null>(null);
 
   useEffect(() => {
     setCanvas(null);
     setReadyUrl(null);
     setFailedUrl(null);
-    setPlayingUrl(null);
     if (!trackId || !canvasModeEnabled) return;
     const controller = new AbortController();
     // Avoid hanging forever when an authorized provider is unreachable.
@@ -172,8 +170,7 @@ export function SpotifyCanvasBackground() {
                 <video ref={foregroundRef} key={videoUrl} src={videoUrl} autoPlay={isPlaying} loop muted playsInline preload="auto"
                   onCanPlay={() => setReadyUrl(videoUrl)}
                   onLoadedData={() => setReadyUrl(videoUrl)}
-                  onPlaying={() => setPlayingUrl(videoUrl)}
-                  onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
+                  onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); }}
                   className="h-full w-full object-cover" />
                 {isStage && <div className="absolute inset-0 bg-black/15" />}
               </div>
