@@ -3,12 +3,140 @@ import react from '@vitejs/plugin-react';
 import fs from 'fs';
 import path from 'path';
 import {defineConfig} from 'vite';
+import {VitePWA} from 'vite-plugin-pwa';
 
 export default defineConfig(() => {
   return {
     plugins: [
       react(),
       tailwindcss(),
+      VitePWA({
+        registerType: 'autoUpdate',
+        injectRegister: null,
+        includeAssets: [
+          'favicon.ico',
+          'favicon-32x32.png',
+          'favicon-192x192.png',
+          'apple-touch-icon.png',
+          'vybe-logo.png',
+          'pwa-192x192.png',
+          'pwa-512x512.png',
+          'pwa-maskable-192x192.png',
+          'pwa-maskable-512x512.png',
+        ],
+        manifest: {
+          id: '/',
+          name: 'VYBE',
+          short_name: 'VYBE',
+          description:
+            'Reproductor musical espacial inmersivo para Spotify con iluminación ambiental dinámica, carrusel 3D, letras sincronizadas y Canvas.',
+          start_url: '/',
+          scope: '/',
+          display: 'standalone',
+          display_override: ['standalone', 'minimal-ui'],
+          orientation: 'any',
+          lang: 'es-ES',
+          theme_color: '#08070D',
+          background_color: '#08070D',
+          categories: ['music', 'entertainment'],
+          icons: [
+            {
+              src: '/pwa-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'any',
+            },
+            {
+              src: '/pwa-maskable-192x192.png',
+              sizes: '192x192',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+            {
+              src: '/pwa-maskable-512x512.png',
+              sizes: '512x512',
+              type: 'image/png',
+              purpose: 'maskable',
+            },
+          ],
+        },
+        workbox: {
+          cleanupOutdatedCaches: true,
+          clientsClaim: true,
+          skipWaiting: true,
+          globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
+          globIgnores: [
+            '**/canvas-catalog.json',
+            '**/assets/canvas/**',
+            '**/*.mp4',
+            '**/*.webm',
+            '**/*.mov',
+          ],
+          navigateFallback: '/index.html',
+          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
+          runtimeCaching: [
+            {
+              urlPattern: /^\/(?:api|auth)\/.*/i,
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: ({request}) =>
+                request.destination === 'video' ||
+                request.destination === 'audio',
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: ({url}) =>
+                url.hostname === 'accounts.spotify.com' ||
+                url.hostname === 'api.spotify.com' ||
+                url.hostname.endsWith('spotifycdn.com') ||
+                (url.hostname.endsWith('scdn.co') &&
+                  /\.(mp4|webm|m3u8)(\?|$)/i.test(url.pathname)),
+              handler: 'NetworkOnly',
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.googleapis\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'vybe-google-fonts-css',
+                expiration: {
+                  maxEntries: 12,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+            {
+              urlPattern: /^https:\/\/fonts\.gstatic\.com\/.*/i,
+              handler: 'CacheFirst',
+              options: {
+                cacheName: 'vybe-google-fonts-woff',
+                expiration: {
+                  maxEntries: 30,
+                  maxAgeSeconds: 60 * 60 * 24 * 365,
+                },
+                cacheableResponse: {
+                  statuses: [0, 200],
+                },
+              },
+            },
+          ],
+        },
+        devOptions: {
+          enabled: true,
+          type: 'module',
+          navigateFallback: '/index.html',
+          navigateFallbackAllowlist: [/^\/$/],
+        },
+      }),
       // Copies src/assets into dist/ so root-relative URLs like
       // "/src/assets/images/..." (e.g. generate_image output) still resolve
       // in production builds. Do not remove.

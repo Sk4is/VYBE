@@ -2213,6 +2213,33 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     (async () => {
       try {
+        let oauthRedirectOutcome: string | null = null;
+        if (typeof window !== 'undefined') {
+          try {
+            const url = new URL(window.location.href);
+            oauthRedirectOutcome = url.searchParams.get('spotify_auth');
+            const hadRedirectFlag =
+              window.sessionStorage.getItem('vybe_spotify_oauth_redirect') === '1';
+            if (hadRedirectFlag) {
+              window.sessionStorage.removeItem('vybe_spotify_oauth_redirect');
+            }
+            if (oauthRedirectOutcome) {
+              url.searchParams.delete('spotify_auth');
+              const cleanSearch = url.searchParams.toString();
+              window.history.replaceState(
+                {},
+                '',
+                `${url.pathname}${cleanSearch ? `?${cleanSearch}` : ''}${url.hash}`
+              );
+            }
+            if (oauthRedirectOutcome === 'success' || hadRedirectFlag) {
+              await clearAllPersistentCache();
+            }
+          } catch {
+            // Ignore URL/storage parsing issues
+          }
+        }
+
         const res = await fetch('/api/auth/me', {
           credentials: 'include',
           cache: 'no-store',
@@ -2226,6 +2253,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           };
           if (body.authenticated && body.user) {
             await hydrateUserAccount(body.user);
+            if (oauthRedirectOutcome === 'error') {
+              setPlaybackError(
+                translate(
+                  (body.user && settingsRef.current?.language) || 'es',
+                  'playback.errSpotifyAuthFailed'
+                )
+              );
+            }
           } else {
             setUser(null);
           }

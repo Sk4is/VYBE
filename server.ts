@@ -775,6 +775,18 @@ function renderOAuthPopupHtml(payload: {
 }): string {
   const safeMsg = payload.message.replace(/[<>&"']/g, '');
   const safeTargetOrigin = payload.targetOrigin || '';
+  const isSuccess = payload.type === 'SPOTIFY_AUTH_SUCCESS';
+  let returnUrl = `/?spotify_auth=${isSuccess ? 'success' : 'error'}`;
+  if (safeTargetOrigin) {
+    try {
+      const parsed = new URL(safeTargetOrigin);
+      if (parsed.protocol === 'https:' || parsed.protocol === 'http:') {
+        returnUrl = `${parsed.origin}/?spotify_auth=${isSuccess ? 'success' : 'error'}`;
+      }
+    } catch {
+      // Fall back to relative root path
+    }
+  }
   const serializedPayload = JSON.stringify({
     type: payload.type,
     message: payload.message,
@@ -784,36 +796,56 @@ function renderOAuthPopupHtml(payload: {
     /</g,
     '\\u003c'
   );
-  const isSuccess = payload.type === 'SPOTIFY_AUTH_SUCCESS';
+  const serializedReturnUrl = JSON.stringify(returnUrl).replace(/</g, '\\u003c');
+  const safeHref = returnUrl.replace(/[<>"']/g, '');
   return `<!doctype html>
-<html lang="en">
+<html lang="es">
 <head>
   <meta charset="utf-8">
-  <meta name="viewport" content="width=device-width,initial-scale=1">
-  <title>VYBE Spotify Authorization</title>
+  <meta name="viewport" content="width=device-width,initial-scale=1,viewport-fit=cover">
+  <meta name="theme-color" content="#08070D">
+  <title>VYBE · Spotify</title>
 </head>
-<body style="background:#090b10;color:#e4e4e7;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100vh;margin:0">
-  <div style="text-align:center;padding:28px;max-width:380px;border:1px solid rgba(255,255,255,0.1);border-radius:20px;background:rgba(255,255,255,0.04)">
+<body style="background:#08070D;color:#F8F7FF;font-family:system-ui,-apple-system,sans-serif;display:flex;align-items:center;justify-content:center;min-height:100dvh;margin:0;padding:16px">
+  <div style="text-align:center;padding:28px;max-width:380px;width:100%;border:1px solid rgba(185,174,255,0.16);border-radius:20px;background:#14111F">
     <div style="font-size:12px;letter-spacing:0.18em;text-transform:uppercase;color:${isSuccess ? '#6ee7b7' : '#fda4af'};margin-bottom:10px">
       ${isSuccess ? 'Spotify Connected' : 'Spotify Authorization'}
     </div>
-    <p style="font-size:14px;line-height:1.55;margin:0 0 16px 0">${safeMsg}</p>
-    <button type="button" onclick="window.close()" style="background:rgba(255,255,255,0.12);color:#fff;border:1px solid rgba(255,255,255,0.18);border-radius:10px;padding:8px 14px;font-size:12px;cursor:pointer">
-      Close Window
-    </button>
+    <p style="font-size:14px;line-height:1.55;margin:0 0 18px 0;color:#e4e4e7">${safeMsg}</p>
+    <div style="display:flex;gap:10px;justify-content:center;flex-wrap:wrap">
+      <a id="vybe-return-link" href="${safeHref}" style="display:inline-flex;align-items:center;justify-content:center;background:#4A3BD1;color:#F8F7FF;text-decoration:none;border-radius:12px;padding:10px 18px;font-size:13px;font-weight:600">
+        Volver a VYBE · Return to VYBE
+      </a>
+      <button id="vybe-close-btn" type="button" onclick="window.close()" style="background:rgba(255,255,255,0.1);color:#F8F7FF;border:1px solid rgba(255,255,255,0.16);border-radius:12px;padding:10px 16px;font-size:12px;cursor:pointer">
+        Cerrar
+      </button>
+    </div>
   </div>
   <script>
     (function () {
       var msg = ${serializedPayload};
       var targetOrigin = ${serializedTargetOrigin} || window.location.origin;
+      var returnUrl = ${serializedReturnUrl};
+      var hasOpener = false;
       try {
         if (window.opener && !window.opener.closed) {
+          hasOpener = true;
           window.opener.postMessage(msg, targetOrigin);
         }
       } catch (e) {}
-      setTimeout(function () {
-        try { window.close(); } catch (e) {}
-      }, ${isSuccess ? '220' : '1800'});
+      if (hasOpener) {
+        setTimeout(function () {
+          try { window.close(); } catch (e) {}
+        }, ${isSuccess ? '220' : '1800'});
+      } else {
+        var closeBtn = document.getElementById('vybe-close-btn');
+        if (closeBtn) closeBtn.style.display = 'none';
+        ${
+          isSuccess
+            ? 'setTimeout(function () { window.location.replace(returnUrl); }, 240);'
+            : ''
+        }
+      }
     })();
   </script>
 </body>
@@ -4804,6 +4836,21 @@ async function createServer() {
     }
   });
 
+  // Ensure PWA manifest & service worker headers stay valid across dev & prod
+  app.use((req: Request, res: Response, next) => {
+    if (req.path === '/manifest.webmanifest' || req.path === '/manifest.json') {
+      res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
+      res.setHeader('Cache-Control', 'no-cache');
+    } else if (
+      req.path === '/sw.js' ||
+      req.path === '/dev-sw.js' ||
+      req.path === '/registerSW.js'
+    ) {
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    }
+    next();
+  });
+
   // Vite dev middleware or static production build
   if (!IS_PROD) {
     const { createServer: createViteServer } = await import('vite');
@@ -4814,8 +4861,40 @@ async function createServer() {
     app.use(vite.middlewares);
   } else {
     const distDir = path.resolve(__dirname, 'dist');
-    app.use(express.static(distDir));
-    app.get('*', (_req: Request, res: Response) => {
+    app.use(
+      express.static(distDir, {
+        setHeaders(res, filePath) {
+          const base = path.basename(filePath);
+          if (base === 'manifest.webmanifest' || base === 'manifest.json') {
+            res.setHeader(
+              'Content-Type',
+              'application/manifest+json; charset=utf-8'
+            );
+            res.setHeader('Cache-Control', 'no-cache');
+          } else if (
+            base === 'sw.js' ||
+            base === 'registerSW.js' ||
+            base === 'index.html'
+          ) {
+            res.setHeader(
+              'Cache-Control',
+              'no-cache, no-store, must-revalidate'
+            );
+          } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
+            res.setHeader(
+              'Cache-Control',
+              'public, max-age=31536000, immutable'
+            );
+          }
+        },
+      })
+    );
+    app.get('*', (req: Request, res: Response) => {
+      if (req.path.startsWith('/api/') || req.path.startsWith('/auth/')) {
+        res.status(404).json({ error: 'NOT_FOUND' });
+        return;
+      }
+      res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
       res.sendFile(path.join(distDir, 'index.html'));
     });
   }

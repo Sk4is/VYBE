@@ -185,12 +185,51 @@ export async function startSpotifyAuthPopup(options?: {
       // Ignore
     }
 
+    const isStandalonePwa =
+      window.matchMedia('(display-mode: standalone)').matches ||
+      window.matchMedia('(display-mode: fullscreen)').matches ||
+      (window.navigator as { standalone?: boolean }).standalone === true;
+    const uaLower = window.navigator.userAgent.toLowerCase();
+    const isIosDevice =
+      /iphone|ipad|ipod/.test(uaLower) ||
+      (window.navigator.platform === 'MacIntel' &&
+        window.navigator.maxTouchPoints > 1);
+    const isMobileUa =
+      isIosDevice || /android|mobile|tablet/.test(uaLower);
+
+    // On iOS installed PWAs, window.open opens SFSafariViewController without window.opener,
+    // trapping users on a blank close page. Redirecting the PWA window keeps OAuth seamless.
+    if (isStandalonePwa && isIosDevice) {
+      try {
+        window.sessionStorage.setItem('vybe_spotify_oauth_redirect', '1');
+      } catch {
+        // Ignore sessionStorage restrictions
+      }
+      window.location.assign(data.url);
+      return {
+        ok: true,
+        message: translate(lang, 'settings.spotifyOpening'),
+      };
+    }
+
     const popup = window.open(
       data.url,
       'vybe_spotify_oauth',
       'width=520,height=680,menubar=no,toolbar=no'
     );
     if (!popup) {
+      if (isStandalonePwa || isMobileUa) {
+        try {
+          window.sessionStorage.setItem('vybe_spotify_oauth_redirect', '1');
+        } catch {
+          // Ignore sessionStorage restrictions
+        }
+        window.location.assign(data.url);
+        return {
+          ok: true,
+          message: translate(lang, 'settings.spotifyOpening'),
+        };
+      }
       return {
         ok: false,
         message: translate(lang, 'playback.errSpotifyPopupBlocked'),
@@ -210,6 +249,7 @@ export async function startSpotifyAuthPopup(options?: {
         window.clearTimeout(timeout);
         window.clearInterval(closedPoll);
         window.removeEventListener('message', onMsg);
+        document.removeEventListener('visibilitychange', onVisibilityCheck);
       };
 
       const finish = (result: {
@@ -222,6 +262,47 @@ export async function startSpotifyAuthPopup(options?: {
         cleanup();
         resolve(result);
       };
+
+      const onVisibilityCheck = async () => {
+        if (settled || document.visibilityState !== 'visible' || !authState) {
+          return;
+        }
+        try {
+          const chk = await fetch(
+            `/api/spotify/auth/check?state=${encodeURIComponent(authState)}`,
+            { credentials: 'include', cache: 'no-store' }
+          );
+          if (!chk.ok) return;
+          const outcome = (await chk.json()) as {
+            status?: 'pending' | 'success' | 'error';
+            message?: string;
+            displayName?: string | null;
+          };
+          const curLang = getActiveLang();
+          if (outcome.status === 'success') {
+            await deletePersistentCacheByPrefix('sp:');
+            finish({
+              ok: true,
+              message: outcome.displayName
+                ? translate(curLang, 'playback.errSpotifyConnectedAs', {
+                    name: outcome.displayName,
+                  })
+                : outcome.message ||
+                  translate(curLang, 'playback.errSpotifyConnected'),
+            });
+          } else if (outcome.status === 'error') {
+            finish({
+              ok: false,
+              message:
+                outcome.message ||
+                translate(curLang, 'playback.errSpotifyAuthFailed'),
+            });
+          }
+        } catch {
+          // Ignore transient polling error on focus
+        }
+      };
+      document.addEventListener('visibilitychange', onVisibilityCheck);
 
       const timeout = window.setTimeout(() => {
         finish({
