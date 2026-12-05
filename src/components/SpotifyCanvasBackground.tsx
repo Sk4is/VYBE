@@ -137,7 +137,7 @@ export function SpotifyCanvasBackground() {
             </div>
             <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${showVideo && showForeground ? 'opacity-100' : 'opacity-0'}`}>
               <div
-                className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none ${
+                className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
                   isOriginal ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
                   : isLateral ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
                   : isStage ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
