@@ -134,7 +134,10 @@ export async function lookupAuthorizedCanvasDetailed(
       .map(c => ({ candidate: c, rank: scoreCanvasCandidate(c, { ...query, trackId }) }))
       .filter(x => x.rank >= 80 && safeCanvasVideoUrl(x.candidate.videoUrl))
       .sort((a, b) => b.rank - a.rank);
-    if (!matches.length || (matches.length > 1 && matches[0].rank === matches[1].rank)) return canvasResult(null, 'not-found', endpoint);
+    if (!matches.length || (matches.length > 1 && matches[0].rank === matches[1].rank))
+      return url.pathname === '/api/canvas/lookup'
+        ? lookupStaticCanvasCatalog({ ...query, trackId }, signal)
+        : canvasResult(null, 'not-found', endpoint);
     const selected = safeCanvasVideoUrl(matches[0].candidate.videoUrl);
     if (selected) cache.set(key, selected);
     return canvasResult(selected, selected ? 'ready' : 'not-found', endpoint);
