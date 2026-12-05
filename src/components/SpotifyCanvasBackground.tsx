@@ -79,19 +79,17 @@ export function SpotifyCanvasBackground() {
   const frameStyle = isOriginal
     ? { width: 'min(46vw, 48vh, 470px)', height: 'min(82vh, 760px)' }
     : isLateral
-      ? { width: 'min(29vw, 41vh, 390px)', height: 'min(70vh, 700px)' }
+      ? { width: 'min(25vw, 39vh, 370px)', height: 'min(70vh, 700px)' }
       : isStage
-        ? { width: 'min(76vw, 122vh)', height: 'min(68vh, 680px)' }
+        ? { width: 'min(76vw, 122vh)', height: 'min(60vh, 600px)' }
         : { width: '100%', height: '100%' };
-  const framePosition = isLateral
-    ? 'translateX(min(31vw, 350px))'
-    : 'none';
+  const framePosition = 'none';
   const featherMask = isOriginal
     ? 'linear-gradient(to bottom, transparent 0%, black 9%, black 88%, transparent 100%)'
     : isLateral
       ? 'radial-gradient(ellipse 75% 67% at center, black 64%, transparent 100%)'
       : isStage
-        ? 'linear-gradient(to right, transparent 0%, black 24%, black 76%, transparent 100%)'
+        ? 'linear-gradient(to right, transparent 0%, black 8%, black 92%, transparent 100%)'
         : undefined;
 
   return (
@@ -135,7 +133,7 @@ export function SpotifyCanvasBackground() {
               {isDiffuse && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.48)_0%,transparent_80%)]" />}
               {isStage && <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-black/50" />}
             </div>
-            <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${showVideo && showForeground ? 'opacity-100' : 'opacity-0'}`}>
+            <div className={`absolute inset-0 flex items-center transition-opacity duration-700 ${isLateral ? 'justify-end pr-[max(3vw,24px)]' : 'justify-center'} ${isStage ? 'pt-[12vh]' : ''} ${showVideo && showForeground ? 'opacity-100' : 'opacity-0'} max-sm:!justify-center max-sm:!p-0 max-sm:!opacity-100`}>
               <div
                 className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
                   isOriginal ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
@@ -148,6 +146,7 @@ export function SpotifyCanvasBackground() {
                   transform: framePosition,
                   ...(featherMask ? { maskImage: featherMask, WebkitMaskImage: featherMask } : {}),
                 }}>
+                {(isStage || layout === 'fullscreen') && <video src={videoUrl} autoPlay loop muted playsInline preload="metadata" aria-hidden="true" className="absolute inset-0 h-full w-full scale-125 object-cover blur-[35px] opacity-50" />}
                 <video key={videoUrl} src={videoUrl} autoPlay loop muted playsInline preload="auto"
                   onCanPlay={() => setReadyUrl(videoUrl)}
                   onPlaying={() => setPlayingUrl(videoUrl)}
@@ -155,8 +154,8 @@ export function SpotifyCanvasBackground() {
                   onWaiting={() => setPlayingUrl(null)}
                   onPause={() => setPlayingUrl(null)}
                   onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
-                  className="h-full w-full object-cover" />
-                {isStage && <div className="absolute inset-0 bg-black/25" />}
+                  className={`h-full w-full ${isStage || layout === 'fullscreen' ? 'object-contain' : 'object-cover'}`} />
+                {isStage && <div className="absolute inset-0 bg-black/15" />}
               </div>
             </div>
           </>
