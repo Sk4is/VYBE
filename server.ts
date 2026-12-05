@@ -988,7 +988,9 @@ async function createServer() {
     // Optional Canvas Downloader HTML lookup. Explicit opt-in is required because
     // technical accessibility does not establish permission for automated reuse.
     // The browser never contacts the third-party site or receives credentials.
-    if (trackId && process.env.VYBE_CANVAS_DOWNLOADER_ENABLED === 'true' &&
+    // Experimental discovery is restricted to the user's local instance.
+    // Do not turn this on for a publicly deployed VYBE instance.
+    if (isLocalRequest && trackId && process.env.VYBE_CANVAS_DOWNLOADER_ENABLED === 'true' &&
         process.env.VYBE_CANVAS_DOWNLOADER_PERMISSION_CONFIRMED === 'true' &&
         !candidates.length) {
       try {
