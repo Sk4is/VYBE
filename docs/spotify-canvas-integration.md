@@ -81,3 +81,11 @@ The endpoint must accept query parameters `trackId`, `isrc`, `title`, `artist`, 
 Only configure a partner after confirming its contract explicitly permits muted, looping, UI-free background playback. Do not configure YouTube embeds, Apple Music promotional previews, Spotify private endpoints, or a provider that only licenses audio. Provider secrets must never use `VITE_` variables. Without a configured provider, the animated artwork remains the default. A successful build does not verify video rights or actual coverage.
 
 **Status:** partner adapter implemented, but no licensed video partner credentials or actual matching video have been supplied or verified.
+
+## Local automatic discovery (experimental, opt-in)
+
+The server has an experimental HTML-based Canvas Downloader discovery path, keyed by the exact Spotify track ID. It runs only for requests made to `localhost` or `127.0.0.1`, only if both `VYBE_CANVAS_DOWNLOADER_ENABLED=true` and `VYBE_CANVAS_DOWNLOADER_PERMISSION_CONFIRMED=true` are set, and only if no authorized catalogue or partner video was found. The permission flag is an explicit declaration that you have verified permission; personal use alone does not establish that permission.
+
+The flower video is a separate smoke test, controlled by `VYBE_CANVAS_DEMO_ENABLED=true`, and only maps to the Creeping test track. Disable that flag to avoid overriding discovery for that song.
+
+This is not a Spotify-supported API and can fail if the third-party website changes, blocks requests, or lacks a Canvas. The code does not upload or redistribute video files, but playing third-party videos can still require authorization. Never enable the discovery route on a public deployment.
