@@ -7,7 +7,14 @@ import { canvasBelongsToCurrentTrack, extractSpotifyTrackId, lookupAuthorizedCan
  * This is a muted, decorative video or animated *real album artwork*.
  * No YouTube embeds, stock footage or thematic videos.
  */
-type CanvasLayout = 'original' | 'ambient' | 'fullscreen';
+type CanvasLayout = 'original' | 'lateral' | 'diffuse' | 'stage' | 'fullscreen';
+const LAYOUT_OPTIONS: { id: CanvasLayout; label: string }[] = [
+  { id: 'original', label: 'Original' },
+  { id: 'lateral', label: 'Lateral' },
+  { id: 'diffuse', label: 'Difuso' },
+  { id: 'stage', label: 'Escenario' },
+  { id: 'fullscreen', label: 'Fullscreen' },
+];
 const CANVAS_LAYOUT_KEY = 'vybe_canvas_desktop_layout_v1';
 
 export function SpotifyCanvasBackground() {
@@ -16,7 +23,7 @@ export function SpotifyCanvasBackground() {
     ? (extractSpotifyTrackId(currentTrack.spotifyId) || extractSpotifyTrackId(currentTrack.id)) : null;
   const canvasModeEnabled = settings.visualMode === 'canvas-lyrics' || settings.backgroundMode === 'video';
   const [layout, setLayout] = useState<CanvasLayout>(() => {
-    try { const saved = localStorage.getItem(CANVAS_LAYOUT_KEY); return saved === 'ambient' || saved === 'fullscreen' ? saved : 'original'; }
+    try { const saved = localStorage.getItem(CANVAS_LAYOUT_KEY); return LAYOUT_OPTIONS.some(option => option.id === saved) ? saved as CanvasLayout : 'original'; }
     catch { return 'original'; }
   });
   const changeLayout = (next: CanvasLayout) => {
@@ -64,22 +71,38 @@ export function SpotifyCanvasBackground() {
   const showVideo = Boolean(videoUrl && readyUrl === videoUrl && playingUrl === videoUrl && failedUrl !== videoUrl);
   const artwork = currentTrack?.officialArtwork || currentTrack?.artwork || null;
 
-  const portraitFrame = layout !== 'fullscreen';
   const isOriginal = layout === 'original';
-  const isAmbient = layout === 'ambient';
+  const isLateral = layout === 'lateral';
+  const isDiffuse = layout === 'diffuse';
+  const isStage = layout === 'stage';
+  const showForeground = !isDiffuse;
   const frameStyle = isOriginal
     ? { width: 'min(46vw, 48vh, 470px)', height: 'min(82vh, 760px)' }
-    : { width: 'min(56vw, 58vh, 580px)', height: 'min(88vh, 830px)' };
+    : isLateral
+      ? { width: 'min(29vw, 41vh, 390px)', height: 'min(70vh, 700px)' }
+      : isStage
+        ? { width: 'min(76vw, 122vh)', height: 'min(68vh, 680px)' }
+        : { width: '100%', height: '100%' };
+  const framePosition = isLateral
+    ? 'translateX(min(31vw, 350px))'
+    : 'none';
+  const featherMask = isOriginal
+    ? 'linear-gradient(to bottom, transparent 0%, black 9%, black 88%, transparent 100%)'
+    : isLateral
+      ? 'radial-gradient(ellipse 75% 67% at center, black 64%, transparent 100%)'
+      : isStage
+        ? 'linear-gradient(to right, transparent 0%, black 24%, black 76%, transparent 100%)'
+        : undefined;
 
   return (
     <>
       {visible && showVideo && (
-        <div className="fixed top-14 right-4 z-[45] hidden sm:flex items-center gap-1 rounded-full border border-white/15 bg-black/55 p-1 shadow-xl backdrop-blur-xl" role="group" aria-label="Desktop Canvas layout">
-          {(['original', 'ambient', 'fullscreen'] as const).map((option) => (
-            <button key={option} type="button" onClick={() => changeLayout(option)}
-              aria-pressed={layout === option}
-              className={`pointer-events-auto rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${layout === option ? 'bg-white/25 text-white' : 'text-white/65 hover:bg-white/10 hover:text-white'}`}>
-              {option === 'original' ? 'Original' : option === 'ambient' ? 'Ambient' : 'Fullscreen'}
+        <div className="fixed top-14 right-4 z-[45] hidden sm:flex max-w-[calc(100vw-2rem)] flex-wrap items-center justify-end gap-1 rounded-2xl border border-white/15 bg-black/65 p-1 shadow-xl backdrop-blur-xl" role="group" aria-label="Desktop Canvas layout">
+          {LAYOUT_OPTIONS.map((option) => (
+            <button key={option.id} type="button" onClick={() => changeLayout(option.id)}
+              aria-pressed={layout === option.id}
+              className={`pointer-events-auto rounded-full px-3 py-1.5 text-[11px] font-medium transition-colors ${layout === option.id ? 'bg-white/25 text-white' : 'text-white/65 hover:bg-white/10 hover:text-white'}`}>
+              {option.label}
             </button>
           ))}
         </div>
@@ -101,21 +124,30 @@ export function SpotifyCanvasBackground() {
         )}
         {visible && videoUrl && failedUrl !== videoUrl && (
           <>
-            {/* The same Canvas fills the desktop edges softly, without unrelated stock footage. */}
+            {/* The background always uses the same song's Canvas, not stock footage. */}
             <div className={`absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
               <video src={videoUrl} autoPlay loop muted playsInline preload="metadata" aria-hidden="true"
-                className={`h-full w-full scale-125 object-cover saturate-125 ${isAmbient ? 'blur-[30px] opacity-80' : isOriginal ? 'blur-[70px] opacity-65' : 'blur-[65px] opacity-30'}`} />
-              <div className={`absolute inset-0 ${isAmbient ? 'bg-black/20' : isOriginal ? 'bg-black/30' : 'bg-black/10'}`} />
+                className={`h-full w-full scale-125 object-cover saturate-125 transition-all duration-700 ${
+                  isDiffuse ? 'blur-[24px] opacity-90' : isStage ? 'blur-[45px] opacity-65' : isLateral ? 'blur-[60px] opacity-50' : isOriginal ? 'blur-[70px] opacity-65' : 'blur-[65px] opacity-30'
+                }`} />
+              <div className={`absolute inset-0 transition-colors duration-700 ${isDiffuse ? 'bg-black/45' : isLateral ? 'bg-black/45' : 'bg-black/30'}`} />
+              {isLateral && <div className="absolute inset-0 bg-gradient-to-r from-black/60 via-black/45 to-transparent" />}
+              {isDiffuse && <div className="absolute inset-0 bg-[radial-gradient(ellipse_at_center,rgba(0,0,0,0.48)_0%,transparent_80%)]" />}
+              {isStage && <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-black/50" />}
             </div>
-            <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${showVideo ? 'opacity-100' : 'opacity-0'}`}>
-              <div className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!border-0 max-sm:!shadow-none ${
-                isOriginal
-                  ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
-                  : isAmbient
-                    ? 'rounded-[30px] border border-white/10 shadow-[0_0_110px_30px_rgba(0,0,0,0.35)]'
-                    : 'h-full w-full'
-              }`}
-                style={portraitFrame ? { ...frameStyle, ...(isOriginal ? { maskImage: 'linear-gradient(to bottom, transparent 0%, black 9%, black 88%, transparent 100%)', WebkitMaskImage: 'linear-gradient(to bottom, transparent 0%, black 9%, black 88%, transparent 100%)' } : {}) } : undefined}>
+            <div className={`absolute inset-0 flex items-center justify-center transition-opacity duration-700 ${showVideo && showForeground ? 'opacity-100' : 'opacity-0'}`}>
+              <div
+                className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none ${
+                  isOriginal ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
+                  : isLateral ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
+                  : isStage ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
+                  : 'h-full w-full'
+                }`}
+                style={{
+                  ...frameStyle,
+                  transform: framePosition,
+                  ...(featherMask ? { maskImage: featherMask, WebkitMaskImage: featherMask } : {}),
+                }}>
                 <video key={videoUrl} src={videoUrl} autoPlay loop muted playsInline preload="auto"
                   onCanPlay={() => setReadyUrl(videoUrl)}
                   onPlaying={() => setPlayingUrl(videoUrl)}
@@ -124,8 +156,7 @@ export function SpotifyCanvasBackground() {
                   onPause={() => setPlayingUrl(null)}
                   onError={() => { setFailedUrl(videoUrl); setReadyUrl(null); setPlayingUrl(null); }}
                   className="h-full w-full object-cover" />
-                {isAmbient && <div className="absolute inset-0 rounded-[inherit] ring-1 ring-inset ring-white/15" />}
-                {isOriginal && <div className="absolute inset-x-0 bottom-0 h-24 bg-gradient-to-t from-black/20 to-transparent" />}
+                {isStage && <div className="absolute inset-0 bg-black/25" />}
               </div>
             </div>
           </>
