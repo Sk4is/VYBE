@@ -24,7 +24,7 @@ import {
 } from 'lucide-react';
 import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useVybe } from '../context/VybeContext';
+import { usePlaybackTime, useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { TranslationKey } from '../i18n/translations';
 import { formatTime } from '../services/musicProvider';
@@ -82,12 +82,12 @@ export function PlaybackProgressBar({
 }) {
   const {
     currentTrack,
-    currentTime,
     duration,
     seek,
     activePlaybackBarConfig,
     activePalette,
   } = useVybe();
+  const currentTime = usePlaybackTime(!previewMode, 180);
   const { t } = useTranslation();
 
   const cfg = configOverride ?? activePlaybackBarConfig;
@@ -200,6 +200,51 @@ export function PlaybackProgressBar({
   );
 }
 
+function IntegratedProgressStrip({
+  hasTrack,
+  duration,
+  previewMode,
+  primaryRgb,
+  accentRgb,
+  glowRgb,
+  glowAlpha,
+}: {
+  hasTrack: boolean;
+  duration: number;
+  previewMode: boolean;
+  primaryRgb: string;
+  accentRgb: string;
+  glowRgb: string;
+  glowAlpha: number;
+}) {
+  const currentTime = usePlaybackTime(!previewMode, 200);
+  const safeDuration = hasTrack && duration > 0 ? duration : previewMode ? 214 : 0;
+  const safeTime = hasTrack ? currentTime : previewMode ? 82 : 0;
+  const progressPct =
+    safeDuration > 0
+      ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100))
+      : 0;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute top-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none"
+    >
+      <div
+        className="h-full transition-[width] duration-100"
+        style={{
+          width: `${progressPct}%`,
+          background: `linear-gradient(90deg, rgba(${primaryRgb}, 0.9), rgb(${accentRgb}))`,
+          boxShadow:
+            glowAlpha > 0.05
+              ? `0 0 10px rgba(${glowRgb}, ${glowAlpha.toFixed(2)})`
+              : undefined,
+        }}
+      />
+    </div>
+  );
+}
+
 export function PlaybackControlsCapsule({
   embedded = false,
   configOverride,
@@ -211,7 +256,6 @@ export function PlaybackControlsCapsule({
 }) {
   const {
     currentTrack,
-    currentTime,
     duration,
     queue,
     isPlaying,
@@ -279,14 +323,6 @@ export function PlaybackControlsCapsule({
   const activeVol = isMuted ? 0 : settings.volume;
   const canPlayOrControl = Boolean(currentTrack) || queue.length > 0;
 
-  const safeDuration =
-    currentTrack && duration > 0 ? duration : previewMode ? 214 : 0;
-  const safeTime = currentTrack ? currentTime : previewMode ? 82 : 0;
-  const progressPct =
-    safeDuration > 0
-      ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100))
-      : 0;
-
   const artistDisplay = currentTrack
     ? currentTrack.featuredArtists &&
       currentTrack.featuredArtists.length > 0 &&
@@ -324,9 +360,10 @@ export function PlaybackControlsCapsule({
   const surfaceAlpha = isTransparentFloat
     ? 0
     : Math.max(0.03, Math.min(0.95, 1 - cfg.transparency / 100));
-  const blurPx = isTransparentFloat
+  const rawBlurPx = isTransparentFloat
     ? 0
     : Math.round((cfg.glassIntensity / 100) * 32);
+  const blurPx = isMobileViewport ? Math.min(16, rawBlurPx) : rawBlurPx;
   const sheenAlpha = isTransparentFloat
     ? 0
     : Math.max(0.03, (cfg.glassIntensity / 100) * 0.24);
@@ -380,7 +417,7 @@ export function PlaybackControlsCapsule({
   const containerStyle: React.CSSProperties = {
     borderRadius: cornerRadiusCss,
     ...(isMobileViewport
-      ? { minHeight: `${Math.max(50, Math.min(56, cfg.heightPx))}px` }
+      ? { minHeight: `${Math.max(48, Math.min(52, cfg.heightPx))}px` }
       : { height: `${cfg.heightPx}px` }),
     ...(embedded && !previewMode
       ? { width: '100%' }
@@ -489,22 +526,15 @@ export function PlaybackControlsCapsule({
     >
       {/* Integrated hairline progress strip along top border when selected */}
       {cfg.progressStyle === 'integrated' && (
-        <div
-          aria-hidden="true"
-          className="absolute top-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none"
-        >
-          <div
-            className="h-full transition-[width] duration-100"
-            style={{
-              width: `${progressPct}%`,
-              background: `linear-gradient(90deg, rgba(${rgb.primary}, 0.9), rgb(${rgb.accent}))`,
-              boxShadow:
-                glowAlpha > 0.05
-                  ? `0 0 10px rgba(${rgb.glow}, ${glowAlpha.toFixed(2)})`
-                  : undefined,
-            }}
-          />
-        </div>
+        <IntegratedProgressStrip
+          hasTrack={Boolean(currentTrack)}
+          duration={duration}
+          previewMode={previewMode}
+          primaryRgb={rgb.primary}
+          accentRgb={rgb.accent}
+          glowRgb={rgb.glow}
+          glowAlpha={glowAlpha}
+        />
       )}
 
       {/* Left: Artwork, Track Info, Favorite & Playlist */}
@@ -565,7 +595,7 @@ export function PlaybackControlsCapsule({
                   aria-label={
                     liked ? t('common.removeFavorite') : t('common.favorite')
                   }
-                  className={`hidden min-[380px]:inline-flex items-center justify-center p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
+                  className={`hidden min-[400px]:inline-flex items-center justify-center p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
                     liked
                       ? 'text-rose-400 hover:bg-white/10'
                       : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
@@ -982,14 +1012,14 @@ export function PlaybackControlsCapsule({
           <div className="fixed inset-0 z-[125] sm:hidden flex flex-col justify-end">
             <div
               onClick={() => setMobileMoreOpen(false)}
-              className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+              className="absolute inset-0 bg-black/75"
             />
             <div
               role="dialog"
               aria-label={t('player.moreControls')}
               data-testid="mobile-player-options-sheet"
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full rounded-t-3xl bg-[#0b0d16]/96 backdrop-blur-2xl border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto vybe-scroll space-y-4 shadow-2xl"
+              className="relative w-full rounded-t-3xl bg-[#0b0d16]/96 backdrop-blur-md border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto vybe-scroll space-y-4 shadow-2xl"
             >
               {/* Sheet Header */}
               <div className="flex items-center justify-between gap-3">

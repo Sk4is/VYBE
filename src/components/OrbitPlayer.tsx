@@ -1,7 +1,7 @@
 import { Disc3, Pause, Play } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
-import { useVybe } from '../context/VybeContext';
+import { usePlaybackTime, useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import {
   fetchSpotifyAlbum,
@@ -17,13 +17,81 @@ interface OrbitTrackNode {
   contextIdx: number;
 }
 
+function OrbitProgressRing({
+  duration,
+  glowRgb,
+  seek,
+  ariaLabel,
+}: {
+  duration: number;
+  glowRgb: [number, number, number];
+  seek: (seconds: number) => void;
+  ariaLabel: string;
+}) {
+  const currentTime = usePlaybackTime(true, 180);
+  const progress =
+    duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
+  const ringRadius = 92;
+  const circumference = 2 * Math.PI * ringRadius;
+  const dashOffset = circumference * (1 - progress);
+  const [r, g, b] = glowRgb;
+
+  const handleRingClick = (e: React.MouseEvent<SVGSVGElement>) => {
+    if (duration <= 0) return;
+    const rect = e.currentTarget.getBoundingClientRect();
+    const cx = rect.left + rect.width / 2;
+    const cy = rect.top + rect.height / 2;
+    const dx = e.clientX - cx;
+    const dy = e.clientY - cy;
+    let angle = Math.atan2(dy, dx) + Math.PI / 2;
+    if (angle < 0) angle += Math.PI * 2;
+    seek((angle / (Math.PI * 2)) * duration);
+  };
+
+  return (
+    <svg
+      viewBox="0 0 200 200"
+      onClick={handleRingClick}
+      role="slider"
+      aria-label={ariaLabel}
+      aria-valuemin={0}
+      aria-valuemax={Math.round(duration)}
+      aria-valuenow={Math.round(currentTime)}
+      className="absolute inset-0 w-full h-full -rotate-90 cursor-pointer"
+    >
+      <circle
+        cx="100"
+        cy="100"
+        r={ringRadius}
+        fill="none"
+        stroke="rgba(255,255,255,0.14)"
+        strokeWidth="3.5"
+      />
+      <circle
+        cx="100"
+        cy="100"
+        r={ringRadius}
+        fill="none"
+        stroke="rgb(var(--vybe-accent))"
+        strokeWidth="3.5"
+        strokeLinecap="round"
+        strokeDasharray={circumference}
+        strokeDashoffset={dashOffset}
+        style={{
+          filter: `drop-shadow(0 0 8px rgba(${r}, ${g}, ${b}, 0.78))`,
+          transition: 'stroke-dashoffset 180ms linear',
+        }}
+      />
+    </svg>
+  );
+}
+
 export function OrbitPlayer() {
   const {
     currentTrack,
     activePalette,
     isPlaying,
     togglePlay,
-    currentTime,
     duration,
     seek,
     queue,
@@ -379,25 +447,6 @@ export function OrbitPlayer() {
     }
   };
 
-  const progress =
-    duration > 0 ? Math.min(1, Math.max(0, currentTime / duration)) : 0;
-
-  const ringRadius = 92;
-  const circumference = 2 * Math.PI * ringRadius;
-  const dashOffset = circumference * (1 - progress);
-
-  const handleRingClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (!settings.orbitProgressRing || duration <= 0) return;
-    const rect = e.currentTarget.getBoundingClientRect();
-    const cx = rect.left + rect.width / 2;
-    const cy = rect.top + rect.height / 2;
-    const dx = e.clientX - cx;
-    const dy = e.clientY - cy;
-    let angle = Math.atan2(dy, dx) + Math.PI / 2;
-    if (angle < 0) angle += Math.PI * 2;
-    seek((angle / (Math.PI * 2)) * duration);
-  };
-
   const centerArtwork =
     centerTrack?.officialArtwork || centerTrack?.artwork || '';
   const centerTitle = centerTrack?.title || t('player.readyToPlay');
@@ -405,18 +454,19 @@ export function OrbitPlayer() {
 
   // Compute matched orbital dimensions so top/bottom radial labels stay cleanly inside the field
   // without colliding with contextLabel above, central metadata below, or adjacent ring covers.
-  const isCompactField = fieldSizePx < 385;
-  const nodeSizePx = fieldSizePx < 330 ? 44 : isCompactField ? 46 : 52;
+  const isCompactField = fieldSizePx < 360;
+  const nodeSizePx = fieldSizePx < 290 ? 38 : fieldSizePx < 330 ? 42 : isCompactField ? 46 : 52;
   const centerRingPx = Math.round(
-    Math.max(144, Math.min(200, fieldSizePx * 0.44))
+    Math.max(122, Math.min(200, fieldSizePx * 0.43))
   );
   const centerArtPx = Math.round(centerRingPx * 0.79);
-  const minSafeRadius = centerRingPx / 2 + nodeSizePx / 2 + 16;
-  const maxSafeRadiusForLabels = fieldSizePx / 2 - nodeSizePx / 2 - 38;
+  const minSafeRadius = centerRingPx / 2 + nodeSizePx / 2 + (isCompactField ? 10 : 16);
+  const maxSafeRadiusForLabels =
+    fieldSizePx / 2 - nodeSizePx / 2 - (isCompactField ? 6 : 38);
   const radiusPx = Math.round(
     Math.max(
       minSafeRadius,
-      Math.min(158, fieldSizePx * 0.35, maxSafeRadiusForLabels)
+      Math.min(158, fieldSizePx * 0.36, maxSafeRadiusForLabels)
     )
   );
 
@@ -590,40 +640,12 @@ export function OrbitPlayer() {
           style={{ width: centerRingPx, height: centerRingPx }}
         >
           {settings.orbitProgressRing && (
-            <svg
-              viewBox="0 0 200 200"
-              onClick={handleRingClick}
-              role="slider"
-              aria-label={t('orbit.dragScrub')}
-              aria-valuemin={0}
-              aria-valuemax={Math.round(duration)}
-              aria-valuenow={Math.round(currentTime)}
-              className="absolute inset-0 w-full h-full -rotate-90 cursor-pointer"
-            >
-              <circle
-                cx="100"
-                cy="100"
-                r={ringRadius}
-                fill="none"
-                stroke="rgba(255,255,255,0.14)"
-                strokeWidth="3.5"
-              />
-              <circle
-                cx="100"
-                cy="100"
-                r={ringRadius}
-                fill="none"
-                stroke="rgb(var(--vybe-accent))"
-                strokeWidth="3.5"
-                strokeLinecap="round"
-                strokeDasharray={circumference}
-                strokeDashoffset={dashOffset}
-                style={{
-                  filter: `drop-shadow(0 0 8px rgba(${r}, ${g}, ${b}, 0.78))`,
-                  transition: 'stroke-dashoffset 120ms linear',
-                }}
-              />
-            </svg>
+            <OrbitProgressRing
+              duration={duration}
+              glowRgb={activePalette.glow}
+              seek={seek}
+              ariaLabel={t('orbit.dragScrub')}
+            />
           )}
 
           <button

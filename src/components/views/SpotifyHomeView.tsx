@@ -131,7 +131,7 @@ export function SpotifyHomeView() {
   // Unauthenticated state: clean Spotify sign-in invitation
   if (!spotifyStatus?.authenticated) {
     return (
-      <div className="w-full h-full overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]">
+      <div className="w-full h-full overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(68px,calc(env(safe-area-inset-top,0px)+64px))] sm:pt-[76px] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]">
         <div className="max-w-3xl mx-auto min-h-[60dvh] flex items-center justify-center">
           <div className="w-full vybe-glass-floating rounded-3xl p-6 sm:p-10 text-center space-y-5">
             <div className="w-16 h-16 rounded-2xl mx-auto flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
@@ -176,7 +176,7 @@ export function SpotifyHomeView() {
   }
 
   return (
-    <div className="w-full h-full overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]">
+    <div className="w-full h-full overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(68px,calc(env(safe-area-inset-top,0px)+64px))] sm:pt-[76px] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]">
       <div className="max-w-6xl mx-auto space-y-6 sm:space-y-8">
         {/* Header Bar */}
         <div className="flex flex-wrap items-end justify-between gap-4">

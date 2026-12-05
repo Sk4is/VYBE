@@ -56,6 +56,8 @@ export function SpotifyCanvasBackground() {
     setMenuInteracting,
     isPlaying,
     isUiHidden,
+    isMobileViewport,
+    setIsCanvasVideoCoveringStage,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -298,6 +300,14 @@ export function SpotifyCanvasBackground() {
   const isDiffuse = layout === 'diffuse';
   const isStage = layout === 'stage';
   const showForeground = !isDiffuse;
+
+  const coversStage = Boolean(
+    visible && showVideo && (isMobileViewport || isDiffuse || layout === 'fullscreen')
+  );
+  useEffect(() => {
+    setIsCanvasVideoCoveringStage(coversStage);
+    return () => setIsCanvasVideoCoveringStage(false);
+  }, [coversStage, setIsCanvasVideoCoveringStage]);
   const frameStyle = isOriginal
     ? { width: 'min(46vw, 48vh, 470px)', height: 'min(82vh, 760px)' }
     : isLateral
@@ -322,7 +332,7 @@ export function SpotifyCanvasBackground() {
           onMouseLeave={() => setControlsHovered(false)}
           onFocus={() => setControlsFocused(true)}
           onBlur={() => setControlsFocused(false)}
-          className={`fixed top-[calc(env(safe-area-inset-top,0px)+52px)] sm:top-[54px] right-2.5 sm:right-5 z-[38] flex flex-col items-end gap-1 transition-opacity duration-300 ${
+          className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[56px] right-2.5 sm:right-5 z-[38] flex flex-col items-end gap-1 transition-opacity duration-300 ${
             controlsAutoHidden && !mobileSheetOpen && !showDiagnostics
               ? 'opacity-0 pointer-events-none'
               : 'opacity-100 pointer-events-auto'
@@ -460,7 +470,7 @@ export function SpotifyCanvasBackground() {
           <div className="fixed inset-0 z-[135] sm:hidden flex flex-col justify-end">
             <div
               onClick={() => setMobileSheetOpen(false)}
-              className="absolute inset-0 bg-black/55 backdrop-blur-sm"
+              className="absolute inset-0 bg-black/70"
             />
             <div
               role="dialog"
@@ -468,7 +478,7 @@ export function SpotifyCanvasBackground() {
               aria-label={t('canvasBg.title')}
               data-testid="mobile-canvas-controls-sheet"
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full rounded-t-3xl bg-[#0e0c18]/96 backdrop-blur-2xl border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] space-y-3.5 shadow-2xl"
+              className="relative w-full rounded-t-3xl bg-[#0e0c18]/96 backdrop-blur-md border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] space-y-3.5 shadow-2xl"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
@@ -603,14 +613,15 @@ export function SpotifyCanvasBackground() {
         >
           {visible && videoUrl && failedUrl !== videoUrl && (
             <>
-              <div
-                className={`hidden sm:block absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${
-                  showVideo ? 'opacity-100' : 'opacity-0'
-                }`}
-              >
-                <video
-                  ref={backdropRef}
-                  src={videoUrl}
+              {!isMobileViewport && (
+                <div
+                  className={`hidden sm:block absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${
+                    showVideo ? 'opacity-100' : 'opacity-0'
+                  }`}
+                >
+                  <video
+                    ref={backdropRef}
+                    src={videoUrl}
                   autoPlay={isPlaying}
                   loop
                   muted
@@ -644,6 +655,7 @@ export function SpotifyCanvasBackground() {
                   <div className="absolute inset-0 bg-gradient-to-r from-black/50 via-transparent to-black/50" />
                 )}
               </div>
+              )}
 
               <div
                 className={`absolute inset-0 flex items-center transition-opacity duration-700 ${

@@ -421,7 +421,7 @@ function VybeShell() {
         {/* Discreet Floating Back Button below Header (only when backward navigation is available) */}
         {canGoBack && activeView !== 'home' && isNormalMode && (
           <div
-            className={`fixed top-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] sm:top-[64px] left-3 sm:left-7 z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
+            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[64px] left-3 sm:left-7 z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
               isUiHidden ? 'opacity-0' : 'opacity-100'
             }`}
           >

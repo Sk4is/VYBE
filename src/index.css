@@ -471,3 +471,29 @@ input[type='range'].vybe-slider:hover::-webkit-slider-thumb {
   animation-iteration-count: 1 !important;
   transition-duration: 0.001ms !important;
 }
+
+@media (max-width: 767px) {
+  .vybe-glass,
+  .vybe-glass-floating,
+  .vybe-glass-curved-bar,
+  .vybe-glass-curved-panel {
+    backdrop-filter: blur(14px) saturate(135%);
+    -webkit-backdrop-filter: blur(14px) saturate(135%);
+  }
+
+  .vybe-glass-strong {
+    backdrop-filter: blur(18px) saturate(140%);
+    -webkit-backdrop-filter: blur(18px) saturate(140%);
+  }
+
+  .vybe-glass-subtle {
+    backdrop-filter: blur(10px) saturate(130%);
+    -webkit-backdrop-filter: blur(10px) saturate(130%);
+  }
+
+  .vybe-glass-curved-bar,
+  .vybe-glass-curved-bar:hover {
+    transform: none;
+  }
+}
+

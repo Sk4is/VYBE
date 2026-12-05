@@ -781,7 +781,7 @@ export function SettingsView() {
       initial={draft.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(2.25rem,calc(env(safe-area-inset-bottom,0px)+1.5rem))] sm:pb-12"
     >
       <div className="max-w-4xl mx-auto vybe-glass-floating rounded-3xl p-4 sm:p-8 space-y-6 sm:space-y-7">
         {/* Header + Sticky Unified Save / Discard / Reset Action Bar + Category Tabs */}

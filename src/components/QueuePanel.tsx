@@ -2192,7 +2192,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             closeContextMenu();
             setIsQueueOpen(false);
           }}
-          className="absolute inset-0 bg-black/65 backdrop-blur-sm"
+          className="absolute inset-0 bg-black/75"
         />
         <div className="relative mx-2.5 mt-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] mb-[max(14px,calc(env(safe-area-inset-bottom,0px)+12px))] h-[min(78dvh,640px)] pointer-events-auto">
           {panelCard}

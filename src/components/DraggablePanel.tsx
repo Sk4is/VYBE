@@ -42,12 +42,26 @@ export function DraggablePanel({
   const [isMobileViewport, setIsMobileViewport] = useState(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [isShortLandscape, setIsShortLandscape] = useState(() =>
+    typeof window !== 'undefined'
+      ? window.innerHeight <= 480 && window.innerWidth < 1024
+      : false
+  );
 
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    const onResize = () => {
+      setIsMobileViewport(window.innerWidth < 768);
+      setIsShortLandscape(
+        window.innerHeight <= 480 && window.innerWidth < 1024
+      );
+    };
     window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
+    window.addEventListener('orientationchange', onResize, { passive: true });
+    return () => {
+      window.removeEventListener('resize', onResize);
+      window.removeEventListener('orientationchange', onResize);
+    };
   }, []);
 
   const geom = getModuleGeometry(moduleId);
@@ -243,7 +257,7 @@ export function DraggablePanel({
     settings.mobileLayoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
   );
   const useMobileBottomDock =
-    isMobileViewport &&
+    (isMobileViewport || isShortLandscape) &&
     !isEditingLayout &&
     !hasCustomMobileGeom &&
     (moduleId === 'controls' || moduleId === 'progress');
@@ -255,16 +269,23 @@ export function DraggablePanel({
 
   const effectiveTopCss = useMobileBottomDock
     ? 'auto'
-    : isMobileViewport &&
+    : (isMobileViewport || isShortLandscape) &&
         !isEditingLayout &&
-        (moduleId === 'controls' || moduleId === 'progress')
-      ? `calc(${geom.yPct}% - env(safe-area-inset-bottom, 0px) * 0.65)`
-      : `${geom.yPct}%`;
+        !hasCustomMobileGeom &&
+        moduleId === 'clock'
+      ? isShortLandscape
+        ? `max(${geom.yPct}%, calc(env(safe-area-inset-top, 0px) + 88px))`
+        : `max(${geom.yPct}%, calc(env(safe-area-inset-top, 0px) + 108px))`
+      : isMobileViewport &&
+          !isEditingLayout &&
+          (moduleId === 'controls' || moduleId === 'progress')
+        ? `calc(${geom.yPct}% - env(safe-area-inset-bottom, 0px) * 0.65)`
+        : `${geom.yPct}%`;
 
   const effectiveBottomCss = useMobileBottomDock
     ? moduleId === 'controls'
-      ? 'calc(env(safe-area-inset-bottom, 0px) + 8px)'
-      : 'calc(env(safe-area-inset-bottom, 0px) + 66px)'
+      ? 'calc(env(safe-area-inset-bottom, 0px) + 6px)'
+      : 'calc(env(safe-area-inset-bottom, 0px) + 64px)'
     : undefined;
 
   const responsiveWidthStyle = useMobileBottomDock
@@ -303,7 +324,7 @@ export function DraggablePanel({
           moduleId === 'controls'
             ? undefined
             : useMobileBottomDock && moduleId === 'progress'
-              ? '24px'
+              ? '22px'
               : `${hPct}%`,
         minHeight:
           moduleId === 'controls' ? responsiveMinHeightStyle : undefined,

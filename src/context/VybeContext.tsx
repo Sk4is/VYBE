@@ -1074,6 +1074,7 @@ interface VybeContextValue {
     lastUpdatedPerfMs: number;
     sourceType: 'spotify' | 'local' | 'none';
   };
+  subscribePlaybackTiming: (listener: () => void) => () => void;
   audioAnalyserAvailable: boolean;
   playLocalAudioFile: (file: File) => void;
   playLocalMediaFile: (file: File) => void;
@@ -1168,6 +1169,8 @@ interface VybeContextValue {
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
   isMobileViewport: boolean;
+  isCanvasVideoCoveringStage: boolean;
+  setIsCanvasVideoCoveringStage: (covering: boolean) => void;
 
   // Unsaved Settings Navigation Guard
   settingsDirty: boolean;
@@ -1394,8 +1397,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   queueIndexRef.current = queueIndex;
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
-  const [currentTime, setCurrentTime] = useState<number>(0);
+  const playbackTimeRef = useRef<number>(0);
+  const timingListenersRef = useRef<Set<() => void>>(new Set());
   const [duration, setDuration] = useState<number>(0);
+  const [isCanvasVideoCoveringStage, setIsCanvasVideoCoveringStage] =
+    useState<boolean>(false);
   const [shuffle, setShuffle] = useState<boolean>(false);
   const [repeat, setRepeat] = useState<RepeatMode>('all');
   const [isMuted, setIsMuted] = useState<boolean>(false);
@@ -2914,12 +2920,55 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   });
   playbackTimingRef.current = {
     isPlaying,
-    currentTime,
+    currentTime: playbackTimeRef.current,
     duration,
     trackSeed: currentTrack?.id || 'idle',
-    lastUpdatedPerfMs: typeof performance !== 'undefined' ? performance.now() : 0,
+    lastUpdatedPerfMs:
+      typeof performance !== 'undefined' ? performance.now() : 0,
     sourceType: currentTrack?.sourceType ?? 'none',
   };
+
+  const notifyTimingListeners = useCallback(() => {
+    timingListenersRef.current.forEach((listener) => {
+      try {
+        listener();
+      } catch {
+        // Ignore subscriber listener errors
+      }
+    });
+  }, []);
+
+  const subscribePlaybackTiming = useCallback((listener: () => void) => {
+    timingListenersRef.current.add(listener);
+    return () => {
+      timingListenersRef.current.delete(listener);
+    };
+  }, []);
+
+  const setCurrentTime = useCallback(
+    (nextOrUpdater: number | ((prev: number) => number)) => {
+      const nextRaw =
+        typeof nextOrUpdater === 'function'
+          ? nextOrUpdater(playbackTimeRef.current)
+          : nextOrUpdater;
+      const next = Number.isFinite(nextRaw) ? Math.max(0, nextRaw) : 0;
+      const changed =
+        Math.abs(next - playbackTimeRef.current) >= 0.01 ||
+        (next === 0 && playbackTimeRef.current !== 0);
+      playbackTimeRef.current = next;
+      playbackTimingRef.current.currentTime = next;
+      playbackTimingRef.current.lastUpdatedPerfMs =
+        typeof performance !== 'undefined' ? performance.now() : 0;
+      if (changed) {
+        notifyTimingListeners();
+      }
+    },
+    [notifyTimingListeners]
+  );
+
+  useEffect(() => {
+    notifyTimingListeners();
+  }, [isPlaying, duration, currentTrack?.id, notifyTimingListeners]);
 
   const getPlaybackTimingSnapshot = useCallback(
     () => playbackTimingRef.current,
@@ -4748,7 +4797,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const active = currentTrackRef.current;
     if (!active) return;
     clearSdkNearEndTimer();
-    if (currentTime > 3) {
+    if (playbackTimeRef.current > 3) {
       if (active.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(0);
@@ -4874,7 +4923,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setCurrentTrackId(prevId);
   }, [
     clearSdkNearEndTimer,
-    currentTime,
+    setCurrentTime,
     getTrackById,
     playOnConnectDevice,
     startSpotifyPlayback,
@@ -7213,7 +7262,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     showQueueNotice,
     refreshSpotifyRemoteQueue,
     isPlaying,
-    currentTime,
+    currentTime: playbackTimeRef.current,
     duration,
     shuffle,
     repeat,
@@ -7254,6 +7303,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     updateTrackMetadataOverride,
     readAudioBands,
     getPlaybackTimingSnapshot,
+    subscribePlaybackTiming,
     audioAnalyserAvailable,
     playLocalMediaFile: loadLocalMediaFile,
     playLocalAudioFile: loadLocalMediaFile,
@@ -7302,6 +7352,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setVisibilityMode,
     activePalette,
     isMobileViewport,
+    isCanvasVideoCoveringStage,
+    setIsCanvasVideoCoveringStage,
     settingsDirty,
     setSettingsDirty,
     registerSettingsGuard,
@@ -7378,4 +7430,58 @@ export function useVybe(): VybeContextValue {
     throw new Error('useVybe must be used within a VybeProvider');
   }
   return ctx;
+}
+
+export function usePlaybackTime(active = true, throttleMs = 150): number {
+  const { getPlaybackTimingSnapshot, subscribePlaybackTiming } = useVybe();
+  const [timeSec, setTimeSec] = useState<number>(
+    () => getPlaybackTimingSnapshot().currentTime
+  );
+  const lastEmitMsRef = useRef<number>(0);
+  const shownTimeRef = useRef<number>(timeSec);
+  const pendingTimerRef = useRef<number | null>(null);
+
+  useEffect(() => {
+    if (!active) return;
+
+    const flush = () => {
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+      const next = getPlaybackTimingSnapshot().currentTime;
+      lastEmitMsRef.current = performance.now();
+      shownTimeRef.current = next;
+      setTimeSec((prev) => (Math.abs(prev - next) < 0.01 ? prev : next));
+    };
+
+    flush();
+
+    const unsub = subscribePlaybackTiming(() => {
+      const latest = getPlaybackTimingSnapshot().currentTime;
+      const now = performance.now();
+      const jumpDetected =
+        latest === 0 || Math.abs(latest - shownTimeRef.current) > 0.85;
+      const elapsed = now - lastEmitMsRef.current;
+
+      if (jumpDetected || elapsed >= throttleMs) {
+        flush();
+      } else if (pendingTimerRef.current === null) {
+        pendingTimerRef.current = window.setTimeout(
+          flush,
+          Math.max(16, throttleMs - elapsed)
+        );
+      }
+    });
+
+    return () => {
+      unsub();
+      if (pendingTimerRef.current !== null) {
+        window.clearTimeout(pendingTimerRef.current);
+        pendingTimerRef.current = null;
+      }
+    };
+  }, [active, throttleMs, getPlaybackTimingSnapshot, subscribePlaybackTiming]);
+
+  return timeSec;
 }

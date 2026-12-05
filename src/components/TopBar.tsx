@@ -322,7 +322,7 @@ export function TopBar() {
                   exit={settings.reducedMotion ? undefined : { opacity: 0 }}
                   transition={{ duration: 0.2 }}
                   onClick={closeMobileMenu}
-                  className="absolute inset-0 bg-[#08070D]/78 backdrop-blur-md"
+                  className="absolute inset-0 bg-[#08070D]/85"
                 />
 
                 <motion.aside
