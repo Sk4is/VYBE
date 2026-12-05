@@ -46,15 +46,18 @@ music playback, library, queue, or lyrics functionality.
 
 ## Static fallback implemented
 
-When the default Express `/api/canvas/lookup` is missing (404/405),
+When the default Express `/api/canvas/lookup` has no matching candidates, is missing (404/405),
 returns SPA HTML rather than the expected JSON, or cannot be reached,
 the frontend now checks `/canvas-catalog.json`. Vite copies
 `public/canvas-catalog.json` into the built site. This lets a static
 AI Studio deployment display track-matched videos **without an Express
 server**, provided that authorized MP4 URLs have been added to the catalog.
 
-The committed catalog is deliberately `[]`. It does not contain
-Spotify Canvas CDN links or copied third-party media. Without a
-licensed media source, this deployment continues to show the reactive
-background. The diagnostic now distinguishes a missing backend from
-a working-but-empty static catalog.
+The static catalog currently contains five exact Spotify Track ID to Canvas MP4
+URL mappings previously verified in local testing. These are externally hosted
+Spotify media URLs, not copied or rehosted video files. Their continued
+availability, browser playback in Google AI Studio, and permission for public
+use have **not** been verified. Do not treat successful local playback as
+proof of a license. Tracks without a match continue to use the reactive
+background. The diagnostic distinguishes a missing backend from a working-but-
+empty lookup.
