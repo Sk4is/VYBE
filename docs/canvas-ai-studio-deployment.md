@@ -43,3 +43,18 @@ validate access and licensing. Never put provider secrets in `VITE_*` variables.
 Do not turn on the experimental Canvas Downloader in a public deployment without
 appropriate permissions. This branch does not enable it or modify unrelated
 music playback, library, queue, or lyrics functionality.
+
+## Static fallback implemented
+
+When the default Express `/api/canvas/lookup` is missing (404/405),
+returns SPA HTML rather than the expected JSON, or cannot be reached,
+the frontend now checks `/canvas-catalog.json`. Vite copies
+`public/canvas-catalog.json` into the built site. This lets a static
+AI Studio deployment display track-matched videos **without an Express
+server**, provided that authorized MP4 URLs have been added to the catalog.
+
+The committed catalog is deliberately `[]`. It does not contain
+Spotify Canvas CDN links or copied third-party media. Without a
+licensed media source, this deployment continues to show the reactive
+background. The diagnostic now distinguishes a missing backend from
+a working-but-empty static catalog.
