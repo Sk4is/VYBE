@@ -985,13 +985,12 @@ async function createServer() {
         }
       } catch { /* Unavailable provider: preserve animated artwork fallback */ }
     }
-    // Optional Canvas Downloader HTML lookup. Explicit opt-in is required because
-    // technical accessibility does not establish permission for automated reuse.
+    // Experimental Canvas Downloader HTML lookup, explicitly opted in by the local user.
+    // Third-party video access does not imply a license for public redistribution.
     // The browser never contacts the third-party site or receives credentials.
     // Experimental discovery is restricted to the user's local instance.
     // Do not turn this on for a publicly deployed VYBE instance.
     if (isLocalRequest && trackId && process.env.VYBE_CANVAS_DOWNLOADER_ENABLED === 'true' &&
-        process.env.VYBE_CANVAS_DOWNLOADER_PERMISSION_CONFIRMED === 'true' &&
         !candidates.length) {
       try {
         const cacheKey = `canvas-downloader:${trackId}`;
