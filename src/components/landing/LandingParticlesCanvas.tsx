@@ -14,9 +14,9 @@ interface Particle {
 }
 
 const PARTICLE_COLORS = [
-  '185, 174, 255', // #B9AEFF soft lavender
-  '121, 105, 245', // #7969F5 bright accent purple
-  '74, 59, 209', // #4A3BD1 primary VYBE purple
+  '226, 232, 240', // silver mist
+  '148, 163, 184', // obsidian slate
+  '203, 213, 225', // cool pearl
 ];
 
 export function LandingParticlesCanvas() {
@@ -176,7 +176,7 @@ export function LandingParticlesCanvas() {
               ctx.beginPath();
               ctx.moveTo(a.x, a.y);
               ctx.lineTo(b.x, b.y);
-              ctx.strokeStyle = `rgba(121, 105, 245, ${fade * 0.13})`;
+              ctx.strokeStyle = `rgba(203, 213, 225, ${fade * 0.095})`;
               ctx.stroke();
             }
           }

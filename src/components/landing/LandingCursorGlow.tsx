@@ -97,7 +97,7 @@ export function LandingCursorGlow() {
       className="fixed top-0 left-0 w-[480px] h-[480px] rounded-full pointer-events-none z-[2] opacity-0 transition-opacity duration-500 hidden md:block will-change-transform"
       style={{
         background:
-          'radial-gradient(circle, rgba(121, 105, 245, 0.14) 0%, rgba(74, 59, 209, 0.07) 38%, transparent 72%)',
+          'radial-gradient(circle, rgba(226, 232, 240, 0.065) 0%, rgba(148, 163, 184, 0.028) 40%, transparent 72%)',
       }}
     />
   );
