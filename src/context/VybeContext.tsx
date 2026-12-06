@@ -15,6 +15,11 @@ import {
 } from '../services/colorEngine';
 import { fetchLyricsForTrack } from '../services/lyricsService';
 import {
+  computeMobileStatusBarThemeColor,
+  isMobileDeviceContext,
+} from '../services/mediaSessionService';
+import { useMobileMediaSession } from '../hooks/useMobileMediaSession';
+import {
   enqueueSpotifyPlaybackQueue,
   fetchSpotifyArtistProfile,
   fetchSpotifyCarouselPool,
@@ -102,6 +107,12 @@ import {
   LyricsCandidate,
   LyricsState,
   ManualQueueItem,
+  MobileCanvasLyricsConfig,
+  MobileLyricsAnimationStyle,
+  MobileLyricsEmphasis,
+  MobileLyricsPosition,
+  MobileLyricsSpacing,
+  MobileLyricsSpeed,
   MusicSourceFilter,
   PanelGeometry,
   PlaybackBarAccentSource,
@@ -203,6 +214,68 @@ export const VIDEO_SIZE_PRESETS: Record<
 
 const LANG_PREF_KEY = 'vybe_lang_choice_v2';
 
+export const DEFAULT_MOBILE_CANVAS_LYRICS: MobileCanvasLyricsConfig = {
+  fontSizeScale: 116,
+  lineSpacing: 'normal',
+  animationStyle: 'smooth-flow',
+  animationSpeed: 'normal',
+  emphasis: 'balanced',
+  position: 'center',
+};
+
+export function normalizeMobileCanvasLyricsConfig(
+  raw?: Partial<MobileCanvasLyricsConfig> | null
+): MobileCanvasLyricsConfig {
+  if (!raw || typeof raw !== 'object') {
+    return { ...DEFAULT_MOBILE_CANVAS_LYRICS };
+  }
+  const fontSizeScale =
+    typeof raw.fontSizeScale === 'number' && Number.isFinite(raw.fontSizeScale)
+      ? Math.round(Math.max(85, Math.min(150, raw.fontSizeScale)))
+      : DEFAULT_MOBILE_CANVAS_LYRICS.fontSizeScale;
+  const lineSpacing: MobileLyricsSpacing =
+    raw.lineSpacing === 'compact' ||
+    raw.lineSpacing === 'spacious' ||
+    raw.lineSpacing === 'normal'
+      ? raw.lineSpacing
+      : DEFAULT_MOBILE_CANVAS_LYRICS.lineSpacing;
+  const animationStyle: MobileLyricsAnimationStyle =
+    raw.animationStyle === 'smooth-flow' ||
+    raw.animationStyle === 'soft-fade' ||
+    raw.animationStyle === 'floating' ||
+    raw.animationStyle === 'focus' ||
+    raw.animationStyle === 'minimal'
+      ? raw.animationStyle
+      : DEFAULT_MOBILE_CANVAS_LYRICS.animationStyle;
+  const animationSpeed: MobileLyricsSpeed =
+    raw.animationSpeed === 'slow' ||
+    raw.animationSpeed === 'fast' ||
+    raw.animationSpeed === 'normal'
+      ? raw.animationSpeed
+      : DEFAULT_MOBILE_CANVAS_LYRICS.animationSpeed;
+  const emphasis: MobileLyricsEmphasis =
+    raw.emphasis === 'subtle' ||
+    raw.emphasis === 'strong' ||
+    raw.emphasis === 'balanced'
+      ? raw.emphasis
+      : DEFAULT_MOBILE_CANVAS_LYRICS.emphasis;
+  const position: MobileLyricsPosition =
+    raw.position === 'above-center' ||
+    raw.position === 'below-center' ||
+    raw.position === 'center'
+      ? raw.position
+      : DEFAULT_MOBILE_CANVAS_LYRICS.position;
+
+  return {
+    fontSizeScale,
+    lineSpacing,
+    animationStyle,
+    animationSpeed,
+    emphasis,
+    position,
+  };
+}
+
 const DEFAULT_SETTINGS: VybeSettings = {
   language: 'es',
   visualMode: 'normal',
@@ -242,6 +315,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   libraryPlaylistSort: 'recently-played',
   mobileLyricsOverlay: true,
   mobileNowPlayingMode: 'canvas',
+  mobileCanvasLyrics: { ...DEFAULT_MOBILE_CANVAS_LYRICS },
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -856,6 +930,9 @@ function normalizeVybeSettings(
           : true,
       mobileNowPlayingMode:
         parsed.mobileNowPlayingMode === 'lyrics-only' ? 'lyrics-only' : 'canvas',
+      mobileCanvasLyrics: normalizeMobileCanvasLyricsConfig(
+        parsed.mobileCanvasLyrics
+      ),
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -1316,6 +1393,7 @@ interface VybeContextValue {
 
   // Interface Visibility
   isUiHidden: boolean;
+  isImmersivePlayerView: boolean;
   autoHideDelayMs: number;
   revealControls: () => void;
   hideControlsManually: () => void;
@@ -1506,6 +1584,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   queueIndexRef.current = queueIndex;
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
+  const isPlayingRef = useRef<boolean>(false);
+  isPlayingRef.current = isPlaying;
   const playbackTimeRef = useRef<number>(0);
   const timingListenersRef = useRef<Set<() => void>>(new Set());
   const [duration, setDuration] = useState<number>(0);
@@ -1541,6 +1621,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [currentTrackId]);
   const closeMobileNowPlaying = useCallback(() => {
     setIsMobileNowPlayingOpen(false);
+    setAutoHidden(false);
+    setManualHidden(false);
   }, []);
   const [carouselIndex, setCarouselIndex] = useState<number>(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -5216,6 +5298,107 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     startSpotifyPlayback,
   ]);
 
+  const resumePlayback = useCallback(() => {
+    const active = currentTrackRef.current;
+    if (!active) return;
+    setPlaybackError(null);
+
+    if (active.sourceType === 'spotify') {
+      if (spotifyActiveModeRef.current === 'sdk') {
+        userPausedRef.current = null;
+        if (!isPlayingRef.current) {
+          void spotifySdkRef.current?.resume();
+          setIsPlaying(true);
+        }
+        return;
+      }
+      if (spotifyActiveModeRef.current === 'connect') {
+        const targetDeviceId = selectedConnectDeviceIdRef.current;
+        userPausedRef.current = null;
+        if (!isPlayingRef.current) {
+          spLastStateRef.current.wasPlaying = true;
+          spLastStateRef.current.lastPlayingWallMs = Date.now();
+          setIsPlaying(true);
+          void resumeSpotifyRemote(targetDeviceId).catch(() => {
+            void startSpotifyPlayback(active);
+          });
+        }
+        return;
+      }
+      if (spotifyActiveModeRef.current === 'preview' && previewAudioRef.current) {
+        const pAudio = previewAudioRef.current;
+        userPausedRef.current = null;
+        if (pAudio.paused) {
+          pAudio
+            .play()
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+        } else {
+          setIsPlaying(true);
+        }
+        return;
+      }
+      loadedSpotifyTrackIdRef.current = active.id;
+      void startSpotifyPlayback(active);
+      return;
+    }
+
+    const mediaEl: HTMLMediaElement | null = active.videoUrl
+      ? localVideoElRef.current
+      : audioRef.current;
+    if (!mediaEl) return;
+    ensureAudioAnalyser();
+    shouldAutoPlayLocalRef.current = true;
+    if (mediaEl.paused) {
+      mediaEl
+        .play()
+        .then(() => setIsPlaying(true))
+        .catch(() => setIsPlaying(false));
+    } else {
+      setIsPlaying(true);
+    }
+  }, [ensureAudioAnalyser, startSpotifyPlayback]);
+
+  const pausePlayback = useCallback(() => {
+    const active = currentTrackRef.current;
+    if (!active) return;
+
+    if (active.sourceType === 'spotify') {
+      if (spotifyActiveModeRef.current === 'sdk') {
+        userPausedRef.current = { trackId: active.id, atMs: Date.now() };
+        clearSdkNearEndTimer();
+        void spotifySdkRef.current?.pause();
+        setIsPlaying(false);
+        return;
+      }
+      if (spotifyActiveModeRef.current === 'connect') {
+        const targetDeviceId = selectedConnectDeviceIdRef.current;
+        userPausedRef.current = { trackId: active.id, atMs: Date.now() };
+        spLastStateRef.current.wasPlaying = false;
+        setIsPlaying(false);
+        void pauseSpotifyRemote(targetDeviceId).catch(() => {});
+        return;
+      }
+      if (spotifyActiveModeRef.current === 'preview' && previewAudioRef.current) {
+        userPausedRef.current = { trackId: active.id, atMs: Date.now() };
+        previewAudioRef.current.pause();
+        setIsPlaying(false);
+        return;
+      }
+      setIsPlaying(false);
+      return;
+    }
+
+    const mediaEl: HTMLMediaElement | null = active.videoUrl
+      ? localVideoElRef.current
+      : audioRef.current;
+    shouldAutoPlayLocalRef.current = false;
+    if (mediaEl && !mediaEl.paused) {
+      mediaEl.pause();
+    }
+    setIsPlaying(false);
+  }, [clearSdkNearEndTimer]);
+
   const playTrack = useCallback(
     (
       trackId: string,
@@ -6467,6 +6650,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (view !== 'home' && settings.visualMode !== 'normal') {
         setSettings((prev) => ({ ...prev, visualMode: 'normal' }));
       }
+      setAutoHidden(false);
+      setManualHidden(false);
     },
     [
       activeView,
@@ -6521,6 +6706,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedPlaylistId(last.playlistId);
       return prev.slice(0, -1);
     });
+    setAutoHidden(false);
+    setManualHidden(false);
   }, []);
 
   const goBack = useCallback(() => {
@@ -7169,9 +7356,48 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const manualHideTimestampRef = useRef<number>(0);
+  const lastAutoWakeTimestampRef = useRef<number>(0);
+  const autoHiddenRef = useRef<boolean>(false);
+  autoHiddenRef.current = autoHidden;
+
+  // Immersive auto-hide and manual UI hiding only operate inside supported immersive player views
+  // (home stage/visual modes or mobile fullscreen Now Playing). Never hide while browsing
+  // Library, Playlists, Search, Artist profiles, Album details, Favorites, Discover, Feed, or Settings.
+  const isImmersivePlayerView = Boolean(
+    (activeView === 'home' &&
+      (effectiveSettings.visualMode !== 'normal' ||
+        homeSurfaceMode === 'stage')) ||
+      (isMobileViewport && isMobileNowPlayingOpen)
+  );
+
+  // Immediately exit any hidden state whenever navigating away from an immersive player view,
+  // switching modes, opening a playlist, or opening/closing overlays.
+  useEffect(() => {
+    if (!isImmersivePlayerView || isEditingLayout || hasBlockingOverlay) {
+      setAutoHidden(false);
+      setManualHidden(false);
+    }
+  }, [isImmersivePlayerView, isEditingLayout, hasBlockingOverlay]);
 
   useEffect(() => {
-    if (autoHideDelayMs === 0 || isEditingLayout || hasBlockingOverlay || activeView === 'settings') {
+    setAutoHidden(false);
+    setManualHidden(false);
+  }, [
+    activeView,
+    homeSurfaceMode,
+    selectedPlaylistId,
+    isMobileNowPlayingOpen,
+    effectiveSettings.visualMode,
+    effectiveSettings.mobileNowPlayingMode,
+  ]);
+
+  useEffect(() => {
+    if (
+      autoHideDelayMs === 0 ||
+      !isImmersivePlayerView ||
+      isEditingLayout ||
+      hasBlockingOverlay
+    ) {
       setAutoHidden(false);
       return;
     }
@@ -7192,11 +7418,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
 
     const isSuspended = () => {
-      if (
-        menuInteracting ||
-        draggingSlider ||
-        isInputFocused()
-      ) {
+      if (menuInteracting || draggingSlider || isInputFocused()) {
         return true;
       }
       if (typeof document !== 'undefined') {
@@ -7227,6 +7449,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (performance.now() - manualHideTimestampRef.current < 450) {
         return;
       }
+      if (autoHiddenRef.current) {
+        lastAutoWakeTimestampRef.current = performance.now();
+      }
       setAutoHidden(false);
       scheduleHide();
     };
@@ -7240,6 +7465,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       ) {
         draggingSlider = true;
       }
+      if (autoHiddenRef.current) {
+        lastAutoWakeTimestampRef.current = performance.now();
+      }
       setAutoHidden(false);
       scheduleHide();
     };
@@ -7252,6 +7480,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
 
     const handleActivity = () => {
+      if (autoHiddenRef.current) {
+        lastAutoWakeTimestampRef.current = performance.now();
+      }
       setAutoHidden(false);
       scheduleHide();
     };
@@ -7282,37 +7513,57 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('focusin', handleFocusChange);
       window.removeEventListener('focusout', handleFocusChange);
     };
-  }, [autoHideDelayMs, menuInteracting, isEditingLayout, activeView, hasBlockingOverlay]);
+  }, [
+    autoHideDelayMs,
+    isImmersivePlayerView,
+    menuInteracting,
+    isEditingLayout,
+    hasBlockingOverlay,
+  ]);
 
   const revealControls = useCallback(() => {
+    lastAutoWakeTimestampRef.current = performance.now();
     setAutoHidden(false);
     setManualHidden(false);
   }, []);
 
   const hideControlsManually = useCallback(() => {
-    if (isEditingLayout) return;
+    if (!isImmersivePlayerView || isEditingLayout || hasBlockingOverlay) return;
+    // Prevent a tap that just woke the auto-hidden UI on pointerdown from immediately re-hiding on click.
+    if (performance.now() - lastAutoWakeTimestampRef.current < 450) return;
     manualHideTimestampRef.current = performance.now();
     if (autoHideDelayMs > 0) {
       setAutoHidden(true);
     } else {
       setManualHidden(true);
     }
-  }, [autoHideDelayMs, isEditingLayout]);
+  }, [autoHideDelayMs, isImmersivePlayerView, isEditingLayout, hasBlockingOverlay]);
 
   const isUiHidden =
-    isEditingLayout || hasBlockingOverlay || activeView === 'settings'
+    !isImmersivePlayerView || isEditingLayout || hasBlockingOverlay
       ? false
       : autoHideDelayMs > 0
         ? autoHidden
         : manualHidden;
 
   const toggleUiHidden = useCallback(() => {
+    if (!isImmersivePlayerView || isEditingLayout || hasBlockingOverlay) {
+      revealControls();
+      return;
+    }
     if (isUiHidden) {
       revealControls();
     } else {
       hideControlsManually();
     }
-  }, [isUiHidden, revealControls, hideControlsManually]);
+  }, [
+    isImmersivePlayerView,
+    isEditingLayout,
+    hasBlockingOverlay,
+    isUiHidden,
+    revealControls,
+    hideControlsManually,
+  ]);
 
   const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
 
@@ -8005,6 +8256,58 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setPendingLocalMigration(null);
   }, [user]);
 
+  const getCurrentPlaybackTimeForMedia = useCallback(
+    () => playbackTimeRef.current,
+    []
+  );
+
+  useMobileMediaSession({
+    enabled: Boolean(user),
+    isMobileViewport,
+    currentTrack,
+    isPlaying,
+    duration,
+    getCurrentTime: getCurrentPlaybackTimeForMedia,
+    subscribePlaybackTiming,
+    onPlay: resumePlayback,
+    onPause: pausePlayback,
+    onNextTrack: nextTrack,
+    onPrevTrack: prevTrack,
+    onSeek: seek,
+  });
+
+  // Dynamically match Android / mobile status-bar theme-color to the active screen & artwork palette
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const meta = document.querySelector<HTMLMetaElement>(
+      'meta[name="theme-color"]'
+    );
+    if (!meta) return;
+
+    if (!isMobileDeviceContext(isMobileViewport)) {
+      if (meta.content !== '#08070D') {
+        meta.content = '#08070D';
+      }
+      return;
+    }
+
+    const nextThemeColor = computeMobileStatusBarThemeColor({
+      isAuthenticated: Boolean(user),
+      hasTrack: Boolean(currentTrack),
+      activePalette,
+      isCanvasVideoActive: isCanvasVideoCoveringStage,
+    });
+    if (meta.content !== nextThemeColor) {
+      meta.content = nextThemeColor;
+    }
+  }, [
+    isMobileViewport,
+    user,
+    currentTrack,
+    activePalette,
+    isCanvasVideoCoveringStage,
+  ]);
+
   const value: VybeContextValue = {
     tracks,
     albums,
@@ -8200,6 +8503,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     toggleVideoWindowHidden,
     toggleVideoWindowMinimized,
     isUiHidden,
+    isImmersivePlayerView,
     autoHideDelayMs,
     revealControls,
     hideControlsManually,

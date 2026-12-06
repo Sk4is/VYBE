@@ -41,6 +41,7 @@ export function TopBar() {
     isEditingLayout,
     setIsEditingLayout,
     cancelPreviewLayoutPreset,
+    isImmersivePlayerView,
     hideControlsManually,
     user,
     spotifyStatus,
@@ -541,7 +542,7 @@ export function TopBar() {
                         <span className="truncate">{t('nav.editLayout')}</span>
                       </button>
 
-                      {activeView !== 'settings' && !isEditingLayout && (
+                      {isImmersivePlayerView && !isEditingLayout && (
                         <button
                           type="button"
                           onClick={() => {
@@ -627,10 +628,10 @@ export function TopBar() {
       <header
         className={`w-full pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] sm:pl-[max(20px,env(safe-area-inset-left,0px))] sm:pr-[max(20px,env(safe-area-inset-right,0px))] lg:pl-[max(28px,env(safe-area-inset-left,0px))] lg:pr-[max(28px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-1 sm:gap-4 z-30 transition-all duration-300 ${
           isUltraMinimal
-            ? 'bg-gradient-to-b from-black/50 via-black/15 to-transparent'
+            ? 'bg-gradient-to-b from-black/50 via-black/15 to-transparent max-md:from-black/22 max-md:via-black/5 max-md:to-transparent'
             : activeView === 'home' && homeSurfaceMode === 'stage' && settings.visualMode === 'normal'
-              ? 'bg-gradient-to-b from-black/60 via-black/20 to-transparent'
-              : 'bg-gradient-to-b from-black/85 via-black/55 to-transparent backdrop-blur-[6px]'
+              ? 'bg-gradient-to-b from-black/60 via-black/20 to-transparent max-md:from-black/24 max-md:via-black/6 max-md:to-transparent'
+              : 'bg-gradient-to-b from-black/85 via-black/55 to-transparent backdrop-blur-[6px] max-md:from-[#08070D]/38 max-md:via-[#08070D]/14 max-md:to-transparent max-md:backdrop-blur-[4px]'
         }`}
         style={
           isUltraMinimal

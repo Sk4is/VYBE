@@ -17,6 +17,7 @@ import { useTranslation } from '../i18n/useTranslation';
 import { searchManualLyrics } from '../services/lyricsService';
 import { formatTime } from '../services/musicProvider';
 import { LyricLine, LyricsCandidate, LyricStylePreset } from '../types/music';
+import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
 
 interface LyricsEngineProps {
   variant?: 'scrolling' | 'dimensional-3d';
@@ -908,6 +909,29 @@ export function LyricsEngine({
   }
 
   if (lyricsState.status === 'error') {
+    if (isCanvasVariant && isMobileViewport) {
+      return (
+        <div className="relative flex flex-col items-center justify-end h-full pb-2 px-4 text-center">
+          <div
+            aria-hidden={hideLyricsChrome}
+            className={`flex flex-col items-center gap-2 transition-[opacity,max-height] duration-[380ms] overflow-hidden ${
+              hideLyricsChrome
+                ? 'max-h-0 opacity-0 pointer-events-none'
+                : 'max-h-32 opacity-100'
+            }`}
+          >
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full vybe-glass-subtle text-[11px] text-zinc-200/90">
+              <AlertCircle className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+              <span className="truncate max-w-[220px]">
+                {t('lyrics.tempUnavailable')}
+              </span>
+            </div>
+            {renderUtilityControls()}
+          </div>
+          {renderPickerModal()}
+        </div>
+      );
+    }
     return (
       <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
         <div
@@ -992,6 +1016,31 @@ export function LyricsEngine({
   }
 
   if (!lines || lines.length === 0) {
+    if (isCanvasVariant && isMobileViewport) {
+      return (
+        <div className="relative flex flex-col items-center justify-end h-full pb-2 px-4 text-center">
+          <div
+            aria-hidden={hideLyricsChrome}
+            className={`flex flex-col items-center gap-2 transition-[opacity,max-height] duration-[380ms] overflow-hidden ${
+              hideLyricsChrome
+                ? 'max-h-0 opacity-0 pointer-events-none'
+                : 'max-h-32 opacity-100'
+            }`}
+          >
+            <div className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full vybe-glass-subtle text-[11px] text-zinc-200/90">
+              <MicOff className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+              <span className="truncate max-w-[220px]">
+                {lyricsState.instrumental
+                  ? t('lyrics.instrumental')
+                  : t('lyrics.notFound')}
+              </span>
+            </div>
+            {renderUtilityControls()}
+          </div>
+          {renderPickerModal()}
+        </div>
+      );
+    }
     return (
       <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
         <div
@@ -1038,6 +1087,41 @@ export function LyricsEngine({
   // STAGE LYRICS (Canvas + Lyrics mode): Measured Dynamic Non-Overlapping Layout
   // ===========================================================================
   if (variant === 'dimensional-3d') {
+    if (isMobileViewport) {
+      return (
+        <div
+          data-lyrics-style={`mobile-${settings.mobileCanvasLyrics?.animationStyle ?? 'smooth-flow'}`}
+          className="relative w-full h-full flex flex-col min-h-0 select-none"
+        >
+          <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+            <MobileCanvasLyricsStage
+              trackId={currentTrack.id}
+              lines={lines}
+              plainLyrics={lyricsState.plainLyrics}
+              lyricsOffset={lyricsOffset}
+              reducedMotion={settings.reducedMotion}
+              config={settings.mobileCanvasLyrics}
+              seek={seek}
+            />
+          </div>
+
+          <div
+            data-testid="lyrics-sync-toolbar"
+            aria-hidden={hideLyricsChrome}
+            className={`shrink-0 flex items-center justify-center z-30 overflow-hidden transition-[max-height,opacity,padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              hideLyricsChrome
+                ? 'max-h-0 opacity-0 pt-0 pb-0 px-3 pointer-events-none'
+                : 'max-h-20 opacity-100 pt-2 pb-1 px-3'
+            }`}
+          >
+            {renderUtilityControls()}
+          </div>
+
+          {renderOffsetPopover()}
+          {renderPickerModal()}
+        </div>
+      );
+    }
     const isCurvedCarousel = lyricStyle === 'curved-carousel';
     const visibleOffsets = isCurvedCarousel
       ? [-3, -2, -1, 0, 1, 2, 3]

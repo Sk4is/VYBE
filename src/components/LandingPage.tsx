@@ -102,7 +102,7 @@ export function LandingPage() {
       <LandingCursorGlow />
 
       {/* Clean 3-Zone Top Navigation Header */}
-      <header className="sticky top-0 z-50 w-full backdrop-blur-xl bg-[#06070A]/75 border-b border-white/[0.08] pt-[env(safe-area-inset-top,0px)]">
+      <header className="sticky top-0 z-50 w-full backdrop-blur-xl bg-[#06070A]/75 max-md:bg-[#06070A]/45 border-b border-white/[0.08] pt-[env(safe-area-inset-top,0px)]">
         <div className="max-w-7xl mx-auto pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(2rem,env(safe-area-inset-left,0px))] sm:pr-[max(2rem,env(safe-area-inset-right,0px))] h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
           {/* Zone 1: VYBE Logo */}
           <a

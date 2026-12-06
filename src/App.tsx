@@ -223,6 +223,7 @@ function VybeShell() {
     goBack,
     navigateTo,
     isUiHidden,
+    isImmersivePlayerView,
     autoHideDelayMs,
     isEditingLayout,
     setIsEditingLayout,
@@ -238,8 +239,14 @@ function VybeShell() {
     spotifyCompatibility,
     isQueueOpen,
     isMobileViewport,
+    isMobileNowPlayingOpen,
   } = useVybe();
-  const stageTapRef = useRef<{ x: number; y: number; pointerType: string } | null>(null);
+  const stageTapRef = useRef<{
+    x: number;
+    y: number;
+    pointerType: string;
+    wasHidden: boolean;
+  } | null>(null);
   const { t, presetCopy } = useTranslation();
 
   const presetMeta =
@@ -344,12 +351,12 @@ function VybeShell() {
   }`;
 
   const interactiveTapExclusionSelector =
-    'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="dialog"], [data-no-immersive="true"]';
+    'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="listbox"], [role="option"], [role="dialog"], [data-portal-menu="true"], [data-no-immersive="true"]';
 
   return (
     <div
       onPointerDown={(e) => {
-        if (isEditingLayout || activeView === 'settings') {
+        if (isEditingLayout || isMobileNowPlayingOpen || (!isImmersivePlayerView && !isUiHidden)) {
           stageTapRef.current = null;
           return;
         }
@@ -362,26 +369,28 @@ function VybeShell() {
           x: e.clientX,
           y: e.clientY,
           pointerType: e.pointerType,
+          wasHidden: isUiHidden,
         };
       }}
       onClick={(e) => {
         const start = stageTapRef.current;
         stageTapRef.current = null;
-        if (!start || isEditingLayout || activeView === 'settings') return;
-        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return;
+        if (!start || isEditingLayout || isMobileNowPlayingOpen) return;
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 8) return;
         const target = e.target as HTMLElement | null;
         if (target?.closest(interactiveTapExclusionSelector)) return;
-        if (isUiHidden) {
+        if (start.wasHidden || isUiHidden) {
           revealControls();
         } else if (
-          start.pointerType === 'touch' ||
-          isMobileViewport ||
-          settings.visibilityMode === 'manual-immersive'
+          isImmersivePlayerView &&
+          (start.pointerType === 'touch' ||
+            isMobileViewport ||
+            settings.visibilityMode === 'manual-immersive')
         ) {
           hideControlsManually();
         }
       }}
-      className={`relative w-full h-[100dvh] overflow-hidden bg-[#040509] ${
+      className={`relative w-full h-[100dvh] max-md:fixed max-md:inset-0 max-md:h-auto max-md:min-h-[100dvh] overflow-hidden bg-[#040509] ${
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
     >
@@ -395,14 +404,8 @@ function VybeShell() {
       <LayoutEditorStage activeModules={presetMeta.modules}>
         {/* Center Stage Layer (fixed inset-0 z-20) — smoothly crossfades without unmounting background, video, or playback bar */}
         <main
-          className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out ${
-            isModularHome ? 'pointer-events-none' : ''
-          } ${
-            !isHomeNormal && isNormalMode && isUiHidden
-              ? 'opacity-0 pointer-events-none'
-              : isModularHome
-                ? 'opacity-100'
-                : 'opacity-100 pointer-events-auto'
+          className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out opacity-100 ${
+            isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
               {settings.reducedMotion ? (
@@ -568,7 +571,7 @@ function VybeShell() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={settings.reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
-            className={`fixed top-[62px] right-3 sm:right-7 z-[195] max-w-[min(360px,calc(100vw-24px))] px-3.5 py-2.5 rounded-2xl vybe-glass-strong flex items-center gap-2.5 text-xs shadow-2xl pointer-events-auto ${
+            className={`fixed top-[max(62px,calc(env(safe-area-inset-top,0px)+58px))] right-3 sm:right-7 z-[195] max-w-[min(360px,calc(100vw-24px))] px-3.5 py-2.5 rounded-2xl vybe-glass-strong flex items-center gap-2.5 text-xs shadow-2xl pointer-events-auto ${
               queueNotice.type === 'error'
                 ? 'border border-rose-400/35 text-rose-100'
                 : queueNotice.type === 'success'
@@ -681,7 +684,7 @@ function VybeRoot() {
 
   if (authLoading) {
     return (
-      <div className="w-full h-[100dvh] bg-[#08070D] flex items-center justify-center">
+      <div className="w-full h-[100dvh] max-md:fixed max-md:inset-0 max-md:h-auto max-md:min-h-[100dvh] bg-[#08070D] flex items-center justify-center">
         <div className="flex flex-col items-center gap-3.5">
           <VybeLogo size="lg" withWordmark floating glow />
           <div className="w-28 h-[2px] rounded-full bg-white/10 overflow-hidden">

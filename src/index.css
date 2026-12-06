@@ -112,7 +112,8 @@
   html,
   body,
   #root {
-    height: 100dvh;
+    height: 100%;
+    min-height: 100dvh;
     overscroll-behavior-y: none;
     -webkit-touch-callout: none;
   }
@@ -495,6 +496,13 @@ input[type='range'].vybe-slider:hover::-webkit-slider-thumb {
   .vybe-glass-curved-bar,
   .vybe-glass-curved-bar:hover {
     transform: none;
+  }
+
+  html,
+  body,
+  #root {
+    height: 100%;
+    min-height: 100dvh;
   }
 }
 

@@ -59,6 +59,30 @@ export type LyricSizeLevel =
   | 'custom';
 export type LyricIntensityLevel = 'low' | 'medium' | 'high';
 
+export type MobileLyricsAnimationStyle =
+  | 'smooth-flow'
+  | 'soft-fade'
+  | 'floating'
+  | 'focus'
+  | 'minimal';
+
+export type MobileLyricsSpacing = 'compact' | 'normal' | 'spacious';
+
+export type MobileLyricsSpeed = 'slow' | 'normal' | 'fast';
+
+export type MobileLyricsEmphasis = 'subtle' | 'balanced' | 'strong';
+
+export type MobileLyricsPosition = 'above-center' | 'center' | 'below-center';
+
+export interface MobileCanvasLyricsConfig {
+  fontSizeScale: number; // 85..150 (%)
+  lineSpacing: MobileLyricsSpacing;
+  animationStyle: MobileLyricsAnimationStyle;
+  animationSpeed: MobileLyricsSpeed;
+  emphasis: MobileLyricsEmphasis;
+  position: MobileLyricsPosition;
+}
+
 export type CarouselContentType = 'albums' | 'songs';
 
 export type LibraryPlaylistSortMode =
@@ -672,6 +696,7 @@ export interface VybeSettings {
   libraryPlaylistSort?: LibraryPlaylistSortMode;
   mobileLyricsOverlay?: boolean;
   mobileNowPlayingMode?: 'canvas' | 'lyrics-only';
+  mobileCanvasLyrics?: MobileCanvasLyricsConfig;
 }
 
 export type ProviderId = 'spotify' | 'local';

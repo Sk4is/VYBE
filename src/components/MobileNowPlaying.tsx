@@ -43,7 +43,6 @@ import {
   fetchSpotifyArtistProfile,
 } from '../services/spotifyProvider';
 import {
-  LyricLine,
   SpotifyAlbumDetailData,
   SpotifyArtistProfileData,
   Track,
@@ -51,191 +50,8 @@ import {
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 import { LyricsEngine } from './LyricsEngine';
+import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
 import { MobileShareSheet } from './MobileShareSheet';
-
-function computeActiveIndex(
-  lines: LyricLine[] | null | undefined,
-  effectiveTime: number
-): number {
-  if (!lines || lines.length === 0) return -1;
-  if (effectiveTime < lines[0].time - 0.15) return -1;
-  let idx = 0;
-  for (let i = 0; i < lines.length; i++) {
-    if (lines[i].time <= effectiveTime + 0.15) idx = i;
-    else break;
-  }
-  return idx;
-}
-
-function MobileCanvasKaraokeLine({
-  line,
-  lyricsOffset,
-}: {
-  line: LyricLine;
-  lyricsOffset: number;
-}) {
-  const currentTime = usePlaybackTime(true, 85);
-  const effectiveTime = currentTime - lyricsOffset;
-  return (
-    <>
-      {line.words?.map((w, idx) => {
-        const reached = effectiveTime >= w.time;
-        return (
-          <span
-            key={`${w.time}-${idx}`}
-            className="transition-colors duration-150"
-            style={{
-              color: reached ? 'var(--music-progress-active)' : '#FFFFFF',
-              textShadow: reached
-                ? '0 0 18px rgba(var(--music-accent-rgb), 0.72), 0 2px 10px rgba(0, 0, 0, 0.9)'
-                : '0 2px 12px rgba(0, 0, 0, 0.88)',
-            }}
-          >
-            {w.text}{' '}
-          </span>
-        );
-      })}
-    </>
-  );
-}
-
-function MobileCanvasSyncedLyrics({
-  trackId,
-  lines,
-  plainLyrics,
-  lyricsOffset,
-  reducedMotion,
-  seek,
-}: {
-  trackId: string;
-  lines: LyricLine[] | null;
-  plainLyrics: string | null;
-  lyricsOffset: number;
-  reducedMotion: boolean;
-  seek: (seconds: number) => void;
-}) {
-  const { getPlaybackTimingSnapshot, subscribePlaybackTiming } = useVybe();
-  const [activeIndex, setActiveIndex] = useState<number>(() =>
-    computeActiveIndex(
-      lines,
-      getPlaybackTimingSnapshot().currentTime - lyricsOffset
-    )
-  );
-
-  useEffect(() => {
-    const sync = () => {
-      const snap = getPlaybackTimingSnapshot();
-      const next = computeActiveIndex(lines, snap.currentTime - lyricsOffset);
-      setActiveIndex((prev) => (prev === next ? prev : next));
-    };
-    sync();
-    return subscribePlaybackTiming(sync);
-  }, [lines, lyricsOffset, getPlaybackTimingSnapshot, subscribePlaybackTiming]);
-
-  if (lines && lines.length > 0) {
-    const anchor = activeIndex >= 0 ? activeIndex : 0;
-    const offsets = [-1, 0, 1];
-    return (
-      <div
-        data-testid="mobile-canvas-lyrics-overlay"
-        className="w-full max-w-md mx-auto px-5 py-4 flex flex-col items-center justify-center gap-3.5 text-center select-none"
-      >
-        <AnimatePresence mode="popLayout" initial={false}>
-          {offsets.map((offset) => {
-            const idx = anchor + offset;
-            if (idx < 0 || idx >= lines.length) return null;
-            const line = lines[idx];
-            const isCenter = offset === 0 && activeIndex >= 0;
-            const hasWords = Boolean(isCenter && line.words && line.words.length > 0);
-
-            return (
-              <motion.button
-                key={`${trackId}-canvas-line-${idx}`}
-                type="button"
-                data-no-immersive="true"
-                onClick={(e) => {
-                  e.stopPropagation();
-                  seek(Math.max(0, line.time + lyricsOffset));
-                }}
-                initial={
-                  reducedMotion
-                    ? false
-                    : { opacity: 0, y: offset >= 0 ? 18 : -18, scale: 0.94 }
-                }
-                animate={{
-                  opacity: isCenter ? 1 : 0.56,
-                  y: 0,
-                  scale: isCenter ? 1.03 : 0.92,
-                }}
-                exit={
-                  reducedMotion
-                    ? { opacity: 0 }
-                    : { opacity: 0, y: offset <= 0 ? -16 : 16, scale: 0.9 }
-                }
-                transition={{
-                  duration: reducedMotion ? 0 : 0.34,
-                  ease: [0.16, 1, 0.3, 1],
-                }}
-                style={{ willChange: 'transform, opacity' }}
-                className="w-full bg-transparent border-0 p-1 focus-visible:outline-none cursor-pointer"
-              >
-                <span
-                  className={`block font-display text-balance break-words leading-snug tracking-tight ${
-                    isCenter
-                      ? 'text-[22px] min-[390px]:text-[25px] font-bold text-white'
-                      : 'text-[16px] min-[390px]:text-[18px] font-semibold text-white/80'
-                  }`}
-                  style={{
-                    textShadow: isCenter
-                      ? '0 3px 18px rgba(0, 0, 0, 0.92), 0 0 26px rgba(var(--music-accent-rgb), 0.36)'
-                      : '0 2px 12px rgba(0, 0, 0, 0.88)',
-                  }}
-                >
-                  {hasWords ? (
-                    <MobileCanvasKaraokeLine
-                      line={line}
-                      lyricsOffset={lyricsOffset}
-                    />
-                  ) : (
-                    line.text
-                  )}
-                </span>
-              </motion.button>
-            );
-          })}
-        </AnimatePresence>
-      </div>
-    );
-  }
-
-  if (plainLyrics) {
-    const rows = plainLyrics.split(/\r?\n/).filter(Boolean);
-    return (
-      <div
-        data-testid="mobile-canvas-plain-lyrics-overlay"
-        data-no-immersive="true"
-        className="w-full max-w-md max-h-[42dvh] overflow-y-auto lyrics-scroll-container px-5 py-3 text-center space-y-2.5"
-        style={{
-          maskImage:
-            'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
-          WebkitMaskImage:
-            'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
-        }}
-      >
-        {rows.map((row, idx) => (
-          <p
-            key={idx}
-            className="font-display text-base font-medium text-[#F8F7FF]/90 leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]"
-          >
-            {row}
-          </p>
-        ))}
-      </div>
-    );
-  }
-
-  return null;
-}
 
 function MobileSeekProgressBar({
   track,
@@ -334,13 +150,11 @@ export function MobileNowPlaying() {
     transferToConnectDevice,
     playOnConnectDevice,
     isUiHidden,
-    autoHideDelayMs,
     revealControls,
     hideControlsManually,
   } = useVybe();
   const { t } = useTranslation();
 
-  const [immersiveHidden, setImmersiveHidden] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
@@ -369,7 +183,11 @@ export function MobileNowPlaying() {
     startMs: number;
     tracking: boolean;
   } | null>(null);
-  const stageTapRef = useRef<{ x: number; y: number } | null>(null);
+  const stageTapRef = useRef<{
+    x: number;
+    y: number;
+    wasHidden: boolean;
+  } | null>(null);
 
   const isVisible = Boolean(
     isMobileViewport && isMobileNowPlayingOpen && currentTrack
@@ -390,12 +208,12 @@ export function MobileNowPlaying() {
   // Reset transient overlays and scroll top when opening
   useEffect(() => {
     if (!isVisible) {
-      setImmersiveHidden(false);
       setScrolledDown(false);
       setShareSheetOpen(false);
       setOverflowOpen(false);
       setDragY(0);
       setIsDraggingSheet(false);
+      revealControls();
       return;
     }
     revealControls();
@@ -405,11 +223,12 @@ export function MobileNowPlaying() {
   }, [isVisible, revealControls]);
 
   const effectiveHidden = Boolean(
-    !overflowOpen &&
+    isVisible &&
+      !overflowOpen &&
       !shareSheetOpen &&
       !isQueueOpen &&
       !scrolledDown &&
-      (isUiHidden || immersiveHidden)
+      isUiHidden
   );
 
   // Escape key closes share/overflow or the full-screen player
@@ -674,41 +493,52 @@ export function MobileNowPlaying() {
               {/* =============================================================== */}
               <section
                 onPointerDown={(e) => {
+                  if (overflowOpen || shareSheetOpen || isQueueOpen || scrolledDown) {
+                    stageTapRef.current = null;
+                    return;
+                  }
                   const target = e.target as HTMLElement | null;
                   if (
                     target?.closest(
-                      'button, a, input, select, [role="slider"], [data-no-immersive="true"]'
+                      'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="dialog"], [data-no-immersive="true"]'
                     )
                   ) {
                     stageTapRef.current = null;
                     return;
                   }
-                  stageTapRef.current = { x: e.clientX, y: e.clientY };
+                  stageTapRef.current = {
+                    x: e.clientX,
+                    y: e.clientY,
+                    wasHidden: effectiveHidden,
+                  };
                 }}
                 onClick={(e) => {
                   const start = stageTapRef.current;
                   stageTapRef.current = null;
                   if (!start) return;
+                  if (
+                    scrolledDown ||
+                    (scrollContainerRef.current?.scrollTop ?? 0) > 40
+                  ) {
+                    return;
+                  }
                   const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
-                  if (dist > 10) return;
+                  if (dist > 8) return;
                   const target = e.target as HTMLElement | null;
                   if (
                     target?.closest(
-                      'button, a, input, select, [role="slider"], [data-no-immersive="true"]'
+                      'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="dialog"], [data-no-immersive="true"]'
                     )
                   ) {
                     return;
                   }
-                  if (effectiveHidden) {
-                    setImmersiveHidden(false);
+                  if (start.wasHidden || effectiveHidden) {
                     revealControls();
-                  } else if (autoHideDelayMs > 0) {
-                    hideControlsManually();
                   } else {
-                    setImmersiveHidden(true);
+                    hideControlsManually();
                   }
                 }}
-                className="relative w-full min-h-[100dvh] h-[100dvh] flex flex-col justify-between overflow-hidden shrink-0"
+                className="relative w-full min-h-[100dvh] h-full flex flex-col justify-between overflow-hidden shrink-0"
               >
                 {/* Reactive Ambient Layer (Always Ready Fallback) */}
                 <div
@@ -769,7 +599,7 @@ export function MobileNowPlaying() {
                   }`}
                   style={{
                     background:
-                      'linear-gradient(180deg, rgba(8,7,13,0.72) 0%, rgba(8,7,13,0.16) 28%, rgba(8,7,13,0.22) 56%, rgba(8,7,13,0.92) 92%, #08070D 100%)',
+                      'linear-gradient(180deg, rgba(8,7,13,0.30) 0%, rgba(8,7,13,0.06) 24%, rgba(8,7,13,0.12) 58%, rgba(8,7,13,0.68) 88%, rgba(8,7,13,0.86) 100%)',
                   }}
                 />
 
@@ -888,12 +718,13 @@ export function MobileNowPlaying() {
                 >
                   {mobileMode === 'canvas' ? (
                     lyricsOverlayPref && hasAnyLyrics ? (
-                      <MobileCanvasSyncedLyrics
+                      <MobileCanvasLyricsStage
                         trackId={currentTrack.id}
                         lines={lyricsState.lines}
                         plainLyrics={lyricsState.plainLyrics}
                         lyricsOffset={lyricsOffset}
                         reducedMotion={settings.reducedMotion}
+                        config={settings.mobileCanvasLyrics}
                         seek={seek}
                       />
                     ) : null

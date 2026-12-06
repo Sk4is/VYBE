@@ -648,7 +648,7 @@ export function SpotifyCanvasBackground() {
               </div>
 
               {/* Adaptive mobile readability scrim over full-bleed Canvas video */}
-              <div className="sm:hidden absolute inset-0 bg-gradient-to-b from-black/45 via-black/15 to-black/60 pointer-events-none" />
+              <div className="sm:hidden absolute inset-0 bg-gradient-to-b from-black/22 via-black/5 to-black/42 pointer-events-none" />
             </>
           )}
 

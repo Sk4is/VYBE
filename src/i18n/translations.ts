@@ -1412,6 +1412,65 @@ export const EN_TRANSLATIONS = {
   'settings.lyricsPreviewActive': 'Every frequency moves in luminous color',
   'settings.lyricsPreviewNext': 'Until the horizon lights up again',
 
+  // Mobile Canvas Lyrics Customization
+  'settings.mobileLyricsTitle': 'Mobile Canvas Lyrics',
+  'settings.mobileLyricsSubtitle':
+    'Applies only to mobile Canvas + Lyrics playback without affecting desktop lyrics.',
+  'settings.mobileLyricsReset': 'Reset mobile defaults',
+  'settings.mobileLyricsPreviewLabel': 'Mobile Canvas Preview',
+  'settings.mobileLyricsPlayPreview': 'Play',
+  'settings.mobileLyricsPausePreview': 'Pause',
+  'settings.mobileLyricsNextPreview': 'Next line',
+  'settings.mobileLyricsSample1': 'Quiet lights drifting across the glass',
+  'settings.mobileLyricsSample2': 'Every rhythm holds the night in place',
+  'settings.mobileLyricsSample3': 'We move in waves until the morning breaks',
+  'settings.mobileLyricsSample4': 'Echoes glow inside the open frame',
+  'settings.mobileLyricsFontSize': 'Mobile font size',
+  'settings.mobileLyricsFontSizeDesc':
+    'Scale active and surrounding lyrics cleanly without wrapping glitches',
+  'settings.mobileLyricsSpacing': 'Line spacing',
+  'settings.mobileLyricsSpacingDesc':
+    'Vertical breathing room between the active line and nearby lines',
+  'settings.mobileLyricsSpacingCompact': 'Compact',
+  'settings.mobileLyricsSpacingNormal': 'Normal',
+  'settings.mobileLyricsSpacingSpacious': 'Spacious',
+  'settings.mobileLyricsStyle': 'Animation style',
+  'settings.mobileLyricsStyleDesc':
+    'Choose how mobile lyrics transition over Spotify Canvas',
+  'settings.mobileLyricsStyleSmoothFlow': 'Smooth Flow',
+  'settings.mobileLyricsStyleSmoothFlowDesc':
+    'Continuous vertical glide with natural scale focus',
+  'settings.mobileLyricsStyleSoftFade': 'Soft Fade',
+  'settings.mobileLyricsStyleSoftFadeDesc':
+    'Calm opacity crossfade with minimal vertical travel',
+  'settings.mobileLyricsStyleFloating': 'Floating',
+  'settings.mobileLyricsStyleFloatingDesc':
+    'Buoyant lift and subtle organic lateral drift',
+  'settings.mobileLyricsStyleFocus': 'Focus',
+  'settings.mobileLyricsStyleFocusDesc':
+    'Strong active spotlight with dimmer surrounding lines',
+  'settings.mobileLyricsStyleMinimal': 'Minimal',
+  'settings.mobileLyricsStyleMinimalDesc':
+    'Crisp restrained transitions with clean typography',
+  'settings.mobileLyricsSpeed': 'Animation speed',
+  'settings.mobileLyricsSpeedDesc':
+    'Controls glide pacing across line transitions',
+  'settings.mobileLyricsSpeedSlow': 'Slow',
+  'settings.mobileLyricsSpeedNormal': 'Normal',
+  'settings.mobileLyricsSpeedFast': 'Fast',
+  'settings.mobileLyricsEmphasis': 'Active lyric emphasis',
+  'settings.mobileLyricsEmphasisDesc':
+    'Adjust contrast, scale boost, and glow between active and inactive lines',
+  'settings.mobileLyricsEmphasisSubtle': 'Subtle',
+  'settings.mobileLyricsEmphasisBalanced': 'Balanced',
+  'settings.mobileLyricsEmphasisStrong': 'Strong',
+  'settings.mobileLyricsPosition': 'Lyrics position',
+  'settings.mobileLyricsPositionDesc':
+    'Vertical alignment safely above mobile playback controls',
+  'settings.mobileLyricsPositionAbove': 'Above center',
+  'settings.mobileLyricsPositionCenter': 'Center',
+  'settings.mobileLyricsPositionBelow': 'Below center',
+
   // Compact Canvas Controls & Connect Sync
   'canvasBg.backgroundType': 'Background Type',
   'canvasBg.canvasLayoutHeading': 'Canvas Layout',
@@ -2909,6 +2968,65 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'settings.lyricsPreviewPrev': 'Los ecos se apagan tras el cristal nocturno',
   'settings.lyricsPreviewActive': 'Cada frecuencia vibra en color luminoso',
   'settings.lyricsPreviewNext': 'Hasta que el horizonte vuelva a brillar',
+
+  // Mobile Canvas Lyrics Customization
+  'settings.mobileLyricsTitle': 'Letras del lienzo en móvil',
+  'settings.mobileLyricsSubtitle':
+    'Solo se aplica al modo móvil Canvas + Letras sin modificar tus preferencias de escritorio.',
+  'settings.mobileLyricsReset': 'Restablecer valores móvil',
+  'settings.mobileLyricsPreviewLabel': 'Vista previa en Canvas móvil',
+  'settings.mobileLyricsPlayPreview': 'Reproducir',
+  'settings.mobileLyricsPausePreview': 'Pausar',
+  'settings.mobileLyricsNextPreview': 'Siguiente',
+  'settings.mobileLyricsSample1': 'Luces suaves cruzan el cristal nocturno',
+  'settings.mobileLyricsSample2': 'Cada pulso sostiene la noche en calma',
+  'settings.mobileLyricsSample3': 'Nos movemos en ondas hasta el amanecer',
+  'settings.mobileLyricsSample4': 'Los ecos brillan dentro del lienzo vivo',
+  'settings.mobileLyricsFontSize': 'Tamaño en móvil',
+  'settings.mobileLyricsFontSizeDesc':
+    'Escala el verso activo y los adyacentes sin cortes ni solapamientos',
+  'settings.mobileLyricsSpacing': 'Separación entre versos',
+  'settings.mobileLyricsSpacingDesc':
+    'Espacio vertical entre la línea activa y las líneas cercanas',
+  'settings.mobileLyricsSpacingCompact': 'Compacto',
+  'settings.mobileLyricsSpacingNormal': 'Normal',
+  'settings.mobileLyricsSpacingSpacious': 'Amplio',
+  'settings.mobileLyricsStyle': 'Estilo de animación',
+  'settings.mobileLyricsStyleDesc':
+    'Elige cómo transicionan las letras sobre Spotify Canvas en móvil',
+  'settings.mobileLyricsStyleSmoothFlow': 'Flujo suave',
+  'settings.mobileLyricsStyleSmoothFlowDesc':
+    'Desplazamiento vertical fluido con enfoque progresivo',
+  'settings.mobileLyricsStyleSoftFade': 'Desvanecido suave',
+  'settings.mobileLyricsStyleSoftFadeDesc':
+    'Transición serena por opacidad con recorrido mínimo',
+  'settings.mobileLyricsStyleFloating': 'Flotante',
+  'settings.mobileLyricsStyleFloatingDesc':
+    'Elevación ligera y vaivén orgánico sutil',
+  'settings.mobileLyricsStyleFocus': 'Enfoque',
+  'settings.mobileLyricsStyleFocusDesc':
+    'Destacado nítido de la línea actual sobre líneas atenuadas',
+  'settings.mobileLyricsStyleMinimal': 'Minimalista',
+  'settings.mobileLyricsStyleMinimalDesc':
+    'Transiciones sobrias y rápidas con tipografía limpia',
+  'settings.mobileLyricsSpeed': 'Velocidad de animación',
+  'settings.mobileLyricsSpeedDesc':
+    'Controla el ritmo de transición entre versos',
+  'settings.mobileLyricsSpeedSlow': 'Lenta',
+  'settings.mobileLyricsSpeedNormal': 'Normal',
+  'settings.mobileLyricsSpeedFast': 'Rápida',
+  'settings.mobileLyricsEmphasis': 'Énfasis de línea activa',
+  'settings.mobileLyricsEmphasisDesc':
+    'Ajusta el contraste, escala y brillo frente a las líneas inactivas',
+  'settings.mobileLyricsEmphasisSubtle': 'Sutil',
+  'settings.mobileLyricsEmphasisBalanced': 'Equilibrado',
+  'settings.mobileLyricsEmphasisStrong': 'Intenso',
+  'settings.mobileLyricsPosition': 'Posición vertical',
+  'settings.mobileLyricsPositionDesc':
+    'Alineación vertical segura por encima de los controles móviles',
+  'settings.mobileLyricsPositionAbove': 'Sobre el centro',
+  'settings.mobileLyricsPositionCenter': 'Centro',
+  'settings.mobileLyricsPositionBelow': 'Bajo el centro',
 
   // Compact Canvas Controls & Connect Sync
   'canvasBg.backgroundType': 'Tipo de fondo',

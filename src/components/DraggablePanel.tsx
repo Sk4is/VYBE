@@ -395,7 +395,17 @@ export function DraggablePanel({
                   ? 'ring-2 ring-amber-300/90 shadow-[0_0_28px_rgba(251,191,36,0.28)]'
                   : 'ring-1 ring-white/30 hover:ring-white/60'
             }`
-          : allowPointerEventsInNormal
+          : allowPointerEventsInNormal &&
+              !(
+                isUiHidden &&
+                (moduleId === 'controls' ||
+                  moduleId === 'progress' ||
+                  moduleId === 'queue' ||
+                  moduleId === 'nowPlaying' ||
+                  moduleId === 'lyrics' ||
+                  moduleId === 'sourceSelector' ||
+                  moduleId === 'searchPanel')
+              )
             ? 'pointer-events-auto'
             : 'pointer-events-none'
       } ${className}`}

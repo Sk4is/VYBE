@@ -17,6 +17,7 @@ import {
   Save,
   ShieldAlert,
   ShieldCheck,
+  Smartphone,
   Sparkles,
   Trash2,
   Undo2,
@@ -24,7 +25,11 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useVybe } from '../../context/VybeContext';
+import {
+  DEFAULT_MOBILE_CANVAS_LYRICS,
+  normalizeMobileCanvasLyricsConfig,
+  useVybe,
+} from '../../context/VybeContext';
 import {
   CLOCK_FONT_STYLES,
   CLOCK_SIZE_PRESET_PX,
@@ -60,6 +65,12 @@ import {
   LyricIntensityLevel,
   LyricSizeLevel,
   LyricStylePreset,
+  MobileCanvasLyricsConfig,
+  MobileLyricsAnimationStyle,
+  MobileLyricsEmphasis,
+  MobileLyricsPosition,
+  MobileLyricsSpacing,
+  MobileLyricsSpeed,
   MusicSourceFilter,
   PlaybackBarAccentSource,
   PlaybackBarArtworkSize,
@@ -85,6 +96,7 @@ import {
   LayoutPresetMiniPreview,
 } from '../LayoutPreview';
 import { LyricStyleAnimatedPreview } from '../LyricsEngine';
+import { MobileCanvasLyricsPreview } from '../MobileCanvasLyricsStage';
 import {
   PlaybackControlsCapsule,
   PlaybackProgressBar,
@@ -2676,6 +2688,391 @@ export function SettingsView() {
                 </div>
               </div>
             </div>
+
+            {/* Mobile Canvas Lyrics Customization (Mobile Canvas + Lyrics ONLY) */}
+            {(() => {
+              const mobileCfg = normalizeMobileCanvasLyricsConfig(
+                draft.mobileCanvasLyrics
+              );
+              const updateMobileLyrics = (
+                patch: Partial<MobileCanvasLyricsConfig>
+              ) => {
+                updateDraft({
+                  mobileCanvasLyrics: {
+                    ...mobileCfg,
+                    ...patch,
+                  },
+                });
+              };
+              const mobileStyles: {
+                id: MobileLyricsAnimationStyle;
+                title: string;
+                desc: string;
+              }[] = [
+                {
+                  id: 'smooth-flow',
+                  title: t('settings.mobileLyricsStyleSmoothFlow'),
+                  desc: t('settings.mobileLyricsStyleSmoothFlowDesc'),
+                },
+                {
+                  id: 'soft-fade',
+                  title: t('settings.mobileLyricsStyleSoftFade'),
+                  desc: t('settings.mobileLyricsStyleSoftFadeDesc'),
+                },
+                {
+                  id: 'floating',
+                  title: t('settings.mobileLyricsStyleFloating'),
+                  desc: t('settings.mobileLyricsStyleFloatingDesc'),
+                },
+                {
+                  id: 'focus',
+                  title: t('settings.mobileLyricsStyleFocus'),
+                  desc: t('settings.mobileLyricsStyleFocusDesc'),
+                },
+                {
+                  id: 'minimal',
+                  title: t('settings.mobileLyricsStyleMinimal'),
+                  desc: t('settings.mobileLyricsStyleMinimalDesc'),
+                },
+              ];
+              const sizeQuickPresets = [
+                { label: t('settings.levelSmall'), scale: 95 },
+                { label: t('settings.levelMedium'), scale: 116 },
+                { label: t('settings.levelLarge'), scale: 130 },
+                { label: t('settings.lyricsSizeXLarge'), scale: 145 },
+              ];
+
+              return (
+                <div
+                  data-testid="mobile-canvas-lyrics-settings"
+                  className="vybe-glass-subtle rounded-2xl border border-white/10 p-4 sm:p-5 space-y-5 mt-4"
+                >
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div className="flex items-start gap-2.5">
+                      <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
+                        <Smartphone className="w-4 h-4 text-[#B9AEFF]" />
+                      </div>
+                      <div>
+                        <h3 className="font-display text-sm sm:text-base font-semibold text-white">
+                          {t('settings.mobileLyricsTitle')}
+                        </h3>
+                        <p className="text-xs text-zinc-400 mt-0.5 leading-snug">
+                          {t('settings.mobileLyricsSubtitle')}
+                        </p>
+                      </div>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        updateDraft({
+                          mobileCanvasLyrics: {
+                            ...DEFAULT_MOBILE_CANVAS_LYRICS,
+                          },
+                        })
+                      }
+                      className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-zinc-200 transition-colors"
+                    >
+                      <RotateCcw className="w-3.5 h-3.5" />
+                      <span>{t('settings.mobileLyricsReset')}</span>
+                    </button>
+                  </div>
+
+                  {/* Interactive Live Preview */}
+                  <MobileCanvasLyricsPreview
+                    config={mobileCfg}
+                    reducedMotion={draft.reducedMotion}
+                    linesText={[
+                      t('settings.mobileLyricsSample1'),
+                      t('settings.mobileLyricsSample2'),
+                      t('settings.mobileLyricsSample3'),
+                      t('settings.mobileLyricsSample4'),
+                    ]}
+                    previewLabel={t('settings.mobileLyricsPreviewLabel')}
+                    playLabel={t('settings.mobileLyricsPlayPreview')}
+                    pauseLabel={t('settings.mobileLyricsPausePreview')}
+                    nextLineLabel={t('settings.mobileLyricsNextPreview')}
+                  />
+
+                  <div className="divide-y divide-white/10 rounded-xl border border-white/10 bg-black/20">
+                    {/* A. Font Size Presets + Slider */}
+                    <div className="p-3.5 sm:p-4 space-y-3">
+                      <div className="flex flex-wrap items-center justify-between gap-3">
+                        <div>
+                          <p className="text-sm font-medium text-white">
+                            {t('settings.mobileLyricsFontSize')}
+                          </p>
+                          <p className="text-xs text-zinc-400">
+                            {t('settings.mobileLyricsFontSizeDesc')}
+                          </p>
+                        </div>
+                        <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                          {sizeQuickPresets.map((preset) => (
+                            <button
+                              key={preset.scale}
+                              type="button"
+                              onClick={() =>
+                                updateMobileLyrics({
+                                  fontSizeScale: preset.scale,
+                                })
+                              }
+                              className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                                mobileCfg.fontSizeScale === preset.scale
+                                  ? 'bg-[#4A3BD1] text-white shadow-sm'
+                                  : 'text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              {preset.label}
+                            </button>
+                          ))}
+                        </div>
+                      </div>
+                      <div className="flex items-center gap-3">
+                        <input
+                          type="range"
+                          min={85}
+                          max={150}
+                          step={1}
+                          value={mobileCfg.fontSizeScale}
+                          onChange={(e) =>
+                            updateMobileLyrics({
+                              fontSizeScale: Number(e.target.value),
+                            })
+                          }
+                          aria-label={t('settings.mobileLyricsFontSize')}
+                          className="flex-1 accent-[#7969F5]"
+                        />
+                        <span className="text-xs font-mono-tabular text-white w-12 text-right">
+                          {mobileCfg.fontSizeScale}%
+                        </span>
+                      </div>
+                    </div>
+
+                    {/* B. Line Spacing */}
+                    <div className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t('settings.mobileLyricsSpacing')}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t('settings.mobileLyricsSpacingDesc')}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            {
+                              id: 'compact',
+                              label: t('settings.mobileLyricsSpacingCompact'),
+                            },
+                            {
+                              id: 'normal',
+                              label: t('settings.mobileLyricsSpacingNormal'),
+                            },
+                            {
+                              id: 'spacious',
+                              label: t('settings.mobileLyricsSpacingSpacious'),
+                            },
+                          ] as { id: MobileLyricsSpacing; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateMobileLyrics({ lineSpacing: opt.id })
+                            }
+                            className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                              mobileCfg.lineSpacing === opt.id
+                                ? 'bg-white/20 text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* C. Animation Style */}
+                    <div className="p-3.5 sm:p-4 space-y-3">
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t('settings.mobileLyricsStyle')}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t('settings.mobileLyricsStyleDesc')}
+                        </p>
+                      </div>
+                      <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2">
+                        {mobileStyles.map((st) => {
+                          const selected = mobileCfg.animationStyle === st.id;
+                          return (
+                            <button
+                              key={st.id}
+                              type="button"
+                              onClick={() =>
+                                updateMobileLyrics({ animationStyle: st.id })
+                              }
+                              className={`p-3 rounded-xl text-left border transition-all ${
+                                selected
+                                  ? 'bg-[#4A3BD1]/28 border-[#7969F5]/65 shadow-md'
+                                  : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              <div className="flex items-center justify-between gap-2">
+                                <span className="text-xs font-semibold text-white">
+                                  {st.title}
+                                </span>
+                                {selected && (
+                                  <Check className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+                                )}
+                              </div>
+                              <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
+                                {st.desc}
+                              </p>
+                            </button>
+                          );
+                        })}
+                      </div>
+                    </div>
+
+                    {/* D. Animation Speed */}
+                    <div className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t('settings.mobileLyricsSpeed')}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t('settings.mobileLyricsSpeedDesc')}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            {
+                              id: 'slow',
+                              label: t('settings.mobileLyricsSpeedSlow'),
+                            },
+                            {
+                              id: 'normal',
+                              label: t('settings.mobileLyricsSpeedNormal'),
+                            },
+                            {
+                              id: 'fast',
+                              label: t('settings.mobileLyricsSpeedFast'),
+                            },
+                          ] as { id: MobileLyricsSpeed; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateMobileLyrics({ animationSpeed: opt.id })
+                            }
+                            className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                              mobileCfg.animationSpeed === opt.id
+                                ? 'bg-white/20 text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* E. Active Lyric Emphasis */}
+                    <div className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t('settings.mobileLyricsEmphasis')}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t('settings.mobileLyricsEmphasisDesc')}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            {
+                              id: 'subtle',
+                              label: t('settings.mobileLyricsEmphasisSubtle'),
+                            },
+                            {
+                              id: 'balanced',
+                              label: t('settings.mobileLyricsEmphasisBalanced'),
+                            },
+                            {
+                              id: 'strong',
+                              label: t('settings.mobileLyricsEmphasisStrong'),
+                            },
+                          ] as { id: MobileLyricsEmphasis; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateMobileLyrics({ emphasis: opt.id })
+                            }
+                            className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                              mobileCfg.emphasis === opt.id
+                                ? 'bg-white/20 text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+
+                    {/* F. Lyrics Position */}
+                    <div className="p-3.5 sm:p-4 flex flex-wrap items-center justify-between gap-3">
+                      <div>
+                        <p className="text-sm font-medium text-white">
+                          {t('settings.mobileLyricsPosition')}
+                        </p>
+                        <p className="text-xs text-zinc-400">
+                          {t('settings.mobileLyricsPositionDesc')}
+                        </p>
+                      </div>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            {
+                              id: 'above-center',
+                              label: t('settings.mobileLyricsPositionAbove'),
+                            },
+                            {
+                              id: 'center',
+                              label: t('settings.mobileLyricsPositionCenter'),
+                            },
+                            {
+                              id: 'below-center',
+                              label: t('settings.mobileLyricsPositionBelow'),
+                            },
+                          ] as { id: MobileLyricsPosition; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateMobileLyrics({ position: opt.id })
+                            }
+                            className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                              mobileCfg.position === opt.id
+                                ? 'bg-white/20 text-white'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              );
+            })()}
           </section>
         )}
 
