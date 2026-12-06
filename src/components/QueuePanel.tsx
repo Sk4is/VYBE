@@ -140,8 +140,13 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     setMenuInteracting,
     isMobileViewport,
     isMobileNowPlayingOpen,
+    isEditingLayout,
+    getModuleGeometry,
   } = useVybe();
   const { t } = useTranslation();
+
+  const stageRef = useRef<HTMLDivElement | null>(null);
+  const pointerInsideRef = useRef(false);
 
   // Manual queue drag & drop state
   const [dragManualIdx, setDragManualIdx] = useState<number | null>(null);
@@ -189,6 +194,13 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   useEffect(() => {
     setMenuInteracting(Boolean(menuTarget));
+    if (stageRef.current) {
+      if (menuTarget || pointerInsideRef.current) {
+        stageRef.current.setAttribute('data-queue-interacting', 'true');
+      } else {
+        stageRef.current.removeAttribute('data-queue-interacting');
+      }
+    }
     return () => setMenuInteracting(false);
   }, [menuTarget, setMenuInteracting]);
 
@@ -574,7 +586,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         aria-label={t('queue.expand')}
         className="w-full h-full pointer-events-none flex items-start"
       >
-        <div className="w-full h-11 rounded-2xl vybe-glass-curved-panel px-3 flex items-center justify-between gap-2 pointer-events-auto shadow-lg">
+        <div className="w-full h-11 rounded-2xl vybe-glass-curved-panel px-3 flex items-center justify-between gap-2 pointer-events-auto [text-shadow:0_1px_6px_rgba(0,0,0,0.85)]">
           <div className="flex items-center gap-2 min-w-0">
             <ListMusic className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
             <span className="text-xs font-medium text-white truncate tabular-nums">
@@ -617,112 +629,151 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   const minMovableContextIdx = activeQueueIdx >= 0 ? activeQueueIdx + 1 : 0;
 
-  const [queueHovered, setQueueHovered] = useState(false);
+  const queueGeom = embedded ? getModuleGeometry('queue') : null;
+  const dockSide: 'left' | 'right' =
+    queueGeom && queueGeom.xPct > 55 ? 'right' : 'left';
+  const useDesktop3DStage = !isMobileViewport;
 
   const panelCard = (
-    <aside
-      data-testid="queue-panel"
-      data-queue-interacting={queueHovered || Boolean(menuTarget) ? 'true' : undefined}
-      onPointerEnter={() => setQueueHovered(true)}
-      onPointerLeave={() => setQueueHovered(false)}
-      aria-label={t('queue.title')}
-      className={`@container w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto min-w-0 ${
-        embedded
-          ? ''
-          : isMobileViewport
-            ? 'max-h-full shadow-2xl border border-white/15 bg-[#0b0d16]/94'
-            : 'max-h-[68vh] sm:max-h-[60vh]'
-      }`}
+    <div
+      ref={stageRef}
+      data-testid={useDesktop3DStage ? 'queue-3d-stage' : undefined}
+      data-editing-layout={isEditingLayout ? 'true' : undefined}
+      data-menu-open={menuTarget ? 'true' : undefined}
+      onPointerEnter={() => {
+        pointerInsideRef.current = true;
+        stageRef.current?.setAttribute('data-queue-interacting', 'true');
+      }}
+      onPointerLeave={() => {
+        pointerInsideRef.current = false;
+        if (!menuTarget) {
+          stageRef.current?.removeAttribute('data-queue-interacting');
+        }
+      }}
+      className={
+        useDesktop3DStage
+          ? 'vybe-queue-3d-stage w-full h-full pointer-events-auto'
+          : 'w-full h-full pointer-events-auto'
+      }
     >
-      {/* Clean Header */}
-      <div className="px-3.5 pt-3 sm:pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-white/[0.08] shrink-0 min-w-0">
-        <div className="min-w-0 flex-1">
-          <h2 className="font-display text-sm sm:text-xs font-semibold text-white/95 tracking-wide truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
-            {activeMode === 'album'
-              ? t('common.album')
-              : activeMode === 'artist'
-                ? t('common.artist')
-                : activeMode === 'playlist'
-                  ? t('queue.tabPlaylists')
-                  : t('queue.title')}
-          </h2>
-          <p className="text-[11px] text-zinc-300/85 truncate tabular-nums">
-            {headerSubtitle}
-          </p>
-        </div>
+      <aside
+        data-testid="queue-panel"
+        aria-label={t('queue.title')}
+        className={`@container relative w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto min-w-0 [text-shadow:0_1px_6px_rgba(0,0,0,0.82),0_1px_2px_rgba(0,0,0,0.9)] ${
+          useDesktop3DStage
+            ? `vybe-queue-3d-card ${
+                dockSide === 'right'
+                  ? 'vybe-queue-3d-card--right'
+                  : 'vybe-queue-3d-card--left'
+              }`
+            : ''
+        } ${
+          embedded
+            ? ''
+            : isMobileViewport
+              ? 'max-h-full shadow-2xl border border-white/15 bg-[#0c0b16]/55'
+              : 'max-h-[68vh] sm:max-h-[60vh]'
+        }`}
+      >
+        {/* Subtle Glass Reflection & Purple Edge Rim (pointer-events-none, compositor-only opacity/transform) */}
+        <div
+          aria-hidden="true"
+          className="vybe-queue-glass-sheen absolute inset-0 rounded-[inherit] pointer-events-none z-[1]"
+        />
+        <div
+          aria-hidden="true"
+          className="vybe-queue-glass-rim absolute inset-0 rounded-[inherit] pointer-events-none z-[1]"
+        />
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => {
-              closeContextMenu();
-              if (isMobileViewport) setIsQueueOpen(false);
-              navigateTo('search');
-            }}
-            title={t('player.searchSpotifyCta')}
-            aria-label={t('player.searchSpotifyCta')}
-            className="text-zinc-300/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
-          >
-            <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-          </button>
-          {embedded ? (
-            <button
-              type="button"
-              onClick={handleToggleCollapse}
-              title={t('queue.collapse')}
-              aria-label={t('queue.collapse')}
-              className="text-zinc-300/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
-            >
-              <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-            </button>
-          ) : (
+        {/* Clean Header */}
+        <div className="relative z-[2] px-3.5 pt-3 sm:pt-2.5 pb-2 flex items-center justify-between gap-2 border-b border-white/[0.07] shrink-0 min-w-0">
+          <div className="min-w-0 flex-1">
+            <h2 className="font-display text-sm sm:text-xs font-semibold text-white tracking-wide truncate drop-shadow-[0_1px_4px_rgba(0,0,0,0.75)]">
+              {activeMode === 'album'
+                ? t('common.album')
+                : activeMode === 'artist'
+                  ? t('common.artist')
+                  : activeMode === 'playlist'
+                    ? t('queue.tabPlaylists')
+                    : t('queue.title')}
+            </h2>
+            <p className="text-[11px] text-zinc-200/80 truncate tabular-nums">
+              {headerSubtitle}
+            </p>
+          </div>
+
+          <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
               onClick={() => {
                 closeContextMenu();
-                setIsQueueOpen(false);
+                if (isMobileViewport) setIsQueueOpen(false);
+                navigateTo('search');
               }}
-              title={t('common.close')}
-              aria-label={t('common.close')}
-              className="text-zinc-300/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
+              title={t('player.searchSpotifyCta')}
+              aria-label={t('player.searchSpotifyCta')}
+              className="text-zinc-200/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/12 transition-colors"
             >
-              <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
-          )}
-        </div>
-      </div>
-
-      {/* 4-Section Navigation Bar */}
-      <div className="px-2.5 pt-2 pb-1.5 shrink-0">
-        <div
-          role="tablist"
-          aria-label={t('queue.title')}
-          className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/40 border border-white/[0.12]"
-        >
-          {MODE_TABS.map((tab) => {
-            const selected = activeMode === tab.id;
-            return (
+            {embedded ? (
               <button
-                key={tab.id}
                 type="button"
-                role="tab"
-                aria-selected={selected}
-                onClick={() => handleSetMode(tab.id)}
-                className={`min-h-[38px] sm:min-h-0 py-1.5 px-1 rounded-lg text-[11px] sm:text-[10px] font-medium transition-all truncate min-w-0 ${
-                  selected
-                    ? 'bg-white/22 text-white shadow-sm ring-1 ring-white/15'
-                    : 'text-zinc-300 hover:text-white'
-                }`}
+                onClick={handleToggleCollapse}
+                title={t('queue.collapse')}
+                aria-label={t('queue.collapse')}
+                className="text-zinc-200/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/12 transition-colors"
               >
-                {t(tab.labelKey)}
+                <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
               </button>
-            );
-          })}
+            ) : (
+              <button
+                type="button"
+                onClick={() => {
+                  closeContextMenu();
+                  setIsQueueOpen(false);
+                }}
+                title={t('common.close')}
+                aria-label={t('common.close')}
+                className="text-zinc-200/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/12 transition-colors"
+              >
+                <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Scrollable Panel Body */}
-      <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden vybe-scroll px-2 pb-2.5 pt-1 space-y-2.5">
+        {/* 4-Section Navigation Bar */}
+        <div className="relative z-[2] px-2.5 pt-2 pb-1.5 shrink-0">
+          <div
+            role="tablist"
+            aria-label={t('queue.title')}
+            className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/18 border border-white/[0.10]"
+          >
+            {MODE_TABS.map((tab) => {
+              const selected = activeMode === tab.id;
+              return (
+                <button
+                  key={tab.id}
+                  type="button"
+                  role="tab"
+                  aria-selected={selected}
+                  onClick={() => handleSetMode(tab.id)}
+                  className={`min-h-[38px] sm:min-h-0 py-1.5 px-1 rounded-lg text-[11px] sm:text-[10px] font-medium transition-all truncate min-w-0 ${
+                    selected
+                      ? 'bg-[#4A3BD1]/35 text-white shadow-sm ring-1 ring-[#B9AEFF]/30'
+                      : 'text-zinc-200/85 hover:text-white hover:bg-white/[0.06]'
+                  }`}
+                >
+                  {t(tab.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+        </div>
+
+        {/* Scrollable Panel Body */}
+        <div className="relative z-[2] flex-1 min-h-0 overflow-y-auto overflow-x-hidden vybe-scroll px-2 pb-2.5 pt-1 space-y-2.5">
         {/* ======================== TAB: QUEUE ======================== */}
         {activeMode === 'queue' && (
           <>
@@ -734,10 +785,10 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 </p>
                 <div
                   onClick={togglePlay}
-                  className="group flex items-center gap-2.5 px-2.5 py-2 rounded-2xl cursor-pointer ring-1 ring-white/25 transition-all min-w-0"
+                  className="group flex items-center gap-2.5 px-2.5 py-2 rounded-2xl cursor-pointer ring-1 ring-white/15 transition-all min-w-0"
                   style={{
                     background:
-                      'linear-gradient(135deg, rgba(var(--vybe-primary), 0.36) 0%, rgba(var(--vybe-secondary), 0.30) 100%)',
+                      'linear-gradient(135deg, rgba(var(--vybe-primary), 0.22) 0%, rgba(var(--vybe-secondary), 0.16) 100%)',
                   }}
                 >
                   <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-zinc-900">
@@ -883,7 +934,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                               ? 'bg-white/15 ring-1 ring-white/40'
                               : menuOpen
                                 ? 'bg-white/12 ring-1 ring-white/20'
-                                : 'bg-white/[0.04] hover:bg-white/[0.09]'
+                                : 'hover:bg-white/[0.08]'
                         }`}
                       >
                         {isRemote ? (
@@ -919,7 +970,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           <p className="text-xs font-medium text-white truncate">
                             {track.title}
                           </p>
-                          <p className="text-[11px] text-zinc-400 truncate">
+                          <p className="text-[11px] text-zinc-200/75 truncate">
                             {formatArtistNames(track)}
                           </p>
                         </div>
@@ -1006,10 +1057,10 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-zinc-100 truncate">
+                        <p className="text-xs font-medium text-white/95 truncate">
                           {track.title}
                         </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
+                        <p className="text-[11px] text-zinc-200/75 truncate">
                           {formatArtistNames(track)}
                         </p>
                       </div>
@@ -1083,10 +1134,10 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                         className="w-8 h-8 rounded-lg object-cover shrink-0 bg-zinc-900/80"
                       />
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-zinc-100 truncate">
+                        <p className="text-xs font-medium text-white/95 truncate">
                           {tr.title}
                         </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
+                        <p className="text-[11px] text-zinc-200/75 truncate">
                           {formatArtistNames(tr)}
                         </p>
                       </div>
@@ -1705,7 +1756,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               width: `${menuCoords.width}px`,
               maxHeight: `${menuCoords.maxHeight}px`,
             }}
-            className="flex flex-col rounded-2xl vybe-glass-strong border border-white/18 p-1.5 z-[155] shadow-2xl overflow-y-auto vybe-scroll text-xs"
+            className="flex flex-col rounded-2xl vybe-glass-strong border border-white/18 p-1.5 z-[190] shadow-2xl overflow-y-auto vybe-scroll text-xs"
           >
             {/* Track Summary Header */}
             <div className="flex items-center gap-2 px-2 py-1.5 mb-1 border-b border-white/10 min-w-0">
@@ -2114,7 +2165,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
           </div>,
           document.body
         )}
-    </aside>
+      </aside>
+    </div>
   );
 
   if (embedded) {
