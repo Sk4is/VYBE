@@ -1696,12 +1696,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const timeBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const audioTrackerRef = useRef({
-    peakBass: 0.25,
-    peakMid: 0.2,
-    peakTreble: 0.16,
-    peakRms: 0.18,
-    movingEnergy: 0.1,
+    peakBass: 0.18,
+    peakMid: 0.15,
+    peakTreble: 0.12,
+    peakRms: 0.14,
+    movingEnergy: 0.08,
     transient: 0,
+    lastTrackId: '',
+    lastReadPerfMs: 0,
+    cachedSampleRate: 0,
+    cachedBinCount: 0,
+    spectrumBinRanges: [] as Array<[number, number]>,
     spectrum: new Array(24).fill(0) as number[],
   });
   const [localAudioTracks, setLocalAudioTracks] = useState<Track[]>([]);
@@ -3408,20 +3413,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const currentTrackRef = useRef(currentTrack);
   currentTrackRef.current = currentTrack;
 
-  // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from local audio/video
+  // Read live Bass, Midrange, Treble, RMS & Transient onset energy strictly from authorized local audio/video
   const readAudioBands = useCallback((): AudioBandLevels => {
+    const tr = audioTrackerRef.current;
     const emptyBands: AudioBandLevels = {
       bass: 0,
       mid: 0,
       treble: 0,
       overall: 0,
       transient: 0,
-      spectrum: audioTrackerRef.current.spectrum,
+      spectrum: tr.spectrum,
       live: false,
     };
 
     const activeTrack = currentTrackRef.current;
     if (!activeTrack || activeTrack.sourceType !== 'local') {
+      tr.lastReadPerfMs = 0;
+      tr.transient = 0;
       return emptyBands;
     }
 
@@ -3444,7 +3452,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       mediaEl.paused ||
       ctx?.state !== 'running'
     ) {
+      tr.lastReadPerfMs = 0;
+      tr.transient = 0;
       return emptyBands;
+    }
+
+    const nowMs = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    const dt =
+      tr.lastReadPerfMs > 0
+        ? Math.min(0.1, Math.max(0.001, (nowMs - tr.lastReadPerfMs) / 1000))
+        : 1 / 60;
+    tr.lastReadPerfMs = nowMs;
+
+    if (tr.lastTrackId !== activeTrack.id) {
+      tr.lastTrackId = activeTrack.id;
+      tr.peakBass = 0.2;
+      tr.peakMid = 0.16;
+      tr.peakTreble = 0.13;
+      tr.peakRms = 0.16;
+      tr.movingEnergy = 0.08;
+      tr.transient = 0;
     }
 
     analyser.getByteFrequencyData(freqBuffer);
@@ -3456,8 +3483,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const sampleRate = ctx.sampleRate || 44100;
     const binHz = sampleRate / 2 / len;
 
+    // Precompute logarithmic 24-band bin ranges only when sampleRate / FFT size changes
+    if (
+      tr.cachedSampleRate !== sampleRate ||
+      tr.cachedBinCount !== len ||
+      tr.spectrumBinRanges.length !== 24
+    ) {
+      const minHz = 30;
+      const maxHz = Math.min(8500, sampleRate * 0.45);
+      const ratio = maxHz / minHz;
+      const ranges: Array<[number, number]> = [];
+      for (let b = 0; b < 24; b++) {
+        const fLo = minHz * Math.pow(ratio, b / 24);
+        const fHi = minHz * Math.pow(ratio, (b + 1) / 24);
+        const iLo = Math.max(1, Math.floor(fLo / binHz));
+        const iHi = Math.min(len - 1, Math.max(iLo, Math.ceil(fHi / binHz)));
+        ranges.push([iLo, iHi]);
+      }
+      tr.spectrumBinRanges = ranges;
+      tr.cachedSampleRate = sampleRate;
+      tr.cachedBinCount = len;
+    }
+
+    // Sub-bass & kick fundamentals (25-160 Hz), vocal/melodic mids (160-2200 Hz), airy highs (2200-10000 Hz)
     const bassStart = Math.max(1, Math.floor(25 / binHz));
-    const bassEnd = Math.max(bassStart + 1, Math.ceil(180 / binHz));
+    const bassEnd = Math.max(bassStart + 1, Math.ceil(160 / binHz));
     const midEnd = Math.max(bassEnd + 1, Math.ceil(2200 / binHz));
     const trebleEnd = Math.min(len, Math.ceil(10000 / binHz));
 
@@ -3469,13 +3519,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (v > bassPeak) bassPeak = v;
     }
     const bassMean = bassSum / Math.max(1, bassEnd - bassStart);
-    const bassRaw = bassMean * 0.55 + bassPeak * 0.45;
 
     let midSum = 0;
+    let midPeak = 0;
     for (let i = bassEnd; i < midEnd; i++) {
-      midSum += freqBuffer[i] / 255;
+      const v = freqBuffer[i] / 255;
+      midSum += v;
+      if (v > midPeak) midPeak = v;
     }
-    const midRaw = midSum / Math.max(1, midEnd - bassEnd);
+    const midMean = midSum / Math.max(1, midEnd - bassEnd);
 
     let trebleSum = 0;
     let treblePeak = 0;
@@ -3485,56 +3537,67 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (v > treblePeak) treblePeak = v;
     }
     const trebleMean = trebleSum / Math.max(1, trebleEnd - midEnd);
-    const trebleRaw = trebleMean * 0.6 + treblePeak * 0.4;
 
     let sqSum = 0;
     for (let i = 0; i < timeBuffer.length; i++) {
       const centered = (timeBuffer[i] - 128) / 128;
       sqSum += centered * centered;
     }
-    const rmsRaw = Math.min(1, Math.sqrt(sqSum / timeBuffer.length) * 2.4);
+    const rawRmsUnscaled = Math.min(1, Math.sqrt(sqSum / timeBuffer.length) * 2.4);
 
-    const tr = audioTrackerRef.current;
-    tr.peakBass = Math.max(bassRaw, tr.peakBass * 0.995, 0.16);
-    tr.peakMid = Math.max(midRaw, tr.peakMid * 0.995, 0.12);
-    tr.peakTreble = Math.max(trebleRaw, tr.peakTreble * 0.995, 0.1);
-    tr.peakRms = Math.max(rmsRaw, tr.peakRms * 0.995, 0.14);
+    // MediaElementAudioSourceNode receives pre-attenuated HTMLMediaElement.volume audio;
+    // normalize gently against audible gain so reactivity remains consistent across listening volumes
+    const isAudible = !mediaEl.muted && mediaEl.volume >= 0.02;
+    const gainComp = isAudible ? 1 / Math.max(0.08, mediaEl.volume) : 0;
 
-    const sens = 1.05;
+    const bassRaw = Math.min(1.4, (bassMean * 0.5 + bassPeak * 0.5) * gainComp);
+    const midRaw = Math.min(1.4, (midMean * 0.68 + midPeak * 0.32) * gainComp);
+    const trebleRaw = Math.min(1.4, (trebleMean * 0.65 + treblePeak * 0.35) * gainComp);
+    const rmsRaw = Math.min(1.4, rawRmsUnscaled * gainComp);
+
+    // FPS-independent running peak decay (~3s time constant)
+    const peakDecay = Math.exp(-dt * 0.32);
+    tr.peakBass = Math.max(bassRaw, tr.peakBass * peakDecay, 0.14);
+    tr.peakMid = Math.max(midRaw, tr.peakMid * peakDecay, 0.11);
+    tr.peakTreble = Math.max(trebleRaw, tr.peakTreble * peakDecay, 0.09);
+    tr.peakRms = Math.max(rmsRaw, tr.peakRms * peakDecay, 0.12);
+
     const clamp01 = (v: number) => Math.max(0, Math.min(1, v));
+    const silenceGate = rmsRaw < 0.008 ? 0 : 1;
 
-    const bass = clamp01((bassRaw / tr.peakBass) * sens * 0.86);
-    const mid = clamp01((midRaw / tr.peakMid) * sens * 0.84);
-    const treble = clamp01((trebleRaw / tr.peakTreble) * sens * 0.84);
-    const overall = clamp01((rmsRaw / tr.peakRms) * sens * 0.85);
+    const bass = silenceGate * clamp01((bassRaw / tr.peakBass) * 0.9);
+    const mid = silenceGate * clamp01((midRaw / tr.peakMid) * 0.88);
+    const treble = silenceGate * clamp01((trebleRaw / tr.peakTreble) * 0.88);
+    const overall = silenceGate * clamp01((rmsRaw / tr.peakRms) * 0.88);
 
-    const instantEnergy = bassRaw * 0.55 + rmsRaw * 0.3 + trebleRaw * 0.15;
+    const instantEnergy = bassRaw * 0.52 + rmsRaw * 0.32 + trebleRaw * 0.16;
     const energyDelta = instantEnergy - tr.movingEnergy;
-    tr.movingEnergy = tr.movingEnergy * 0.86 + instantEnergy * 0.14;
+    const movingAlpha = 1 - Math.exp(-dt * 8.5);
+    tr.movingEnergy = tr.movingEnergy + (instantEnergy - tr.movingEnergy) * movingAlpha;
 
-    if (energyDelta > 0.024 && instantEnergy > tr.movingEnergy * 1.12) {
-      const spike = clamp01(energyDelta * 6.2 * sens);
-      tr.transient = Math.max(tr.transient * 0.65, spike);
+    if (
+      silenceGate > 0 &&
+      energyDelta > 0.022 &&
+      instantEnergy > tr.movingEnergy * 1.12
+    ) {
+      const spike = clamp01(energyDelta * 5.8);
+      tr.transient = Math.max(tr.transient * 0.68, spike);
     } else {
-      tr.transient *= 0.85;
+      tr.transient *= Math.exp(-dt * 9.5);
     }
 
-    const minHz = 30;
-    const maxHz = Math.min(8500, sampleRate * 0.45);
-    const ratio = maxHz / minHz;
+    const specAtk = 1 - Math.exp(-dt * 24);
+    const specRel = 1 - Math.exp(-dt * 10);
     for (let b = 0; b < 24; b++) {
-      const fLo = minHz * Math.pow(ratio, b / 24);
-      const fHi = minHz * Math.pow(ratio, (b + 1) / 24);
-      const iLo = Math.max(1, Math.floor(fLo / binHz));
-      const iHi = Math.min(len - 1, Math.max(iLo, Math.ceil(fHi / binHz)));
+      const [iLo, iHi] = tr.spectrumBinRanges[b];
       let peak = 0;
       for (let k = iLo; k <= iHi; k++) {
         const val = freqBuffer[k] / 255;
         if (val > peak) peak = val;
       }
-      const norm = clamp01(peak * sens * 0.92);
-      const atk = norm > tr.spectrum[b] ? 0.48 : 0.18;
-      tr.spectrum[b] = tr.spectrum[b] + (norm - tr.spectrum[b]) * atk;
+      const norm = silenceGate * clamp01(peak * gainComp * 0.92);
+      const alpha = norm > tr.spectrum[b] ? specAtk : specRel;
+      tr.spectrum[b] = tr.spectrum[b] + (norm - tr.spectrum[b]) * alpha;
     }
 
     return {
@@ -5130,7 +5193,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const handlePlay = () => {
-      if (currentTrackRef.current?.sourceType === 'local') setIsPlaying(true);
+      if (currentTrackRef.current?.sourceType === 'local') {
+        ensureAudioAnalyser();
+        setIsPlaying(true);
+      }
     };
     const handlePause = () => {
       if (currentTrackRef.current?.sourceType === 'local') setIsPlaying(false);
@@ -5149,7 +5215,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       mediaEl.removeEventListener('play', handlePlay);
       mediaEl.removeEventListener('pause', handlePause);
     };
-  }, [currentTrack?.sourceType, currentTrack?.videoUrl]);
+  }, [currentTrack?.sourceType, currentTrack?.videoUrl, ensureAudioAnalyser]);
 
   // Bind HTML5 Spotify preview audio events separately
   useEffect(() => {
