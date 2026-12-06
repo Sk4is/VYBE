@@ -1,7 +1,6 @@
 import {
   ChevronDown,
   ChevronRight,
-  Compass,
   Disc3,
   EyeOff,
   Heart,
@@ -221,18 +220,6 @@ export function TopBar() {
       },
     },
     {
-      id: 'discover',
-      label: t('nav.discover'),
-      icon: Compass,
-      active: activeView === 'discover',
-      onClick: () => {
-        if (isEditingLayout) setIsEditingLayout(false);
-        cancelPreviewLayoutPreset();
-        navigateTo('discover');
-        closeMobileMenu();
-      },
-    },
-    {
       id: 'search',
       label: t('nav.search'),
       icon: Search,
@@ -295,21 +282,38 @@ export function TopBar() {
                 aria-label={t('nav.primaryNav')}
                 data-testid="mobile-nav-drawer"
               >
+                {/* Translucent backdrop dim preserving subtle animated background visibility */}
                 <motion.div
                   initial={settings.reducedMotion ? false : { opacity: 0 }}
                   animate={{ opacity: 1 }}
                   exit={settings.reducedMotion ? undefined : { opacity: 0 }}
-                  transition={{ duration: 0.2 }}
+                  transition={{
+                    duration: settings.reducedMotion ? 0 : 0.26,
+                    ease: [0.22, 1, 0.36, 1],
+                  }}
                   onClick={closeMobileMenu}
-                  className="absolute inset-0 bg-[#08070D]/85"
+                  className="absolute inset-0 bg-black/42"
                 />
 
+                {/* Floating Liquid Glass Sheet */}
                 <motion.aside
                   ref={drawerRef}
-                  initial={settings.reducedMotion ? false : { x: '-100%' }}
-                  animate={{ x: 0 }}
-                  exit={settings.reducedMotion ? undefined : { x: '-100%' }}
-                  transition={{ type: 'spring', damping: 32, stiffness: 340 }}
+                  initial={
+                    settings.reducedMotion
+                      ? false
+                      : { x: -28, opacity: 0, scale: 0.97 }
+                  }
+                  animate={{ x: 0, opacity: 1, scale: 1 }}
+                  exit={
+                    settings.reducedMotion
+                      ? { opacity: 0 }
+                      : { x: -24, opacity: 0, scale: 0.98 }
+                  }
+                  transition={
+                    settings.reducedMotion
+                      ? { duration: 0 }
+                      : { duration: 0.32, ease: [0.22, 1, 0.36, 1] }
+                  }
                   onTouchStart={(e) => {
                     const t0 = e.touches[0];
                     if (t0) touchStartRef.current = { x: t0.clientX, y: t0.clientY };
@@ -325,20 +329,25 @@ export function TopBar() {
                       closeMobileMenu();
                     }
                   }}
-                  className="relative h-full w-[min(336px,88vw)] bg-gradient-to-b from-[#14111F]/98 via-[#0D0A16]/98 to-[#08070D]/99 border-r border-[#B9AEFF]/15 flex flex-col pt-[max(14px,env(safe-area-inset-top,0px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] pl-[env(safe-area-inset-left,0px)] shadow-[24px_0_64px_rgba(0,0,0,0.88),0_0_50px_-20px_rgba(74,59,209,0.4)] overflow-hidden"
+                  style={{ willChange: 'transform, opacity' }}
+                  className="fixed top-[max(12px,env(safe-area-inset-top,0px))] bottom-[max(12px,env(safe-area-inset-bottom,0px))] left-[max(10px,env(safe-area-inset-left,0px))] w-[min(324px,calc(100vw-24px))] rounded-[28px] vybe-liquid-glass flex flex-col overflow-hidden"
                 >
-                  {/* Subtle Top Atmospheric Purple Glow */}
+                  {/* Subtle Top Glass Specular Rim */}
                   <div
                     aria-hidden="true"
-                    className="pointer-events-none absolute -top-20 -left-16 w-64 h-64 rounded-full opacity-45 blur-3xl"
-                    style={{
-                      background:
-                        'radial-gradient(circle, rgba(121,105,245,0.42) 0%, rgba(74,59,209,0.16) 48%, transparent 75%)',
-                    }}
+                    className="pointer-events-none absolute inset-x-0 top-0 h-24 bg-gradient-to-b from-white/[0.11] via-white/[0.025] to-transparent z-0"
                   />
 
-                  {/* Branded Drawer Header */}
-                  <div className="relative z-10 px-4 pb-3.5 border-b border-[#B9AEFF]/12 flex items-center justify-between gap-2 shrink-0">
+                  {/* Restrained One-Shot Glass Reflection Sweep on Open */}
+                  {!settings.reducedMotion && (
+                    <div
+                      aria-hidden="true"
+                      className="pointer-events-none absolute inset-y-0 -left-1/2 w-1/2 bg-gradient-to-r from-transparent via-white/[0.12] to-transparent vybe-glass-sheen-once z-20"
+                    />
+                  )}
+
+                  {/* Minimal Floating Header */}
+                  <div className="relative z-10 px-4 pt-3.5 pb-3 border-b border-white/[0.1] flex items-center justify-between gap-2 shrink-0">
                     <button
                       type="button"
                       onClick={() => {
@@ -346,7 +355,7 @@ export function TopBar() {
                         closeMobileMenu();
                       }}
                       aria-label={t('nav.returnHome')}
-                      className="px-1 min-h-[44px] flex items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-[#7969F5]/60"
+                      className="px-1 min-h-[44px] flex items-center rounded-xl focus-visible:outline-none focus-visible:ring-2 focus-visible:ring-white/45 active:scale-[0.98] transition-transform"
                     >
                       <VybeLogo size="sm" withWordmark />
                     </button>
@@ -356,42 +365,51 @@ export function TopBar() {
                       onClick={closeMobileMenu}
                       aria-label={t('nav.closeMenu')}
                       data-testid="mobile-drawer-close-btn"
-                      className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-[#21183D]/55 hover:bg-[#4A3BD1]/35 border border-[#B9AEFF]/15 text-[#B9AEFF] hover:text-[#F8F7FF] transition-colors"
+                      className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.14] active:scale-95 border border-white/[0.12] text-white/75 hover:text-white transition-all"
                     >
-                      <X className="w-5 h-5" />
+                      <X className="w-4 h-4" />
                     </button>
                   </div>
 
                   {/* Scrollable Drawer Body */}
-                  <div className="relative z-10 flex-1 min-h-0 overflow-y-auto vybe-scroll-purple px-3.5 py-3.5 space-y-5">
-                    {/* Personalized User Shortcut */}
+                  <div className="relative z-10 flex-1 min-h-0 overflow-y-auto vybe-scroll px-3.5 py-3.5 space-y-4">
+                    {/* Compact Floating Glass Profile Area */}
                     {user && (
-                      <button
+                      <motion.button
                         type="button"
+                        initial={
+                          settings.reducedMotion ? false : { opacity: 0, y: -6 }
+                        }
+                        animate={{ opacity: 1, y: 0 }}
+                        transition={{
+                          duration: settings.reducedMotion ? 0 : 0.26,
+                          delay: settings.reducedMotion ? 0 : 0.04,
+                          ease: [0.22, 1, 0.36, 1],
+                        }}
                         onClick={() => {
                           wasMobileDrawerOpenRef.current = false;
                           closeMobileMenu();
                           setAccountModalOpen(true);
                         }}
-                        className="w-full rounded-2xl bg-gradient-to-r from-[#21183D]/70 to-[#14111F]/90 hover:from-[#21183D]/90 hover:to-[#21183D]/60 border border-[#7969F5]/25 hover:border-[#7969F5]/50 p-3 flex items-center gap-3 text-left transition-all"
+                        className="w-full min-h-[56px] rounded-2xl vybe-liquid-glass-card hover:bg-white/[0.1] active:scale-[0.985] px-3 py-2.5 flex items-center gap-3 text-left transition-all"
                       >
                         <UserAvatar
                           user={user}
                           sizeClass="w-10 h-10"
-                          roundedClass="rounded-xl"
+                          roundedClass="rounded-full"
                           textClass="text-sm"
-                          className="border border-[#F8F7FF]/20 ring-2 ring-[#7969F5]/30"
+                          className="ring-1 ring-white/25 shadow-sm"
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="font-display text-sm font-semibold text-[#F8F7FF] truncate">
+                          <p className="font-display text-sm font-semibold text-white truncate leading-tight">
                             {user.displayName}
                           </p>
-                          <p className="text-[11px] text-[#B9AEFF]/75 truncate flex items-center gap-1.5 mt-0.5">
+                          <p className="text-[11px] text-white/65 truncate flex items-center gap-1.5 mt-0.5">
                             <Music2
                               className={`w-3 h-3 shrink-0 ${
                                 spotifyStatus?.authenticated
                                   ? 'text-emerald-400'
-                                  : 'text-[#B9AEFF]/45'
+                                  : 'text-white/45'
                               }`}
                             />
                             <span className="truncate">
@@ -401,12 +419,12 @@ export function TopBar() {
                             </span>
                           </p>
                         </div>
-                        <ChevronRight className="w-4 h-4 text-[#B9AEFF]/65 shrink-0" />
-                      </button>
+                        <ChevronRight className="w-4 h-4 text-white/45 shrink-0" />
+                      </motion.button>
                     )}
 
                     {/* Primary Destinations */}
-                    <nav className="space-y-1" aria-label={t('nav.primaryNav')}>
+                    <nav className="space-y-0.5" aria-label={t('nav.primaryNav')}>
                       {primaryNavItems.map((item, idx) => {
                         const Icon = item.icon;
                         return (
@@ -418,36 +436,62 @@ export function TopBar() {
                             }
                             animate={{ opacity: 1, x: 0 }}
                             transition={{
-                              duration: 0.18,
-                              delay: settings.reducedMotion ? 0 : idx * 0.025,
+                              duration: settings.reducedMotion ? 0 : 0.24,
+                              delay: settings.reducedMotion ? 0 : 0.07 + idx * 0.026,
+                              ease: [0.22, 1, 0.36, 1],
                             }}
                             onClick={item.onClick}
-                            className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                            className={`relative w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-sm transition-colors whitespace-nowrap active:scale-[0.985] ${
                               item.active
-                                ? 'bg-[#4A3BD1]/22 border border-[#7969F5]/30 text-[#F8F7FF]'
-                                : 'border border-transparent text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF]'
+                                ? 'text-white font-semibold'
+                                : 'text-white/72 font-medium hover:text-white hover:bg-white/[0.06]'
                             }`}
                           >
-                            {item.active ? (
+                            {item.active && (
+                              <motion.span
+                                layoutId="mobile-nav-active-glass"
+                                transition={
+                                  settings.reducedMotion
+                                    ? { duration: 0 }
+                                    : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
+                                }
+                                aria-hidden="true"
+                                className="absolute inset-0 rounded-2xl bg-white/[0.11] border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.22)] pointer-events-none"
+                              />
+                            )}
+                            <span className="relative z-10 flex items-center gap-3 min-w-0 flex-1">
+                              <Icon
+                                className={`w-[18px] h-[18px] shrink-0 transition-colors ${
+                                  item.active ? 'text-white' : 'text-white/60'
+                                }`}
+                              />
+                              <span className="truncate">{item.label}</span>
+                            </span>
+                            {item.active && (
                               <span
                                 aria-hidden="true"
-                                className="w-1 h-4 rounded-full bg-[#7969F5] shrink-0"
+                                className="relative z-10 w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.65)] shrink-0"
                               />
-                            ) : null}
-                            <Icon
-                              className={`w-4 h-4 shrink-0 ${
-                                item.active ? 'text-[#B9AEFF]' : 'text-[#B9AEFF]/65'
-                              }`}
-                            />
-                            <span className="truncate">{item.label}</span>
+                            )}
                           </motion.button>
                         );
                       })}
                     </nav>
 
-                    {/* Settings & Customization */}
-                    <div className="pt-4 border-t border-[#B9AEFF]/10 space-y-1">
-                      <p className="px-1.5 pb-1 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]/60">
+                    {/* Secondary Options */}
+                    <motion.div
+                      initial={
+                        settings.reducedMotion ? false : { opacity: 0, y: 6 }
+                      }
+                      animate={{ opacity: 1, y: 0 }}
+                      transition={{
+                        duration: settings.reducedMotion ? 0 : 0.26,
+                        delay: settings.reducedMotion ? 0 : 0.22,
+                        ease: [0.22, 1, 0.36, 1],
+                      }}
+                      className="pt-3.5 border-t border-white/[0.1] space-y-0.5"
+                    >
+                      <p className="px-2 pb-1 text-[10px] font-semibold uppercase tracking-[0.16em] text-white/45">
                         {t('nav.customizationSection')}
                       </p>
 
@@ -459,14 +503,26 @@ export function TopBar() {
                           navigateTo('settings');
                           closeMobileMenu();
                         }}
-                        className={`w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium transition-colors whitespace-nowrap ${
+                        className={`relative w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-sm transition-colors whitespace-nowrap active:scale-[0.985] ${
                           activeView === 'settings'
-                            ? 'bg-[#4A3BD1]/22 border border-[#7969F5]/30 text-[#F8F7FF]'
-                            : 'border border-transparent text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF]'
+                            ? 'text-white font-semibold bg-white/[0.11] border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                            : 'border border-transparent text-white/72 font-medium hover:text-white hover:bg-white/[0.06]'
                         }`}
                       >
-                        <Settings className="w-4 h-4 shrink-0 text-[#B9AEFF]/70" />
-                        <span className="truncate">{t('nav.appearance')}</span>
+                        <Settings
+                          className={`w-[18px] h-[18px] shrink-0 ${
+                            activeView === 'settings' ? 'text-white' : 'text-white/60'
+                          }`}
+                        />
+                        <span className="truncate flex-1 text-left">
+                          {t('nav.appearance')}
+                        </span>
+                        {activeView === 'settings' && (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.65)] shrink-0"
+                          />
+                        )}
                       </button>
 
                       <button
@@ -479,26 +535,11 @@ export function TopBar() {
                           setIsEditingLayout(true);
                           closeMobileMenu();
                         }}
-                        className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF] transition-colors whitespace-nowrap"
+                        className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-medium text-white/72 hover:bg-white/[0.06] hover:text-white active:scale-[0.985] transition-all whitespace-nowrap"
                       >
-                        <LayoutGrid className="w-4 h-4 shrink-0 text-[#B9AEFF]/70" />
+                        <LayoutGrid className="w-[18px] h-[18px] shrink-0 text-white/60" />
                         <span className="truncate">{t('nav.editLayout')}</span>
                       </button>
-
-                      {user && (
-                        <button
-                          type="button"
-                          onClick={() => {
-                            wasMobileDrawerOpenRef.current = false;
-                            closeMobileMenu();
-                            setAccountModalOpen(true);
-                          }}
-                          className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF] transition-colors whitespace-nowrap"
-                        >
-                          <ShieldCheck className="w-4 h-4 shrink-0 text-[#7969F5]" />
-                          <span className="truncate">{t('nav.accountSettings')}</span>
-                        </button>
-                      )}
 
                       {settings.visibilityMode === 'manual-immersive' && (
                         <button
@@ -507,36 +548,38 @@ export function TopBar() {
                             closeMobileMenu();
                             hideControlsManually();
                           }}
-                          className="w-full min-h-[44px] px-3 rounded-xl flex items-center gap-3 text-sm font-medium text-[#B9AEFF]/80 hover:bg-[#14111F]/90 hover:text-[#F8F7FF] transition-colors whitespace-nowrap"
+                          className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-sm font-medium text-white/72 hover:bg-white/[0.06] hover:text-white active:scale-[0.985] transition-all whitespace-nowrap"
                         >
-                          <EyeOff className="w-4 h-4 shrink-0 text-[#B9AEFF]/70" />
+                          <EyeOff className="w-[18px] h-[18px] shrink-0 text-white/60" />
                           <span className="truncate">{t('nav.hideUi')}</span>
                         </button>
                       )}
 
-                      <PWAInstallTrigger variant="drawer" onAction={closeMobileMenu} />
-                    </div>
+                      <div className="pt-1">
+                        <PWAInstallTrigger variant="drawer" onAction={closeMobileMenu} />
+                      </div>
+                    </motion.div>
                   </div>
 
-                  {/* Drawer Footer: Integrated Language Switcher & Restrained Log Out */}
-                  <div className="relative z-10 px-3.5 pt-3 border-t border-[#B9AEFF]/12 bg-[#08070D]/80 space-y-2.5 shrink-0">
-                    <div className="flex items-center justify-between gap-2 px-1.5">
-                      <span className="text-xs text-[#B9AEFF]/70 font-medium">
+                  {/* Drawer Footer: Neutral Glass Language Switcher & Log Out */}
+                  <div className="relative z-10 px-4 py-3 border-t border-white/[0.1] bg-black/20 space-y-2 shrink-0">
+                    <div className="flex items-center justify-between gap-2 px-1">
+                      <span className="text-xs text-white/60 font-medium">
                         {t('nav.languageLabel')}
                       </span>
                       <div
                         role="group"
                         aria-label={t('nav.languageLabel')}
-                        className="inline-flex rounded-xl bg-[#14111F] p-0.5 border border-[#B9AEFF]/15"
+                        className="inline-flex rounded-full bg-white/[0.06] p-0.5 border border-white/[0.12]"
                       >
                         <button
                           type="button"
                           onClick={() => updateSettings({ language: 'es' })}
                           aria-pressed={language === 'es'}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`min-h-[32px] px-3 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                             language === 'es'
-                              ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                              : 'text-[#B9AEFF]/70 hover:text-[#F8F7FF]'
+                              ? 'bg-white/[0.16] text-white border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                              : 'text-white/60 hover:text-white border border-transparent'
                           }`}
                         >
                           Español
@@ -545,10 +588,10 @@ export function TopBar() {
                           type="button"
                           onClick={() => updateSettings({ language: 'en' })}
                           aria-pressed={language === 'en'}
-                          className={`min-h-[34px] px-3 rounded-lg text-xs font-semibold transition-colors whitespace-nowrap ${
+                          className={`min-h-[32px] px-3 rounded-full text-xs font-semibold transition-all whitespace-nowrap ${
                             language === 'en'
-                              ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                              : 'text-[#B9AEFF]/70 hover:text-[#F8F7FF]'
+                              ? 'bg-white/[0.16] text-white border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.22)]'
+                              : 'text-white/60 hover:text-white border border-transparent'
                           }`}
                         >
                           English
@@ -564,7 +607,7 @@ export function TopBar() {
                           closeMobileMenu();
                           void logout();
                         }}
-                        className="w-full min-h-[42px] px-3 rounded-xl flex items-center gap-3 text-xs font-medium text-[#B9AEFF]/75 hover:text-rose-200 hover:bg-rose-500/12 transition-colors whitespace-nowrap"
+                        className="w-full min-h-[44px] px-3 rounded-2xl flex items-center gap-3 text-xs font-medium text-white/70 hover:text-rose-200 hover:bg-rose-500/12 active:scale-[0.985] transition-all whitespace-nowrap"
                       >
                         <LogOut className="w-4 h-4 shrink-0" />
                         <span>{t('auth.logOut')}</span>
@@ -584,10 +627,10 @@ export function TopBar() {
       <header
         className={`w-full pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] sm:pl-[max(20px,env(safe-area-inset-left,0px))] sm:pr-[max(20px,env(safe-area-inset-right,0px))] lg:pl-[max(28px,env(safe-area-inset-left,0px))] lg:pr-[max(28px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-1 sm:gap-4 z-30 transition-all duration-300 ${
           isUltraMinimal
-            ? 'bg-gradient-to-b from-[#08070D]/55 via-[#08070D]/15 to-transparent'
+            ? 'bg-gradient-to-b from-black/50 via-black/15 to-transparent'
             : activeView === 'home' && homeSurfaceMode === 'stage' && settings.visualMode === 'normal'
-              ? 'bg-gradient-to-b from-[#08070D]/65 via-[#08070D]/25 to-transparent'
-              : 'bg-gradient-to-b from-[#08070D]/92 via-[#08070D]/68 to-transparent backdrop-blur-[6px]'
+              ? 'bg-gradient-to-b from-black/60 via-black/20 to-transparent'
+              : 'bg-gradient-to-b from-black/85 via-black/55 to-transparent backdrop-blur-[6px]'
         }`}
         style={
           isUltraMinimal
@@ -884,7 +927,7 @@ export function TopBar() {
                     }}
                     className="w-full flex items-center gap-2.5 px-3 py-2.5 md:py-2 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/10 transition-colors whitespace-nowrap text-left"
                   >
-                    <ShieldCheck className="w-3.5 h-3.5 text-[#a78bfa] shrink-0" />
+                    <ShieldCheck className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                     <span>{t('account.menuProfile')}</span>
                   </button>
 
@@ -933,16 +976,16 @@ export function TopBar() {
                     <div
                       role="group"
                       aria-label={t('nav.languageLabel')}
-                      className="inline-flex rounded-xl bg-white/[0.06] p-0.5 border border-white/10"
+                      className="inline-flex rounded-full bg-white/[0.06] p-0.5 border border-white/10"
                     >
                       <button
                         type="button"
                         onClick={() => updateSettings({ language: 'es' })}
                         aria-pressed={language === 'es'}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
                           language === 'es'
-                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                            : 'text-zinc-300 hover:text-white'
+                            ? 'bg-white/[0.16] text-white border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                            : 'text-zinc-300 hover:text-white border border-transparent'
                         }`}
                       >
                         Español
@@ -951,10 +994,10 @@ export function TopBar() {
                         type="button"
                         onClick={() => updateSettings({ language: 'en' })}
                         aria-pressed={language === 'en'}
-                        className={`px-2.5 py-1 rounded-lg text-[11px] font-semibold transition-colors whitespace-nowrap ${
+                        className={`px-2.5 py-1 rounded-full text-[11px] font-semibold transition-colors whitespace-nowrap ${
                           language === 'en'
-                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                            : 'text-zinc-300 hover:text-white'
+                            ? 'bg-white/[0.16] text-white border border-white/20 shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                            : 'text-zinc-300 hover:text-white border border-transparent'
                         }`}
                       >
                         English

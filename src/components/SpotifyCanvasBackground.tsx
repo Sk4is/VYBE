@@ -349,20 +349,20 @@ export function SpotifyCanvasBackground() {
             title={t('canvasBg.controlsTrigger')}
             className={`relative w-10 h-10 sm:w-9 sm:h-9 rounded-2xl border backdrop-blur-xl flex items-center justify-center shadow-lg transition-all ${
               controlsOpen
-                ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-white'
-                : 'bg-[#14111F]/70 border-[#B9AEFF]/18 text-zinc-100 hover:bg-[#21183D]/85 hover:border-[#7969F5]/45'
+                ? 'bg-white/[0.16] border-white/28 text-white'
+                : 'vybe-glass-subtle text-zinc-100 hover:bg-white/15 hover:border-white/25'
             }`}
           >
             {wantsSpotifyCanvas ? (
               <Film className="w-4 h-4" />
             ) : (
-              <Sparkles className="w-4 h-4 text-[#B9AEFF]" />
+              <Sparkles className="w-4 h-4 text-white/85" />
             )}
             <span
               aria-hidden="true"
               className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
                 !wantsSpotifyCanvas
-                  ? 'bg-[#7969F5]'
+                  ? 'bg-white/80'
                   : showVideo
                     ? 'bg-emerald-400'
                     : lookupStatus !== 'loading'
@@ -382,7 +382,7 @@ export function SpotifyCanvasBackground() {
           <div className="fixed inset-0 z-[135] flex flex-col justify-end sm:block">
             <div
               onClick={() => setControlsOpen(false)}
-              className="fixed inset-0 bg-[#08070D]/65 sm:bg-transparent"
+              className="fixed inset-0 bg-black/55 sm:bg-transparent"
             />
             <div
               role="dialog"
@@ -390,12 +390,12 @@ export function SpotifyCanvasBackground() {
               aria-label={t('canvasBg.title')}
               data-testid="canvas-controls-popover"
               onClick={(e) => e.stopPropagation()}
-              className="relative sm:fixed sm:top-[110px] sm:right-6 w-full sm:w-[328px] rounded-t-3xl sm:rounded-2xl bg-[#14111F]/96 backdrop-blur-2xl border-t sm:border border-[#B9AEFF]/20 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:pb-4 space-y-3.5 shadow-[0_24px_64px_rgba(0,0,0,0.85),0_0_36px_-14px_rgba(74,59,209,0.5)]"
+              className="relative sm:fixed sm:top-[110px] sm:right-6 w-full sm:w-[328px] rounded-t-3xl sm:rounded-2xl vybe-glass-strong border-t sm:border border-white/16 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:pb-4 space-y-3.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
-                  <SlidersHorizontal className="w-4 h-4 text-[#B9AEFF] shrink-0" />
-                  <h3 className="font-display text-sm font-semibold text-[#F8F7FF] truncate">
+                  <SlidersHorizontal className="w-4 h-4 text-white/75 shrink-0" />
+                  <h3 className="font-display text-sm font-semibold text-white truncate">
                     {t('canvasBg.title')}
                   </h3>
                 </div>
@@ -403,7 +403,7 @@ export function SpotifyCanvasBackground() {
                   type="button"
                   onClick={() => setControlsOpen(false)}
                   aria-label={t('common.close')}
-                  className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white shrink-0"
+                  className="w-9 h-9 rounded-full flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -411,7 +411,7 @@ export function SpotifyCanvasBackground() {
 
               {/* 1. Background Type */}
               <div className="space-y-1.5">
-                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B9AEFF]/65">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-white/55">
                   {t('canvasBg.backgroundType')}
                 </p>
                 <div className="grid grid-cols-1 gap-1.5">
@@ -422,7 +422,7 @@ export function SpotifyCanvasBackground() {
                     onClick={() => setCanvasBackgroundMode('spotify-canvas')}
                     className={`min-h-[44px] w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
                       wantsSpotifyCanvas
-                        ? 'bg-[#4A3BD1]/25 border-[#7969F5]/60 text-white'
+                        ? 'bg-white/[0.14] border-white/28 text-white'
                         : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.08]'
                     }`}
                   >
@@ -438,7 +438,7 @@ export function SpotifyCanvasBackground() {
                       </div>
                     </div>
                     {wantsSpotifyCanvas && (
-                      <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+                      <Check className="w-4 h-4 text-white shrink-0" />
                     )}
                   </button>
 
@@ -449,12 +449,12 @@ export function SpotifyCanvasBackground() {
                     onClick={() => setCanvasBackgroundMode('reactive')}
                     className={`min-h-[44px] w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
                       !wantsSpotifyCanvas
-                        ? 'bg-[#4A3BD1]/25 border-[#7969F5]/60 text-white'
+                        ? 'bg-white/[0.14] border-white/28 text-white'
                         : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.08]'
                     }`}
                   >
                     <div className="flex items-center gap-2.5 min-w-0">
-                      <Sparkles className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+                      <Sparkles className="w-4 h-4 text-white/80 shrink-0" />
                       <div className="min-w-0">
                         <p className="text-xs font-semibold truncate">
                           {t('canvasBg.reactive')}
@@ -465,7 +465,7 @@ export function SpotifyCanvasBackground() {
                       </div>
                     </div>
                     {!wantsSpotifyCanvas && (
-                      <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+                      <Check className="w-4 h-4 text-white shrink-0" />
                     )}
                   </button>
                 </div>
@@ -474,11 +474,11 @@ export function SpotifyCanvasBackground() {
               {/* 2. Canvas Layout (shown ONLY when Spotify Canvas is active) */}
               {wantsSpotifyCanvas && (
                 <div className="space-y-1.5">
-                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B9AEFF]/65">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-white/55">
                     {t('canvasBg.canvasLayoutHeading')}
                   </p>
                   <div
-                    className="grid grid-cols-3 sm:flex sm:flex-wrap gap-1 rounded-xl border border-white/10 bg-[#08070D]/60 p-1"
+                    className="grid grid-cols-3 sm:flex sm:flex-wrap gap-1 rounded-xl border border-white/10 bg-black/40 p-1"
                     role="group"
                     aria-label={t('canvasBg.desktopLayoutAria')}
                   >
@@ -490,8 +490,8 @@ export function SpotifyCanvasBackground() {
                         aria-pressed={layout === option.id}
                         className={`flex-1 min-h-[34px] rounded-lg px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
                           layout === option.id
-                            ? 'bg-[#4A3BD1] text-white'
-                            : 'text-zinc-300/80 hover:bg-white/10 hover:text-white'
+                            ? 'bg-white/[0.18] text-white border border-white/20'
+                            : 'text-zinc-300/80 hover:bg-white/10 hover:text-white border border-transparent'
                         }`}
                       >
                         {t(option.labelKey)}
@@ -532,7 +532,7 @@ export function SpotifyCanvasBackground() {
                     })
                   }
                   className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
-                    autoHideEnabled ? 'bg-[#4A3BD1]' : 'bg-white/15'
+                    autoHideEnabled ? 'bg-white/40' : 'bg-white/15'
                   }`}
                 >
                   <span

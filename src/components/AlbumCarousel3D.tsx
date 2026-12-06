@@ -170,35 +170,59 @@ export function AlbumCarousel3D({
     <div
       role="tablist"
       aria-label={t('panel.carousel')}
-      className="inline-flex items-center p-0.5 rounded-full bg-[#14111F]/70 border border-[#B9AEFF]/18 backdrop-blur-xl shadow-md mb-1.5 z-30"
+      className="inline-flex items-center p-[3px] rounded-full vybe-liquid-glass-pill mb-2 z-30"
     >
       <button
         type="button"
         role="tab"
         aria-selected={contentType === 'albums'}
         onClick={() => updateSettings({ carouselContentType: 'albums' })}
-        className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap ${
+        className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] transition-colors whitespace-nowrap ${
           contentType === 'albums'
-            ? 'bg-[#4A3BD1] text-white shadow-sm'
-            : 'text-[#B9AEFF]/75 hover:text-white'
+            ? 'text-white font-semibold'
+            : 'text-white/62 font-medium hover:text-white/90'
         }`}
       >
-        <Disc3 className="w-3 h-3 shrink-0" />
-        <span>{t('carousel.modeAlbums')}</span>
+        {contentType === 'albums' && (
+          <motion.span
+            layoutId="carousel-mode-pill"
+            transition={
+              settings.reducedMotion
+                ? { duration: 0 }
+                : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
+            }
+            aria-hidden="true"
+            className="absolute inset-0 rounded-full bg-white/[0.15] border border-white/[0.24] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_10px_rgba(0,0,0,0.25)] pointer-events-none"
+          />
+        )}
+        <Disc3 className="relative z-10 w-3 h-3 shrink-0" />
+        <span className="relative z-10">{t('carousel.modeAlbums')}</span>
       </button>
       <button
         type="button"
         role="tab"
         aria-selected={contentType === 'songs'}
         onClick={() => updateSettings({ carouselContentType: 'songs' })}
-        className={`flex items-center gap-1 px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap ${
+        className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] transition-colors whitespace-nowrap ${
           contentType === 'songs'
-            ? 'bg-[#4A3BD1] text-white shadow-sm'
-            : 'text-[#B9AEFF]/75 hover:text-white'
+            ? 'text-white font-semibold'
+            : 'text-white/62 font-medium hover:text-white/90'
         }`}
       >
-        <Music2 className="w-3 h-3 shrink-0" />
-        <span>{t('carousel.modeSongs')}</span>
+        {contentType === 'songs' && (
+          <motion.span
+            layoutId="carousel-mode-pill"
+            transition={
+              settings.reducedMotion
+                ? { duration: 0 }
+                : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
+            }
+            aria-hidden="true"
+            className="absolute inset-0 rounded-full bg-white/[0.15] border border-white/[0.24] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_10px_rgba(0,0,0,0.25)] pointer-events-none"
+          />
+        )}
+        <Music2 className="relative z-10 w-3 h-3 shrink-0" />
+        <span className="relative z-10">{t('carousel.modeSongs')}</span>
       </button>
     </div>
   );
@@ -227,9 +251,9 @@ export function AlbumCarousel3D({
         {modeTogglePill}
         <div className="relative w-full max-w-4xl h-[196px] sm:h-[214px] xl:h-[232px] flex items-center justify-center px-4">
           {isLoadingCarouselData ? (
-            <div className="w-[154px] h-[154px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl bg-[#14111F]/70 border border-[#7969F5]/25 backdrop-blur-xl flex flex-col items-center justify-center gap-3 shadow-[0_22px_54px_-16px_rgba(74,59,209,0.38)]">
-              <Loader2 className="w-6 h-6 text-[#B9AEFF] animate-spin" />
-              <span className="text-[11px] text-[#F8F7FF]/80 px-3 text-center leading-snug">
+            <div className="w-[154px] h-[154px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl vybe-liquid-glass flex flex-col items-center justify-center gap-3">
+              <Loader2 className="w-6 h-6 text-white/80 animate-spin" />
+              <span className="text-[11px] text-white/80 px-3 text-center leading-snug">
                 {contentType === 'songs'
                   ? t('carousel.loadingSongs')
                   : t('carousel.loadingAlbums')}
@@ -238,12 +262,12 @@ export function AlbumCarousel3D({
           ) : !isSpotifyConnected ? (
             <div
               data-testid="carousel-connect-spotify"
-              className="w-[min(88vw,320px)] rounded-3xl bg-[#14111F]/80 border border-[#7969F5]/28 backdrop-blur-xl px-5 py-6 text-center space-y-4 shadow-[0_24px_60px_-16px_rgba(33,24,61,0.75)]"
+              className="w-[min(88vw,320px)] rounded-3xl vybe-liquid-glass px-5 py-6 text-center space-y-4"
             >
-              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-[#4A3BD1]/25 border border-[#7969F5]/35">
-                <Disc3 className="w-5 h-5 text-[#B9AEFF]" />
+              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-white/[0.08] border border-white/[0.16]">
+                <Disc3 className="w-5 h-5 text-white/85" />
               </div>
-              <p className="font-display text-sm font-medium text-[#F8F7FF] leading-snug">
+              <p className="font-display text-sm font-medium text-white leading-snug">
                 {contentType === 'songs'
                   ? t('carousel.connectPromptSongsTitle')
                   : t('carousel.connectPromptTitle')}
@@ -258,7 +282,7 @@ export function AlbumCarousel3D({
                       }
                     });
                   }}
-                  className="px-5 py-2 rounded-full bg-[#4A3BD1] hover:bg-[#7969F5] text-[#F8F7FF] text-xs font-semibold transition-colors shadow-[0_8px_24px_-6px_rgba(74,59,209,0.7)]"
+                  className="px-5 py-2 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-semibold transition-colors shadow-lg"
                 >
                   {t('carousel.connectCta')}
                 </button>
@@ -267,20 +291,20 @@ export function AlbumCarousel3D({
           ) : (
             <div
               data-testid="carousel-empty-retry"
-              className="w-[min(88vw,330px)] rounded-3xl bg-[#14111F]/80 border border-[#7969F5]/25 backdrop-blur-xl p-5 text-center space-y-3 shadow-[0_24px_60px_-16px_rgba(33,24,61,0.7)]"
+              className="w-[min(88vw,330px)] rounded-3xl vybe-liquid-glass p-5 text-center space-y-3"
             >
-              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-[#4A3BD1]/20 border border-[#7969F5]/30">
-                <Disc3 className="w-5 h-5 text-[#B9AEFF]" />
+              <div className="w-10 h-10 rounded-2xl mx-auto flex items-center justify-center bg-white/[0.08] border border-white/[0.16]">
+                <Disc3 className="w-5 h-5 text-white/85" />
               </div>
               <div className="space-y-1">
-                <p className="font-display text-sm font-semibold text-[#F8F7FF]">
+                <p className="font-display text-sm font-semibold text-white">
                   {carouselPoolError || homeFeedError
                     ? t('carousel.errorTitle')
                     : contentType === 'songs'
                       ? t('carousel.emptySongsTitle')
                       : t('carousel.emptyTitle')}
                 </p>
-                <p className="text-[11px] text-zinc-300/85 leading-relaxed">
+                <p className="text-[11px] text-white/65 leading-relaxed">
                   {carouselPoolError || homeFeedError || t('carousel.emptyBody')}
                 </p>
               </div>
@@ -288,7 +312,7 @@ export function AlbumCarousel3D({
                 <button
                   type="button"
                   onClick={() => refreshCarouselDiscovery()}
-                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-[#4A3BD1] hover:bg-[#7969F5] text-[#F8F7FF] text-xs font-semibold transition-colors"
+                  className="flex items-center gap-1.5 px-4 py-1.5 rounded-full bg-white hover:bg-zinc-200 text-zinc-950 text-xs font-semibold transition-colors"
                 >
                   <RefreshCw className="w-3.5 h-3.5" />
                   <span>{t('carousel.retryBtn')}</span>
@@ -538,7 +562,7 @@ export function AlbumCarousel3D({
                     </div>
                   )}
                   {isCenter && entry.kind === 'spotify-song' && (
-                    <div className="px-3 py-1 rounded-full bg-[#4A3BD1]/85 backdrop-blur-md text-[11px] font-medium text-white border border-[#B9AEFF]/30 flex items-center gap-1.5 shadow-lg">
+                    <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-[11px] font-medium text-white border border-white/25 flex items-center gap-1.5 shadow-lg">
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>
                         {currentTrack?.id === entry.track?.id && isPlaying
@@ -625,7 +649,7 @@ export function AlbumCarousel3D({
           )}
         </div>
         {selected.kind === 'spotify-song' && selected.subtitle && (
-          <p className="text-[11px] text-[#B9AEFF]/80 truncate max-w-[min(80vw,20rem)] -mt-1">
+          <p className="text-[11px] text-white/70 truncate max-w-[min(80vw,20rem)] -mt-1 drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]">
             {selected.subtitle}
           </p>
         )}

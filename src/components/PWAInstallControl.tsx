@@ -67,21 +67,21 @@ export function PWAInstallTrigger({
           >
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-w-md rounded-3xl bg-gradient-to-b from-[#1A152C] to-[#0D0A16] border border-[#B9AEFF]/20 shadow-[0_32px_90px_rgba(0,0,0,0.85),0_0_60px_-20px_rgba(121,105,245,0.45)] p-5 sm:p-6 space-y-5 overflow-hidden"
+              className="relative w-full max-w-md rounded-3xl vybe-glass-strong p-5 sm:p-6 space-y-5 overflow-hidden"
             >
               <div className="flex items-start justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-2xl bg-[#21183D] border border-[#7969F5]/35 flex items-center justify-center shrink-0">
+                  <div className="w-11 h-11 rounded-2xl bg-white/[0.08] border border-white/15 flex items-center justify-center shrink-0">
                     <VybeLogo size="xs" />
                   </div>
                   <div className="min-w-0">
                     <h2
                       id="vybe-pwa-guide-title"
-                      className="font-display text-base sm:text-lg font-semibold text-[#F8F7FF]"
+                      className="font-display text-base sm:text-lg font-semibold text-white"
                     >
                       {t('pwa.guideTitle')}
                     </h2>
-                    <p className="text-xs text-[#B9AEFF]/75 leading-relaxed mt-0.5">
+                    <p className="text-xs text-zinc-300/80 leading-relaxed mt-0.5">
                       {t('pwa.guideSubtitle')}
                     </p>
                   </div>
@@ -90,7 +90,7 @@ export function PWAInstallTrigger({
                   type="button"
                   onClick={() => setGuideOpen(false)}
                   aria-label={t('common.close')}
-                  className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center bg-white/[0.06] hover:bg-white/12 text-[#B9AEFF] hover:text-white transition-colors shrink-0"
+                  className="min-w-[40px] min-h-[40px] rounded-full flex items-center justify-center bg-white/[0.07] hover:bg-white/[0.14] border border-white/10 text-zinc-300 hover:text-white transition-colors shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
@@ -99,29 +99,29 @@ export function PWAInstallTrigger({
               <div className="space-y-3">
                 {/* iOS Safari section (shown first on iOS or together as helpful reference) */}
                 {(isIOS || !isAndroid) && (
-                  <div className="rounded-2xl bg-[#14111F]/90 border border-[#B9AEFF]/14 p-4 space-y-2.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#F8F7FF]">
-                      <Share className="w-4 h-4 text-[#7969F5] shrink-0" />
+                  <div className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <Share className="w-4 h-4 text-zinc-200 shrink-0" />
                       <span>{t('pwa.iosTitle')}</span>
                     </div>
-                    <ol className="space-y-2 text-xs text-[#B9AEFF]/85 leading-relaxed">
+                    <ol className="space-y-2 text-xs text-zinc-300 leading-relaxed">
                       <li className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#4A3BD1]/35 border border-[#7969F5]/35 text-[#F8F7FF] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-white/[0.12] border border-white/20 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                           1
                         </span>
                         <span className="pt-0.5">{t('pwa.iosStep1')}</span>
                       </li>
                       <li className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#4A3BD1]/35 border border-[#7969F5]/35 text-[#F8F7FF] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-white/[0.12] border border-white/20 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                           2
                         </span>
                         <span className="pt-0.5 flex items-center gap-1.5 flex-wrap">
                           <span>{t('pwa.iosStep2')}</span>
-                          <PlusSquare className="w-3.5 h-3.5 text-[#B9AEFF] inline shrink-0" />
+                          <PlusSquare className="w-3.5 h-3.5 text-zinc-200 inline shrink-0" />
                         </span>
                       </li>
                       <li className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#4A3BD1]/35 border border-[#7969F5]/35 text-[#F8F7FF] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-white/[0.12] border border-white/20 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                           3
                         </span>
                         <span className="pt-0.5">{t('pwa.iosStep3')}</span>
@@ -132,20 +132,20 @@ export function PWAInstallTrigger({
 
                 {/* Android Chrome section */}
                 {(!isIOS || isAndroid) && (
-                  <div className="rounded-2xl bg-[#14111F]/90 border border-[#B9AEFF]/14 p-4 space-y-2.5">
-                    <div className="flex items-center gap-2 text-xs font-semibold text-[#F8F7FF]">
-                      <MoreVertical className="w-4 h-4 text-[#7969F5] shrink-0" />
+                  <div className="rounded-2xl bg-white/[0.05] border border-white/12 p-4 space-y-2.5">
+                    <div className="flex items-center gap-2 text-xs font-semibold text-white">
+                      <MoreVertical className="w-4 h-4 text-zinc-200 shrink-0" />
                       <span>{t('pwa.androidTitle')}</span>
                     </div>
-                    <ol className="space-y-2 text-xs text-[#B9AEFF]/85 leading-relaxed">
+                    <ol className="space-y-2 text-xs text-zinc-300 leading-relaxed">
                       <li className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#4A3BD1]/35 border border-[#7969F5]/35 text-[#F8F7FF] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-white/[0.12] border border-white/20 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                           1
                         </span>
                         <span className="pt-0.5">{t('pwa.androidStep1')}</span>
                       </li>
                       <li className="flex items-start gap-2.5">
-                        <span className="w-5 h-5 rounded-full bg-[#4A3BD1]/35 border border-[#7969F5]/35 text-[#F8F7FF] text-[11px] font-semibold flex items-center justify-center shrink-0">
+                        <span className="w-5 h-5 rounded-full bg-white/[0.12] border border-white/20 text-white text-[11px] font-semibold flex items-center justify-center shrink-0">
                           2
                         </span>
                         <span className="pt-0.5">{t('pwa.androidStep2')}</span>
@@ -155,8 +155,8 @@ export function PWAInstallTrigger({
                 )}
 
                 {!isIOS && !isAndroid && (
-                  <div className="rounded-2xl bg-[#14111F]/80 border border-white/10 p-3.5 text-xs text-[#B9AEFF]/80 leading-relaxed">
-                    <span className="font-semibold text-[#F8F7FF] block mb-0.5">
+                  <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5 text-xs text-zinc-300 leading-relaxed">
+                    <span className="font-semibold text-white block mb-0.5">
                       {t('pwa.desktopTitle')}
                     </span>
                     {t('pwa.desktopHint')}
@@ -170,7 +170,7 @@ export function PWAInstallTrigger({
                   setGuideOpen(false);
                   onAction?.();
                 }}
-                className="w-full min-h-[44px] rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-[#F8F7FF] text-xs font-semibold transition-colors"
+                className="w-full min-h-[44px] rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold transition-colors"
               >
                 {t('common.close')}
               </button>
@@ -188,9 +188,9 @@ export function PWAInstallTrigger({
           role="menuitem"
           data-testid="pwa-install-menu-btn"
           onClick={() => void handleTrigger()}
-          className="w-full flex items-center gap-2.5 px-3 py-2.5 md:py-2 rounded-xl text-xs font-medium text-[#B9AEFF] hover:text-white hover:bg-[#4A3BD1]/25 transition-colors whitespace-nowrap text-left"
+          className="w-full flex items-center gap-2.5 px-3 py-2.5 md:py-2 rounded-xl text-xs font-medium text-zinc-100 hover:text-white hover:bg-white/10 transition-colors whitespace-nowrap text-left"
         >
-          <Download className="w-3.5 h-3.5 text-[#7969F5] shrink-0" />
+          <Download className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
           <span>{t('pwa.installMenuTitle')}</span>
         </button>
         {guideModal}
@@ -201,15 +201,15 @@ export function PWAInstallTrigger({
   if (variant === 'card') {
     return (
       <>
-        <div className="rounded-2xl bg-[#14111F]/80 border border-[#7969F5]/25 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
+        <div className="rounded-2xl vybe-glass-subtle p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="space-y-1 max-w-sm">
             <div className="flex items-center gap-2">
-              <Smartphone className="w-4 h-4 text-[#7969F5] shrink-0" />
-              <h4 className="font-display text-sm font-semibold text-[#F8F7FF]">
+              <Smartphone className="w-4 h-4 text-zinc-200 shrink-0" />
+              <h4 className="font-display text-sm font-semibold text-white">
                 {t('pwa.installMenuTitle')}
               </h4>
             </div>
-            <p className="text-xs text-[#B9AEFF]/75 leading-relaxed">
+            <p className="text-xs text-zinc-300/80 leading-relaxed">
               {t('pwa.installMenuDesc')}
             </p>
           </div>
@@ -217,7 +217,7 @@ export function PWAInstallTrigger({
             type="button"
             data-testid="pwa-install-card-btn"
             onClick={() => void handleTrigger()}
-            className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-[#F8F7FF] shadow-[0_6px_20px_rgba(74,59,209,0.4)] transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0"
+            className="min-h-[40px] px-4 py-2 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 transition-colors inline-flex items-center gap-2 whitespace-nowrap shrink-0 shadow-lg"
           >
             <Download className="w-3.5 h-3.5 shrink-0" />
             <span>
@@ -259,13 +259,13 @@ export function PWAInstallTrigger({
         type="button"
         data-testid="pwa-install-drawer-btn"
         onClick={() => void handleTrigger()}
-        className="w-full min-h-[44px] px-3 rounded-xl flex items-center justify-between gap-2 text-sm font-medium bg-[#4A3BD1]/18 hover:bg-[#4A3BD1]/30 border border-[#7969F5]/25 text-[#F8F7FF] transition-colors whitespace-nowrap"
+        className="w-full min-h-[44px] px-3.5 rounded-2xl flex items-center justify-between gap-2 text-sm font-medium bg-white/[0.06] hover:bg-white/[0.11] active:scale-[0.985] border border-white/[0.12] text-white/90 transition-all whitespace-nowrap"
       >
         <span className="flex items-center gap-3 min-w-0">
-          <Download className="w-4 h-4 shrink-0 text-[#B9AEFF]" />
+          <Download className="w-[18px] h-[18px] shrink-0 text-white/65" />
           <span className="truncate">{t('pwa.installMenuTitle')}</span>
         </span>
-        <span className="text-[11px] font-semibold text-[#B9AEFF] shrink-0">
+        <span className="text-[11px] font-semibold text-white/65 shrink-0">
           {canPromptInstall ? t('pwa.installCta') : t('pwa.howToInstallCta')}
         </span>
       </button>
@@ -287,7 +287,7 @@ export function OfflineConnectivityBanner() {
       role="status"
       aria-live="polite"
       data-testid="pwa-offline-banner"
-      className="fixed top-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] left-1/2 -translate-x-1/2 z-[150] max-w-[calc(100vw-24px)] px-3.5 py-2 rounded-2xl bg-[#14111F]/95 border border-amber-400/35 backdrop-blur-xl shadow-2xl flex items-center gap-2 text-xs text-amber-100 pointer-events-none"
+      className="fixed top-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] left-1/2 -translate-x-1/2 z-[150] max-w-[calc(100vw-24px)] px-3.5 py-2 rounded-2xl vybe-glass-strong border-amber-400/35 flex items-center gap-2 text-xs text-amber-100 pointer-events-none"
     >
       <WifiOff className="w-3.5 h-3.5 text-amber-300 shrink-0" />
       <span className="leading-snug">{t('pwa.offlineBanner')}</span>

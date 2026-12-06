@@ -9,6 +9,7 @@ import {
   MessageCircle,
   Palette,
   Share2,
+  SlidersHorizontal,
   Sparkles,
   X,
 } from 'lucide-react';
@@ -22,12 +23,14 @@ import {
   getFallbackShareColors,
   hexToRgb,
   relativeLuminance,
+  rgbToHex,
   ShareColorOption,
 } from '../utils/artworkPalette';
 import { ArtworkImage } from './ArtworkImage';
 
-export type ShareTemplateId = 'minimal' | 'cinematic' | 'vybe' | 'story';
+export type ShareTemplateId = 'minimal' | 'cinematic' | 'vybe' | 'story' | 'canvas';
 export type ShareBackgroundMode = 'album' | 'gradient' | 'solid' | 'blurred' | 'canvas';
+export type ShareLockupAlign = 'classic' | 'centered';
 
 interface MobileShareSheetProps {
   open: boolean;
@@ -103,10 +106,19 @@ function wrapCanvasText(
   return lines;
 }
 
+function resolveCorsSafeArtworkUrl(url: string): string {
+  if (!url) return '';
+  if (url.startsWith('https://')) {
+    return `/api/thumbnail?url=${encodeURIComponent(url)}`;
+  }
+  return url;
+}
+
 async function loadCorsArtwork(url: string): Promise<HTMLImageElement | null> {
   if (!url) return null;
+  const readable = resolveCorsSafeArtworkUrl(url);
   return new Promise((resolve) => {
-    const timer = window.setTimeout(() => resolve(null), 2600);
+    const timer = window.setTimeout(() => resolve(null), 4000);
     const img = new Image();
     img.crossOrigin = 'anonymous';
     img.decoding = 'async';
@@ -118,8 +130,42 @@ async function loadCorsArtwork(url: string): Promise<HTMLImageElement | null> {
       window.clearTimeout(timer);
       resolve(null);
     };
-    img.src = url;
+    img.src = readable;
   });
+}
+
+function drawCoverArtwork(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  color: ShareColorOption,
+  fallbackTitle: string
+) {
+  ctx.save();
+  drawRoundedRectPath(ctx, x, y, w, h, radius);
+  ctx.clip();
+  if (img) {
+    const scale = Math.max(w / img.width, h / img.height);
+    const dw = img.width * scale;
+    const dh = img.height * scale;
+    ctx.drawImage(img, x + (w - dw) / 2, y + (h - dh) / 2, dw, dh);
+  } else {
+    const artGrad = ctx.createLinearGradient(x, y, x + w, y + h);
+    artGrad.addColorStop(0, color.primaryHex);
+    artGrad.addColorStop(1, color.secondaryHex);
+    ctx.fillStyle = artGrad;
+    ctx.fillRect(x, y, w, h);
+    ctx.fillStyle = color.accentHex;
+    ctx.font = `700 ${Math.round(w * 0.22)}px system-ui, -apple-system, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(fallbackTitle.slice(0, 2).toUpperCase(), x + w / 2, y + h / 2);
+  }
+  ctx.restore();
 }
 
 async function renderShareCardBlob(options: {
@@ -127,12 +173,22 @@ async function renderShareCardBlob(options: {
   template: ShareTemplateId;
   bgMode: ShareBackgroundMode;
   color: ShareColorOption;
+  lockupAlign: ShareLockupAlign;
+  glassSheen: boolean;
   listenOnLabel: string;
 }): Promise<Blob | null> {
-  const { track, template, bgMode, color, listenOnLabel } = options;
-  const isStory = template === 'story';
+  const {
+    track,
+    template,
+    bgMode,
+    color,
+    lockupAlign,
+    glassSheen,
+    listenOnLabel,
+  } = options;
+  const isVertical = template === 'story' || template === 'canvas';
   const width = 1080;
-  const height = isStory ? 1920 : 1350;
+  const height = isVertical ? 1920 : 1350;
 
   const canvas = document.createElement('canvas');
   canvas.width = width;
@@ -140,11 +196,11 @@ async function renderShareCardBlob(options: {
   const ctx = canvas.getContext('2d');
   if (!ctx) return null;
 
-  // Export uses permitted static album artwork even when Canvas live preview is selected
+  // Export uses permitted official album artwork even when Canvas live preview is active
   const effectiveBg = bgMode === 'canvas' ? 'album' : bgMode;
-  const img = await loadCorsArtwork(track.artwork);
+  const img = await loadCorsArtwork(track.officialArtwork || track.artwork);
 
-  // 1. Background Layer
+  // 1. Base Backdrop Layer
   if (effectiveBg === 'solid') {
     ctx.fillStyle = color.primaryHex;
     ctx.fillRect(0, 0, width, height);
@@ -156,88 +212,281 @@ async function renderShareCardBlob(options: {
     ctx.fillRect(0, 0, width, height);
   }
 
-  if (img && (effectiveBg === 'blurred' || effectiveBg === 'album')) {
+  // Full-bleed artwork or blurred backdrop
+  if (img && (template === 'canvas' || effectiveBg === 'blurred' || effectiveBg === 'album')) {
     ctx.save();
-    ctx.globalAlpha = effectiveBg === 'blurred' ? 0.56 : 0.34;
-    ctx.filter = effectiveBg === 'blurred' ? 'blur(42px) saturate(1.25)' : 'blur(24px)';
-    const scale = Math.max(width / img.width, height / img.height) * 1.15;
+    if (template === 'canvas' && effectiveBg === 'album') {
+      ctx.globalAlpha = 0.94;
+      ctx.filter = 'none';
+    } else if (effectiveBg === 'blurred') {
+      ctx.globalAlpha = 0.62;
+      ctx.filter = 'blur(42px) saturate(1.22)';
+    } else {
+      ctx.globalAlpha = 0.36;
+      ctx.filter = 'blur(26px)';
+    }
+    const scale = Math.max(width / img.width, height / img.height) * (effectiveBg === 'blurred' ? 1.15 : 1.02);
     const dw = img.width * scale;
     const dh = img.height * scale;
     ctx.drawImage(img, (width - dw) / 2, (height - dh) / 2, dw, dh);
     ctx.restore();
 
     const scrim = ctx.createLinearGradient(0, 0, 0, height);
-    scrim.addColorStop(0, 'rgba(8, 7, 13, 0.25)');
-    scrim.addColorStop(0.55, 'rgba(8, 7, 13, 0.42)');
-    scrim.addColorStop(1, 'rgba(8, 7, 13, 0.85)');
+    scrim.addColorStop(0, 'rgba(8, 10, 15, 0.34)');
+    scrim.addColorStop(0.5, 'rgba(8, 10, 15, 0.28)');
+    scrim.addColorStop(1, 'rgba(8, 10, 15, 0.88)');
     ctx.fillStyle = scrim;
     ctx.fillRect(0, 0, width, height);
   }
 
   const useDarkInk =
-    (effectiveBg === 'solid' || effectiveBg === 'gradient') && color.isLightSurface;
-  const primaryText = useDarkInk ? '#120F1D' : '#F8F7FF';
-  const secondaryText = useDarkInk ? 'rgba(18,15,29,0.72)' : 'rgba(229,224,255,0.8)';
+    template !== 'canvas' &&
+    (effectiveBg === 'solid' || effectiveBg === 'gradient') &&
+    color.isLightSurface;
 
-  // 2. Template Composition
-  if (template === 'vybe') {
-    // VYBE signature luminous glass card frame
-    const cardX = 96;
-    const cardY = isStory ? 280 : 140;
-    const cardW = width - 192;
-    const cardH = height - cardY * 2;
-    ctx.save();
-    drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, 56);
-    ctx.fillStyle = 'rgba(20, 17, 31, 0.72)';
-    ctx.fill();
-    ctx.lineWidth = 3;
-    ctx.strokeStyle = 'rgba(185, 174, 255, 0.32)';
-    ctx.stroke();
-    ctx.restore();
+  const primaryText = useDarkInk ? '#10131A' : '#F8FAFC';
+  const secondaryText = useDarkInk
+    ? 'rgba(16, 19, 26, 0.72)'
+    : 'rgba(232, 238, 248, 0.78)';
+  const subtleStroke = useDarkInk
+    ? 'rgba(16, 19, 26, 0.14)'
+    : 'rgba(255, 255, 255, 0.2)';
+
+  // Optional diagonal glass sheen across backdrop
+  if (glassSheen && template !== 'vybe') {
+    const sheen = ctx.createLinearGradient(0, 0, width, height * 0.65);
+    sheen.addColorStop(0, 'rgba(255, 255, 255, 0.14)');
+    sheen.addColorStop(0.45, 'rgba(255, 255, 255, 0.02)');
+    sheen.addColorStop(1, 'rgba(255, 255, 255, 0)');
+    ctx.fillStyle = sheen;
+    ctx.fillRect(0, 0, width, height);
   }
 
-  const artSize = isStory ? 660 : template === 'cinematic' ? 760 : 620;
-  const artX = (width - artSize) / 2;
-  const artY = isStory ? 380 : template === 'vybe' ? 230 : 185;
+  // 2. Template Composition
+  if (template === 'canvas') {
+    // Vertical 9:16 Tarjeta Canvas full-bleed composition with bottom glass dock
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '700 34px system-ui, -apple-system, sans-serif';
+    ctx.fillText('VYBE', 76, 106);
 
-  // Drop shadow & artwork block
+    if (track.sourceType === 'spotify') {
+      ctx.textAlign = 'right';
+      ctx.fillStyle = 'rgba(248, 250, 252, 0.78)';
+      ctx.font = '600 28px system-ui, -apple-system, sans-serif';
+      ctx.fillText('Spotify', width - 76, 106);
+    }
+
+    const dockW = width - 112;
+    const dockH = 264;
+    const dockX = 56;
+    const dockY = height - dockH - 84;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+    ctx.shadowBlur = 44;
+    ctx.shadowOffsetY = 18;
+    drawRoundedRectPath(ctx, dockX, dockY, dockW, dockH, 42);
+    ctx.fillStyle = 'rgba(12, 14, 22, 0.72)';
+    ctx.fill();
+    ctx.restore();
+
+    ctx.save();
+    drawRoundedRectPath(ctx, dockX, dockY, dockW, dockH, 42);
+    ctx.lineWidth = 2.5;
+    ctx.strokeStyle = 'rgba(255, 255, 255, 0.22)';
+    ctx.stroke();
+    ctx.restore();
+
+    const thumbSize = 184;
+    const thumbX = dockX + 40;
+    const thumbY = dockY + (dockH - thumbSize) / 2;
+    drawCoverArtwork(ctx, img, thumbX, thumbY, thumbSize, thumbSize, 26, color, track.title);
+
+    const txtX = thumbX + thumbSize + 36;
+    const txtMaxW = dockW - thumbSize - 112;
+    ctx.textAlign = 'left';
+    ctx.fillStyle = '#F8FAFC';
+    ctx.font = '700 46px system-ui, -apple-system, sans-serif';
+    const titleLines = wrapCanvasText(ctx, track.title, txtMaxW, 2);
+    const titleStartY = titleLines.length > 1 ? dockY + 96 : dockY + 118;
+    titleLines.forEach((line, idx) => {
+      ctx.fillText(line, txtX, titleStartY + idx * 54);
+    });
+
+    ctx.fillStyle = 'rgba(226, 232, 240, 0.8)';
+    ctx.font = '500 32px system-ui, -apple-system, sans-serif';
+    const artistLine = wrapCanvasText(ctx, track.artistName, txtMaxW, 1)[0];
+    ctx.fillText(artistLine, txtX, titleStartY + titleLines.length * 54 + 12);
+
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/png', 0.94);
+    });
+  }
+
+  if (template === 'vybe') {
+    // Redesigned Collectible VYBE Signature Card — concentric geometry, zero clipping
+    const pad = 48;
+    const cardX = pad;
+    const cardY = pad;
+    const cardW = width - pad * 2;
+    const cardH = height - pad * 2;
+    const innerRad = 44;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = 48;
+    ctx.shadowOffsetY = 20;
+    drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, innerRad);
+    ctx.fillStyle = useDarkInk
+      ? 'rgba(255, 255, 255, 0.62)'
+      : 'rgba(11, 13, 20, 0.66)';
+    ctx.fill();
+    ctx.restore();
+
+    if (glassSheen) {
+      ctx.save();
+      drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, innerRad);
+      ctx.clip();
+      const foilGrad = ctx.createLinearGradient(cardX, cardY, cardX + cardW, cardY + cardH);
+      foilGrad.addColorStop(0, 'rgba(255, 255, 255, 0.16)');
+      foilGrad.addColorStop(0.35, 'rgba(255, 255, 255, 0.03)');
+      foilGrad.addColorStop(1, 'rgba(255, 255, 255, 0)');
+      ctx.fillStyle = foilGrad;
+      ctx.fillRect(cardX, cardY, cardW, cardH);
+      ctx.restore();
+    }
+
+    ctx.save();
+    drawRoundedRectPath(ctx, cardX, cardY, cardW, cardH, innerRad);
+    ctx.lineWidth = 3;
+    ctx.strokeStyle = subtleStroke;
+    ctx.stroke();
+    ctx.restore();
+
+    // Inner card header
+    ctx.textAlign = 'left';
+    ctx.fillStyle = primaryText;
+    ctx.font = '700 32px system-ui, -apple-system, sans-serif';
+    ctx.fillText('VYBE', cardX + 54, cardY + 86);
+
+    const editionLabel =
+      track.releaseDate?.slice(0, 4) ||
+      (track.sourceType === 'spotify' ? 'Spotify' : 'EDITION');
+    ctx.textAlign = 'right';
+    ctx.fillStyle = secondaryText;
+    ctx.font = '600 26px system-ui, -apple-system, sans-serif';
+    ctx.fillText(editionLabel.toUpperCase(), cardX + cardW - 54, cardY + 86);
+
+    // Framed collectible artwork
+    const artSize = 640;
+    const artX = (width - artSize) / 2;
+    const artY = cardY + 148;
+
+    ctx.save();
+    ctx.shadowColor = 'rgba(0, 0, 0, 0.42)';
+    ctx.shadowBlur = 42;
+    ctx.shadowOffsetY = 20;
+    drawRoundedRectPath(ctx, artX, artY, artSize, artSize, 32);
+    ctx.fillStyle = color.secondaryHex;
+    ctx.fill();
+    ctx.restore();
+
+    drawCoverArtwork(ctx, img, artX, artY, artSize, artSize, 32, color, track.title);
+
+    ctx.save();
+    drawRoundedRectPath(ctx, artX, artY, artSize, artSize, 32);
+    ctx.lineWidth = 2;
+    ctx.strokeStyle = subtleStroke;
+    ctx.stroke();
+    ctx.restore();
+
+    const isCentered = lockupAlign === 'centered';
+    const textX = isCentered ? width / 2 : cardX + 62;
+    const maxTextW = isCentered ? cardW - 140 : cardW - 124;
+    ctx.textAlign = isCentered ? 'center' : 'left';
+
+    const titleY = artY + artSize + 92;
+    ctx.fillStyle = primaryText;
+    ctx.font = '700 54px system-ui, -apple-system, sans-serif';
+    const titleLines = wrapCanvasText(ctx, track.title, maxTextW, 2);
+    titleLines.forEach((line, i) => {
+      ctx.fillText(line, textX, titleY + i * 64);
+    });
+
+    const artistY = titleY + titleLines.length * 64 + 14;
+    ctx.fillStyle = secondaryText;
+    ctx.font = '500 35px system-ui, -apple-system, sans-serif';
+    const artistLine = wrapCanvasText(ctx, track.artistName, maxTextW, 1)[0];
+    ctx.fillText(artistLine, textX, artistY);
+
+    // Hairline divider + footer
+    const dividerY = cardY + cardH - 102;
+    ctx.strokeStyle = subtleStroke;
+    ctx.lineWidth = 1.5;
+    ctx.beginPath();
+    ctx.moveTo(cardX + 54, dividerY);
+    ctx.lineTo(cardX + cardW - 54, dividerY);
+    ctx.stroke();
+
+    ctx.textAlign = 'left';
+    ctx.fillStyle = secondaryText;
+    ctx.font = '600 24px system-ui, -apple-system, sans-serif';
+    const albumFoot = wrapCanvasText(
+      ctx,
+      track.albumTitle || listenOnLabel,
+      cardW * 0.58,
+      1
+    )[0];
+    ctx.fillText(albumFoot.toUpperCase(), cardX + 54, cardY + cardH - 46);
+
+    ctx.textAlign = 'right';
+    ctx.fillText(
+      track.sourceType === 'spotify' ? 'SPOTIFY' : 'VYBE',
+      cardX + cardW - 54,
+      cardY + cardH - 46
+    );
+
+    return new Promise((resolve) => {
+      canvas.toBlob((blob) => resolve(blob), 'image/png', 0.94);
+    });
+  }
+
+  // Minimal / Cinematic / Story 9:16
+  ctx.textAlign = 'left';
+  ctx.fillStyle = primaryText;
+  ctx.font = '700 32px system-ui, -apple-system, sans-serif';
+  ctx.fillText('VYBE', 76, 102);
+
+  if (track.sourceType === 'spotify') {
+    ctx.textAlign = 'right';
+    ctx.fillStyle = secondaryText;
+    ctx.font = '600 26px system-ui, -apple-system, sans-serif';
+    ctx.fillText('Spotify', width - 76, 102);
+  }
+
+  const artSize = isVertical ? 690 : template === 'cinematic' ? 760 : 620;
+  const artX = (width - artSize) / 2;
+  const artY = isVertical ? 360 : template === 'cinematic' ? 160 : 195;
+
   ctx.save();
   ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
   ctx.shadowBlur = 48;
   ctx.shadowOffsetY = 24;
-  drawRoundedRectPath(ctx, artX, artY, artSize, artSize, 42);
-  ctx.fillStyle = '#14111F';
+  drawRoundedRectPath(ctx, artX, artY, artSize, artSize, 40);
+  ctx.fillStyle = color.secondaryHex;
   ctx.fill();
   ctx.restore();
 
-  ctx.save();
-  drawRoundedRectPath(ctx, artX, artY, artSize, artSize, 42);
-  ctx.clip();
-  if (img) {
-    const scale = Math.max(artSize / img.width, artSize / img.height);
-    const dw = img.width * scale;
-    const dh = img.height * scale;
-    ctx.drawImage(img, artX + (artSize - dw) / 2, artY + (artSize - dh) / 2, dw, dh);
-  } else {
-    const artGrad = ctx.createLinearGradient(artX, artY, artX + artSize, artY + artSize);
-    artGrad.addColorStop(0, '#4A3BD1');
-    artGrad.addColorStop(1, '#21183D');
-    ctx.fillStyle = artGrad;
-    ctx.fillRect(artX, artY, artSize, artSize);
-    ctx.fillStyle = '#B9AEFF';
-    ctx.font = '700 120px system-ui, -apple-system, sans-serif';
-    ctx.textAlign = 'center';
-    ctx.textBaseline = 'middle';
-    ctx.fillText(track.title.slice(0, 2).toUpperCase(), width / 2, artY + artSize / 2);
-  }
-  ctx.restore();
+  drawCoverArtwork(ctx, img, artX, artY, artSize, artSize, 40, color, track.title);
 
-  // Song Title & Artist Typography
-  const textYBase = artY + artSize + 86;
-  ctx.textAlign = template === 'minimal' || template === 'story' ? 'center' : 'left';
-  const textX = template === 'minimal' || template === 'story' ? width / 2 : artX;
-  const maxTextW = template === 'minimal' || template === 'story' ? width - 180 : artSize;
+  const isCentered =
+    lockupAlign === 'centered' || (lockupAlign === 'classic' && template !== 'cinematic');
+  const textX = isCentered ? width / 2 : artX;
+  const maxTextW = isCentered ? width - 170 : artSize;
+  ctx.textAlign = isCentered ? 'center' : 'left';
 
+  const textYBase = artY + artSize + (isVertical ? 110 : 88);
   ctx.fillStyle = primaryText;
   ctx.font = '700 56px system-ui, -apple-system, sans-serif';
   const titleLines = wrapCanvasText(ctx, track.title, maxTextW, 2);
@@ -251,11 +500,10 @@ async function renderShareCardBlob(options: {
   const artistLines = wrapCanvasText(ctx, track.artistName, maxTextW, 1);
   ctx.fillText(artistLines[0], textX, artistY);
 
-  // VYBE Signature Footer Badge
-  const footerY = isStory ? height - 150 : height - 108;
+  const footerY = isVertical ? height - 135 : height - 88;
   ctx.textAlign = 'center';
-  ctx.fillStyle = template === 'vybe' ? '#B9AEFF' : secondaryText;
-  ctx.font = '700 28px system-ui, -apple-system, sans-serif';
+  ctx.fillStyle = secondaryText;
+  ctx.font = '700 26px system-ui, -apple-system, sans-serif';
   ctx.fillText(`VYBE · ${listenOnLabel.toUpperCase()}`, width / 2, footerY);
 
   return new Promise((resolve) => {
@@ -274,11 +522,15 @@ export function MobileShareSheet({
 
   const [template, setTemplate] = useState<ShareTemplateId>('vybe');
   const [bgMode, setBgMode] = useState<ShareBackgroundMode>('album');
+  const [lockupAlign, setLockupAlign] = useState<ShareLockupAlign>('classic');
+  const [glassSheen, setGlassSheen] = useState<boolean>(true);
   const [suggestions, setSuggestions] = useState<ShareColorOption[]>(() =>
     getFallbackShareColors(activePalette)
   );
-  const [selectedColorId, setSelectedColorId] = useState<string>('vybe');
-  const [customHex, setCustomHex] = useState<string>('#4A3BD1');
+  const [selectedColorId, setSelectedColorId] = useState<string>('dominant');
+  const [customHex, setCustomHex] = useState<string>(() =>
+    rgbToHex(activePalette.primary)
+  );
   const [isCustomSelected, setIsCustomSelected] = useState<boolean>(false);
 
   const [copiedLink, setCopiedLink] = useState(false);
@@ -288,13 +540,22 @@ export function MobileShareSheet({
   useEffect(() => {
     if (!open) return;
     let cancelled = false;
-    extractArtworkShareSuggestions(track.artwork, activePalette).then((list) => {
+    extractArtworkShareSuggestions(
+      track.officialArtwork || track.artwork,
+      activePalette
+    ).then((list) => {
       if (!cancelled) setSuggestions(list);
     });
     return () => {
       cancelled = true;
     };
-  }, [open, track.artwork, activePalette]);
+  }, [open, track.officialArtwork, track.artwork, activePalette]);
+
+  useEffect(() => {
+    if (!isCustomSelected) {
+      setCustomHex(rgbToHex(activePalette.primary));
+    }
+  }, [activePalette.primary, isCustomSelected]);
 
   useEffect(() => {
     if (!canvasVideoUrl && bgMode === 'canvas') {
@@ -319,8 +580,8 @@ export function MobileShareSheet({
         id: 'custom',
         kind: 'dominant',
         primaryHex: customHex,
-        secondaryHex: '#08070D',
-        accentHex: isLight ? '#14111F' : '#B9AEFF',
+        secondaryHex: '#0A0C12',
+        accentHex: isLight ? '#12151E' : '#E2E8F0',
         isLightSurface: isLight,
       };
     }
@@ -337,6 +598,13 @@ export function MobileShareSheet({
   const flashToast = (msg: string) => {
     setActionToast(msg);
     window.setTimeout(() => setActionToast(null), 2400);
+  };
+
+  const handleSelectTemplate = (nextTpl: ShareTemplateId) => {
+    setTemplate(nextTpl);
+    if (nextTpl === 'canvas') {
+      setBgMode(canvasVideoUrl ? 'canvas' : 'album');
+    }
   };
 
   const handleCopyLink = async () => {
@@ -358,6 +626,8 @@ export function MobileShareSheet({
         template,
         bgMode,
         color: activeColor,
+        lockupAlign,
+        glassSheen,
         listenOnLabel: t('mobileShare.shareListenOn'),
       });
       if (!blob) {
@@ -392,6 +662,8 @@ export function MobileShareSheet({
         template,
         bgMode,
         color: activeColor,
+        lockupAlign,
+        glassSheen,
         listenOnLabel: t('mobileShare.shareListenOn'),
       });
 
@@ -428,7 +700,6 @@ export function MobileShareSheet({
         flashToast(t('mobileShare.cardSaved'));
       }
     } catch (err) {
-      // Ignore user cancellation
       if (err instanceof Error && err.name !== 'AbortError') {
         await handleCopyLink();
       }
@@ -439,8 +710,14 @@ export function MobileShareSheet({
 
   if (!open || typeof document === 'undefined') return null;
 
+  const isVerticalTemplate = template === 'story' || template === 'canvas';
+  const showVideoPreview = Boolean(canvasVideoUrl && bgMode === 'canvas');
+
   const isLightPreview =
-    (bgMode === 'solid' || bgMode === 'gradient') && activeColor.isLightSurface;
+    template !== 'canvas' &&
+    (bgMode === 'solid' || bgMode === 'gradient') &&
+    activeColor.isLightSurface;
+
   const cardBackgroundStyle: React.CSSProperties =
     bgMode === 'solid'
       ? { background: activeColor.primaryHex }
@@ -449,7 +726,7 @@ export function MobileShareSheet({
             background: `linear-gradient(145deg, ${activeColor.primaryHex} 0%, ${activeColor.secondaryHex} 100%)`,
           }
         : {
-            background: `linear-gradient(155deg, ${activeColor.primaryHex} 0%, ${activeColor.secondaryHex} 65%, #08070D 100%)`,
+            background: `linear-gradient(155deg, ${activeColor.primaryHex} 0%, ${activeColor.secondaryHex} 70%, #090B10 100%)`,
           };
 
   const templates: { id: ShareTemplateId; label: string }[] = [
@@ -457,6 +734,7 @@ export function MobileShareSheet({
     { id: 'cinematic', label: t('mobileShare.tplCinematic') },
     { id: 'vybe', label: t('mobileShare.tplVybe') },
     { id: 'story', label: t('mobileShare.tplStory') },
+    { id: 'canvas', label: t('mobileShare.tplCanvas') },
   ];
 
   const bgOptions: { id: ShareBackgroundMode; label: string; available: boolean }[] = [
@@ -483,6 +761,16 @@ export function MobileShareSheet({
     `${shareMessage} ${shareUrl}`
   )}`;
 
+  const editionText =
+    track.releaseDate?.slice(0, 4) ||
+    (track.sourceType === 'spotify' ? 'Spotify' : 'VYBE');
+
+  const artworkSrc = track.officialArtwork || track.artwork;
+
+  const isCenteredLockup =
+    lockupAlign === 'centered' ||
+    (lockupAlign === 'classic' && (template === 'minimal' || template === 'story'));
+
   return createPortal(
     <div
       className="fixed inset-0 z-[195] flex flex-col justify-end"
@@ -493,12 +781,13 @@ export function MobileShareSheet({
     >
       <div
         onClick={onClose}
-        className="absolute inset-0 bg-[#08070D]/80 backdrop-blur-sm"
+        className="absolute inset-0 bg-black/80 backdrop-blur-sm"
       />
 
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative w-full max-h-[92dvh] flex flex-col rounded-t-3xl bg-gradient-to-b from-[#171326] to-[#0B0912] border-t border-[#B9AEFF]/20 shadow-[0_-24px_70px_rgba(0,0,0,0.85)] overflow-hidden"
+        style={{ borderColor: 'var(--music-border)' }}
+        className="relative w-full max-h-[92dvh] flex flex-col rounded-t-3xl vybe-liquid-glass border-t shadow-[0_-24px_70px_rgba(0,0,0,0.85)] overflow-hidden"
       >
         {/* Drag Handle + Header */}
         <div className="shrink-0 px-4 pt-2.5 pb-2 border-b border-white/10 flex flex-col">
@@ -508,10 +797,16 @@ export function MobileShareSheet({
           />
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
-              <h2 className="font-display text-base font-bold text-[#F8F7FF] truncate">
+              <h2
+                className="font-display text-base font-bold truncate"
+                style={{ color: 'var(--music-text-primary)' }}
+              >
                 {t('mobileShare.title')}
               </h2>
-              <p className="text-[11px] text-[#B9AEFF]/75 truncate">
+              <p
+                className="text-[11px] truncate"
+                style={{ color: 'var(--music-text-secondary)' }}
+              >
                 {t('mobileShare.customizeHeading')}
               </p>
             </div>
@@ -519,7 +814,7 @@ export function MobileShareSheet({
               type="button"
               onClick={onClose}
               aria-label={t('common.close')}
-              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white"
+              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white transition-colors"
             >
               <X className="w-5 h-5" />
             </button>
@@ -532,20 +827,25 @@ export function MobileShareSheet({
           <div className="flex flex-col items-center justify-center">
             <div
               data-testid="mobile-share-preview-card"
-              style={cardBackgroundStyle}
-              className={`relative overflow-hidden rounded-3xl shadow-[0_20px_50px_rgba(0,0,0,0.65)] border transition-all duration-300 ${
-                template === 'story'
-                  ? 'w-[178px] aspect-[9/16]'
-                  : 'w-[244px] aspect-[4/5]'
-              } ${
-                template === 'vybe'
-                  ? 'border-[#7969F5]/65 ring-1 ring-[#B9AEFF]/25'
-                  : 'border-white/15'
+              style={{
+                ...cardBackgroundStyle,
+                borderColor:
+                  template === 'vybe'
+                    ? isLightPreview
+                      ? 'rgba(16, 19, 26, 0.16)'
+                      : 'rgba(255, 255, 255, 0.28)'
+                    : 'rgba(255, 255, 255, 0.16)',
+              }}
+              className={`relative overflow-hidden rounded-[26px] shadow-[0_22px_54px_rgba(0,0,0,0.68)] border transition-all duration-300 ${
+                isVerticalTemplate
+                  ? 'w-[184px] aspect-[9/16]'
+                  : 'w-[248px] aspect-[4/5]'
               }`}
             >
-              {/* In-app Canvas live background OR Blurred artwork backdrop */}
-              {bgMode === 'canvas' && canvasVideoUrl && (
+              {/* In-app Canvas live background OR full-bleed / blurred artwork */}
+              {showVideoPreview && canvasVideoUrl && (
                 <video
+                  key={canvasVideoUrl}
                   src={canvasVideoUrl}
                   autoPlay={!settings.reducedMotion}
                   loop
@@ -556,166 +856,372 @@ export function MobileShareSheet({
                 />
               )}
 
-              {(bgMode === 'blurred' || bgMode === 'album') && track.artwork && (
-                <img
-                  src={track.artwork}
-                  alt=""
-                  aria-hidden="true"
-                  className={`absolute inset-0 w-full h-full object-cover scale-125 pointer-events-none ${
-                    bgMode === 'blurred'
-                      ? 'blur-xl opacity-75 saturate-125'
-                      : 'blur-2xl opacity-35'
-                  }`}
-                />
-              )}
+              {!showVideoPreview &&
+                artworkSrc &&
+                (template === 'canvas' || bgMode === 'blurred' || bgMode === 'album') && (
+                  <img
+                    src={artworkSrc}
+                    alt=""
+                    aria-hidden="true"
+                    className={`absolute inset-0 w-full h-full object-cover pointer-events-none ${
+                      bgMode === 'blurred'
+                        ? 'scale-125 blur-xl opacity-75 saturate-125'
+                        : template === 'canvas'
+                          ? 'scale-[1.03] opacity-95'
+                          : 'scale-125 blur-2xl opacity-38'
+                    }`}
+                  />
+                )}
 
-              {/* Readability scrim when over artwork / video */}
-              {(bgMode === 'canvas' || bgMode === 'blurred' || bgMode === 'album') && (
+              {/* Readability scrim over artwork / Canvas video */}
+              {(showVideoPreview ||
+                template === 'canvas' ||
+                bgMode === 'blurred' ||
+                bgMode === 'album') && (
                 <div
                   aria-hidden="true"
-                  className="absolute inset-0 bg-gradient-to-b from-black/25 via-black/30 to-black/82 pointer-events-none"
+                  className="absolute inset-0 bg-gradient-to-b from-black/35 via-black/22 to-black/86 pointer-events-none"
                 />
               )}
 
-              {/* Card Inner Layout */}
-              <div
-                className={`relative z-10 w-full h-full flex flex-col justify-between p-4 ${
-                  template === 'vybe'
-                    ? 'bg-[#14111F]/50 backdrop-blur-md m-2 w-[calc(100%-16px)] h-[calc(100%-16px)] rounded-2xl border border-[#B9AEFF]/20'
-                    : ''
-                }`}
-              >
-                {/* Top Story/Brand header */}
-                <div className="flex items-center justify-between gap-2">
-                  <span
-                    className={`font-display text-[10px] font-bold tracking-[0.22em] uppercase ${
-                      isLightPreview ? 'text-[#14111F]/80' : 'text-[#B9AEFF]'
-                    }`}
+              {/* Optional Subtle Glass Specular Sheen */}
+              {glassSheen && template !== 'vybe' && (
+                <div
+                  aria-hidden="true"
+                  className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.16] via-transparent to-transparent"
+                />
+              )}
+
+              {/* Template 5: Tarjeta Canvas (Full-bleed 9:16 + floating bottom glass dock) */}
+              {template === 'canvas' ? (
+                <div className="relative z-10 w-full h-full flex flex-col justify-between p-3">
+                  <div className="flex items-center justify-between gap-2 px-0.5 pt-0.5">
+                    <span className="font-display text-[10px] font-bold tracking-[0.22em] uppercase text-white drop-shadow">
+                      VYBE
+                    </span>
+                    {track.sourceType === 'spotify' && (
+                      <span className="text-[9px] font-semibold tracking-wide text-white/80 drop-shadow">
+                        Spotify
+                      </span>
+                    )}
+                  </div>
+
+                  <div className="rounded-2xl bg-[#0B0D14]/70 backdrop-blur-md border border-white/20 p-2 flex items-center gap-2 shadow-xl">
+                    <div className="w-9 h-9 rounded-lg overflow-hidden shrink-0 ring-1 ring-white/20 bg-white/10 flex items-center justify-center">
+                      {artworkSrc ? (
+                        <ArtworkImage
+                          src={artworkSrc}
+                          alt={track.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Disc3 className="w-4 h-4 text-white/75" />
+                      )}
+                    </div>
+                    <div className="min-w-0 flex-1 text-left">
+                      <p className="font-display text-[11px] font-bold text-white leading-tight line-clamp-1">
+                        {track.title}
+                      </p>
+                      <p className="text-[10px] text-white/75 truncate leading-tight mt-0.5">
+                        {track.artistName}
+                      </p>
+                    </div>
+                  </div>
+                </div>
+              ) : template === 'vybe' ? (
+                /* Template 3: VYBE Signature Collectible Card — exact concentric geometry, zero clipping */
+                <div className="relative z-10 w-full h-full p-2.5 flex flex-col">
+                  <div
+                    style={{
+                      background: isLightPreview
+                        ? 'linear-gradient(155deg, rgba(255,255,255,0.72) 0%, rgba(244,246,250,0.58) 100%)'
+                        : 'linear-gradient(155deg, rgba(255,255,255,0.09) 0%, rgba(11,13,20,0.68) 45%, rgba(8,10,16,0.78) 100%)',
+                      borderColor: isLightPreview
+                        ? 'rgba(16, 19, 26, 0.14)'
+                        : 'rgba(255, 255, 255, 0.22)',
+                      boxShadow: isLightPreview
+                        ? 'inset 0 1px 0 rgba(255,255,255,0.85)'
+                        : 'inset 0 1px 0 rgba(255,255,255,0.24)',
+                    }}
+                    className="relative flex-1 min-h-0 w-full rounded-[17px] border backdrop-blur-md overflow-hidden flex flex-col justify-between p-3.5"
                   >
-                    VYBE
-                  </span>
-                  {track.sourceType === 'spotify' && (
-                    <span
-                      className={`text-[9px] font-medium tracking-wide ${
-                        isLightPreview ? 'text-[#14111F]/65' : 'text-white/70'
+                    {glassSheen && (
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-0 bg-gradient-to-br from-white/[0.18] via-transparent to-white/[0.04]"
+                      />
+                    )}
+
+                    {/* Collectible Top Metadata Row */}
+                    <div className="relative z-10 flex items-center justify-between gap-2">
+                      <span
+                        className={`font-display text-[10px] font-bold tracking-[0.22em] uppercase ${
+                          isLightPreview ? 'text-[#10131A]' : 'text-white'
+                        }`}
+                      >
+                        VYBE
+                      </span>
+                      <span
+                        className={`text-[9px] font-semibold tracking-[0.14em] uppercase ${
+                          isLightPreview ? 'text-[#10131A]/65' : 'text-white/70'
+                        }`}
+                      >
+                        {editionText}
+                      </span>
+                    </div>
+
+                    {/* Framed Artwork */}
+                    <div
+                      className={`relative z-10 mx-auto w-[124px] h-[124px] rounded-[14px] overflow-hidden shadow-[0_14px_30px_rgba(0,0,0,0.42)] flex items-center justify-center ${
+                        isLightPreview
+                          ? 'ring-1 ring-black/15 bg-black/5'
+                          : 'ring-1 ring-white/25 bg-white/[0.08]'
                       }`}
                     >
-                      Spotify
+                      {artworkSrc ? (
+                        <ArtworkImage
+                          src={artworkSrc}
+                          alt={track.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <Disc3
+                          className={`w-8 h-8 ${
+                            isLightPreview ? 'text-[#10131A]/60' : 'text-white/75'
+                          }`}
+                        />
+                      )}
+                    </div>
+
+                    {/* Bottom Song Lockup + Collectible Footer */}
+                    <div className="relative z-10 space-y-2">
+                      <div className={isCenteredLockup ? 'text-center' : 'text-left'}>
+                        <p
+                          className={`font-display text-[13px] font-bold leading-snug line-clamp-1 ${
+                            isLightPreview ? 'text-[#10131A]' : 'text-[#F8FAFC]'
+                          }`}
+                        >
+                          {track.title}
+                        </p>
+                        <p
+                          className={`text-[11px] truncate ${
+                            isLightPreview ? 'text-[#10131A]/72' : 'text-white/75'
+                          }`}
+                        >
+                          {track.artistName}
+                        </p>
+                      </div>
+
+                      <div
+                        className={`pt-1.5 border-t flex items-center justify-between gap-2 text-[8.5px] font-semibold uppercase tracking-[0.12em] ${
+                          isLightPreview
+                            ? 'border-black/10 text-[#10131A]/60'
+                            : 'border-white/14 text-white/60'
+                        }`}
+                      >
+                        <span className="truncate">
+                          {track.albumTitle || t('mobileShare.shareListenOn')}
+                        </span>
+                        {track.sourceType === 'spotify' && (
+                          <span className="shrink-0">Spotify</span>
+                        )}
+                      </div>
+                    </div>
+                  </div>
+                </div>
+              ) : (
+                /* Templates 1, 2, 4: Minimal / Cinematic / Story 9:16 */
+                <div className="relative z-10 w-full h-full flex flex-col justify-between p-4">
+                  <div className="flex items-center justify-between gap-2">
+                    <span
+                      className={`font-display text-[10px] font-bold tracking-[0.22em] uppercase ${
+                        isLightPreview ? 'text-[#10131A]/85' : 'text-white'
+                      }`}
+                    >
+                      VYBE
                     </span>
-                  )}
-                </div>
+                    {track.sourceType === 'spotify' && (
+                      <span
+                        className={`text-[9px] font-semibold tracking-wide ${
+                          isLightPreview ? 'text-[#10131A]/65' : 'text-white/75'
+                        }`}
+                      >
+                        Spotify
+                      </span>
+                    )}
+                  </div>
 
-                {/* Center Artwork */}
-                <div
-                  className={`mx-auto overflow-hidden shadow-2xl ring-1 ring-white/20 bg-[#21183D] flex items-center justify-center ${
-                    template === 'story'
-                      ? 'w-28 h-28 rounded-2xl'
-                      : template === 'cinematic'
-                        ? 'w-36 h-36 rounded-2xl'
-                        : 'w-32 h-32 rounded-2xl'
-                  }`}
-                >
-                  {track.artwork ? (
-                    <ArtworkImage
-                      src={track.artwork}
-                      alt={track.title}
-                      className="w-full h-full object-cover"
-                    />
-                  ) : (
-                    <Disc3 className="w-8 h-8 text-[#B9AEFF]" />
-                  )}
-                </div>
-
-                {/* Bottom Song Lockup */}
-                <div
-                  className={`space-y-0.5 ${
-                    template === 'minimal' || template === 'story'
-                      ? 'text-center'
-                      : 'text-left'
-                  }`}
-                >
-                  <p
-                    className={`font-display text-sm font-bold leading-snug line-clamp-2 ${
-                      isLightPreview ? 'text-[#120F1D]' : 'text-[#F8F7FF]'
+                  <div
+                    className={`mx-auto overflow-hidden shadow-2xl flex items-center justify-center ${
+                      isLightPreview
+                        ? 'ring-1 ring-black/15 bg-black/5'
+                        : 'ring-1 ring-white/22 bg-white/[0.08]'
+                    } ${
+                      template === 'story'
+                        ? 'w-28 h-28 rounded-2xl'
+                        : template === 'cinematic'
+                          ? 'w-36 h-36 rounded-2xl'
+                          : 'w-32 h-32 rounded-2xl'
                     }`}
                   >
-                    {track.title}
-                  </p>
-                  <p
-                    className={`text-xs truncate ${
-                      isLightPreview ? 'text-[#120F1D]/75' : 'text-[#B9AEFF]/90'
-                    }`}
-                  >
-                    {track.artistName}
-                  </p>
+                    {artworkSrc ? (
+                      <ArtworkImage
+                        src={artworkSrc}
+                        alt={track.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <Disc3
+                        className={`w-8 h-8 ${
+                          isLightPreview ? 'text-[#10131A]/60' : 'text-white/75'
+                        }`}
+                      />
+                    )}
+                  </div>
+
+                  <div className={`space-y-0.5 ${isCenteredLockup ? 'text-center' : 'text-left'}`}>
+                    <p
+                      className={`font-display text-sm font-bold leading-snug line-clamp-2 ${
+                        isLightPreview ? 'text-[#10131A]' : 'text-[#F8FAFC]'
+                      }`}
+                    >
+                      {track.title}
+                    </p>
+                    <p
+                      className={`text-xs truncate ${
+                        isLightPreview ? 'text-[#10131A]/75' : 'text-white/78'
+                      }`}
+                    >
+                      {track.artistName}
+                    </p>
+                  </div>
                 </div>
-              </div>
+              )}
             </div>
 
-            {bgMode === 'canvas' && (
-              <p className="mt-2 text-[11px] text-[#B9AEFF]/80 text-center max-w-xs leading-snug">
+            {template === 'canvas' && !canvasVideoUrl ? (
+              <p
+                className="mt-2.5 text-[11px] text-center max-w-xs leading-snug"
+                style={{ color: 'var(--music-text-secondary)' }}
+              >
+                {t('mobileShare.canvasUnavailableNote')}
+              </p>
+            ) : (bgMode === 'canvas' || (template === 'canvas' && canvasVideoUrl)) ? (
+              <p
+                className="mt-2.5 text-[11px] text-center max-w-xs leading-snug"
+                style={{ color: 'var(--music-text-secondary)' }}
+              >
                 {t('mobileShare.canvasExportNote')}
               </p>
-            )}
+            ) : null}
           </div>
 
-          {/* Template Selector */}
+          {/* Template Selector (5 Templates including Tarjeta Canvas) */}
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B9AEFF]/70 flex items-center gap-1.5">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+              style={{ color: 'var(--music-text-secondary)' }}
+            >
               <Layers className="w-3.5 h-3.5" />
               <span>{t('mobileShare.templateHeading')}</span>
             </p>
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
-              {templates.map((tpl) => (
-                <button
-                  key={tpl.id}
-                  type="button"
-                  onClick={() => setTemplate(tpl.id)}
-                  aria-pressed={template === tpl.id}
-                  className={`min-h-[40px] px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors border ${
-                    template === tpl.id
-                      ? 'bg-[#4A3BD1] border-[#7969F5]/70 text-white'
-                      : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.09]'
-                  }`}
-                >
-                  {tpl.label}
-                </button>
-              ))}
+            <div className="flex items-center gap-1.5 overflow-x-auto no-scrollbar pb-0.5">
+              {templates.map((tpl) => {
+                const active = template === tpl.id;
+                return (
+                  <button
+                    key={tpl.id}
+                    type="button"
+                    onClick={() => handleSelectTemplate(tpl.id)}
+                    aria-pressed={active}
+                    style={
+                      active
+                        ? {
+                            backgroundColor: 'var(--music-accent-soft)',
+                            borderColor: 'rgba(var(--music-accent-rgb), 0.55)',
+                            color: '#FFFFFF',
+                          }
+                        : undefined
+                    }
+                    className={`shrink-0 min-h-[40px] px-3 py-1.5 rounded-xl text-xs font-medium transition-colors border flex items-center gap-1.5 ${
+                      active
+                        ? ''
+                        : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    {tpl.id === 'canvas' && (
+                      <Film
+                        className="w-3.5 h-3.5 shrink-0"
+                        style={active ? { color: 'var(--music-accent)' } : undefined}
+                      />
+                    )}
+                    <span className="whitespace-nowrap">{tpl.label}</span>
+                  </button>
+                );
+              })}
             </div>
           </div>
 
           {/* Background Selector */}
           <div className="space-y-1.5">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B9AEFF]/70 flex items-center gap-1.5">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+              style={{ color: 'var(--music-text-secondary)' }}
+            >
               <ImageIcon className="w-3.5 h-3.5" />
               <span>{t('mobileShare.backgroundHeading')}</span>
             </p>
             <div className="flex flex-wrap gap-1.5">
               {bgOptions
                 .filter((opt) => opt.available)
-                .map((opt) => (
-                  <button
-                    key={opt.id}
-                    type="button"
-                    onClick={() => setBgMode(opt.id)}
-                    aria-pressed={bgMode === opt.id}
-                    className={`min-h-[38px] flex-1 min-w-[82px] px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors border ${
-                      bgMode === opt.id
-                        ? 'bg-[#4A3BD1] border-[#7969F5]/70 text-white'
-                        : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.09]'
-                    }`}
-                  >
-                    {opt.id === 'canvas' && <Film className="w-3.5 h-3.5 shrink-0" />}
-                    {opt.id === 'gradient' && <Sparkles className="w-3.5 h-3.5 shrink-0" />}
-                    <span className="truncate">{opt.label}</span>
-                  </button>
-                ))}
+                .map((opt) => {
+                  const active = bgMode === opt.id;
+                  return (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => setBgMode(opt.id)}
+                      aria-pressed={active}
+                      style={
+                        active
+                          ? {
+                              backgroundColor: 'var(--music-accent-soft)',
+                              borderColor: 'rgba(var(--music-accent-rgb), 0.55)',
+                              color: '#FFFFFF',
+                            }
+                          : undefined
+                      }
+                      className={`min-h-[38px] flex-1 min-w-[82px] px-2.5 py-1.5 rounded-xl text-xs font-medium flex items-center justify-center gap-1.5 transition-colors border ${
+                        active
+                          ? ''
+                          : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.09]'
+                      }`}
+                    >
+                      {opt.id === 'canvas' && (
+                        <Film
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={active ? { color: 'var(--music-accent)' } : undefined}
+                        />
+                      )}
+                      {opt.id === 'gradient' && (
+                        <Sparkles
+                          className="w-3.5 h-3.5 shrink-0"
+                          style={active ? { color: 'var(--music-accent)' } : undefined}
+                        />
+                      )}
+                      <span className="truncate">{opt.label}</span>
+                    </button>
+                  );
+                })}
             </div>
           </div>
 
           {/* Artwork-Suggested Color Palette + Custom Picker */}
           <div className="space-y-2">
-            <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B9AEFF]/70 flex items-center gap-1.5">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+              style={{ color: 'var(--music-text-secondary)' }}
+            >
               <Palette className="w-3.5 h-3.5" />
               <span>{t('mobileShare.colorsHeading')}</span>
             </p>
@@ -732,10 +1238,17 @@ export function MobileShareSheet({
                       if (bgMode === 'canvas') setBgMode('gradient');
                     }}
                     aria-pressed={selected}
-                    className={`shrink-0 flex items-center gap-2 px-2.5 py-1.5 min-h-[40px] rounded-xl border text-xs transition-all ${
+                    style={
                       selected
-                        ? 'bg-white/15 border-[#B9AEFF]/60 text-white'
-                        : 'bg-white/[0.04] border-white/10 text-zinc-300'
+                        ? {
+                            backgroundColor: 'var(--music-accent-soft)',
+                            borderColor: 'rgba(var(--music-accent-rgb), 0.55)',
+                            color: '#FFFFFF',
+                          }
+                        : undefined
+                    }
+                    className={`shrink-0 flex items-center gap-2 px-2.5 py-1.5 min-h-[40px] rounded-xl border text-xs transition-all ${
+                      selected ? '' : 'bg-white/[0.04] border-white/10 text-zinc-300'
                     }`}
                   >
                     <span
@@ -750,7 +1263,17 @@ export function MobileShareSheet({
               })}
 
               {/* Manual Custom Color Input */}
-              <label className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 min-h-[40px] rounded-xl border border-white/15 bg-white/[0.05] text-xs text-zinc-200 cursor-pointer">
+              <label
+                style={
+                  isCustomSelected
+                    ? {
+                        backgroundColor: 'var(--music-accent-soft)',
+                        borderColor: 'rgba(var(--music-accent-rgb), 0.55)',
+                      }
+                    : undefined
+                }
+                className="shrink-0 flex items-center gap-1.5 px-2.5 py-1.5 min-h-[40px] rounded-xl border border-white/15 bg-white/[0.05] text-xs text-zinc-200 cursor-pointer"
+              >
                 <input
                   type="color"
                   value={customHex}
@@ -767,10 +1290,91 @@ export function MobileShareSheet({
             </div>
           </div>
 
+          {/* Compact Layout Alignment & Card Finish Controls */}
+          <div className="space-y-1.5">
+            <p
+              className="text-[11px] font-semibold uppercase tracking-wider flex items-center gap-1.5"
+              style={{ color: 'var(--music-text-secondary)' }}
+            >
+              <SlidersHorizontal className="w-3.5 h-3.5" />
+              <span>{t('mobileShare.styleHeading')}</span>
+            </p>
+            <div className="grid grid-cols-3 gap-1.5">
+              <button
+                type="button"
+                onClick={() => setLockupAlign('classic')}
+                aria-pressed={lockupAlign === 'classic'}
+                style={
+                  lockupAlign === 'classic'
+                    ? {
+                        backgroundColor: 'var(--music-accent-soft)',
+                        borderColor: 'rgba(var(--music-accent-rgb), 0.5)',
+                        color: '#FFFFFF',
+                      }
+                    : undefined
+                }
+                className={`min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition-colors ${
+                  lockupAlign === 'classic'
+                    ? ''
+                    : 'bg-white/[0.05] border-white/10 text-zinc-200'
+                }`}
+              >
+                {t('mobileShare.alignBottom')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setLockupAlign('centered')}
+                aria-pressed={lockupAlign === 'centered'}
+                style={
+                  lockupAlign === 'centered'
+                    ? {
+                        backgroundColor: 'var(--music-accent-soft)',
+                        borderColor: 'rgba(var(--music-accent-rgb), 0.5)',
+                        color: '#FFFFFF',
+                      }
+                    : undefined
+                }
+                className={`min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition-colors ${
+                  lockupAlign === 'centered'
+                    ? ''
+                    : 'bg-white/[0.05] border-white/10 text-zinc-200'
+                }`}
+              >
+                {t('mobileShare.alignCentered')}
+              </button>
+              <button
+                type="button"
+                onClick={() => setGlassSheen((v) => !v)}
+                aria-pressed={glassSheen}
+                style={
+                  glassSheen
+                    ? {
+                        backgroundColor: 'var(--music-accent-soft)',
+                        borderColor: 'rgba(var(--music-accent-rgb), 0.5)',
+                        color: '#FFFFFF',
+                      }
+                    : undefined
+                }
+                className={`min-h-[38px] px-2.5 rounded-xl text-xs font-medium border transition-colors ${
+                  glassSheen
+                    ? ''
+                    : 'bg-white/[0.05] border-white/10 text-zinc-200'
+                }`}
+              >
+                {glassSheen ? t('mobileShare.foilOn') : t('mobileShare.foilOff')}
+              </button>
+            </div>
+          </div>
+
           {actionToast && (
             <div
               role="status"
-              className="rounded-xl bg-[#4A3BD1]/25 border border-[#7969F5]/40 px-3 py-2 text-xs text-[#F8F7FF] text-center"
+              style={{
+                backgroundColor: 'var(--music-accent-soft)',
+                borderColor: 'var(--music-border)',
+                color: 'var(--music-text-primary)',
+              }}
+              className="rounded-xl border px-3 py-2 text-xs text-center"
             >
               {actionToast}
             </div>
@@ -778,12 +1382,20 @@ export function MobileShareSheet({
         </div>
 
         {/* Sticky Bottom Share Actions */}
-        <div className="shrink-0 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom,0px))] border-t border-white/10 bg-[#0B0912]/96 space-y-2">
+        <div
+          style={{ borderColor: 'var(--music-border)' }}
+          className="shrink-0 px-4 pt-3 pb-[max(1rem,env(safe-area-inset-bottom,0px))] border-t bg-[#0A0C12]/90 backdrop-blur-xl space-y-2"
+        >
           <button
             type="button"
             disabled={busyExport}
             onClick={() => void handleNativeShare()}
-            className="w-full min-h-[48px] rounded-2xl bg-[#4A3BD1] hover:bg-[#5E4FE0] active:scale-[0.99] text-white text-sm font-semibold flex items-center justify-center gap-2 shadow-[0_10px_28px_rgba(74,59,209,0.45)] transition-all disabled:opacity-60"
+            style={{
+              backgroundColor: 'var(--music-accent)',
+              color: 'var(--music-accent-contrast)',
+              boxShadow: '0 10px 28px -6px rgba(var(--music-accent-rgb), 0.44)',
+            }}
+            className="w-full min-h-[48px] rounded-2xl active:scale-[0.99] text-sm font-semibold flex items-center justify-center gap-2 transition-[transform,background-color,color,box-shadow] duration-300 disabled:opacity-60"
           >
             <Share2 className="w-4 h-4" />
             <span>{t('mobileShare.shareNow')}</span>
@@ -793,7 +1405,7 @@ export function MobileShareSheet({
             <button
               type="button"
               onClick={() => void handleCopyLink()}
-              className="min-h-[44px] px-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-zinc-100 flex items-center justify-center gap-1.5"
+              className="min-h-[44px] px-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-zinc-100 flex items-center justify-center gap-1.5 transition-colors"
             >
               {copiedLink ? (
                 <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
@@ -809,7 +1421,7 @@ export function MobileShareSheet({
               type="button"
               disabled={busyExport}
               onClick={() => void handleDownloadCard()}
-              className="min-h-[44px] px-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-zinc-100 flex items-center justify-center gap-1.5 disabled:opacity-60"
+              className="min-h-[44px] px-2 rounded-xl bg-white/[0.07] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-zinc-100 flex items-center justify-center gap-1.5 transition-colors disabled:opacity-60"
             >
               <Download className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{t('mobileShare.downloadCard')}</span>
@@ -819,7 +1431,7 @@ export function MobileShareSheet({
               href={whatsappUrl}
               target="_blank"
               rel="noopener noreferrer"
-              className="min-h-[44px] px-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-medium text-emerald-100 flex items-center justify-center gap-1.5"
+              className="min-h-[44px] px-2 rounded-xl bg-emerald-500/15 hover:bg-emerald-500/25 border border-emerald-400/30 text-xs font-medium text-emerald-100 flex items-center justify-center gap-1.5 transition-colors"
             >
               <MessageCircle className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{t('mobileShare.shareWhatsApp')}</span>

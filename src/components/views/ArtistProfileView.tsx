@@ -618,14 +618,15 @@ export function ArtistProfileView() {
                         onClick={() =>
                           playTrackList(profile.popularTracks, 0, false)
                         }
-                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white transition-transform active:scale-95"
+                        className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold transition-[transform,background-color,color,box-shadow] duration-300 active:scale-95"
                         style={{
-                          backgroundColor: 'rgb(var(--vybe-primary))',
+                          backgroundColor: 'var(--music-accent)',
+                          color: 'var(--music-accent-contrast)',
                           boxShadow:
-                            '0 8px 24px -4px rgba(var(--vybe-glow), 0.45)',
+                            '0 8px 24px -4px rgba(var(--music-accent-rgb), 0.42)',
                         }}
                       >
-                        <Play className="w-4 h-4 fill-white" />
+                        <Play className="w-4 h-4 fill-current" />
                         <span>{t('artist.playPopular')}</span>
                       </button>
 

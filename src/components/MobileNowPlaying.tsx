@@ -85,9 +85,9 @@ function MobileCanvasKaraokeLine({
             key={`${w.time}-${idx}`}
             className="transition-colors duration-150"
             style={{
-              color: reached ? '#B9AEFF' : '#F8F7FF',
+              color: reached ? 'var(--music-progress-active)' : '#FFFFFF',
               textShadow: reached
-                ? '0 0 18px rgba(121, 105, 245, 0.85), 0 2px 10px rgba(0, 0, 0, 0.9)'
+                ? '0 0 18px rgba(var(--music-accent-rgb), 0.72), 0 2px 10px rgba(0, 0, 0, 0.9)'
                 : '0 2px 12px rgba(0, 0, 0, 0.88)',
             }}
           >
@@ -182,12 +182,12 @@ function MobileCanvasSyncedLyrics({
                 <span
                   className={`block font-display text-balance break-words leading-snug tracking-tight ${
                     isCenter
-                      ? 'text-[22px] min-[390px]:text-[25px] font-bold text-[#F8F7FF]'
-                      : 'text-[16px] min-[390px]:text-[18px] font-semibold text-[#E8E5FF]/85'
+                      ? 'text-[22px] min-[390px]:text-[25px] font-bold text-white'
+                      : 'text-[16px] min-[390px]:text-[18px] font-semibold text-white/80'
                   }`}
                   style={{
                     textShadow: isCenter
-                      ? '0 3px 18px rgba(0, 0, 0, 0.92), 0 0 26px rgba(121, 105, 245, 0.45)'
+                      ? '0 3px 18px rgba(0, 0, 0, 0.92), 0 0 26px rgba(var(--music-accent-rgb), 0.36)'
                       : '0 2px 12px rgba(0, 0, 0, 0.88)',
                   }}
                 >
@@ -257,14 +257,17 @@ function MobileSeekProgressBar({
   return (
     <div className="w-full space-y-1" data-no-immersive="true">
       <div className="relative h-7 flex items-center group">
-        <div className="w-full h-1.5 rounded-full bg-white/18 overflow-hidden backdrop-blur-sm">
+        <div
+          className="w-full h-1.5 rounded-full overflow-hidden backdrop-blur-sm"
+          style={{ backgroundColor: 'var(--music-progress-inactive)' }}
+        >
           <div
             className="h-full rounded-full transition-[width] duration-75"
             style={{
               width: `${pct}%`,
               background:
-                'linear-gradient(90deg, #4A3BD1 0%, #7969F5 65%, #B9AEFF 100%)',
-              boxShadow: '0 0 12px rgba(121, 105, 245, 0.55)',
+                'linear-gradient(90deg, rgba(var(--music-primary-rgb), 0.92) 0%, var(--music-progress-active) 100%)',
+              boxShadow: '0 0 12px rgba(var(--music-accent-rgb), 0.45)',
             }}
           />
         </div>
@@ -280,7 +283,10 @@ function MobileSeekProgressBar({
           className="vybe-slider absolute inset-0 w-full h-full opacity-90"
         />
       </div>
-      <div className="flex items-center justify-between text-[11px] font-mono-tabular tabular-nums text-[#B9AEFF]/80">
+      <div
+        className="flex items-center justify-between text-[11px] font-mono-tabular tabular-nums"
+        style={{ color: 'var(--music-text-secondary)' }}
+      >
         <span>{formatTime(currentTime)}</span>
         <span>{formatTime(safeDuration)}</span>
       </div>
@@ -581,7 +587,7 @@ export function MobileNowPlaying() {
   }, [artistProfile]);
 
   const ambientBgStyle: React.CSSProperties = {
-    background: `radial-gradient(circle at 30% 22%, rgba(${activePalette.primary.join(',')}, 0.42) 0%, transparent 58%), radial-gradient(circle at 75% 70%, rgba(${activePalette.accent.join(',')}, 0.28) 0%, transparent 62%), linear-gradient(180deg, #120E24 0%, #08070D 100%)`,
+    background: `radial-gradient(circle at 30% 22%, rgba(${activePalette.primary.join(',')}, 0.42) 0%, transparent 58%), radial-gradient(circle at 75% 70%, rgba(${activePalette.accent.join(',')}, 0.28) 0%, transparent 62%), linear-gradient(180deg, #0b0d14 0%, #07080d 100%)`,
   };
 
   if (typeof document === 'undefined') return null;
@@ -803,10 +809,16 @@ export function MobileNowPlaying() {
                     </button>
 
                     <div className="min-w-0 flex-1 text-center px-1">
-                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#B9AEFF]/75 truncate">
+                      <p
+                        className="text-[10px] font-semibold uppercase tracking-[0.16em] truncate"
+                        style={{ color: 'var(--music-text-secondary)' }}
+                      >
                         {t('mobilePlayer.playingFrom')}
                       </p>
-                      <p className="text-xs font-semibold text-[#F8F7FF] truncate">
+                      <p
+                        className="text-xs font-semibold truncate"
+                        style={{ color: 'var(--music-text-primary)' }}
+                      >
                         {sourceHeading}
                       </p>
                     </div>
@@ -875,7 +887,7 @@ export function MobileNowPlaying() {
                       type="button"
                       onClick={() => openAlbumPage()}
                       aria-label={currentTrack.albumTitle || currentTrack.title}
-                      className="w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-[#21183D] shadow-lg"
+                      className="w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-white/[0.08] shadow-lg"
                     >
                       {currentTrack.artwork ? (
                         <ArtworkImage
@@ -885,19 +897,23 @@ export function MobileNowPlaying() {
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center">
-                          <Disc3 className="w-5 h-5 text-[#B9AEFF]" />
+                          <Disc3 className="w-5 h-5 text-white/70" />
                         </div>
                       )}
                     </button>
 
                     <div className="min-w-0 flex-1">
-                      <h1 className="font-display text-lg font-bold text-[#F8F7FF] truncate leading-tight">
+                      <h1
+                        className="font-display text-lg font-bold truncate leading-tight"
+                        style={{ color: 'var(--music-text-primary)' }}
+                      >
                         {currentTrack.title}
                       </h1>
                       <button
                         type="button"
                         onClick={openArtistPage}
-                        className="text-xs font-medium text-[#B9AEFF]/90 hover:text-white truncate max-w-full block text-left mt-0.5"
+                        style={{ color: 'var(--music-text-secondary)' }}
+                        className="text-xs font-medium hover:text-white truncate max-w-full block text-left mt-0.5 transition-colors"
                       >
                         {currentTrack.artistName}
                       </button>
@@ -940,10 +956,19 @@ export function MobileNowPlaying() {
                       aria-label={
                         shuffle ? t('player.shuffleOn') : t('player.shuffleOff')
                       }
-                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors ${
+                      style={
                         shuffle
-                          ? 'text-[#B9AEFF] bg-[#4A3BD1]/25'
-                          : 'text-zinc-300/80 hover:text-white'
+                          ? {
+                              backgroundColor: 'var(--music-accent-soft)',
+                              borderColor: 'var(--music-border)',
+                              color: 'var(--music-accent)',
+                            }
+                          : undefined
+                      }
+                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
+                        shuffle
+                          ? ''
+                          : 'text-white/65 hover:text-white border-transparent'
                       }`}
                     >
                       <Shuffle className="w-5 h-5" />
@@ -953,7 +978,7 @@ export function MobileNowPlaying() {
                       type="button"
                       onClick={prevTrack}
                       aria-label={t('player.previous')}
-                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all"
+                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
                     >
                       <SkipBack className="w-6 h-6 fill-current" />
                     </button>
@@ -964,12 +989,12 @@ export function MobileNowPlaying() {
                       onClick={togglePlay}
                       aria-label={isPlaying ? t('common.pause') : t('common.play')}
                       style={{
-                        background:
-                          'linear-gradient(135deg, #4A3BD1 0%, #7969F5 100%)',
+                        backgroundColor: 'var(--music-accent)',
+                        color: 'var(--music-accent-contrast)',
                         boxShadow:
-                          '0 10px 28px rgba(74, 59, 209, 0.55), inset 0 1px 0 rgba(255,255,255,0.28)',
+                          'inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 30px -6px rgba(var(--music-accent-rgb), 0.48), 0 8px 22px rgba(0,0,0,0.45)',
                       }}
-                      className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
+                      className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center active:scale-95 transition-[transform,background-color,color,box-shadow] duration-300"
                     >
                       {isPlaying ? (
                         <Pause className="w-6 h-6 fill-current" />
@@ -982,7 +1007,7 @@ export function MobileNowPlaying() {
                       type="button"
                       onClick={nextTrack}
                       aria-label={t('player.next')}
-                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all"
+                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
                     >
                       <SkipForward className="w-6 h-6 fill-current" />
                     </button>
@@ -997,10 +1022,19 @@ export function MobileNowPlaying() {
                             ? t('player.repeatAll')
                             : t('player.repeatOff')
                       }
-                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors ${
+                      style={
                         repeat !== 'off'
-                          ? 'text-[#B9AEFF] bg-[#4A3BD1]/25'
-                          : 'text-zinc-300/80 hover:text-white'
+                          ? {
+                              backgroundColor: 'var(--music-accent-soft)',
+                              borderColor: 'var(--music-border)',
+                              color: 'var(--music-accent)',
+                            }
+                          : undefined
+                      }
+                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
+                        repeat !== 'off'
+                          ? ''
+                          : 'text-white/65 hover:text-white border-transparent'
                       }`}
                     >
                       {repeat === 'one' ? (
@@ -1049,16 +1083,28 @@ export function MobileNowPlaying() {
                               ? t('mobilePlayer.lyricsHide')
                               : t('mobilePlayer.lyricsShow')
                         }
-                        className={`min-w-[44px] min-h-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-medium border transition-colors ${
+                        style={
+                          hasAnyLyrics && mobileMode === 'canvas' && lyricsOverlayPref
+                            ? {
+                                backgroundColor: 'var(--music-accent-soft)',
+                                borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
+                                color: '#FFFFFF',
+                              }
+                            : undefined
+                        }
+                        className={`min-w-[44px] min-h-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-medium border transition-[colors,background-color,border-color] duration-200 ${
                           !hasAnyLyrics
                             ? 'bg-white/[0.04] border-white/8 text-zinc-500 opacity-50'
                             : mobileMode === 'canvas' && lyricsOverlayPref
-                              ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-[#F8F7FF]'
+                              ? ''
                               : 'bg-white/[0.07] border-white/12 text-zinc-200'
                         }`}
                       >
                         {mobileMode === 'canvas' && lyricsOverlayPref && hasAnyLyrics ? (
-                          <Mic2 className="w-4 h-4 shrink-0" />
+                          <Mic2
+                            className="w-4 h-4 shrink-0"
+                            style={{ color: 'var(--music-accent)' }}
+                          />
                         ) : (
                           <MicOff className="w-4 h-4 shrink-0" />
                         )}
@@ -1080,22 +1126,34 @@ export function MobileNowPlaying() {
                             ? t('mobilePlayer.switchToLyricsOnly')
                             : t('mobilePlayer.switchToCanvas')
                         }
-                        className={`min-h-[44px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium border transition-colors ${
+                        style={
                           mobileMode === 'lyrics-only'
-                            ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-[#F8F7FF]'
+                            ? {
+                                backgroundColor: 'var(--music-accent-soft)',
+                                borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
+                                color: '#FFFFFF',
+                              }
+                            : undefined
+                        }
+                        className={`min-h-[44px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium border transition-[colors,background-color,border-color] duration-200 ${
+                          mobileMode === 'lyrics-only'
+                            ? ''
                             : 'bg-white/[0.07] border-white/12 text-zinc-200'
                         }`}
                       >
                         {mobileMode === 'lyrics-only' ? (
                           <>
-                            <Film className="w-4 h-4 shrink-0 text-[#B9AEFF]" />
+                            <Film
+                              className="w-4 h-4 shrink-0"
+                              style={{ color: 'var(--music-accent)' }}
+                            />
                             <span className="whitespace-nowrap">
                               {t('mobilePlayer.modeCanvasOnly')}
                             </span>
                           </>
                         ) : (
                           <>
-                            <AlignLeft className="w-4 h-4 shrink-0 text-[#B9AEFF]" />
+                            <AlignLeft className="w-4 h-4 shrink-0 text-white/85" />
                             <span className="whitespace-nowrap">
                               {t('mobilePlayer.modeLyricsOnly')}
                             </span>
@@ -1110,7 +1168,7 @@ export function MobileNowPlaying() {
                         data-testid="mobile-np-share-btn"
                         onClick={() => setShareSheetOpen(true)}
                         aria-label={t('mobilePlayer.shareBtn')}
-                        className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-[#F8F7FF] hover:bg-white/15 transition-colors"
+                        className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-white hover:bg-white/15 transition-colors"
                       >
                         <Share2 className="w-4 h-4" />
                       </button>
@@ -1121,10 +1179,19 @@ export function MobileNowPlaying() {
                         onClick={() => setIsQueueOpen(!isQueueOpen)}
                         aria-label={t('player.toggleQueue')}
                         aria-pressed={isQueueOpen}
-                        className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center transition-colors ${
+                        style={
                           isQueueOpen
-                            ? 'bg-[#4A3BD1]/40 border-[#7969F5]/60 text-white'
-                            : 'bg-white/[0.07] border-white/12 text-[#F8F7FF] hover:bg-white/15'
+                            ? {
+                                backgroundColor: 'var(--music-accent-soft)',
+                                borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
+                                color: 'var(--music-accent)',
+                              }
+                            : undefined
+                        }
+                        className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center transition-[colors,background-color,border-color] duration-200 ${
+                          isQueueOpen
+                            ? ''
+                            : 'bg-white/[0.07] border-white/12 text-white hover:bg-white/15'
                         }`}
                       >
                         <ListMusic className="w-4 h-4" />
@@ -1144,7 +1211,7 @@ export function MobileNowPlaying() {
                         });
                       }
                     }}
-                    className="w-full py-1 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[#B9AEFF]/70 hover:text-[#F8F7FF] transition-colors"
+                    className="w-full py-1 flex items-center justify-center gap-1.5 text-[11px] font-medium text-white/60 hover:text-white transition-colors"
                   >
                     <span>{t('mobilePlayer.scrollForArtistInfo')}</span>
                     <ChevronDown className="w-3.5 h-3.5" />
@@ -1157,12 +1224,15 @@ export function MobileNowPlaying() {
               {/* =============================================================== */}
               <section
                 data-testid="mobile-np-artist-section"
-                className="relative bg-gradient-to-b from-[#08070D] via-[#0E0B1A] to-[#08070D] px-4 pt-5 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] space-y-5"
+                className="relative bg-gradient-to-b from-[#08070D] via-[#0c0e15] to-[#08070D] px-4 pt-5 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] space-y-5"
               >
                 {/* About the Artist Card (Real Spotify metadata only) */}
                 {artistProfile ? (
-                  <div className="rounded-3xl bg-[#14111F]/90 border border-[#B9AEFF]/15 overflow-hidden shadow-xl">
-                    <div className="relative h-44 w-full bg-[#21183D] overflow-hidden">
+                  <div
+                    className="rounded-3xl vybe-liquid-glass-card overflow-hidden shadow-xl"
+                    style={{ borderColor: 'var(--music-border)' }}
+                  >
+                    <div className="relative h-44 w-full bg-white/[0.05] overflow-hidden">
                       {artistProfile.artwork ? (
                         <ArtworkImage
                           src={artistProfile.artwork}
@@ -1171,15 +1241,21 @@ export function MobileNowPlaying() {
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center">
-                          <User className="w-12 h-12 text-[#B9AEFF]/60" />
+                          <User className="w-12 h-12 text-white/45" />
                         </div>
                       )}
-                      <div className="absolute inset-0 bg-gradient-to-t from-[#14111F] via-[#14111F]/35 to-transparent" />
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#0b0d14] via-[#0b0d14]/40 to-transparent" />
                       <div className="absolute bottom-3 left-4 right-4">
-                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]">
+                        <p
+                          className="text-[11px] font-semibold uppercase tracking-[0.14em]"
+                          style={{ color: 'var(--music-text-secondary)' }}
+                        >
                           {t('mobilePlayer.aboutArtist')}
                         </p>
-                        <h2 className="font-display text-xl font-bold text-[#F8F7FF] truncate">
+                        <h2
+                          className="font-display text-xl font-bold truncate"
+                          style={{ color: 'var(--music-text-primary)' }}
+                        >
                           {artistProfile.name}
                         </h2>
                       </div>
@@ -1188,7 +1264,10 @@ export function MobileNowPlaying() {
                     <div className="p-4 space-y-3">
                       {(artistProfile.followers !== null ||
                         artistProfile.genres.length > 0) && (
-                        <p className="text-xs text-[#B9AEFF]/85 leading-relaxed">
+                        <p
+                          className="text-xs leading-relaxed"
+                          style={{ color: 'var(--music-text-secondary)' }}
+                        >
                           {[
                             artistProfile.followers !== null
                               ? t('mobilePlayer.followersCount', {
@@ -1207,20 +1286,34 @@ export function MobileNowPlaying() {
                       <button
                         type="button"
                         onClick={openArtistPage}
-                        className="w-full min-h-[44px] px-4 rounded-xl bg-[#4A3BD1]/25 hover:bg-[#4A3BD1]/40 border border-[#7969F5]/45 text-xs font-semibold text-[#F8F7FF] flex items-center justify-between transition-colors"
+                        style={{
+                          backgroundColor: 'var(--music-accent-soft)',
+                          borderColor: 'var(--music-border)',
+                          color: 'var(--music-text-primary)',
+                        }}
+                        className="w-full min-h-[44px] px-4 rounded-xl border text-xs font-semibold flex items-center justify-between hover:brightness-110 transition-all"
                       >
                         <span>{t('mobilePlayer.viewArtistProfile')}</span>
-                        <ChevronRight className="w-4 h-4 text-[#B9AEFF]" />
+                        <ChevronRight
+                          className="w-4 h-4"
+                          style={{ color: 'var(--music-accent)' }}
+                        />
                       </button>
                     </div>
                   </div>
                 ) : (
-                  <div className="rounded-3xl bg-[#14111F]/90 border border-[#B9AEFF]/15 p-4 space-y-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]">
+                  <div
+                    className="rounded-3xl vybe-liquid-glass-card p-4 space-y-3"
+                    style={{ borderColor: 'var(--music-border)' }}
+                  >
+                    <p
+                      className="text-[11px] font-semibold uppercase tracking-[0.14em]"
+                      style={{ color: 'var(--music-text-secondary)' }}
+                    >
                       {t('mobilePlayer.sourceTrackInfo')}
                     </p>
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#21183D] shrink-0">
+                      <div className="w-12 h-12 rounded-xl overflow-hidden bg-white/[0.07] shrink-0">
                         {currentTrack.artwork ? (
                           <ArtworkImage
                             src={currentTrack.artwork}
@@ -1229,15 +1322,21 @@ export function MobileNowPlaying() {
                           />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center">
-                            <Music2 className="w-5 h-5 text-[#B9AEFF]" />
+                            <Music2 className="w-5 h-5 text-white/65" />
                           </div>
                         )}
                       </div>
                       <div className="min-w-0 flex-1">
-                        <p className="font-display text-sm font-bold text-[#F8F7FF] truncate">
+                        <p
+                          className="font-display text-sm font-bold truncate"
+                          style={{ color: 'var(--music-text-primary)' }}
+                        >
                           {currentTrack.title}
                         </p>
-                        <p className="text-xs text-[#B9AEFF]/80 truncate">
+                        <p
+                          className="text-xs truncate"
+                          style={{ color: 'var(--music-text-secondary)' }}
+                        >
                           {currentTrack.artistName}
                           {currentTrack.albumTitle ? ` · ${currentTrack.albumTitle}` : ''}
                         </p>
@@ -1255,12 +1354,18 @@ export function MobileNowPlaying() {
 
                 {/* Release / Album Card */}
                 {(albumDetail || currentTrack.albumTitle) && (
-                  <div className="rounded-3xl bg-[#14111F]/80 border border-white/10 p-4 space-y-3">
-                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]/80">
+                  <div
+                    className="rounded-3xl vybe-liquid-glass-card p-4 space-y-3"
+                    style={{ borderColor: 'var(--music-border)' }}
+                  >
+                    <p
+                      className="text-[11px] font-semibold uppercase tracking-[0.14em]"
+                      style={{ color: 'var(--music-text-secondary)' }}
+                    >
                       {t('mobilePlayer.albumDetails')}
                     </p>
                     <div className="flex items-center gap-3 min-w-0">
-                      <div className="w-16 h-16 rounded-xl overflow-hidden bg-[#21183D] shrink-0 ring-1 ring-white/15">
+                      <div className="w-16 h-16 rounded-xl overflow-hidden bg-white/[0.07] shrink-0 ring-1 ring-white/15">
                         {albumDetail?.artwork || currentTrack.artwork ? (
                           <ArtworkImage
                             src={albumDetail?.artwork || currentTrack.artwork}
@@ -1269,15 +1374,21 @@ export function MobileNowPlaying() {
                           />
                         ) : (
                           <div className="w-full h-full flex items-center justify-center">
-                            <Disc3 className="w-6 h-6 text-[#B9AEFF]" />
+                            <Disc3 className="w-6 h-6 text-white/65" />
                           </div>
                         )}
                       </div>
                       <div className="min-w-0 flex-1 space-y-0.5">
-                        <p className="font-display text-sm font-bold text-[#F8F7FF] truncate">
+                        <p
+                          className="font-display text-sm font-bold truncate"
+                          style={{ color: 'var(--music-text-primary)' }}
+                        >
                           {albumDetail?.title || currentTrack.albumTitle}
                         </p>
-                        <p className="text-xs text-[#B9AEFF]/80 truncate">
+                        <p
+                          className="text-xs truncate"
+                          style={{ color: 'var(--music-text-secondary)' }}
+                        >
                           {[
                             albumDetail?.albumType || currentTrack.releaseType,
                             albumDetail?.releaseDate || currentTrack.releaseDate,
@@ -1302,10 +1413,18 @@ export function MobileNowPlaying() {
                       <button
                         type="button"
                         onClick={() => openAlbumPage()}
-                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-between transition-colors"
+                        style={{
+                          backgroundColor: 'var(--music-accent-soft)',
+                          borderColor: 'var(--music-border)',
+                          color: 'var(--music-text-primary)',
+                        }}
+                        className="w-full min-h-[42px] px-3.5 rounded-xl border text-xs font-medium flex items-center justify-between hover:brightness-110 transition-all"
                       >
                         <span>{t('mobilePlayer.viewAlbum')}</span>
-                        <ChevronRight className="w-4 h-4 text-[#B9AEFF]" />
+                        <ChevronRight
+                          className="w-4 h-4"
+                          style={{ color: 'var(--music-accent)' }}
+                        />
                       </button>
                     )}
                   </div>
@@ -1314,22 +1433,33 @@ export function MobileNowPlaying() {
                 {/* Popular Tracks by Artist */}
                 {artistProfile && artistProfile.popularTracks.length > 0 && (
                   <div className="space-y-2.5">
-                    <h3 className="px-1 font-display text-sm font-bold text-[#F8F7FF] truncate">
+                    <h3
+                      className="px-1 font-display text-sm font-bold truncate"
+                      style={{ color: 'var(--music-text-primary)' }}
+                    >
                       {t('mobilePlayer.popularTracks', {
                         artist: artistProfile.name,
                       })}
                     </h3>
-                    <div className="rounded-2xl bg-[#14111F]/75 border border-white/10 divide-y divide-white/[0.06] overflow-hidden">
+                    <div
+                      className="rounded-2xl bg-white/[0.04] border divide-y divide-white/[0.06] overflow-hidden"
+                      style={{ borderColor: 'var(--music-border)' }}
+                    >
                       {artistProfile.popularTracks.slice(0, 5).map((trk) => {
                         const active = trk.id === currentTrack.id;
                         return (
-                            <button
+                          <button
                             key={trk.id}
                             type="button"
                             onClick={() => playTrack(trk.id, undefined, trk)}
+                            style={
+                              active
+                                ? { backgroundColor: 'var(--music-accent-soft)' }
+                                : undefined
+                            }
                             className="w-full min-h-[56px] px-3 py-2 flex items-center gap-3 text-left hover:bg-white/[0.06] transition-colors"
                           >
-                            <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#21183D] shrink-0">
+                            <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.07] shrink-0">
                               <ArtworkImage
                                 src={trk.artwork}
                                 alt={trk.title}
@@ -1338,9 +1468,10 @@ export function MobileNowPlaying() {
                             </div>
                             <div className="min-w-0 flex-1">
                               <p
-                                className={`text-xs font-semibold truncate ${
-                                  active ? 'text-[#B9AEFF]' : 'text-[#F8F7FF]'
-                                }`}
+                                className="text-xs font-semibold truncate"
+                                style={{
+                                  color: active ? 'var(--music-accent)' : 'rgba(255,255,255,0.88)',
+                                }}
                               >
                                 {trk.title}
                               </p>
@@ -1361,7 +1492,7 @@ export function MobileNowPlaying() {
                 {/* More Releases by Artist */}
                 {moreReleases.length > 0 && (
                   <div className="space-y-2.5">
-                    <h3 className="px-1 font-display text-sm font-bold text-[#F8F7FF]">
+                    <h3 className="px-1 font-display text-sm font-bold text-white">
                       {t('mobilePlayer.moreReleases')}
                     </h3>
                     <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
@@ -1372,14 +1503,14 @@ export function MobileNowPlaying() {
                           onClick={() => openAlbumPage(alb.id)}
                           className="w-32 shrink-0 text-left space-y-1.5 group"
                         >
-                          <div className="w-32 h-32 rounded-2xl overflow-hidden bg-[#21183D] ring-1 ring-white/12 group-active:scale-[0.97] transition-transform">
+                          <div className="w-32 h-32 rounded-2xl overflow-hidden bg-white/[0.07] ring-1 ring-white/12 group-active:scale-[0.97] transition-transform">
                             <ArtworkImage
                               src={alb.artwork}
                               alt={alb.title}
                               className="w-full h-full object-cover"
                             />
                           </div>
-                          <p className="text-xs font-semibold text-[#F8F7FF] truncate">
+                          <p className="text-xs font-semibold text-white truncate">
                             {alb.title}
                           </p>
                           <p className="text-[11px] text-zinc-400 truncate">
@@ -1427,15 +1558,15 @@ export function MobileNowPlaying() {
           >
             <div
               onClick={() => setOverflowOpen(false)}
-              className="absolute inset-0 bg-[#08070D]/78 backdrop-blur-sm"
+              className="absolute inset-0 bg-black/65 backdrop-blur-sm"
             />
             <div
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full max-h-[82dvh] overflow-y-auto vybe-scroll rounded-t-3xl bg-gradient-to-b from-[#171326] to-[#0B0912] border-t border-[#B9AEFF]/20 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] space-y-4 shadow-2xl"
+              className="relative w-full max-h-[82dvh] overflow-y-auto vybe-scroll rounded-t-3xl vybe-glass-strong border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] space-y-4 shadow-2xl"
             >
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
-                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-[#21183D] shrink-0">
+                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-white/[0.07] shrink-0">
                     <ArtworkImage
                       src={currentTrack.artwork}
                       alt={currentTrack.title}
@@ -1443,10 +1574,10 @@ export function MobileNowPlaying() {
                     />
                   </div>
                   <div className="min-w-0">
-                    <p className="text-sm font-semibold text-[#F8F7FF] truncate">
+                    <p className="text-sm font-semibold text-white truncate">
                       {currentTrack.title}
                     </p>
-                    <p className="text-xs text-[#B9AEFF]/75 truncate">
+                    <p className="text-xs text-white/65 truncate">
                       {currentTrack.artistName}
                     </p>
                   </div>
@@ -1455,7 +1586,7 @@ export function MobileNowPlaying() {
                   type="button"
                   onClick={() => setOverflowOpen(false)}
                   aria-label={t('common.close')}
-                  className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200"
+                  className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white"
                 >
                   <X className="w-5 h-5" />
                 </button>
@@ -1463,32 +1594,59 @@ export function MobileNowPlaying() {
 
               {/* Background Source Switch (Canvas vs Reactive) */}
               <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B9AEFF]/70">
+                <p
+                  className="text-[11px] font-semibold uppercase tracking-wider"
+                  style={{ color: 'var(--music-text-secondary)' }}
+                >
                   {t('canvasBg.backgroundType')}
                 </p>
                 <div className="grid grid-cols-2 gap-2">
                   <button
                     type="button"
                     onClick={() => setCanvasBackgroundMode('spotify-canvas')}
-                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border ${
+                    style={
                       wantsSpotifyCanvas
-                        ? 'bg-[#4A3BD1] border-[#7969F5]/60 text-white'
+                        ? {
+                            backgroundColor: 'var(--music-accent-soft)',
+                            borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
+                            color: '#FFFFFF',
+                          }
+                        : undefined
+                    }
+                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border transition-colors ${
+                      wantsSpotifyCanvas
+                        ? ''
                         : 'bg-white/[0.06] border-white/10 text-zinc-200'
                     }`}
                   >
-                    <Film className="w-4 h-4 shrink-0" />
+                    <Film
+                      className="w-4 h-4 shrink-0"
+                      style={wantsSpotifyCanvas ? { color: 'var(--music-accent)' } : undefined}
+                    />
                     <span className="truncate">{t('canvasBg.spotifyCanvas')}</span>
                   </button>
                   <button
                     type="button"
                     onClick={() => setCanvasBackgroundMode('reactive')}
-                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border ${
+                    style={
                       !wantsSpotifyCanvas
-                        ? 'bg-[#4A3BD1] border-[#7969F5]/60 text-white'
+                        ? {
+                            backgroundColor: 'var(--music-accent-soft)',
+                            borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
+                            color: '#FFFFFF',
+                          }
+                        : undefined
+                    }
+                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border transition-colors ${
+                      !wantsSpotifyCanvas
+                        ? ''
                         : 'bg-white/[0.06] border-white/10 text-zinc-200'
                     }`}
                   >
-                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <Sparkles
+                      className="w-4 h-4 shrink-0"
+                      style={!wantsSpotifyCanvas ? { color: 'var(--music-accent)' } : undefined}
+                    />
                     <span className="truncate">{t('canvasBg.reactive')}</span>
                   </button>
                 </div>
@@ -1509,27 +1667,27 @@ export function MobileNowPlaying() {
                     setOverflowOpen(false);
                     setShareSheetOpen(true);
                   }}
-                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-center gap-2"
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
                 >
-                  <Share2 className="w-4 h-4 text-[#B9AEFF]" />
+                  <Share2 className="w-4 h-4 text-white/75" />
                   <span className="truncate">{t('mobileShare.title')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={openArtistPage}
-                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-center gap-2"
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
                 >
-                  <User className="w-4 h-4 text-[#B9AEFF]" />
+                  <User className="w-4 h-4 text-white/75" />
                   <span className="truncate">{t('songMenu.viewArtist')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={() => openAlbumPage()}
-                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-center gap-2"
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
                 >
-                  <Disc3 className="w-4 h-4 text-[#B9AEFF]" />
+                  <Disc3 className="w-4 h-4 text-white/75" />
                   <span className="truncate">{t('songMenu.viewAlbum')}</span>
                 </button>
               </div>

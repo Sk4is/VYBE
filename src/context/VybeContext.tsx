@@ -9,7 +9,6 @@ import React, {
 } from 'react';
 import {
   applyPaletteToCssVars,
-  buildDeterministicFallbackPalette,
   DEFAULT_OBSIDIAN_PALETTE,
   extractPaletteFromArtwork,
   lerpRgb,
@@ -3049,13 +3048,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       currentTrack.artwork || '',
     ].filter(Boolean);
 
-    const fallback = buildDeterministicFallbackPalette(
-      `${currentTrack.id}:${currentTrack.title}:${currentTrack.artistName}`
-    );
-
     extractPaletteFromArtwork(
       artworkCandidates,
-      fallback,
+      DEFAULT_OBSIDIAN_PALETTE,
       currentTrack.albumId || currentTrack.id
     ).then(applyTargetPalette);
 

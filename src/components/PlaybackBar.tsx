@@ -249,13 +249,9 @@ function IntegratedProgressStrip({
 function MobileMiniProgressBar({
   hasTrack,
   duration,
-  primaryRgb,
-  accentRgb,
 }: {
   hasTrack: boolean;
   duration: number;
-  primaryRgb: string;
-  accentRgb: string;
 }) {
   const currentTime = usePlaybackTime(hasTrack, 220);
   const safeDuration = hasTrack && duration > 0 ? duration : 0;
@@ -267,26 +263,22 @@ function MobileMiniProgressBar({
   return (
     <div
       aria-hidden="true"
-      className="absolute bottom-0 inset-x-3 h-[2px] rounded-full bg-white/12 overflow-hidden pointer-events-none"
+      className="absolute bottom-0 inset-x-3.5 h-[2.5px] rounded-full overflow-hidden pointer-events-none"
+      style={{ backgroundColor: 'var(--music-progress-inactive)' }}
     >
       <div
         className="h-full rounded-full transition-[width] duration-150"
         style={{
           width: `${pct}%`,
-          background: `linear-gradient(90deg, rgba(${primaryRgb}, 0.95), rgb(${accentRgb}))`,
+          background:
+            'linear-gradient(90deg, rgba(var(--music-primary-rgb), 0.9) 0%, var(--music-progress-active) 100%)',
         }}
       />
     </div>
   );
 }
 
-function MobileExpandableMiniPlayer({
-  rgb,
-  playButtonStyle,
-}: {
-  rgb: { primary: string; accent: string; glow: string };
-  playButtonStyle: React.CSSProperties;
-}) {
+function MobileExpandableMiniPlayer() {
   const {
     currentTrack,
     duration,
@@ -398,21 +390,25 @@ function MobileExpandableMiniPlayer({
       style={{
         transform: `translate3d(0, ${swipeOffsetY}px, 0)`,
         background:
-          'linear-gradient(180deg, rgba(28, 22, 52, 0.9) 0%, rgba(15, 12, 26, 0.94) 100%)',
+          'linear-gradient(155deg, rgba(255, 255, 255, 0.11) 0%, var(--music-surface) 58%, rgba(8, 10, 15, 0.72) 100%)',
+        borderColor: 'var(--music-border)',
         boxShadow:
-          'inset 0 1px 0 rgba(185, 174, 255, 0.22), 0 14px 36px -8px rgba(0, 0, 0, 0.78), 0 0 28px -10px rgba(74, 59, 209, 0.38)',
+          'inset 0 1px 0 rgba(255, 255, 255, 0.22), inset 0 -1px 0 rgba(255, 255, 255, 0.05), 0 16px 38px -10px rgba(0, 0, 0, 0.72), 0 0 28px -12px rgba(var(--music-accent-rgb), 0.28)',
       }}
-      className="relative w-full min-h-[60px] px-2.5 py-2 rounded-2xl border border-[#B9AEFF]/18 backdrop-blur-xl flex items-center justify-between gap-2.5 cursor-pointer select-none transition-transform duration-150 ease-out active:scale-[0.99] overflow-hidden"
+      className="relative w-full min-h-[62px] px-2.5 py-2 rounded-[22px] border backdrop-blur-xl saturate-140 flex items-center justify-between gap-2.5 cursor-pointer select-none transition-[transform,border-color,box-shadow] duration-200 ease-out active:scale-[0.99] overflow-hidden"
     >
       {/* Subtle top drag indicator */}
       <span
         aria-hidden="true"
-        className="pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-full bg-[#B9AEFF]/30"
+        className="pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-full bg-white/30"
       />
 
       {/* Artwork + Title + Artist */}
       <div className="flex items-center gap-2.5 min-w-0 flex-1 pt-0.5">
-        <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-[#21183D] flex items-center justify-center shadow-md">
+        <div
+          className="w-10 h-10 rounded-xl overflow-hidden shrink-0 ring-1 bg-white/[0.08] flex items-center justify-center shadow-md"
+          style={{ borderColor: 'var(--music-border)' }}
+        >
           {currentTrack?.artwork ? (
             <ArtworkImage
               src={currentTrack.artwork}
@@ -420,14 +416,20 @@ function MobileExpandableMiniPlayer({
               className="w-full h-full object-cover"
             />
           ) : (
-            <Disc3 className="w-4 h-4 text-[#B9AEFF]" />
+            <Disc3 className="w-4 h-4 text-white/70" />
           )}
         </div>
         <div className="min-w-0 flex-1 text-left">
-          <p className="font-display text-[13px] font-semibold text-[#F8F7FF] truncate leading-tight">
+          <p
+            className="font-display text-[13px] font-semibold truncate leading-tight"
+            style={{ color: 'var(--music-text-primary)' }}
+          >
             {displayTitle}
           </p>
-          <p className="text-[11px] text-[#B9AEFF]/80 truncate leading-tight mt-0.5">
+          <p
+            className="text-[11px] truncate leading-tight mt-0.5"
+            style={{ color: 'var(--music-text-secondary)' }}
+          >
             {artistDisplay}
           </p>
         </div>
@@ -445,8 +447,13 @@ function MobileExpandableMiniPlayer({
           }}
           disabled={!canPlayOrExpand}
           aria-label={isPlaying ? t('common.pause') : t('common.play')}
-          style={playButtonStyle}
-          className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center transition-transform active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
+          style={{
+            backgroundColor: 'var(--music-accent)',
+            color: 'var(--music-accent-contrast)',
+            boxShadow:
+              'inset 0 1px 0 rgba(255, 255, 255, 0.28), 0 6px 18px -4px rgba(var(--music-accent-rgb), 0.42)',
+          }}
+          className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center transition-[transform,background-color,color,box-shadow] duration-300 active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
         >
           {isPlaying ? (
             <Pause className="w-4 h-4 fill-current" />
@@ -465,7 +472,7 @@ function MobileExpandableMiniPlayer({
               openMobileNowPlaying();
             }}
             aria-label={t('mobilePlayer.expandAria')}
-            className="min-w-[40px] min-h-[44px] w-10 h-11 rounded-xl flex items-center justify-center text-[#B9AEFF] hover:text-white hover:bg-white/10 active:scale-95 transition-all"
+            className="min-w-[40px] min-h-[44px] w-10 h-11 rounded-xl flex items-center justify-center text-white/75 hover:text-white hover:bg-white/10 active:scale-95 transition-all"
           >
             <ChevronUp className="w-5 h-5" />
           </button>
@@ -475,8 +482,6 @@ function MobileExpandableMiniPlayer({
       <MobileMiniProgressBar
         hasTrack={Boolean(currentTrack)}
         duration={duration}
-        primaryRgb={rgb.primary}
-        accentRgb={rgb.accent}
       />
     </div>
   );
@@ -755,12 +760,7 @@ export function PlaybackControlsCapsule({
     (previewMode ? 'Midnight Horizon' : t('player.readyToPlay'));
 
   if (isMobileViewport && !previewMode) {
-    return (
-      <MobileExpandableMiniPlayer
-        rgb={rgb}
-        playButtonStyle={playButtonStyle}
-      />
-    );
+    return <MobileExpandableMiniPlayer />;
   }
 
   return (
@@ -1379,32 +1379,6 @@ export function PlaybackControlsCapsule({
                         : t('player.repeatOff')}
                   </span>
                 </button>
-              </div>
-
-              {/* Visual Modes */}
-              <div className="space-y-1.5">
-                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
-                  {t('player.visualModeHeading')}
-                </p>
-                <div className="grid grid-cols-3 gap-1.5">
-                  {VISUAL_MODES.map((mode) => {
-                    const active = settings.visualMode === mode.id;
-                    return (
-                      <button
-                        key={mode.id}
-                        type="button"
-                        onClick={() => setVisualMode(mode.id)}
-                        className={`min-h-[44px] px-2 py-2 rounded-2xl text-xs font-medium transition-colors ${
-                          active
-                            ? 'bg-white text-zinc-950'
-                            : 'bg-white/[0.07] text-zinc-200 border border-white/10'
-                        }`}
-                      >
-                        {t(mode.labelKey)}
-                      </button>
-                    );
-                  })}
-                </div>
               </div>
 
               {/* Canvas Background Switch */}
