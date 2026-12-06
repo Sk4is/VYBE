@@ -47,6 +47,7 @@ import {
   refreshSpotifySession,
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
+import { PWAInstallTrigger } from '../PWAInstallControl';
 import { UserAvatar } from '../UserAvatar';
 import {
   AppLanguage,
@@ -766,6 +767,10 @@ export function SettingsView() {
         return t('settings.levelSmall');
       case 'large':
         return t('settings.levelLarge');
+      case 'xlarge':
+        return t('settings.lyricsSizeXLarge');
+      case 'custom':
+        return t('settings.lyricsSizeCustom');
       case 'low':
         return t('settings.levelLow');
       case 'high':
@@ -927,6 +932,8 @@ export function SettingsView() {
             })}
           </div>
         </div>
+
+        <PWAInstallTrigger variant="card" />
 
         {/* Account & Privacy Quick Card */}
         {user && (activeTab === 'all' || activeTab === 'interface-audio') && (
@@ -2461,34 +2468,129 @@ export function SettingsView() {
             </div>
 
             <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
-              {/* Font Size */}
-              <div className="p-4 flex flex-wrap items-center justify-between gap-4">
-                <div>
-                  <p className="text-sm font-medium text-white">
-                    {t('settings.lyricsFontSize')}
-                  </p>
-                  <p className="text-xs text-zinc-400">
-                    {t('settings.lyricsFontSizeDesc')}
-                  </p>
-                </div>
-                <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
-                  {(['small', 'medium', 'large'] as LyricSizeLevel[]).map(
-                    (sz) => (
+              {/* Font Size + Custom Scale + Live Typography Preview */}
+              <div className="p-4 space-y-4">
+                <div className="flex flex-wrap items-center justify-between gap-4">
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      {t('settings.lyricsFontSize')}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {t('settings.lyricsFontSizeDesc')}
+                    </p>
+                  </div>
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                    {(
+                      ['small', 'medium', 'large', 'xlarge', 'custom'] as LyricSizeLevel[]
+                    ).map((sz) => (
                       <button
                         key={sz}
                         type="button"
                         onClick={() => updateDraft({ lyricsFontSize: sz })}
-                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                        className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                           draft.lyricsFontSize === sz
-                            ? 'bg-white/20 text-white'
+                            ? 'bg-[#4A3BD1] text-white shadow-sm'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
                         {intensityLevelLabel(sz)}
                       </button>
-                    )
-                  )}
+                    ))}
+                  </div>
                 </div>
+
+                {draft.lyricsFontSize === 'custom' && (
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-white/[0.04] border border-[#7969F5]/30 p-3">
+                    <span className="text-xs font-medium text-[#B9AEFF]">
+                      {t('settings.lyricsCustomScale')}
+                    </span>
+                    <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[240px]">
+                      <input
+                        type="range"
+                        min={75}
+                        max={160}
+                        step={1}
+                        value={draft.lyricsCustomScale ?? 100}
+                        onChange={(e) =>
+                          updateDraft({
+                            lyricsCustomScale: Number(e.target.value),
+                          })
+                        }
+                        aria-label={t('settings.lyricsCustomScale')}
+                        className="flex-1 accent-[#7969F5]"
+                      />
+                      <span className="text-xs font-mono-tabular text-white w-12 text-right">
+                        {draft.lyricsCustomScale ?? 100}%
+                      </span>
+                    </div>
+                  </div>
+                )}
+
+                {(() => {
+                  const previewScale =
+                    draft.lyricsFontSize === 'small'
+                      ? 0.85
+                      : draft.lyricsFontSize === 'large'
+                        ? 1.18
+                        : draft.lyricsFontSize === 'xlarge'
+                          ? 1.34
+                          : draft.lyricsFontSize === 'custom'
+                            ? Math.max(
+                                0.75,
+                                Math.min(1.6, (draft.lyricsCustomScale ?? 100) / 100)
+                              )
+                            : 1;
+                  const previewInactiveOpacity = Math.max(
+                    0.15,
+                    Math.min(0.75, draft.lyricsInactiveOpacity / 100)
+                  );
+                  const previewActivePx = Math.round(21 * previewScale);
+                  const previewInactivePx = Math.round(16 * previewScale);
+                  return (
+                    <div
+                      data-testid="lyrics-size-live-preview"
+                      className="rounded-2xl border border-white/10 bg-[#08070D]/75 px-4 py-4 space-y-1.5 text-center overflow-hidden"
+                      style={{
+                        background:
+                          'radial-gradient(circle at 50% 50%, rgba(74, 59, 209, 0.18) 0%, rgba(8, 7, 13, 0.85) 75%)',
+                      }}
+                    >
+                      <p className="text-[10px] uppercase tracking-[0.16em] text-[#B9AEFF]/65 mb-2">
+                        {t('settings.lyricsLivePreview')} · {Math.round(previewScale * 100)}%
+                      </p>
+                      <p
+                        style={{
+                          fontSize: `${previewInactivePx}px`,
+                          opacity: previewInactiveOpacity,
+                        }}
+                        className="font-display font-medium text-zinc-200 leading-snug transition-all duration-150"
+                      >
+                        {t('settings.lyricsPreviewPrev')}
+                      </p>
+                      <p
+                        style={{
+                          fontSize: `${previewActivePx}px`,
+                          textShadow:
+                            draft.lyricsStyle === 'minimal'
+                              ? '0 2px 10px rgba(0,0,0,0.5)'
+                              : '0 0 24px rgba(121, 105, 245, 0.55), 0 2px 12px rgba(0,0,0,0.65)',
+                        }}
+                        className="font-display font-bold text-white leading-snug transition-all duration-150"
+                      >
+                        {t('settings.lyricsPreviewActive')}
+                      </p>
+                      <p
+                        style={{
+                          fontSize: `${previewInactivePx}px`,
+                          opacity: previewInactiveOpacity,
+                        }}
+                        className="font-display font-medium text-zinc-200 leading-snug transition-all duration-150"
+                      >
+                        {t('settings.lyricsPreviewNext')}
+                      </p>
+                    </div>
+                  );
+                })()}
               </div>
 
               {/* Animation Intensity */}

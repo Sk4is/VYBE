@@ -1,7 +1,11 @@
 import crypto from 'crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { getDb, type DbUserAvatarRow, type DbUserRow } from './db.ts';
-import { getUserStateSummary, parseJsonSafe } from './userData.ts';
+import {
+  getPlaylistUsageMapForUser,
+  getUserStateSummary,
+  parseJsonSafe,
+} from './userData.ts';
 
 export const SESSION_COOKIE_NAME = 'vybe_sid';
 const SESSION_TTL_MS = 30 * 24 * 60 * 60 * 1000;
@@ -186,16 +190,52 @@ export function parseCookieHeader(req: Request): Record<string, string> {
   return out;
 }
 
+export function isCrossSiteIframeRequest(req: Request): boolean {
+  const dest = String(req.headers['sec-fetch-dest'] || '').toLowerCase();
+  const site = String(req.headers['sec-fetch-site'] || '').toLowerCase();
+  return dest === 'iframe' || site === 'cross-site';
+}
+
+export function parseCookieValuesByName(req: Request, name: string): string[] {
+  const header = req.headers.cookie || '';
+  const values: string[] = [];
+  for (const part of header.split(';')) {
+    const eq = part.indexOf('=');
+    if (eq <= 0) continue;
+    const k = part.slice(0, eq).trim();
+    if (k !== name) continue;
+    const v = part.slice(eq + 1).trim();
+    if (!v) continue;
+    try {
+      values.push(decodeURIComponent(v));
+    } catch {
+      values.push(v);
+    }
+  }
+  return values;
+}
+
 export function buildAuthCookie(
   token: string,
   req: Request,
-  maxAgeSec: number
+  maxAgeSec: number,
+  options?: { forcePartitioned?: boolean }
 ): string {
   const encoded = encodeURIComponent(token);
   if (isHttpsRequest(req)) {
-    return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+    if (options?.forcePartitioned ?? isCrossSiteIframeRequest(req)) {
+      return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
+    }
+    return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
   }
   return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; SameSite=Lax; Max-Age=${maxAgeSec}`;
+}
+
+export function clearAuthCookies(req: Request, res: Response): void {
+  res.append('Set-Cookie', buildAuthCookie('', req, 0, { forcePartitioned: false }));
+  if (isHttpsRequest(req)) {
+    res.append('Set-Cookie', buildAuthCookie('', req, 0, { forcePartitioned: true }));
+  }
 }
 
 function createSessionForUser(userId: string): { token: string; expiresAt: number } {
@@ -215,45 +255,64 @@ function createSessionForUser(userId: string): { token: string; expiresAt: numbe
   return { token, expiresAt };
 }
 
-export function getAuthenticatedUser(req: Request): AuthUser | null {
-  const cookies = parseCookieHeader(req);
-  const rawToken = cookies[SESSION_COOKIE_NAME];
-  if (!rawToken || typeof rawToken !== 'string' || rawToken.length < 16) {
+function lookupAuthenticatedSession(req: Request): {
+  user: AuthUser;
+  rawToken: string;
+  refreshed: boolean;
+} | null {
+  const candidateTokens = parseCookieValuesByName(req, SESSION_COOKIE_NAME).filter(
+    (tok) => tok.length >= 16
+  );
+  if (candidateTokens.length === 0) {
     return null;
   }
 
   const db = getDb();
   const now = Date.now();
-  const tokenHash = sha256Hex(rawToken);
-  const row = db
-    .prepare(
-      `SELECT u.*, s.id AS session_id, s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at
-       FROM user_sessions s
-       JOIN users u ON u.id = s.user_id
-       WHERE s.token_hash = ?`
-    )
-    .get(tokenHash) as
-    | (DbUserRow & {
-        session_id: string;
-        session_expires_at: number;
-        session_last_seen_at: number;
-      })
-    | undefined;
+  for (const rawToken of candidateTokens) {
+    const tokenHash = sha256Hex(rawToken);
+    const row = db
+      .prepare(
+        `SELECT u.*, s.id AS session_id, s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at
+         FROM user_sessions s
+         JOIN users u ON u.id = s.user_id
+         WHERE s.token_hash = ?`
+      )
+      .get(tokenHash) as
+      | (DbUserRow & {
+          session_id: string;
+          session_expires_at: number;
+          session_last_seen_at: number;
+        })
+      | undefined;
 
-  if (!row) return null;
-  if (row.session_expires_at <= now) {
-    db.prepare('DELETE FROM user_sessions WHERE id = ?').run(row.session_id);
-    return null;
+    if (!row) continue;
+    if (row.session_expires_at <= now) {
+      db.prepare('DELETE FROM user_sessions WHERE id = ?').run(row.session_id);
+      continue;
+    }
+
+    let refreshed = false;
+    // Sliding refresh once per hour
+    if (now - row.session_last_seen_at > 60 * 60 * 1000) {
+      db.prepare(
+        'UPDATE user_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?'
+      ).run(now, now + SESSION_TTL_MS, row.session_id);
+      refreshed = true;
+    }
+
+    return {
+      user: toPublicUser(row),
+      rawToken,
+      refreshed,
+    };
   }
 
-  // Sliding refresh once per hour
-  if (now - row.session_last_seen_at > 60 * 60 * 1000) {
-    db.prepare(
-      'UPDATE user_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?'
-    ).run(now, now + SESSION_TTL_MS, row.session_id);
-  }
+  return null;
+}
 
-  return toPublicUser(row);
+export function getAuthenticatedUser(req: Request): AuthUser | null {
+  return lookupAuthenticatedSession(req)?.user ?? null;
 }
 
 export function requireAuth(req: Request, res: Response, next: NextFunction): void {
@@ -356,12 +415,18 @@ export function registerAuthAndAccountRoutes(
 
   app.get('/api/auth/me', (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const user = getAuthenticatedUser(req);
-    if (!user) {
+    const sessionInfo = lookupAuthenticatedSession(req);
+    if (!sessionInfo) {
       res.json({ authenticated: false, user: null });
       return;
     }
-    res.json({ authenticated: true, user });
+    if (sessionInfo.refreshed) {
+      res.setHeader(
+        'Set-Cookie',
+        buildAuthCookie(sessionInfo.rawToken, req, Math.floor(SESSION_TTL_MS / 1000))
+      );
+    }
+    res.json({ authenticated: true, user: sessionInfo.user });
   });
 
   app.post('/api/auth/register', (req: Request, res: Response) => {
@@ -533,20 +598,20 @@ export function registerAuthAndAccountRoutes(
       return;
     }
 
-    const cookies = parseCookieHeader(req);
-    const rawToken = cookies[SESSION_COOKIE_NAME];
+    const candidateTokens = parseCookieValuesByName(req, SESSION_COOKIE_NAME);
     const user = getAuthenticatedUser(req);
     if (user) {
       clearSpotifyCachesForUser(user.id);
     }
-    if (rawToken) {
+    if (candidateTokens.length > 0) {
       const db = getDb();
-      db.prepare('DELETE FROM user_sessions WHERE token_hash = ?').run(
-        sha256Hex(rawToken)
-      );
+      const stmt = db.prepare('DELETE FROM user_sessions WHERE token_hash = ?');
+      for (const tok of candidateTokens) {
+        stmt.run(sha256Hex(tok));
+      }
     }
 
-    res.setHeader('Set-Cookie', buildAuthCookie('', req, 0));
+    clearAuthCookies(req, res);
     clearLegacySpotifyCookie(req, res);
     res.json({ ok: true });
   });
@@ -905,19 +970,43 @@ export function registerAuthAndAccountRoutes(
 
       const db = getDb();
       const now = Date.now();
-      db.prepare(
-        `INSERT INTO user_avatars (user_id, mime_type, image_data, byte_size, updated_at)
-         VALUES (?, ?, ?, ?, ?)
-         ON CONFLICT(user_id) DO UPDATE SET
-           mime_type = excluded.mime_type,
-           image_data = excluded.image_data,
-           byte_size = excluded.byte_size,
-           updated_at = excluded.updated_at`
-      ).run(authUser.id, detectedMime, req.body, req.body.length, now);
+      let txOpen = false;
+      try {
+        db.exec('BEGIN IMMEDIATE');
+        txOpen = true;
+        db.prepare(
+          `INSERT INTO user_avatars (user_id, mime_type, image_data, byte_size, updated_at)
+           VALUES (?, ?, ?, ?, ?)
+           ON CONFLICT(user_id) DO UPDATE SET
+             mime_type = excluded.mime_type,
+             image_data = excluded.image_data,
+             byte_size = excluded.byte_size,
+             updated_at = excluded.updated_at`
+        ).run(authUser.id, detectedMime, req.body, req.body.length, now);
 
-      db.prepare(
-        'UPDATE users SET avatar_updated_at = ?, updated_at = ? WHERE id = ?'
-      ).run(now, now, authUser.id);
+        db.prepare(
+          'UPDATE users SET avatar_updated_at = ?, updated_at = ? WHERE id = ?'
+        ).run(now, now, authUser.id);
+        db.exec('COMMIT');
+        txOpen = false;
+      } catch (err) {
+        if (txOpen) {
+          try {
+            db.exec('ROLLBACK');
+          } catch {
+            // Ignore rollback error
+          }
+        }
+        console.error(
+          `[VYBE Avatar] PUT /api/account/avatar failed for user=${authUser.id}:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({
+          error: 'DATABASE_ERROR',
+          message: 'Failed to save profile photo right now.',
+        });
+        return;
+      }
 
       const updatedRow = db
         .prepare('SELECT * FROM users WHERE id = ?')
@@ -940,10 +1029,29 @@ export function registerAuthAndAccountRoutes(
     const authUser = getReqAuthUser(req)!;
     const db = getDb();
     const now = Date.now();
-    db.prepare('DELETE FROM user_avatars WHERE user_id = ?').run(authUser.id);
-    db.prepare(
-      'UPDATE users SET avatar_updated_at = 0, updated_at = ? WHERE id = ?'
-    ).run(now, authUser.id);
+    db.exec('BEGIN IMMEDIATE');
+    try {
+      db.prepare('DELETE FROM user_avatars WHERE user_id = ?').run(authUser.id);
+      db.prepare(
+        'UPDATE users SET avatar_updated_at = 0, updated_at = ? WHERE id = ?'
+      ).run(now, authUser.id);
+      db.exec('COMMIT');
+    } catch (err) {
+      try {
+        db.exec('ROLLBACK');
+      } catch {
+        // Ignore rollback error
+      }
+      console.error(
+        `[VYBE Avatar] DELETE /api/account/avatar failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to remove profile photo right now.',
+      });
+      return;
+    }
 
     const updatedRow = db
       .prepare('SELECT * FROM users WHERE id = ?')
@@ -985,7 +1093,10 @@ export function registerAuthAndAccountRoutes(
 
       res.setHeader('Content-Type', row.mime_type);
       res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader('Cache-Control', 'private, max-age=86400');
+      res.setHeader(
+        'Cache-Control',
+        req.query.v ? 'private, max-age=3600' : 'no-store'
+      );
       res.send(Buffer.from(row.image_data));
     }
   );
@@ -1033,6 +1144,7 @@ export function registerAuthAndAccountRoutes(
         playlists: parseJsonSafe(dataSummary.rawPlaylists, []),
         lyricsOverrides: parseJsonSafe(dataSummary.rawLyricsOverrides, {}),
         metadataOverrides: parseJsonSafe(dataSummary.rawMetadataOverrides, {}),
+        playlistUsage: getPlaylistUsageMapForUser(authUser.id),
       },
     });
   });
@@ -1063,7 +1175,7 @@ export function registerAuthAndAccountRoutes(
     clearSpotifyCachesForUser(authUser.id);
     db.prepare('DELETE FROM users WHERE id = ?').run(authUser.id);
 
-    res.setHeader('Set-Cookie', buildAuthCookie('', req, 0));
+    clearAuthCookies(req, res);
     clearLegacySpotifyCookie(req, res);
     res.json({ ok: true });
   });

@@ -1,12 +1,8 @@
 import {
   AlertTriangle,
-  ArrowLeft,
   Camera,
   Check,
-  ChevronDown,
-  ChevronUp,
   Copy,
-  CornerDownRight,
   Edit3,
   GripVertical,
   Heart,
@@ -17,7 +13,6 @@ import {
   Plus,
   Shuffle,
   Trash2,
-  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -39,12 +34,12 @@ import {
   savePlaylistSortPreference,
   sortPlaylistEntries,
 } from '../../utils/playlistSort';
-import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
 import { PlaylistArtwork } from '../PlaylistArtwork';
 import { PlaylistEditorModal } from '../PlaylistEditorModal';
 import { PlaylistSongSearch } from '../PlaylistSongSearch';
 import { PlaylistSortControl } from '../PlaylistSortControl';
+import { SongRowContextMenu } from '../SongRowContextMenu';
 
 export function PlaylistView() {
   const {
@@ -59,10 +54,9 @@ export function PlaylistView() {
     isPlaying,
     playTrackList,
     togglePlay,
-    playNext,
-    addToQueue,
     addTracksToQueue,
     setLastPlaylistContext,
+    recordPlaylistPlay,
     isFavoriteTrack,
     toggleFavoriteTrack,
     createPlaylist,
@@ -72,7 +66,6 @@ export function PlaylistView() {
     removeTrackFromPlaylist,
     movePlaylistTrack,
     navigateTo,
-    goBack,
     settings,
   } = useVybe();
   const { t } = useTranslation();
@@ -219,40 +212,12 @@ export function PlaylistView() {
     [localSortedEntries]
   );
 
-  const renderTrackArtists = (track: Track) => {
-    const list =
+  const formatTrackSubtitle = (track: Track) => {
+    const artistNames =
       track.artists && track.artists.length > 0
-        ? track.artists
-        : [
-            {
-              id: track.artistId,
-              spotifyId: track.artistId.replace(/^sp-art-/, ''),
-              name: track.artistName,
-            },
-          ];
-
-    return (
-      <span className="truncate">
-        {list.map((a, idx) => (
-          <span key={`${a.id}-${idx}`}>
-            {idx > 0 && ', '}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigateTo('artist', {
-                  artistId: a.id || undefined,
-                  artistName: a.name,
-                });
-              }}
-              className="hover:text-white hover:underline underline-offset-2 text-left"
-            >
-              {a.name}
-            </button>
-          </span>
-        ))}
-      </span>
-    );
+        ? track.artists.map((a) => a.name).join(', ')
+        : track.artistName;
+    return track.albumTitle ? `${artistNames} · ${track.albumTitle}` : artistNames;
   };
 
   // ==================== SPOTIFY PLAYLIST VIEW ====================
@@ -373,19 +338,9 @@ export function PlaylistView() {
         initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
         animate={{ opacity: 1, y: 0 }}
         transition={{ duration: 0.3 }}
-        className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
+        className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(5.5rem,calc(env(safe-area-inset-top,0px)+5.25rem))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
       >
         <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
-          <div className="flex items-center justify-between">
-            <button
-              type="button"
-              onClick={goBack}
-              className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15 transition-colors"
-            >
-              <ArrowLeft className="w-4 h-4" />
-              <span>{t('nav.back')}</span>
-            </button>
-          </div>
 
           {!spAuthenticated ? (
             <div className="py-14 text-center space-y-4">
@@ -503,6 +458,7 @@ export function PlaylistView() {
                           id: spPlaylist.spotifyId,
                           title: spPlaylist.title,
                         });
+                        recordPlaylistPlay(spPlaylist.id, 'spotify');
                         playTrackList(spDisplayedTracks, 0, false);
                       }}
                       className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white disabled:opacity-40 transition-transform active:scale-95"
@@ -525,6 +481,7 @@ export function PlaylistView() {
                           id: spPlaylist.spotifyId,
                           title: spPlaylist.title,
                         });
+                        recordPlaylistPlay(spPlaylist.id, 'spotify');
                         playTrackList(spDisplayedTracks, 0, true);
                       }}
                       className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
@@ -669,6 +626,7 @@ export function PlaylistView() {
                                 id: spPlaylist.spotifyId,
                                 title: spPlaylist.title,
                               });
+                              recordPlaylistPlay(spPlaylist.id, 'spotify');
                               playTrackList(spDisplayedTracks, idx);
                             }
                           }}
@@ -696,147 +654,79 @@ export function PlaylistView() {
                                 <GripVertical className="w-3.5 h-3.5" />
                               </span>
                             )}
-                          <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                            {isActive && isPlaying ? (
-                              <Pause className="w-3.5 h-3.5 text-white mx-auto" />
-                            ) : (
-                              idx + 1
-                            )}
-                          </span>
-                          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
-                            <ArtworkImage
-                              src={track.artwork}
-                              alt={track.title}
-                              className="w-full h-full object-cover"
-                            />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <p className="text-sm font-medium text-white truncate">
-                              {track.title}
-                            </p>
-                            <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
-                              {renderTrackArtists(track)}
-                              {track.albumTitle &&
-                                track.albumId.startsWith('sp-alb-') && (
-                                  <>
-                                    <span>·</span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        navigateTo('album', {
-                                          albumId: track.albumId,
-                                        });
-                                      }}
-                                      className="hover:text-white hover:underline underline-offset-2 truncate"
-                                    >
-                                      {track.albumTitle}
-                                    </button>
-                                  </>
-                                )}
+                            <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+                              {isActive && isPlaying ? (
+                                <Pause className="w-3.5 h-3.5 text-white mx-auto" />
+                              ) : (
+                                idx + 1
+                              )}
+                            </span>
+                            <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                              <ArtworkImage
+                                src={track.artwork}
+                                alt={track.title}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-sm font-medium text-white truncate">
+                                {track.title}
+                              </p>
+                              <p className="text-xs text-zinc-400 truncate">
+                                {formatTrackSubtitle(track)}
+                              </p>
                             </div>
                           </div>
-                        </div>
 
-                        <div
-                          className="flex items-center gap-1 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
-                        >
-                          <button
-                            type="button"
-                            onClick={() => toggleFavoriteTrack(track.id, track)}
-                            aria-label={
-                              liked
-                                ? t('common.removeFavorite')
-                                : t('common.favorite')
-                            }
-                            className={`p-2 sm:p-1.5 rounded-lg ${
-                              liked
-                                ? 'text-rose-400'
-                                : 'text-zinc-400 hover:text-white'
-                            }`}
+                          <div
+                            className="flex items-center gap-1 shrink-0"
+                            onClick={(e) => e.stopPropagation()}
                           >
-                            <Heart
-                              className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
-                            />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => playNext(track.id, track)}
-                            title={t('common.playNext')}
-                            aria-label={t('common.playNext')}
-                            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
-                          >
-                            <CornerDownRight className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => addToQueue(track.id, track)}
-                            title={t('common.addToQueue')}
-                            aria-label={t('common.addToQueue')}
-                            className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
-                          >
-                            <ListPlus className="w-4 h-4" />
-                          </button>
-                          <AddToPlaylistButton
-                            trackId={track.id}
-                            trackObj={track}
-                            compact
-                          />
-                          {canReorderSpotify && (
-                            <>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleSpotifyMoveTrack(
-                                    originalIdx,
-                                    originalIdx - 1
-                                  )
-                                }
-                                disabled={originalIdx === 0}
-                                aria-label={t('common.moveUp')}
-                                className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
-                              >
-                                <ChevronUp className="w-3.5 h-3.5" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  void handleSpotifyMoveTrack(
-                                    originalIdx,
-                                    originalIdx + 1
-                                  )
-                                }
-                                disabled={
-                                  originalIdx === spPlaylist.tracks.length - 1
-                                }
-                                aria-label={t('common.moveDown')}
-                                className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
-                              >
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              </button>
-                            </>
-                          )}
-                          {canWriteSpotify && (
                             <button
                               type="button"
-                              onClick={() =>
-                                void handleSpotifyRemoveTrack(
-                                  originalIdx,
-                                  track
-                                )
+                              onClick={() => toggleFavoriteTrack(track.id, track)}
+                              aria-label={
+                                liked
+                                  ? t('common.removeFavorite')
+                                  : t('common.favorite')
                               }
-                              aria-label={t('common.remove')}
-                              className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-white/10"
+                              className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
+                                liked
+                                  ? 'text-rose-400'
+                                  : 'text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
+                              }`}
                             >
-                              <X className="w-3.5 h-3.5" />
+                              <Heart
+                                className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                              />
                             </button>
-                          )}
-                          <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
-                            {formatTime(track.duration)}
-                          </span>
+                            <SongRowContextMenu
+                              track={track}
+                              onPlay={() => {
+                                if (!playable) return;
+                                setLastPlaylistContext({
+                                  kind: 'spotify',
+                                  id: spPlaylist.spotifyId,
+                                  title: spPlaylist.title,
+                                });
+                                recordPlaylistPlay(spPlaylist.id, 'spotify');
+                                playTrackList(spDisplayedTracks, idx);
+                              }}
+                              onRemoveFromPlaylist={
+                                canWriteSpotify
+                                  ? () =>
+                                      void handleSpotifyRemoveTrack(
+                                        originalIdx,
+                                        track
+                                      )
+                                  : undefined
+                              }
+                            />
+                            <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
+                              {formatTime(track.duration)}
+                            </span>
+                          </div>
                         </div>
-                      </div>
                     );
                   })}
                   </div>
@@ -895,19 +785,9 @@ export function PlaylistView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(5.5rem,calc(env(safe-area-inset-top,0px)+5.25rem))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
       <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
-        <div className="flex items-center justify-between">
-          <button
-            type="button"
-            onClick={goBack}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{t('nav.back')}</span>
-          </button>
-        </div>
 
         {/* Header */}
         <div className="flex flex-col md:flex-row gap-6 items-start md:items-end border-b border-white/10 pb-6">
@@ -955,6 +835,7 @@ export function PlaylistView() {
                     id: localPlaylist.id,
                     title: localPlaylist.name,
                   });
+                  recordPlaylistPlay(localPlaylist.id, 'local');
                   playTrackList(localDisplayedTracks, 0, false);
                 }}
                 className="flex items-center gap-2 px-5 py-2.5 rounded-xl text-xs sm:text-sm font-semibold text-white disabled:opacity-40 transition-transform active:scale-95"
@@ -976,6 +857,7 @@ export function PlaylistView() {
                     id: localPlaylist.id,
                     title: localPlaylist.name,
                   });
+                  recordPlaylistPlay(localPlaylist.id, 'local');
                   playTrackList(localDisplayedTracks, 0, true);
                 }}
                 className="flex items-center gap-1.5 px-4 py-2.5 rounded-xl text-xs font-medium text-zinc-100 vybe-glass-subtle hover:bg-white/15 disabled:opacity-40"
@@ -1139,6 +1021,7 @@ export function PlaylistView() {
                           id: localPlaylist.id,
                           title: localPlaylist.name,
                         });
+                        recordPlaylistPlay(localPlaylist.id, 'local');
                         playTrackList(localDisplayedTracks, idx, false);
                       }
                     }}
@@ -1182,32 +1065,9 @@ export function PlaylistView() {
                         <p className="text-sm font-medium text-white truncate">
                           {track.title}
                         </p>
-                        <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
-                          {renderTrackArtists(track)}
-                          {track.albumTitle && (
-                            <>
-                              <span>·</span>
-                              {track.albumId.startsWith('sp-alb-') ? (
-                                <button
-                                  type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    navigateTo('album', {
-                                      albumId: track.albumId,
-                                    });
-                                  }}
-                                  className="hover:text-white hover:underline underline-offset-2 truncate"
-                                >
-                                  {track.albumTitle}
-                                </button>
-                              ) : (
-                                <span className="truncate">
-                                  {track.albumTitle}
-                                </span>
-                              )}
-                            </>
-                          )}
-                        </div>
+                        <p className="text-xs text-zinc-400 truncate">
+                          {formatTrackSubtitle(track)}
+                        </p>
                       </div>
                     </div>
 
@@ -1223,88 +1083,32 @@ export function PlaylistView() {
                             ? t('common.removeFavorite')
                             : t('common.favorite')
                         }
-                        className={`p-2 sm:p-1.5 rounded-lg ${
+                        className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                           liked
                             ? 'text-rose-400'
-                            : 'text-zinc-400 hover:text-white'
+                            : 'text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
                         }`}
                       >
                         <Heart
                           className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
                         />
                       </button>
-                      <button
-                        type="button"
-                        onClick={() => playNext(track.id, track)}
-                        title={t('common.playNext')}
-                        aria-label={t('common.playNext')}
-                        className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
-                      >
-                        <CornerDownRight className="w-4 h-4" />
-                      </button>
-                      <button
-                        type="button"
-                        onClick={() => addToQueue(track.id, track)}
-                        title={t('common.addToQueue')}
-                        aria-label={t('common.addToQueue')}
-                        className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
-                      >
-                        <ListPlus className="w-4 h-4" />
-                      </button>
-                      {canReorderLocal && (
-                        <>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const prevRawIdx =
-                                localResolvedItems[
-                                  localSortedEntries[idx - 1]?.originalIndex ??
-                                    idx - 1
-                                ]?.rawIndex ?? rawIdx - 1;
-                              movePlaylistTrack(
-                                localPlaylist.id,
-                                rawIdx,
-                                prevRawIdx
-                              );
-                            }}
-                            disabled={idx === 0}
-                            aria-label={t('common.moveUp')}
-                            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
-                          >
-                            <ChevronUp className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              const nextRawIdx =
-                                localResolvedItems[
-                                  localSortedEntries[idx + 1]?.originalIndex ??
-                                    idx + 1
-                                ]?.rawIndex ?? rawIdx + 1;
-                              movePlaylistTrack(
-                                localPlaylist.id,
-                                rawIdx,
-                                nextRawIdx
-                              );
-                            }}
-                            disabled={idx === localSortedEntries.length - 1}
-                            aria-label={t('common.moveDown')}
-                            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-25"
-                          >
-                            <ChevronDown className="w-3.5 h-3.5" />
-                          </button>
-                        </>
-                      )}
-                      <button
-                        type="button"
-                        onClick={() =>
+                      <SongRowContextMenu
+                        track={track}
+                        onPlay={() => {
+                          if (!playable) return;
+                          setLastPlaylistContext({
+                            kind: 'local',
+                            id: localPlaylist.id,
+                            title: localPlaylist.name,
+                          });
+                          recordPlaylistPlay(localPlaylist.id, 'local');
+                          playTrackList(localDisplayedTracks, idx, false);
+                        }}
+                        onRemoveFromPlaylist={() =>
                           removeTrackFromPlaylist(localPlaylist.id, rawIdx)
                         }
-                        aria-label={t('common.remove')}
-                        className="p-1.5 rounded-lg text-zinc-400 hover:text-rose-300 hover:bg-white/10"
-                      >
-                        <X className="w-3.5 h-3.5" />
-                      </button>
+                      />
                       <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                         {formatTime(track.duration)}
                       </span>

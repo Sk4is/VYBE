@@ -1,8 +1,6 @@
 import {
   AlertTriangle,
-  ArrowLeft,
   Bookmark,
-  CornerDownRight,
   Disc3,
   Heart,
   ListPlus,
@@ -24,8 +22,8 @@ import {
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import { SpotifyAlbumDetailData, Track } from '../../types/music';
-import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
+import { SongRowContextMenu } from '../SongRowContextMenu';
 
 export function AlbumDetailsView() {
   const {
@@ -39,15 +37,12 @@ export function AlbumDetailsView() {
     isPlaying,
     playTrackList,
     togglePlay,
-    playNext,
-    addToQueue,
     addTracksToQueue,
     isAlbumSaved,
     toggleSaveAlbum,
     isFavoriteTrack,
     toggleFavoriteTrack,
     navigateTo,
-    goBack,
     settings,
   } = useVybe();
   const { t } = useTranslation();
@@ -232,19 +227,9 @@ export function AlbumDetailsView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 14 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.3 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
+      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(5.5rem,calc(env(safe-area-inset-top,0px)+5.25rem))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
       <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-5 sm:space-y-6">
-        <div className="flex items-center justify-between gap-3">
-          <button
-            type="button"
-            onClick={goBack}
-            className="flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium text-zinc-200 vybe-glass-subtle hover:bg-white/15 transition-colors"
-          >
-            <ArrowLeft className="w-4 h-4" />
-            <span>{t('nav.back')}</span>
-          </button>
-        </div>
 
         {!spAuthenticated ? (
           <div className="py-14 flex flex-col items-center text-center space-y-4">
@@ -514,15 +499,15 @@ export function AlbumDetailsView() {
                                 </span>
                               )}
                             </div>
-                            <div className="text-xs text-zinc-400 truncate">
+                            <p className="text-xs text-zinc-400 truncate">
                               {track.artists && track.artists.length > 0
-                                ? renderArtists(track.artists)
+                                ? track.artists.map((a) => a.name).join(', ')
                                 : track.artistName}
-                            </div>
+                            </p>
                           </div>
 
                           <div
-                            className="flex items-center gap-1 sm:gap-1.5"
+                            className="flex items-center gap-1 shrink-0"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
@@ -536,7 +521,7 @@ export function AlbumDetailsView() {
                               className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                                 liked
                                   ? 'text-rose-400'
-                                  : 'text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
+                                  : 'text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
                               }`}
                             >
                               <Heart
@@ -544,33 +529,13 @@ export function AlbumDetailsView() {
                               />
                             </button>
 
-                            <button
-                              type="button"
-                              onClick={() => playNext(track.id, track)}
-                              title={t('common.playNext')}
-                              aria-label={t('common.playNext')}
-                              className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
-                            >
-                              <CornerDownRight className="w-4 h-4" />
-                            </button>
-
-                            <button
-                              type="button"
-                              onClick={() => addToQueue(track.id, track)}
-                              title={t('common.addToQueue')}
-                              aria-label={t('common.addToQueue')}
-                              className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10 transition-colors"
-                            >
-                              <ListPlus className="w-4 h-4" />
-                            </button>
-
-                            <div className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 transition-opacity">
-                              <AddToPlaylistButton
-                                trackId={track.id}
-                                trackObj={track}
-                                compact
-                              />
-                            </div>
+                            <SongRowContextMenu
+                              track={track}
+                              onPlay={() => {
+                                if (!playable) return;
+                                playTrackList(album.tracks, flatIdx);
+                              }}
+                            />
 
                             <span className="text-xs font-mono-tabular text-zinc-400 w-10 sm:w-11 text-right hidden sm:inline-block">
                               {formatTime(track.duration)}

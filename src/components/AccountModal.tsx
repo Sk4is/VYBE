@@ -40,6 +40,7 @@ import {
 } from '../services/spotifyProvider';
 import { AvatarEditorModal } from './AvatarEditorModal';
 import { LegalDocKind, LegalModal } from './LegalModal';
+import { PWAInstallTrigger } from './PWAInstallControl';
 import { UserAvatar } from './UserAvatar';
 
 type AccountSectionId =
@@ -1531,6 +1532,9 @@ export function AccountModal() {
                           />
                         </button>
                       </div>
+
+                      {/* Subtle App Installation Card (auto-hidden when standalone) */}
+                      <PWAInstallTrigger variant="card" />
 
                       {/* Appearance Studio Shortcut */}
                       <div className="rounded-2xl bg-gradient-to-br from-[#21183D]/70 to-[#14111F]/90 border border-[#7969F5]/25 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">

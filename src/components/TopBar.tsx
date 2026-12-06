@@ -2,6 +2,7 @@ import {
   Check,
   ChevronDown,
   ChevronRight,
+  Compass,
   Disc3,
   EyeOff,
   Film,
@@ -27,6 +28,7 @@ import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { CanvasBackgroundMode, VisualMode } from '../types/music';
+import { PWAInstallTrigger } from './PWAInstallControl';
 import { UserAvatar } from './UserAvatar';
 import { VybeLogo } from './VybeLogo';
 
@@ -228,6 +230,18 @@ export function TopBar() {
       },
     },
     {
+      id: 'discover',
+      label: t('nav.discover'),
+      icon: Compass,
+      active: activeView === 'discover',
+      onClick: () => {
+        if (isEditingLayout) setIsEditingLayout(false);
+        cancelPreviewLayoutPreset();
+        navigateTo('discover');
+        closeMobileMenu();
+      },
+    },
+    {
       id: 'search',
       label: t('nav.search'),
       icon: Search,
@@ -346,7 +360,7 @@ export function TopBar() {
                       closeMobileMenu();
                     }
                   }}
-                  className="relative h-full w-[min(336px,88vw)] bg-gradient-to-b from-[#14111F]/98 via-[#0D0A16]/98 to-[#08070D]/99 border-r border-[#B9AEFF]/15 flex flex-col pt-[max(14px,env(safe-area-inset-top))] pb-[max(16px,env(safe-area-inset-bottom))] shadow-[24px_0_64px_rgba(0,0,0,0.88),0_0_50px_-20px_rgba(74,59,209,0.4)] overflow-hidden"
+                  className="relative h-full w-[min(336px,88vw)] bg-gradient-to-b from-[#14111F]/98 via-[#0D0A16]/98 to-[#08070D]/99 border-r border-[#B9AEFF]/15 flex flex-col pt-[max(14px,env(safe-area-inset-top,0px))] pb-[max(16px,env(safe-area-inset-bottom,0px))] pl-[env(safe-area-inset-left,0px)] shadow-[24px_0_64px_rgba(0,0,0,0.88),0_0_50px_-20px_rgba(74,59,209,0.4)] overflow-hidden"
                 >
                   {/* Subtle Top Atmospheric Purple Glow */}
                   <div
@@ -622,6 +636,8 @@ export function TopBar() {
                           <span className="truncate">{t('nav.hideUi')}</span>
                         </button>
                       )}
+
+                      <PWAInstallTrigger variant="drawer" onAction={closeMobileMenu} />
                     </div>
                   </div>
 
@@ -689,8 +705,12 @@ export function TopBar() {
   return (
     <>
       <header
-        className={`w-full px-2.5 sm:px-5 lg:px-7 pt-[max(10px,env(safe-area-inset-top))] sm:pt-3.5 pb-1 flex items-center justify-between gap-1 sm:gap-4 z-30 transition-opacity duration-300 ${
-          isUltraMinimal ? 'bg-transparent' : ''
+        className={`w-full pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] sm:pl-[max(20px,env(safe-area-inset-left,0px))] sm:pr-[max(20px,env(safe-area-inset-right,0px))] lg:pl-[max(28px,env(safe-area-inset-left,0px))] lg:pr-[max(28px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-1 sm:gap-4 z-30 transition-all duration-300 ${
+          isUltraMinimal
+            ? 'bg-gradient-to-b from-[#08070D]/55 via-[#08070D]/15 to-transparent'
+            : activeView === 'home' && homeSurfaceMode === 'stage' && settings.visualMode === 'normal'
+              ? 'bg-gradient-to-b from-[#08070D]/65 via-[#08070D]/25 to-transparent'
+              : 'bg-gradient-to-b from-[#08070D]/92 via-[#08070D]/68 to-transparent backdrop-blur-[6px]'
         }`}
         style={
           isUltraMinimal
@@ -760,6 +780,21 @@ export function TopBar() {
               }`}
             >
               {t('nav.forYou')}
+            </button>
+            <button
+              type="button"
+              onClick={() => {
+                if (isEditingLayout) setIsEditingLayout(false);
+                cancelPreviewLayoutPreset();
+                navigateTo('discover');
+              }}
+              className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
+                activeView === 'discover'
+                  ? 'text-white border-white/75'
+                  : 'text-zinc-300/75 border-transparent hover:text-white'
+              }`}
+            >
+              {t('nav.discover')}
             </button>
             <button
               type="button"
@@ -1008,6 +1043,11 @@ export function TopBar() {
                     <LayoutGrid className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                     <span>{t('account.menuLayouts')}</span>
                   </button>
+
+                  <PWAInstallTrigger
+                    variant="menu"
+                    onAction={() => setProfileOpen(false)}
+                  />
 
                   <div className="px-2.5 py-2 border-t border-white/10 flex items-center justify-between gap-2">
                     <span className="text-[11px] font-medium text-zinc-400">

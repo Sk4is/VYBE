@@ -8,6 +8,7 @@ import {
   SpotifyArtistTrackSearchResponse,
   SpotifyCarouselPool,
   SpotifyConnectDevice,
+  SpotifyDiscoverData,
   SpotifyHomeFeed,
   SpotifyPlaylistDetailData,
   SpotifyRecentlyPlayedResponse,
@@ -532,6 +533,37 @@ export async function fetchSpotifyCarouselPool(
   );
 }
 
+export async function fetchSpotifyDiscover(
+  forceRefresh = false,
+  signal?: AbortSignal
+): Promise<SpotifyDiscoverData> {
+  const cacheKey = 'sp:discover:v1';
+  if (!forceRefresh) {
+    const hit = await getPersistentCache<SpotifyDiscoverData>(cacheKey);
+    if (hit) return hit;
+  }
+
+  return dedupeInflight(
+    `discover:${forceRefresh ? 'fresh' : 'cached'}`,
+    async () => {
+      const res = await fetch(
+        `/api/spotify/discover${forceRefresh ? '?refresh=1' : ''}`,
+        {
+          signal,
+          credentials: 'include',
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) {
+        throw await parseSpotifyErrorResponse(res);
+      }
+      const data = (await res.json()) as SpotifyDiscoverData;
+      await setPersistentCache(cacheKey, 'home', data);
+      return data;
+    }
+  );
+}
+
 export async function fetchSpotifyRecentlyPlayed(
   forceRefresh = false,
   signal?: AbortSignal
@@ -949,6 +981,8 @@ export async function fetchSpotifyRemoteQueue(
 export async function fetchSpotifyPlayerState(signal?: AbortSignal): Promise<{
   isPlaying: boolean;
   progressSec: number;
+  timestamp?: number;
+  device?: SpotifyConnectDevice | null;
   track: Track | null;
 } | null> {
   try {
@@ -961,6 +995,8 @@ export async function fetchSpotifyPlayerState(signal?: AbortSignal): Promise<{
     return (await res.json()) as {
       isPlaying: boolean;
       progressSec: number;
+      timestamp?: number;
+      device?: SpotifyConnectDevice | null;
       track: Track | null;
     };
   } catch {
@@ -1031,6 +1067,85 @@ export async function setSpotifyConnectVolume(
     credentials: 'include',
     body: JSON.stringify({
       volumePercent: clamped,
+      ...(deviceId ? { deviceId } : {}),
+    }),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
+}
+
+export async function pauseSpotifyRemote(
+  deviceId?: string | null
+): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/spotify/player/pause', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(deviceId ? { deviceId } : {}),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
+}
+
+export async function resumeSpotifyRemote(
+  deviceId?: string | null
+): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/spotify/player/resume', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(deviceId ? { deviceId } : {}),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
+}
+
+export async function nextSpotifyRemote(
+  deviceId?: string | null
+): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/spotify/player/next', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(deviceId ? { deviceId } : {}),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
+}
+
+export async function previousSpotifyRemote(
+  deviceId?: string | null
+): Promise<{ ok: boolean }> {
+  const res = await fetch('/api/spotify/player/previous', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify(deviceId ? { deviceId } : {}),
+  });
+  if (!res.ok) {
+    throw await parseSpotifyErrorResponse(res);
+  }
+  return await res.json();
+}
+
+export async function seekSpotifyRemote(
+  positionMs: number,
+  deviceId?: string | null
+): Promise<{ ok: boolean; positionMs: number }> {
+  const res = await fetch('/api/spotify/player/seek', {
+    method: 'POST',
+    headers: { 'Content-Type': 'application/json' },
+    credentials: 'include',
+    body: JSON.stringify({
+      positionMs: Math.max(0, Math.round(positionMs)),
       ...(deviceId ? { deviceId } : {}),
     }),
   });

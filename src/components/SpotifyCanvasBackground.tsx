@@ -95,22 +95,20 @@ export function SpotifyCanvasBackground() {
   const [readyUrl, setReadyUrl] = useState<string | null>(null);
   const [failedUrl, setFailedUrl] = useState<string | null>(null);
   const [lookupStatus, setLookupStatus] = useState<CanvasLookupStatus | 'loading'>('loading');
-  const [showDiagnostics, setShowDiagnostics] = useState(false);
-  const [mobileSheetOpen, setMobileSheetOpen] = useState(false);
+  const [controlsOpen, setControlsOpen] = useState(false);
   const [controlsAutoHidden, setControlsAutoHidden] = useState(false);
   const [controlsHovered, setControlsHovered] = useState(false);
   const [controlsFocused, setControlsFocused] = useState(false);
   const autoHideTimerRef = useRef<number | null>(null);
 
   useEffect(() => {
-    setMenuInteracting(mobileSheetOpen || showDiagnostics);
+    setMenuInteracting(controlsOpen);
     return () => setMenuInteracting(false);
-  }, [mobileSheetOpen, showDiagnostics, setMenuInteracting]);
+  }, [controlsOpen, setMenuInteracting]);
 
   useEffect(() => {
     if (!canvasModeEnabled || activeView !== 'home') {
-      setMobileSheetOpen(false);
-      setShowDiagnostics(false);
+      setControlsOpen(false);
     }
   }, [canvasModeEnabled, activeView]);
 
@@ -204,8 +202,7 @@ export function SpotifyCanvasBackground() {
       !autoHideEnabled ||
       !canvasModeEnabled ||
       activeView !== 'home' ||
-      mobileSheetOpen ||
-      showDiagnostics ||
+      controlsOpen ||
       controlsHovered ||
       controlsFocused
     ) {
@@ -218,8 +215,7 @@ export function SpotifyCanvasBackground() {
     autoHideEnabled,
     canvasModeEnabled,
     activeView,
-    mobileSheetOpen,
-    showDiagnostics,
+    controlsOpen,
     controlsHovered,
     controlsFocused,
   ]);
@@ -255,16 +251,15 @@ export function SpotifyCanvasBackground() {
   ]);
 
   useEffect(() => {
-    if (!mobileSheetOpen && !showDiagnostics) return;
+    if (!controlsOpen) return;
     const onEsc = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
-        setMobileSheetOpen(false);
-        setShowDiagnostics(false);
+        setControlsOpen(false);
       }
     };
     window.addEventListener('keydown', onEsc);
     return () => window.removeEventListener('keydown', onEsc);
-  }, [mobileSheetOpen, showDiagnostics]);
+  }, [controlsOpen]);
 
   const showControls = canvasModeEnabled && activeView === 'home' && !isUiHidden;
   const visible = Boolean(
@@ -332,38 +327,39 @@ export function SpotifyCanvasBackground() {
           onMouseLeave={() => setControlsHovered(false)}
           onFocus={() => setControlsFocused(true)}
           onBlur={() => setControlsFocused(false)}
-          className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[56px] right-2.5 sm:right-5 z-[38] flex flex-col items-end gap-1 transition-opacity duration-300 ${
-            controlsAutoHidden && !mobileSheetOpen && !showDiagnostics
+          className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[64px] right-3 sm:right-6 z-[38] flex flex-col items-end gap-1 transition-opacity duration-300 ${
+            controlsAutoHidden && !controlsOpen
               ? 'opacity-0 pointer-events-none'
               : 'opacity-100 pointer-events-auto'
           }`}
         >
-          {/* MOBILE (< sm): Single Compact 44x44px Floating Background Trigger */}
+          {/* Unified Single Compact Floating Trigger Button (Desktop & Mobile) */}
           <button
             type="button"
-            data-testid="mobile-canvas-controls-trigger"
+            data-testid="canvas-controls-trigger"
             onClick={() => {
               bumpCanvasControlsActivity();
-              setMobileSheetOpen((v) => !v);
+              setControlsOpen((v) => !v);
             }}
             aria-label={t('canvasBg.controlsTrigger')}
-            aria-expanded={mobileSheetOpen}
-            className={`sm:hidden relative w-11 h-11 rounded-2xl border backdrop-blur-xl flex items-center justify-center shadow-lg transition-colors ${
-              mobileSheetOpen
-                ? 'bg-white/20 border-white/30 text-white'
-                : 'bg-black/45 border-white/15 text-zinc-100 hover:bg-black/60'
+            aria-expanded={controlsOpen}
+            title={t('canvasBg.controlsTrigger')}
+            className={`relative w-10 h-10 sm:w-9 sm:h-9 rounded-2xl border backdrop-blur-xl flex items-center justify-center shadow-lg transition-all ${
+              controlsOpen
+                ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-white'
+                : 'bg-[#14111F]/70 border-[#B9AEFF]/18 text-zinc-100 hover:bg-[#21183D]/85 hover:border-[#7969F5]/45'
             }`}
           >
             {wantsSpotifyCanvas ? (
               <Film className="w-4 h-4" />
             ) : (
-              <Sparkles className="w-4 h-4 text-sky-300" />
+              <Sparkles className="w-4 h-4 text-[#B9AEFF]" />
             )}
             <span
               aria-hidden="true"
-              className={`absolute top-2 right-2 w-1.5 h-1.5 rounded-full ${
+              className={`absolute top-1.5 right-1.5 w-1.5 h-1.5 rounded-full ${
                 !wantsSpotifyCanvas
-                  ? 'bg-sky-400'
+                  ? 'bg-[#7969F5]'
                   : showVideo
                     ? 'bg-emerald-400'
                     : lookupStatus !== 'loading'
@@ -372,203 +368,149 @@ export function SpotifyCanvasBackground() {
               }`}
             />
           </button>
-
-          {/* DESKTOP (>= sm): Compact Minimalist Mode Toggle + 5-Layout Selector */}
-          <div className="hidden sm:flex flex-col items-end gap-1">
-            <div
-              role="group"
-              aria-label={t('canvasBg.title')}
-              className="inline-flex items-center gap-0.5 rounded-xl border border-white/12 bg-black/45 p-0.5 backdrop-blur-xl shadow-lg"
-            >
-              <button
-                type="button"
-                data-testid="canvas-bg-spotify-btn"
-                aria-pressed={wantsSpotifyCanvas}
-                onClick={() => setCanvasBackgroundMode('spotify-canvas')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  wantsSpotifyCanvas
-                    ? 'bg-white/20 text-white shadow-sm'
-                    : 'text-zinc-300/75 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Film className="w-3 h-3 shrink-0" />
-                <span>{t('canvasBg.spotifyCanvas')}</span>
-              </button>
-              <button
-                type="button"
-                data-testid="canvas-bg-reactive-btn"
-                aria-pressed={!wantsSpotifyCanvas}
-                onClick={() => setCanvasBackgroundMode('reactive')}
-                className={`flex items-center gap-1.5 rounded-lg px-2.5 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                  !wantsSpotifyCanvas
-                    ? 'bg-white/20 text-white shadow-sm'
-                    : 'text-zinc-300/75 hover:text-white hover:bg-white/10'
-                }`}
-              >
-                <Sparkles className="w-3 h-3 shrink-0" />
-                <span>{t('canvasBg.reactive')}</span>
-              </button>
-              {visible && !showVideo && lookupStatus !== 'loading' && (
-                <button
-                  type="button"
-                  onClick={() => setShowDiagnostics((v) => !v)}
-                  aria-label={t('canvasBg.unavailableFallback')}
-                  aria-expanded={showDiagnostics}
-                  title={t('canvasBg.unavailableFallback')}
-                  className={`p-1 rounded-lg transition-colors ${
-                    showDiagnostics
-                      ? 'bg-amber-500/25 text-amber-200'
-                      : 'text-amber-300/80 hover:text-amber-200 hover:bg-white/10'
-                  }`}
-                >
-                  <Info className="w-3.5 h-3.5" />
-                </button>
-              )}
-            </div>
-
-            {visible && showVideo && (
-              <div
-                className="flex items-center justify-end gap-0.5 rounded-xl border border-white/12 bg-black/45 p-0.5 shadow-lg backdrop-blur-xl"
-                role="group"
-                aria-label={t('canvasBg.desktopLayoutAria')}
-              >
-                {LAYOUT_OPTIONS.map((option) => (
-                  <button
-                    key={option.id}
-                    type="button"
-                    onClick={() => changeLayout(option.id)}
-                    aria-pressed={layout === option.id}
-                    className={`rounded-lg px-2 py-0.5 text-[11px] font-medium transition-colors whitespace-nowrap ${
-                      layout === option.id
-                        ? 'bg-white/22 text-white'
-                        : 'text-white/60 hover:bg-white/10 hover:text-white'
-                    }`}
-                  >
-                    {t(option.labelKey)}
-                  </button>
-                ))}
-              </div>
-            )}
-
-            {visible && !showVideo && lookupStatus !== 'loading' && showDiagnostics && (
-              <div
-                role="status"
-                className="max-w-xs rounded-xl border border-white/15 bg-black/85 p-3 text-[11px] text-white/85 backdrop-blur-xl leading-relaxed shadow-xl"
-              >
-                {diagnosticMessage}
-              </div>
-            )}
-          </div>
         </div>
       )}
 
-      {/* Mobile Compact Canvas Background Popover Sheet */}
-      {mobileSheetOpen &&
+      {/* Responsive Compact Canvas Controls Popover (Desktop) / Bottom Sheet (Mobile) */}
+      {controlsOpen &&
         showControls &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div className="fixed inset-0 z-[135] sm:hidden flex flex-col justify-end">
+          <div className="fixed inset-0 z-[135] flex flex-col justify-end sm:block">
             <div
-              onClick={() => setMobileSheetOpen(false)}
-              className="absolute inset-0 bg-black/70"
+              onClick={() => setControlsOpen(false)}
+              className="fixed inset-0 bg-[#08070D]/65 sm:bg-transparent"
             />
             <div
               role="dialog"
               aria-modal="true"
               aria-label={t('canvasBg.title')}
-              data-testid="mobile-canvas-controls-sheet"
+              data-testid="canvas-controls-popover"
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full rounded-t-3xl bg-[#0e0c18]/96 backdrop-blur-md border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] space-y-3.5 shadow-2xl"
+              className="relative sm:fixed sm:top-[110px] sm:right-6 w-full sm:w-[328px] rounded-t-3xl sm:rounded-2xl bg-[#14111F]/96 backdrop-blur-2xl border-t sm:border border-[#B9AEFF]/20 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:pb-4 space-y-3.5 shadow-[0_24px_64px_rgba(0,0,0,0.85),0_0_36px_-14px_rgba(74,59,209,0.5)]"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">
                   <SlidersHorizontal className="w-4 h-4 text-[#B9AEFF] shrink-0" />
-                  <h3 className="font-display text-sm font-semibold text-white truncate">
+                  <h3 className="font-display text-sm font-semibold text-[#F8F7FF] truncate">
                     {t('canvasBg.title')}
                   </h3>
                 </div>
                 <button
                   type="button"
-                  onClick={() => setMobileSheetOpen(false)}
+                  onClick={() => setControlsOpen(false)}
                   aria-label={t('common.close')}
-                  className="w-11 h-11 rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white shrink-0"
+                  className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200 hover:text-white shrink-0"
                 >
                   <X className="w-4 h-4" />
                 </button>
               </div>
 
-              <div className="grid grid-cols-1 gap-2">
-                <button
-                  type="button"
-                  data-testid="canvas-bg-spotify-btn"
-                  aria-pressed={wantsSpotifyCanvas}
-                  onClick={() => {
-                    setCanvasBackgroundMode('spotify-canvas');
-                    setMobileSheetOpen(false);
-                  }}
-                  className={`min-h-[48px] w-full px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-colors ${
-                    wantsSpotifyCanvas
-                      ? 'bg-[#4A3BD1]/25 border-[#7969F5]/55 text-white'
-                      : 'bg-white/[0.05] border-white/10 text-zinc-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Film className="w-4 h-4 text-emerald-300 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold truncate">
-                        {t('canvasBg.spotifyCanvas')}
-                      </p>
-                      <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">
-                        {t('canvasBg.spotifyCanvasDesc')}
-                      </p>
+              {/* 1. Background Type */}
+              <div className="space-y-1.5">
+                <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B9AEFF]/65">
+                  {t('canvasBg.backgroundType')}
+                </p>
+                <div className="grid grid-cols-1 gap-1.5">
+                  <button
+                    type="button"
+                    data-testid="canvas-bg-spotify-btn"
+                    aria-pressed={wantsSpotifyCanvas}
+                    onClick={() => setCanvasBackgroundMode('spotify-canvas')}
+                    className={`min-h-[44px] w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
+                      wantsSpotifyCanvas
+                        ? 'bg-[#4A3BD1]/25 border-[#7969F5]/60 text-white'
+                        : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Film className="w-4 h-4 text-emerald-300 shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate">
+                          {t('canvasBg.spotifyCanvas')}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 leading-snug line-clamp-1">
+                          {t('canvasBg.spotifyCanvasDesc')}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  {wantsSpotifyCanvas && (
-                    <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
-                  )}
-                </button>
+                    {wantsSpotifyCanvas && (
+                      <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+                    )}
+                  </button>
 
-                <button
-                  type="button"
-                  data-testid="canvas-bg-reactive-btn"
-                  aria-pressed={!wantsSpotifyCanvas}
-                  onClick={() => {
-                    setCanvasBackgroundMode('reactive');
-                    setMobileSheetOpen(false);
-                  }}
-                  className={`min-h-[48px] w-full px-3.5 py-2.5 rounded-2xl border text-left flex items-center justify-between gap-3 transition-colors ${
-                    !wantsSpotifyCanvas
-                      ? 'bg-[#4A3BD1]/25 border-[#7969F5]/55 text-white'
-                      : 'bg-white/[0.05] border-white/10 text-zinc-200'
-                  }`}
-                >
-                  <div className="flex items-center gap-2.5 min-w-0">
-                    <Sparkles className="w-4 h-4 text-sky-300 shrink-0" />
-                    <div className="min-w-0">
-                      <p className="text-xs font-semibold truncate">
-                        {t('canvasBg.reactive')}
-                      </p>
-                      <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">
-                        {t('canvasBg.reactiveDesc')}
-                      </p>
+                  <button
+                    type="button"
+                    data-testid="canvas-bg-reactive-btn"
+                    aria-pressed={!wantsSpotifyCanvas}
+                    onClick={() => setCanvasBackgroundMode('reactive')}
+                    className={`min-h-[44px] w-full px-3 py-2 rounded-xl border text-left flex items-center justify-between gap-3 transition-colors ${
+                      !wantsSpotifyCanvas
+                        ? 'bg-[#4A3BD1]/25 border-[#7969F5]/60 text-white'
+                        : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.08]'
+                    }`}
+                  >
+                    <div className="flex items-center gap-2.5 min-w-0">
+                      <Sparkles className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+                      <div className="min-w-0">
+                        <p className="text-xs font-semibold truncate">
+                          {t('canvasBg.reactive')}
+                        </p>
+                        <p className="text-[11px] text-zinc-400 leading-snug line-clamp-1">
+                          {t('canvasBg.reactiveDesc')}
+                        </p>
+                      </div>
                     </div>
-                  </div>
-                  {!wantsSpotifyCanvas && (
-                    <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
-                  )}
-                </button>
+                    {!wantsSpotifyCanvas && (
+                      <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+                    )}
+                  </button>
+                </div>
               </div>
 
-              {visible && !showVideo && lookupStatus !== 'loading' && (
-                <div
-                  role="status"
-                  className="rounded-2xl bg-amber-500/12 border border-amber-400/25 px-3.5 py-2.5 text-[11px] text-amber-100/90 leading-relaxed"
-                >
-                  {diagnosticMessage}
+              {/* 2. Canvas Layout (shown ONLY when Spotify Canvas is active) */}
+              {wantsSpotifyCanvas && (
+                <div className="space-y-1.5">
+                  <p className="text-[10px] font-semibold uppercase tracking-wider text-[#B9AEFF]/65">
+                    {t('canvasBg.canvasLayoutHeading')}
+                  </p>
+                  <div
+                    className="grid grid-cols-3 sm:flex sm:flex-wrap gap-1 rounded-xl border border-white/10 bg-[#08070D]/60 p-1"
+                    role="group"
+                    aria-label={t('canvasBg.desktopLayoutAria')}
+                  >
+                    {LAYOUT_OPTIONS.map((option) => (
+                      <button
+                        key={option.id}
+                        type="button"
+                        onClick={() => changeLayout(option.id)}
+                        aria-pressed={layout === option.id}
+                        className={`flex-1 min-h-[34px] rounded-lg px-2 py-1 text-[11px] font-medium transition-colors whitespace-nowrap ${
+                          layout === option.id
+                            ? 'bg-[#4A3BD1] text-white'
+                            : 'text-zinc-300/80 hover:bg-white/10 hover:text-white'
+                        }`}
+                      >
+                        {t(option.labelKey)}
+                      </button>
+                    ))}
+                  </div>
                 </div>
               )}
 
-              <div className="rounded-2xl bg-white/[0.05] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+              {/* Diagnostic message if Spotify Canvas unavailable */}
+              {visible && !showVideo && lookupStatus !== 'loading' && (
+                <div
+                  role="status"
+                  className="rounded-xl bg-amber-500/12 border border-amber-400/25 px-3 py-2 text-[11px] text-amber-100/90 leading-relaxed flex items-start gap-2"
+                >
+                  <Info className="w-3.5 h-3.5 text-amber-300 shrink-0 mt-0.5" />
+                  <span>{diagnosticMessage}</span>
+                </div>
+              )}
+
+              {/* 3. Auto-Hide Controls Toggle */}
+              <div className="rounded-xl bg-white/[0.05] border border-white/10 px-3 py-2.5 flex items-center justify-between gap-3">
                 <div className="min-w-0">
                   <p className="text-xs font-medium text-white">
                     {t('canvasBg.autoHideLabel')}

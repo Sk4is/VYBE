@@ -1,11 +1,9 @@
 import {
   AlertTriangle,
   Clock,
-  CornerDownRight,
   Disc3,
   Heart,
   ListMusic,
-  ListPlus,
   Loader2,
   Pause,
   Play,
@@ -36,8 +34,8 @@ import {
   SpotifySearchResponse,
   Track,
 } from '../../types/music';
-import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
+import { SongRowContextMenu } from '../SongRowContextMenu';
 
 export function SearchView() {
   const {
@@ -52,8 +50,6 @@ export function SearchView() {
     playTrack,
     playTrackList,
     togglePlay,
-    playNext,
-    addToQueue,
     isFavoriteTrack,
     toggleFavoriteTrack,
     navigateTo,
@@ -303,40 +299,15 @@ export function SearchView() {
     }
   };
 
-  const renderTrackArtists = (track: Track) => {
-    const list =
+  const formatTrackSubtitle = (track: Track, includeAlbum = false) => {
+    const artistNames =
       track.artists && track.artists.length > 0
-        ? track.artists
-        : [
-            {
-              id: track.artistId,
-              spotifyId: track.artistId.replace(/^sp-art-/, ''),
-              name: track.artistName,
-            },
-          ];
-
-    return (
-      <span className="truncate">
-        {list.map((a, idx) => (
-          <span key={`${a.id}-${idx}`}>
-            {idx > 0 && ', '}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigateTo('artist', {
-                  artistId: a.id || undefined,
-                  artistName: a.name,
-                });
-              }}
-              className="hover:text-white hover:underline underline-offset-2 text-left"
-            >
-              {a.name}
-            </button>
-          </span>
-        ))}
-      </span>
-    );
+        ? track.artists.map((a) => a.name).join(', ')
+        : track.artistName;
+    if (includeAlbum && track.albumTitle) {
+      return `${artistNames} · ${track.albumTitle}`;
+    }
+    return artistNames;
   };
 
   const showArtistsSection =
@@ -434,24 +405,9 @@ export function SearchView() {
               <h3 className="font-display text-xl sm:text-2xl font-semibold text-white truncate mt-1.5">
                 {tr.title}
               </h3>
-              <div className="text-xs text-zinc-300 truncate mt-1 flex items-center gap-1.5">
-                {renderTrackArtists(tr)}
-                {tr.albumTitle && tr.albumId.startsWith('sp-alb-') && (
-                  <>
-                    <span className="text-zinc-500">·</span>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigateTo('album', { albumId: tr.albumId });
-                      }}
-                      className="text-zinc-400 hover:text-white hover:underline underline-offset-2 truncate"
-                    >
-                      {tr.albumTitle}
-                    </button>
-                  </>
-                )}
-              </div>
+              <p className="text-xs text-zinc-300 truncate mt-1">
+                {formatTrackSubtitle(tr, true)}
+              </p>
             </div>
           </div>
           <div className="flex items-center justify-between pt-2 border-t border-white/[0.06]">
@@ -1041,9 +997,9 @@ export function SearchView() {
                                           </span>
                                         )}
                                       </div>
-                                      <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
-                                        {renderTrackArtists(track)}
-                                      </div>
+                                      <p className="text-xs text-zinc-400 truncate">
+                                        {formatTrackSubtitle(track)}
+                                      </p>
                                     </div>
                                   </div>
 
@@ -1061,41 +1017,23 @@ export function SearchView() {
                                           ? t('common.removeFavorite')
                                           : t('common.favorite')
                                       }
-                                      className={`p-1.5 rounded-lg transition-colors ${
+                                      className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                                         liked
                                           ? 'text-rose-400'
                                           : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
                                       }`}
                                     >
                                       <Heart
-                                        className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
+                                        className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${liked ? 'fill-rose-400' : ''}`}
                                       />
                                     </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => playNext(track.id, track)}
-                                      aria-label={t('common.playNext')}
-                                      title={t('common.playNext')}
-                                      className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
-                                    >
-                                      <CornerDownRight className="w-3.5 h-3.5" />
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => addToQueue(track.id, track)}
-                                      aria-label={t('common.addToQueue')}
-                                      title={t('common.addToQueue')}
-                                      className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
-                                    >
-                                      <ListPlus className="w-3.5 h-3.5" />
-                                    </button>
-                                    <div className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100">
-                                      <AddToPlaylistButton
-                                        trackId={track.id}
-                                        trackObj={track}
-                                        compact
-                                      />
-                                    </div>
+                                    <SongRowContextMenu
+                                      track={track}
+                                      onPlay={() => {
+                                        if (!playable) return;
+                                        playTrackList(results.tracks, idx);
+                                      }}
+                                    />
                                     <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                                       {formatTime(track.duration)}
                                     </span>
@@ -1175,27 +1113,9 @@ export function SearchView() {
                                     </span>
                                   )}
                                 </div>
-                                <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
-                                  {renderTrackArtists(track)}
-                                  {track.albumTitle &&
-                                    track.albumId.startsWith('sp-alb-') && (
-                                      <>
-                                        <span>·</span>
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            navigateTo('album', {
-                                              albumId: track.albumId,
-                                            });
-                                          }}
-                                          className="hover:text-white hover:underline underline-offset-2 truncate"
-                                        >
-                                          {track.albumTitle}
-                                        </button>
-                                      </>
-                                    )}
-                                </div>
+                                <p className="text-xs text-zinc-400 truncate">
+                                  {formatTrackSubtitle(track, true)}
+                                </p>
                               </div>
                             </div>
 
@@ -1213,7 +1133,7 @@ export function SearchView() {
                                     ? t('common.removeFavorite')
                                     : t('common.favorite')
                                 }
-                                className={`p-1.5 rounded-lg ${
+                                className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                                   liked
                                     ? 'text-rose-400'
                                     : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
@@ -1223,31 +1143,13 @@ export function SearchView() {
                                   className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
                                 />
                               </button>
-                              <button
-                                type="button"
-                                onClick={() => playNext(track.id, track)}
-                                aria-label={t('common.playNext')}
-                                title={t('common.playNext')}
-                                className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
-                              >
-                                <CornerDownRight className="w-4 h-4" />
-                              </button>
-                              <button
-                                type="button"
-                                onClick={() => addToQueue(track.id, track)}
-                                aria-label={t('common.addToQueue')}
-                                title={t('common.addToQueue')}
-                                className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white"
-                              >
-                                <ListPlus className="w-4 h-4" />
-                              </button>
-                              <div className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100">
-                                <AddToPlaylistButton
-                                  trackId={track.id}
-                                  trackObj={track}
-                                  compact
-                                />
-                              </div>
+                              <SongRowContextMenu
+                                track={track}
+                                onPlay={() => {
+                                  if (!playable) return;
+                                  playTrackList(results.tracks, idx);
+                                }}
+                              />
                               <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right hidden sm:inline-block">
                                 {formatTime(track.duration)}
                               </span>

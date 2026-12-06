@@ -105,6 +105,16 @@ export function getDb(): DatabaseSync {
       created_at INTEGER NOT NULL
     );
     CREATE INDEX IF NOT EXISTS idx_spotify_pending_created ON spotify_pending_auth(created_at);
+
+    CREATE TABLE IF NOT EXISTS playlist_usage (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      playlist_id TEXT NOT NULL,
+      kind TEXT NOT NULL,
+      play_count INTEGER NOT NULL DEFAULT 1,
+      last_played_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, playlist_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_playlist_usage_user_last ON playlist_usage(user_id, last_played_at DESC);
   `);
 
   // Safe forward-compatible column migrations for pre-existing databases
@@ -185,4 +195,12 @@ export interface DbUserStateRow {
   metadata_overrides_json: string | null;
   track_cache_json: string | null;
   updated_at: number;
+}
+
+export interface DbPlaylistUsageRow {
+  user_id: string;
+  playlist_id: string;
+  kind: string;
+  play_count: number;
+  last_played_at: number;
 }

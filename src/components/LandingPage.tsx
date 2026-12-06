@@ -12,6 +12,7 @@ import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { LegalDocKind, LegalModal } from './LegalModal';
+import { PWAInstallTrigger } from './PWAInstallControl';
 import { VybeLogo } from './VybeLogo';
 import {
   LandingCursorGlow,
@@ -208,7 +209,7 @@ export function LandingPage() {
 
       {/* Strict 3-Zone Top Navigation Header */}
       <header className="sticky top-0 z-50 w-full backdrop-blur-xl bg-[#08070D]/80 border-b border-[#B9AEFF]/[0.08] pt-[env(safe-area-inset-top,0px)]">
-        <div className="max-w-7xl mx-auto px-4 sm:px-8 h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
+        <div className="max-w-7xl mx-auto pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(2rem,env(safe-area-inset-left,0px))] sm:pr-[max(2rem,env(safe-area-inset-right,0px))] h-14 sm:h-16 flex items-center justify-between gap-3 sm:gap-6">
           {/* Zone 1: Official Transparent VYBE Logo + Wordmark */}
           <a
             href="#top"
@@ -371,6 +372,11 @@ export function LandingPage() {
                 </button>
               </div>
             </div>
+
+            <PWAInstallTrigger
+              variant="landing-drawer"
+              onAction={() => setMobileMenuOpen(false)}
+            />
 
             <div className="pt-2 border-t border-white/10 grid grid-cols-2 gap-2.5">
               <button
@@ -822,7 +828,7 @@ export function LandingPage() {
       </main>
 
       {/* Quiet Footer */}
-      <footer className="relative z-10 border-t border-[#B9AEFF]/10 pt-8 pb-[max(2rem,calc(env(safe-area-inset-bottom,0px)+1.5rem))] px-4 sm:px-8">
+      <footer className="relative z-10 border-t border-[#B9AEFF]/10 pt-8 pb-[max(2rem,calc(env(safe-area-inset-bottom,0px)+1.5rem))] pl-[max(1rem,env(safe-area-inset-left,0px))] pr-[max(1rem,env(safe-area-inset-right,0px))] sm:pl-[max(2rem,env(safe-area-inset-left,0px))] sm:pr-[max(2rem,env(safe-area-inset-right,0px))]">
         <div className="max-w-7xl mx-auto flex flex-col sm:flex-row items-center justify-between gap-4 text-xs text-[#A7A2B8]">
           <div className="flex items-center gap-3">
             <VybeLogo size="xs" withWordmark />

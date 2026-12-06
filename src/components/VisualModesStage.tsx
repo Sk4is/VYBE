@@ -129,8 +129,8 @@ export function VisualModesStage() {
         title={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
         className={`${
           inlineMobile
-            ? 'lg:absolute lg:top-[max(60px,7.5vh)] lg:right-8'
-            : 'absolute top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(60px,7.5vh)] right-3 sm:right-8'
+            ? 'lg:absolute lg:top-[max(60px,7.5vh)] lg:right-[max(2rem,env(safe-area-inset-right,0px))]'
+            : 'absolute top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(60px,7.5vh)] right-[max(0.75rem,env(safe-area-inset-right,0px))] sm:right-[max(2rem,env(safe-area-inset-right,0px))]'
         } z-30 pointer-events-auto min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-colors shadow-lg`}
       >
         {lyricsHidden ? (
@@ -193,7 +193,7 @@ export function VisualModesStage() {
   }
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center px-3.5 sm:px-10 pt-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(68px,8.5vh)] sm:pb-[clamp(142px,18.5vh,178px)]">
+    <div className="relative w-full h-full flex items-center justify-center pl-[max(14px,env(safe-area-inset-left,0px))] pr-[max(14px,env(safe-area-inset-right,0px))] sm:pl-[max(40px,env(safe-area-inset-left,0px))] sm:pr-[max(40px,env(safe-area-inset-right,0px))] pt-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(68px,8.5vh)] sm:pb-[clamp(142px,18.5vh,178px)]">
       {lyricsHidden && renderVisibilityToggle(false)}
 
       <AnimatePresence mode="wait" initial={false}>

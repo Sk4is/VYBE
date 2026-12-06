@@ -20,13 +20,19 @@ import {
   fetchSpotifyArtistProfile,
   fetchSpotifyCarouselPool,
   fetchSpotifyDevices,
+  fetchSpotifyDiscover,
   fetchSpotifyHome,
   fetchSpotifyPlayerState,
   fetchSpotifyRecentlyPlayed,
   fetchSpotifyRemoteQueue,
   fetchSpotifyStatusStrict,
+  nextSpotifyRemote,
+  pauseSpotifyRemote,
   playSpotifyOnDevice,
+  previousSpotifyRemote,
   refreshSpotifySession,
+  resumeSpotifyRemote,
+  seekSpotifyRemote,
   setSpotifyConnectVolume,
   SpotifyServiceError,
   startSpotifyAuthPopup,
@@ -34,6 +40,7 @@ import {
 } from '../services/spotifyProvider';
 import {
   buildPersonalizedCarouselSelection,
+  buildPersonalizedSongCarouselSelection,
   CarouselSourceBucket,
   DiscoveryAlbumCandidate,
   pickNextCarouselReserveCandidate,
@@ -85,12 +92,14 @@ import {
   BackgroundMode,
   CanvasBackgroundMode,
   CanvasLayout,
+  CarouselContentType,
   CarouselDiscoveryMode,
   ClockConfig,
   HomeSurfaceMode,
   LayoutModuleId,
   LayoutPresetId,
   LeftPanelMode,
+  LibraryPlaylistSortMode,
   LibraryTabId,
   LocalMigrationSummary,
   LyricsCandidate,
@@ -109,6 +118,7 @@ import {
   PlaybackBarSpacing,
   PlaybackBarTypography,
   Playlist,
+  PlaylistUsageRecord,
   QueueActionResult,
   QueueNotice,
   RepeatMode,
@@ -116,6 +126,7 @@ import {
   SpotifyAlbumSummary,
   SpotifyCarouselPool,
   SpotifyConnectDevice,
+  SpotifyDiscoverData,
   SpotifyHomeFeed,
   SpotifyPlaybackCompatibility,
   SpotifyStatusInfo,
@@ -222,13 +233,16 @@ const DEFAULT_SETTINGS: VybeSettings = {
   backgroundIntensity: 85,
   lyricsStyle: 'cinematic-3d',
   lyricsFontSize: 'medium',
+  lyricsCustomScale: 100,
   lyricsAnimationIntensity: 'medium',
   lyricsBackdropContrast: 'medium',
   lyricsInactiveOpacity: 42,
   reducedMotion: prefersReducedMotionOS(),
   volume: 0.75,
   carouselMode: 'personalized',
+  carouselContentType: 'albums',
   carouselAutoRotate: true,
+  libraryPlaylistSort: 'recently-played',
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -564,9 +578,17 @@ function normalizeVybeSettings(
     const validFontSize =
       parsed.lyricsFontSize === 'small' ||
       parsed.lyricsFontSize === 'medium' ||
-      parsed.lyricsFontSize === 'large'
+      parsed.lyricsFontSize === 'large' ||
+      parsed.lyricsFontSize === 'xlarge' ||
+      parsed.lyricsFontSize === 'custom'
         ? parsed.lyricsFontSize
         : DEFAULT_SETTINGS.lyricsFontSize;
+
+    const validCustomScale =
+      typeof parsed.lyricsCustomScale === 'number' &&
+      Number.isFinite(parsed.lyricsCustomScale)
+        ? Math.round(Math.max(75, Math.min(160, parsed.lyricsCustomScale)))
+        : DEFAULT_SETTINGS.lyricsCustomScale ?? 100;
 
     const validAnimInt =
       parsed.lyricsAnimationIntensity === 'low' ||
@@ -769,6 +791,17 @@ function normalizeVybeSettings(
         ? parsed.carouselMode
         : 'personalized';
 
+    const validCarouselContentType: CarouselContentType =
+      parsed.carouselContentType === 'songs' ? 'songs' : 'albums';
+
+    const validLibraryPlaylistSort: LibraryPlaylistSortMode =
+      parsed.libraryPlaylistSort === 'most-played' ||
+      parsed.libraryPlaylistSort === 'alphabetical' ||
+      parsed.libraryPlaylistSort === 'recently-added' ||
+      parsed.libraryPlaylistSort === 'recently-played'
+        ? parsed.libraryPlaylistSort
+        : 'recently-played';
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
@@ -805,14 +838,17 @@ function normalizeVybeSettings(
           : DEFAULT_SETTINGS.orbitProgressRing,
       lyricsStyle: validLyricsStyle,
       lyricsFontSize: validFontSize,
+      lyricsCustomScale: validCustomScale,
       lyricsAnimationIntensity: validAnimInt,
       lyricsBackdropContrast: validContrast,
       backgroundIntensity: normalizedActiveVis.intensity,
       carouselMode: validCarouselMode,
+      carouselContentType: validCarouselContentType,
       carouselAutoRotate:
         typeof parsed.carouselAutoRotate === 'boolean'
           ? parsed.carouselAutoRotate
           : DEFAULT_SETTINGS.carouselAutoRotate,
+      libraryPlaylistSort: validLibraryPlaylistSort,
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -958,7 +994,7 @@ export interface CarouselEntry {
   title: string;
   subtitle: string;
   artwork: string;
-  kind: 'spotify-album' | 'track-fallback';
+  kind: 'spotify-album' | 'spotify-song' | 'track-fallback';
   spotifyAlbum?: SpotifyAlbumSummary;
   track?: Track;
   isCurrentRelease?: boolean;
@@ -995,6 +1031,10 @@ interface VybeContextValue {
   homeFeedLoading: boolean;
   homeFeedError: string | null;
   refreshHomeFeed: (force?: boolean) => Promise<void>;
+  discoverData: SpotifyDiscoverData | null;
+  discoverLoading: boolean;
+  discoverError: string | null;
+  refreshDiscover: (force?: boolean) => Promise<void>;
   recentlyPlayedHistory: Track[];
   recentlyPlayedLoading: boolean;
   recentlyPlayedError: string | null;
@@ -1009,6 +1049,7 @@ interface VybeContextValue {
   spotifyCompatibility: SpotifyPlaybackCompatibility;
   refreshSpotifyCompatibility: () => Promise<SpotifyPlaybackCompatibility>;
   spotifyDevices: SpotifyConnectDevice[];
+  activeConnectDevice: SpotifyConnectDevice | null;
   spotifyDevicesLoading: boolean;
   selectedConnectDeviceId: string | null;
   setSelectedConnectDeviceId: (deviceId: string | null) => void;
@@ -1119,6 +1160,8 @@ interface VybeContextValue {
   favorites: string[];
   savedAlbums: string[];
   playlists: Playlist[];
+  playlistUsage: Record<string, PlaylistUsageRecord>;
+  recordPlaylistPlay: (playlistId: string, kind: 'local' | 'spotify') => void;
   lastPlaylistContext: PlaylistContextRef | null;
   setLastPlaylistContext: (ctx: PlaylistContextRef | null) => void;
   isFavoriteTrack: (trackId: string) => boolean;
@@ -1342,6 +1385,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [favorites, setFavorites] = useState<string[]>([]);
   const [savedAlbums, setSavedAlbums] = useState<string[]>([]);
   const [playlists, setPlaylists] = useState<Playlist[]>([]);
+  const [playlistUsage, setPlaylistUsage] = useState<
+    Record<string, PlaylistUsageRecord>
+  >({});
   const [savedTrackMap, setSavedTrackMap] = useState<Record<string, Track>>({});
   const [lyricsOverrides, setLyricsOverrides] = useState<
     Record<string, TrackLyricsOverride>
@@ -1350,7 +1396,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     Record<string, TrackMetadataOverride>
   >({});
 
-  // Spotify status, SDK, DRM Compatibility, Connect devices, Home Feed & active artist releases
+  // Spotify status, SDK, DRM Compatibility, Connect devices, Home Feed & Discover
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusInfo | null>(
     null
   );
@@ -1373,6 +1419,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [spotifyDevices, setSpotifyDevices] = useState<SpotifyConnectDevice[]>(
     []
   );
+  const [activeConnectDevice, setActiveConnectDevice] =
+    useState<SpotifyConnectDevice | null>(null);
   const [spotifyDevicesLoading, setSpotifyDevicesLoading] =
     useState<boolean>(false);
   const [selectedConnectDeviceId, setSelectedConnectDeviceId] = useState<
@@ -1382,6 +1430,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [homeFeed, setHomeFeed] = useState<SpotifyHomeFeed | null>(null);
   const [homeFeedLoading, setHomeFeedLoading] = useState<boolean>(false);
   const [homeFeedError, setHomeFeedError] = useState<string | null>(null);
+  const [discoverData, setDiscoverData] = useState<SpotifyDiscoverData | null>(
+    null
+  );
+  const [discoverLoading, setDiscoverLoading] = useState<boolean>(false);
+  const [discoverError, setDiscoverError] = useState<string | null>(null);
+  const discoverReqSeqRef = useRef<number>(0);
+  const discoverAbortRef = useRef<AbortController | null>(null);
   const [carouselPool, setCarouselPool] = useState<SpotifyCarouselPool | null>(null);
   const [carouselPoolLoading, setCarouselPoolLoading] = useState<boolean>(false);
   const [carouselPoolError, setCarouselPoolError] = useState<string | null>(null);
@@ -1886,6 +1941,53 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [refreshCarouselPool, registerTracks]
   );
 
+  const refreshDiscover = useCallback(
+    async (force = false) => {
+      if (discoverAbortRef.current) {
+        discoverAbortRef.current.abort();
+      }
+      const controller = new AbortController();
+      discoverAbortRef.current = controller;
+      const reqSeq = ++discoverReqSeqRef.current;
+
+      setDiscoverLoading(true);
+      setDiscoverError(null);
+      try {
+        const data = await fetchSpotifyDiscover(force, controller.signal);
+        if (controller.signal.aborted || discoverReqSeqRef.current !== reqSeq) {
+          return;
+        }
+        setDiscoverData(data);
+        const tracksToRegister = [
+          ...data.freshTracks,
+          ...data.curatedShelves.flatMap((s) => s.tracks),
+        ];
+        if (tracksToRegister.length > 0) {
+          registerTracks(tracksToRegister);
+        }
+      } catch (err) {
+        if (controller.signal.aborted || discoverReqSeqRef.current !== reqSeq) {
+          return;
+        }
+        if (err instanceof SpotifyServiceError && err.status === 401) {
+          setDiscoverData(null);
+          setDiscoverError(null);
+          return;
+        }
+        setDiscoverError(
+          err instanceof Error
+            ? err.message
+            : 'Unable to load Spotify Discover right now.'
+        );
+      } finally {
+        if (!controller.signal.aborted && discoverReqSeqRef.current === reqSeq) {
+          setDiscoverLoading(false);
+        }
+      }
+    },
+    [registerTracks]
+  );
+
   const refreshCarouselDiscovery = useCallback(() => {
     setCarouselPoolError(null);
     setCarouselSessionSeed(
@@ -1912,6 +2014,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const devices = await fetchSpotifyDevices();
       setSpotifyDevices(devices);
       const activeExternal = devices.find((d) => d.isActive && !d.isRestricted);
+      setActiveConnectDevice(activeExternal ?? devices.find((d) => d.isActive) ?? null);
       if (activeExternal) {
         setSelectedConnectDeviceId((prev) => prev ?? activeExternal.id);
       } else if (devices.length > 0) {
@@ -1981,10 +2084,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         refreshHomeFeed(accountSwitched || justConnected),
         refreshRecentlyPlayed(accountSwitched || justConnected),
       ]);
+      void refreshDiscover(accountSwitched || justConnected);
       void refreshSpotifyDevices();
     } else {
       if (carouselPoolAbortRef.current) {
         carouselPoolAbortRef.current.abort();
+      }
+      if (discoverAbortRef.current) {
+        discoverAbortRef.current.abort();
       }
       wasSpotifyAuthRef.current = false;
       lastSpotifyAccountIdRef.current = null;
@@ -1994,14 +2101,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setCarouselPoolError(null);
       setHomeFeed(null);
       setHomeFeedError(null);
+      setDiscoverData(null);
+      setDiscoverLoading(false);
+      setDiscoverError(null);
       setRecentlyPlayedHistory([]);
       setRecentlyPlayedError(null);
       setRecentlyPlayedNeedsScope(false);
       setRecentlyPlayedLastSyncedAt(null);
       setArtistReleases([]);
       setSpotifyDevices([]);
+      setActiveConnectDevice(null);
     }
-  }, [refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
+  }, [refreshDiscover, refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
 
   const pruneTrackMapForPersistence = useCallback(
     (
@@ -2062,6 +2173,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (carouselPoolAbortRef.current) {
       carouselPoolAbortRef.current.abort();
     }
+    if (discoverAbortRef.current) {
+      discoverAbortRef.current.abort();
+    }
     wasSpotifyAuthRef.current = false;
     lastSpotifyAccountIdRef.current = null;
     setCarouselPool(null);
@@ -2072,6 +2186,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     );
     setHomeFeed(null);
     setHomeFeedError(null);
+    setDiscoverData(null);
+    setDiscoverLoading(false);
+    setDiscoverError(null);
+    setActiveConnectDevice(null);
     setRecentlyPlayedHistory([]);
     setArtistReleases([]);
     setActiveView('home');
@@ -2081,6 +2199,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setFavorites([]);
     setSavedAlbums([]);
     setPlaylists([]);
+    setPlaylistUsage({});
     setSavedTrackMap({});
     setLyricsOverrides({});
     setMetadataOverrides({});
@@ -2091,6 +2210,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
+  const syncUserPayloadRef = useRef<{
+    userId: string;
+    payload: UserAccountDataPayload;
+    signature: string;
+  } | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const lastSyncedSettingsJsonRef = useRef<string | null>(null);
+  const lastSyncedRestSigRef = useRef<string | null>(null);
+  const clientWriteSeqRef = useRef<number>(0);
+  const settingsSaveInFlightRef = useRef<boolean>(false);
+  const bootAuthPendingRetryRef = useRef<boolean>(false);
+
   const hydrateUserAccount = useCallback(
     async (nextUser: VybeUserProfile) => {
       hydratedUserIdRef.current = null;
@@ -2098,6 +2229,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       const preferredLang = readPreferredLanguage();
       let appliedServerState = false;
+      let resolvedSettings = normalizeVybeSettings({
+        ...DEFAULT_SETTINGS,
+        language: preferredLang,
+      });
+      let resolvedFavorites: string[] = [];
+      let resolvedSavedAlbums: string[] = [];
+      let resolvedPlaylists: Playlist[] = [];
+      let resolvedLyricsOverrides: Record<string, TrackLyricsOverride> = {};
+      let resolvedMetadataOverrides: Record<string, TrackMetadataOverride> = {};
+      let resolvedTrackCache: Record<string, Track> = {};
+      let resolvedPlaylistUsage: Record<string, PlaylistUsageRecord> = {};
 
       try {
         const res = await fetch('/api/user/data', {
@@ -2108,31 +2250,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           const data = (await res.json()) as UserAccountDataPayload & {
             hasSavedState?: boolean;
           };
+          if (data.playlistUsage && typeof data.playlistUsage === 'object') {
+            resolvedPlaylistUsage = data.playlistUsage;
+          }
           if (data.hasSavedState) {
             appliedServerState = true;
-            setSettings(
-              normalizeVybeSettings(
-                data.settings ?? { ...DEFAULT_SETTINGS, language: preferredLang }
-              )
+            resolvedSettings = normalizeVybeSettings(
+              data.settings ?? { ...DEFAULT_SETTINGS, language: preferredLang }
             );
-            setFavorites(Array.isArray(data.favorites) ? data.favorites : []);
-            setSavedAlbums(Array.isArray(data.savedAlbums) ? data.savedAlbums : []);
-            setPlaylists(Array.isArray(data.playlists) ? data.playlists : []);
-            setLyricsOverrides(
+            resolvedFavorites = Array.isArray(data.favorites) ? data.favorites : [];
+            resolvedSavedAlbums = Array.isArray(data.savedAlbums)
+              ? data.savedAlbums
+              : [];
+            resolvedPlaylists = Array.isArray(data.playlists) ? data.playlists : [];
+            resolvedLyricsOverrides =
               data.lyricsOverrides && typeof data.lyricsOverrides === 'object'
                 ? data.lyricsOverrides
-                : {}
-            );
-            setMetadataOverrides(
+                : {};
+            resolvedMetadataOverrides =
               data.metadataOverrides && typeof data.metadataOverrides === 'object'
                 ? data.metadataOverrides
-                : {}
-            );
-            setSavedTrackMap(
+                : {};
+            resolvedTrackCache =
               data.trackCache && typeof data.trackCache === 'object'
                 ? data.trackCache
-                : {}
-            );
+                : {};
           }
         }
       } catch {
@@ -2144,40 +2286,76 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         );
         if (cachedSettings) {
           appliedServerState = true;
-          setSettings(normalizeVybeSettings(cachedSettings));
-          setFavorites(readUserScopedStorage<string[]>(nextUser.id, 'favorites', []));
-          setSavedAlbums(
-            readUserScopedStorage<string[]>(nextUser.id, 'savedAlbums', [])
+          resolvedSettings = normalizeVybeSettings(cachedSettings);
+          resolvedFavorites = readUserScopedStorage<string[]>(
+            nextUser.id,
+            'favorites',
+            []
           );
-          setPlaylists(readUserScopedStorage<Playlist[]>(nextUser.id, 'playlists', []));
-          setLyricsOverrides(
-            readUserScopedStorage<Record<string, TrackLyricsOverride>>(
-              nextUser.id,
-              'lyricsOverrides',
-              {}
-            )
+          resolvedSavedAlbums = readUserScopedStorage<string[]>(
+            nextUser.id,
+            'savedAlbums',
+            []
           );
-          setMetadataOverrides(
-            readUserScopedStorage<Record<string, TrackMetadataOverride>>(
-              nextUser.id,
-              'metadataOverrides',
-              {}
-            )
+          resolvedPlaylists = readUserScopedStorage<Playlist[]>(
+            nextUser.id,
+            'playlists',
+            []
           );
-          setSavedTrackMap(
-            readUserScopedStorage<Record<string, Track>>(nextUser.id, 'trackCache', {})
+          resolvedLyricsOverrides = readUserScopedStorage<
+            Record<string, TrackLyricsOverride>
+          >(nextUser.id, 'lyricsOverrides', {});
+          resolvedMetadataOverrides = readUserScopedStorage<
+            Record<string, TrackMetadataOverride>
+          >(nextUser.id, 'metadataOverrides', {});
+          resolvedTrackCache = readUserScopedStorage<Record<string, Track>>(
+            nextUser.id,
+            'trackCache',
+            {}
           );
+          resolvedPlaylistUsage = readUserScopedStorage<
+            Record<string, PlaylistUsageRecord>
+          >(nextUser.id, 'playlistUsage', {});
         }
       }
 
-      if (!appliedServerState) {
-        setSettings({ ...DEFAULT_SETTINGS, language: preferredLang });
+      if (appliedServerState) {
+        setSettings(resolvedSettings);
+        setFavorites(resolvedFavorites);
+        setSavedAlbums(resolvedSavedAlbums);
+        setPlaylists(resolvedPlaylists);
+        setLyricsOverrides(resolvedLyricsOverrides);
+        setMetadataOverrides(resolvedMetadataOverrides);
+        setSavedTrackMap(resolvedTrackCache);
+        setPlaylistUsage(resolvedPlaylistUsage);
+        setPendingLocalMigration(null);
+
+        // Seed synced refs from hydrated DB state so mount never triggers a redundant PUT
+        lastSyncedSettingsJsonRef.current = JSON.stringify(resolvedSettings);
+        const prunedInitTracks = pruneTrackMapForPersistence(
+          resolvedTrackCache,
+          resolvedFavorites,
+          resolvedPlaylists
+        );
+        lastSyncedRestSigRef.current = JSON.stringify({
+          favorites: resolvedFavorites,
+          savedAlbums: resolvedSavedAlbums,
+          playlists: resolvedPlaylists,
+          lyricsOverrides: resolvedLyricsOverrides,
+          metadataOverrides: resolvedMetadataOverrides,
+          trackCache: prunedInitTracks,
+        });
+      } else {
+        setSettings(resolvedSettings);
         setFavorites([]);
         setSavedAlbums([]);
         setPlaylists([]);
         setLyricsOverrides({});
         setMetadataOverrides({});
         setSavedTrackMap({});
+        setPlaylistUsage(resolvedPlaylistUsage);
+        lastSyncedSettingsJsonRef.current = null;
+        lastSyncedRestSigRef.current = null;
 
         let dismissed = false;
         try {
@@ -2194,27 +2372,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             setPendingLocalMigration(legacy.summary);
           }
         }
-      } else {
-        setPendingLocalMigration(null);
       }
 
       hydratedUserIdRef.current = nextUser.id;
       setUser(nextUser);
       await refreshSpotifyStatus();
     },
-    [refreshSpotifyStatus]
+    [pruneTrackMapForPersistence, refreshSpotifyStatus]
   );
 
-  // Initial auth bootstrap, DRM capability probe & session hydration
+  // Initial auth bootstrap, DRM capability probe & resilient session revalidation
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
     void refreshSpotifyCompatibility();
 
-    (async () => {
+    const checkAuthSession = async (isInitialBoot: boolean) => {
       try {
         let oauthRedirectOutcome: string | null = null;
-        if (typeof window !== 'undefined') {
+        if (isInitialBoot && typeof window !== 'undefined') {
           try {
             const url = new URL(window.location.href);
             oauthRedirectOutcome = url.searchParams.get('spotify_auth');
@@ -2246,37 +2422,78 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           signal: controller.signal,
         });
         if (!active) return;
-        if (res.ok) {
-          const body = (await res.json()) as {
-            authenticated?: boolean;
-            user?: VybeUserProfile | null;
-          };
-          if (body.authenticated && body.user) {
+
+        // Only treat an explicit 200 { authenticated: false } as logged-out;
+        // transient 5xx or gateway errors never log users out.
+        if (!res.ok) {
+          bootAuthPendingRetryRef.current = true;
+          return;
+        }
+
+        bootAuthPendingRetryRef.current = false;
+        const body = (await res.json()) as {
+          authenticated?: boolean;
+          user?: VybeUserProfile | null;
+        };
+
+        if (body.authenticated && body.user) {
+          if (hydratedUserIdRef.current !== body.user.id) {
             await hydrateUserAccount(body.user);
-            if (oauthRedirectOutcome === 'error') {
-              setPlaybackError(
-                translate(
-                  (body.user && settingsRef.current?.language) || 'es',
-                  'playback.errSpotifyAuthFailed'
-                )
-              );
-            }
           } else {
-            setUser(null);
+            setUser(body.user);
           }
+          if (oauthRedirectOutcome === 'error') {
+            setPlaybackError(
+              translate(
+                readPreferredLanguage(),
+                'playback.errSpotifyAuthFailed'
+              )
+            );
+          }
+        } else if (body.authenticated === false) {
+          if (hydratedUserIdRef.current !== null) {
+            resetClientSessionState(true);
+          }
+          setUser(null);
         }
       } catch {
-        // Offline or aborted
+        // Offline or aborted — preserve current session state and retry when back online
+        bootAuthPendingRetryRef.current = true;
       } finally {
-        if (active) setAuthLoading(false);
+        if (active && isInitialBoot) setAuthLoading(false);
       }
-    })();
+    };
+
+    void checkAuthSession(true);
+
+    const onReconnectCheck = () => {
+      if (document.visibilityState === 'visible' && bootAuthPendingRetryRef.current) {
+        void checkAuthSession(false);
+      }
+    };
+    const onOnline = () => {
+      if (bootAuthPendingRetryRef.current) {
+        void checkAuthSession(false);
+      }
+    };
+    // Gentle hourly keep-alive sliding cookie check while app remains open
+    const keepAliveTimer = window.setInterval(() => {
+      if (document.visibilityState === 'visible' && hydratedUserIdRef.current) {
+        void checkAuthSession(false);
+      }
+    }, 30 * 60 * 1000);
+
+    document.addEventListener('visibilitychange', onReconnectCheck);
+    window.addEventListener('online', onOnline);
 
     return () => {
       active = false;
       controller.abort();
+      window.clearInterval(keepAliveTimer);
+      document.removeEventListener('visibilitychange', onReconnectCheck);
+      window.removeEventListener('online', onOnline);
     };
-  }, [hydrateUserAccount, refreshSpotifyCompatibility]);
+  }, [hydrateUserAccount, refreshSpotifyCompatibility, resetClientSessionState]);
 
   // Keep <html lang="..."> synced with active language
   useEffect(() => {
@@ -2285,17 +2502,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         effectiveSettings.language === 'en' ? 'en' : 'es-ES';
     }
   }, [effectiveSettings.language]);
-
-  const syncUserPayloadRef = useRef<{
-    userId: string;
-    payload: UserAccountDataPayload;
-    signature: string;
-  } | null>(null);
-  const autoSaveTimerRef = useRef<number | null>(null);
-  const lastSyncedSettingsJsonRef = useRef<string | null>(null);
-  const lastSyncedRestSigRef = useRef<string | null>(null);
-  const clientWriteSeqRef = useRef<number>(0);
-  const settingsSaveInFlightRef = useRef<boolean>(false);
 
   // Auto-save authenticated user preferences & library to DB + user-scoped offline backup
   useEffect(() => {
@@ -2537,34 +2743,43 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [user?.id, spotifyStatus?.userId, carouselSessionSeed]
   );
 
-  const baseCarouselSelection = useMemo(
-    () =>
-      buildPersonalizedCarouselSelection({
-        mode: effectiveSettings.carouselMode,
-        carouselPool,
-        homeFeed,
-        currentTrack,
-        artistReleases,
-        savedTrackMap,
-        favorites,
-        recentlyShownIds: sessionRecentCarouselIds,
-        sessionSeed: carouselSessionSeed,
-        targetCount: 14,
-        spotifyAuthenticated: Boolean(spotifyStatus?.authenticated),
-      }),
-    [
-      effectiveSettings.carouselMode,
+  const baseCarouselSelection = useMemo(() => {
+    const contentType: CarouselContentType =
+      effectiveSettings.carouselContentType === 'songs' ? 'songs' : 'albums';
+    const commonParams = {
+      mode: effectiveSettings.carouselMode,
       carouselPool,
       homeFeed,
       currentTrack,
       artistReleases,
       savedTrackMap,
       favorites,
-      sessionRecentCarouselIds,
-      carouselSessionSeed,
-      spotifyStatus?.authenticated,
-    ]
-  );
+      recentlyShownIds: sessionRecentCarouselIds,
+      sessionSeed: carouselSessionSeed,
+      spotifyAuthenticated: Boolean(spotifyStatus?.authenticated),
+    };
+    return contentType === 'songs'
+      ? buildPersonalizedSongCarouselSelection({
+          ...commonParams,
+          targetCount: 16,
+        })
+      : buildPersonalizedCarouselSelection({
+          ...commonParams,
+          targetCount: 14,
+        });
+  }, [
+    effectiveSettings.carouselContentType,
+    effectiveSettings.carouselMode,
+    carouselPool,
+    homeFeed,
+    currentTrack,
+    artistReleases,
+    savedTrackMap,
+    favorites,
+    sessionRecentCarouselIds,
+    carouselSessionSeed,
+    spotifyStatus?.authenticated,
+  ]);
 
   const [carouselEntries, setCarouselEntries] = useState<CarouselEntry[]>(
     () => baseCarouselSelection.entries
@@ -2588,10 +2803,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     carouselReservePoolRef.current = baseCarouselSelection.reservePool;
 
     const shownRealIds = baseCarouselSelection.entries
-      .filter((e) => e.id.startsWith('sp-alb-'))
+      .filter((e) => e.id.startsWith('sp-alb-') || e.id.startsWith('sp-trk-'))
       .map((e) => e.id);
     if (shownRealIds.length > 0 && spotifyStatus?.authenticated) {
-      const sig = `${user?.id || 'anon'}::${spotifyStatus?.userId || 'no-sp'}::${carouselSessionSeed}::${shownRealIds.join(',')}`;
+      const sig = `${user?.id || 'anon'}::${spotifyStatus?.userId || 'no-sp'}::${effectiveSettings.carouselContentType || 'albums'}::${carouselSessionSeed}::${shownRealIds.join(',')}`;
       if (lastRecordedCarouselSigRef.current !== sig) {
         lastRecordedCarouselSigRef.current = sig;
         recordShownCarouselAlbumIds(
@@ -2606,6 +2821,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     user?.id,
     spotifyStatus?.authenticated,
     spotifyStatus?.userId,
+    effectiveSettings.carouselContentType,
     carouselSessionSeed,
   ]);
 
@@ -2692,7 +2908,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     spotifyStatus?.userId,
   ]);
 
-  // Keep carouselIndex anchored on the active track's release whenever the active track changes
+  // Keep carouselIndex anchored on the active track's release whenever the active track or content mode changes
   useEffect(() => {
     if (!currentTrack) {
       lastSyncedCarouselTrackIdRef.current = null;
@@ -2703,8 +2919,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
 
     const activeIdx = carouselEntries.findIndex((e) => e.isCurrentRelease);
-    if (lastSyncedCarouselTrackIdRef.current !== currentTrack.id) {
-      lastSyncedCarouselTrackIdRef.current = currentTrack.id;
+    const syncKey = `${currentTrack.id}::${effectiveSettings.carouselContentType || 'albums'}`;
+    if (lastSyncedCarouselTrackIdRef.current !== syncKey) {
+      lastSyncedCarouselTrackIdRef.current = syncKey;
       setCarouselIndex(activeIdx !== -1 ? activeIdx : 0);
       return;
     }
@@ -2712,7 +2929,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (carouselIndex >= carouselEntries.length) {
       setCarouselIndex(activeIdx !== -1 ? activeIdx : 0);
     }
-  }, [currentTrack?.id, carouselEntries, carouselIndex]);
+  }, [
+    currentTrack?.id,
+    effectiveSettings.carouselContentType,
+    carouselEntries,
+    carouselIndex,
+  ]);
 
   // Smooth ~2000ms palette transition derived from the active song's artwork (or calm obsidian when idle)
   useEffect(() => {
@@ -3878,6 +4100,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           return;
         }
 
+        if (st.device) {
+          setActiveConnectDevice(st.device);
+        }
+
         if (st.track.id === active.id) {
           const hasStarted =
             prev.hasStartedPlayback ||
@@ -3993,7 +4219,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     adoptExternalSpotifyTrack,
   ]);
 
-  // Lightweight external Spotify playback synchronization (handles changes made in Spotify app/devices)
+  // Cross-device Spotify Connect synchronization (syncs external playback across desktop/mobile without auto-starting duplicate SDK audio)
   useEffect(() => {
     if (!spotifyStatus?.authenticated) return;
 
@@ -4014,44 +4240,89 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
       const st = await fetchSpotifyPlayerState();
-      if (cancelled || !st?.track) return;
+      if (cancelled || !st) return;
+
+      if (st.device) {
+        setActiveConnectDevice(st.device);
+        const isOurBrowserSdk = Boolean(
+          spotifySdkRef.current?.getDeviceId() &&
+            st.device.id === spotifySdkRef.current.getDeviceId()
+        );
+        if (!isOurBrowserSdk && st.device.id) {
+          setSelectedConnectDeviceId((prev) => prev ?? st.device!.id);
+        }
+      }
+
+      if (!st.track) return;
       const active = currentTrackRef.current;
 
       // Never override an active local audio/video file
       if (active && active.sourceType === 'local') return;
 
+      const isOurBrowserSdkDevice = Boolean(
+        st.device?.id &&
+          spotifySdkRef.current?.getDeviceId() &&
+          st.device.id === spotifySdkRef.current.getDeviceId()
+      );
+
+      // If another device (phone/desktop) is actively playing, adopt it in Connect sync mode
+      // WITHOUT transferring playback or starting duplicate SDK audio on this device.
       if (!active) {
         if (st.isPlaying) {
+          if (!isOurBrowserSdkDevice) {
+            spotifyActiveModeRef.current = 'connect';
+          }
           adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
         }
         return;
       }
 
-      if (active.id !== st.track.id && st.isPlaying) {
-        adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
+      if (active.id !== st.track.id) {
+        if (st.isPlaying && spotifyActiveModeRef.current !== 'sdk') {
+          if (!isOurBrowserSdkDevice) {
+            spotifyActiveModeRef.current = 'connect';
+          }
+          adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
+        }
+        return;
+      }
+
+      // Same track playing or paused externally while SDK is not running locally
+      if (spotifyActiveModeRef.current === 'none') {
+        if (!isOurBrowserSdkDevice && st.isPlaying) {
+          spotifyActiveModeRef.current = 'connect';
+        }
+        setIsPlaying(st.isPlaying);
+        if (Math.abs(playbackTimeRef.current - st.progressSec) > 2.2) {
+          setCurrentTime(st.progressSec);
+        }
       }
     };
 
     const initialTimer = window.setTimeout(() => {
       void syncExternalPlayback();
-    }, 1200);
+    }, 900);
 
-    const onFocus = () => {
-      void syncExternalPlayback();
+    const onFocusOrVisible = () => {
+      if (document.visibilityState === 'visible') {
+        void syncExternalPlayback();
+      }
     };
-    window.addEventListener('focus', onFocus);
+    window.addEventListener('focus', onFocusOrVisible);
+    document.addEventListener('visibilitychange', onFocusOrVisible);
 
     const pollId = window.setInterval(() => {
       void syncExternalPlayback();
-    }, 18_000);
+    }, 5000);
 
     return () => {
       cancelled = true;
       window.clearTimeout(initialTimer);
       window.clearInterval(pollId);
-      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('focus', onFocusOrVisible);
+      document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [spotifyStatus?.authenticated, adoptExternalSpotifyTrack]);
+  }, [spotifyStatus?.authenticated, adoptExternalSpotifyTrack, setCurrentTime]);
 
   const playOnConnectDevice = useCallback(
     async (track: Track, explicitDeviceId?: string | null): Promise<boolean> => {
@@ -4841,6 +5112,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         return;
       }
+      if (spotifyActiveModeRef.current === 'connect') {
+        const targetDeviceId = selectedConnectDeviceIdRef.current;
+        if (isPlaying) {
+          userPausedRef.current = {
+            trackId: currentTrack.id,
+            atMs: Date.now(),
+          };
+          spLastStateRef.current.wasPlaying = false;
+          setIsPlaying(false);
+          void pauseSpotifyRemote(targetDeviceId).catch(() => {});
+        } else {
+          userPausedRef.current = null;
+          spLastStateRef.current.wasPlaying = true;
+          spLastStateRef.current.lastPlayingWallMs = Date.now();
+          setIsPlaying(true);
+          void resumeSpotifyRemote(targetDeviceId).catch(() => {
+            void startSpotifyPlayback(currentTrack);
+          });
+        }
+        return;
+      }
       if (spotifyActiveModeRef.current === 'preview' && previewAudioRef.current) {
         const pAudio = previewAudioRef.current;
         if (pAudio.paused) {
@@ -5062,11 +5354,47 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [registerTracks, playTrack]
   );
 
+  const recordPlaylistPlay = useCallback(
+    (playlistId: string, kind: 'local' | 'spotify') => {
+      if (!playlistId) return;
+      const now = Date.now();
+      setPlaylistUsage((prev) => {
+        const existing = prev[playlistId];
+        const nextMap: Record<string, PlaylistUsageRecord> = {
+          ...prev,
+          [playlistId]: {
+            playlistId,
+            kind,
+            playCount: (existing?.playCount ?? 0) + 1,
+            lastPlayedAt: now,
+          },
+        };
+        if (user) {
+          writeUserScopedStorage(user.id, 'playlistUsage', nextMap);
+        }
+        return nextMap;
+      });
+      if (user) {
+        void fetch('/api/user/playlist-usage', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          credentials: 'include',
+          body: JSON.stringify({ playlistId, kind, playedAt: now }),
+        }).catch(() => {});
+      }
+    },
+    [user]
+  );
+
   const playPlaylist = useCallback(
     (playlistId: string, startIndex = 0) => {
       const pl = playlists.find((p) => p.id === playlistId);
       if (!pl || pl.trackIds.length === 0) return;
       setLastPlaylistContext({ kind: 'local', id: pl.id, title: pl.name });
+      recordPlaylistPlay(pl.id, 'local');
       const safeIdx = Math.max(
         0,
         Math.min(startIndex, pl.trackIds.length - 1)
@@ -5079,7 +5407,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         pl.name
       );
     },
-    [playlists, playTrack]
+    [playlists, playTrack, recordPlaylistPlay]
   );
 
   const prevTrack = useCallback(() => {
@@ -5090,6 +5418,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (active.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(0);
+        } else if (spotifyActiveModeRef.current === 'connect') {
+          void seekSpotifyRemote(0, selectedConnectDeviceIdRef.current).catch(
+            () => {}
+          );
         } else if (previewAudioRef.current) {
           previewAudioRef.current.currentTime = 0;
         }
@@ -5234,6 +5566,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(clamped);
+        } else if (spotifyActiveModeRef.current === 'connect') {
+          void seekSpotifyRemote(
+            Math.round(clamped * 1000),
+            selectedConnectDeviceIdRef.current
+          ).catch(() => {});
         } else if (previewAudioRef.current) {
           previewAudioRef.current.currentTime = clamped;
         }
@@ -7569,6 +7906,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     homeFeedLoading,
     homeFeedError,
     refreshHomeFeed,
+    discoverData,
+    discoverLoading,
+    discoverError,
+    refreshDiscover,
     recentlyPlayedHistory,
     recentlyPlayedLoading,
     recentlyPlayedError,
@@ -7583,6 +7924,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     spotifyCompatibility,
     refreshSpotifyCompatibility,
     spotifyDevices,
+    activeConnectDevice,
     spotifyDevicesLoading,
     selectedConnectDeviceId,
     setSelectedConnectDeviceId,
@@ -7656,6 +7998,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     favorites,
     savedAlbums,
     playlists,
+    playlistUsage,
+    recordPlaylistPlay,
     lastPlaylistContext,
     setLastPlaylistContext,
     isFavoriteTrack,

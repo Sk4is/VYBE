@@ -3,6 +3,7 @@ import { getReqAuthUser, requireAuth } from './auth.ts';
 import { decryptSecretToken, encryptSecretToken } from './crypto.ts';
 import {
   getDb,
+  type DbPlaylistUsageRow,
   type DbSpotifyConnectionRow,
   type DbSpotifyPendingRow,
   type DbUserStateRow,
@@ -31,6 +32,67 @@ export function getUserStateSummary(userId: string) {
     rawMetadataOverrides: row?.metadata_overrides_json ?? null,
     rawTrackCache: row?.track_cache_json ?? null,
     updatedAt: row?.updated_at ?? 0,
+  };
+}
+
+export interface PlaylistUsageRecordServer {
+  playlistId: string;
+  kind: 'local' | 'spotify';
+  playCount: number;
+  lastPlayedAt: number;
+}
+
+export function getPlaylistUsageMapForUser(
+  userId: string
+): Record<string, PlaylistUsageRecordServer> {
+  const db = getDb();
+  const rows = db
+    .prepare(
+      `SELECT user_id, playlist_id, kind, play_count, last_played_at
+       FROM playlist_usage
+       WHERE user_id = ?
+       ORDER BY last_played_at DESC
+       LIMIT 500`
+    )
+    .all(userId) as unknown as DbPlaylistUsageRow[];
+  const out: Record<string, PlaylistUsageRecordServer> = {};
+  for (const r of rows) {
+    if (!r?.playlist_id) continue;
+    out[r.playlist_id] = {
+      playlistId: r.playlist_id,
+      kind: r.kind === 'local' ? 'local' : 'spotify',
+      playCount: Math.max(1, Number(r.play_count || 1)),
+      lastPlayedAt: Number(r.last_played_at || 0),
+    };
+  }
+  return out;
+}
+
+export function recordPlaylistUsageForUser(
+  userId: string,
+  playlistId: string,
+  kind: 'local' | 'spotify'
+): PlaylistUsageRecordServer {
+  const db = getDb();
+  const now = Date.now();
+  db.prepare(
+    `INSERT INTO playlist_usage (user_id, playlist_id, kind, play_count, last_played_at)
+     VALUES (?, ?, ?, 1, ?)
+     ON CONFLICT(user_id, playlist_id) DO UPDATE SET
+       kind = excluded.kind,
+       play_count = playlist_usage.play_count + 1,
+       last_played_at = excluded.last_played_at`
+  ).run(userId, playlistId, kind, now);
+  const row = db
+    .prepare(
+      'SELECT user_id, playlist_id, kind, play_count, last_played_at FROM playlist_usage WHERE user_id = ? AND playlist_id = ?'
+    )
+    .get(userId, playlistId) as unknown as DbPlaylistUsageRow | undefined;
+  return {
+    playlistId,
+    kind,
+    playCount: Math.max(1, Number(row?.play_count || 1)),
+    lastPlayedAt: Number(row?.last_played_at || now),
   };
 }
 
@@ -145,14 +207,16 @@ export function registerUserDataRoutes(
         .prepare('SELECT * FROM user_state WHERE user_id = ?')
         .get(authUser.id) as DbUserStateRow | undefined;
 
+      const playlistUsage = getPlaylistUsageMapForUser(authUser.id);
       const hasSavedState = Boolean(
-        row &&
+        (row &&
           (row.settings_json ||
             row.favorites_json ||
             row.saved_albums_json ||
             row.playlists_json ||
             row.lyrics_overrides_json ||
-            row.metadata_overrides_json)
+            row.metadata_overrides_json)) ||
+          Object.keys(playlistUsage).length > 0
       );
 
       res.json({
@@ -170,6 +234,7 @@ export function registerUserDataRoutes(
           {}
         ),
         trackCache: parseJsonSafe<Record<string, unknown>>(row?.track_cache_json, {}),
+        playlistUsage,
         updatedAt: row?.updated_at ?? 0,
       });
     } catch (err) {
@@ -502,6 +567,60 @@ export function registerUserDataRoutes(
       }
     }
   );
+
+  app.get('/api/user/playlist-usage', requireAuth, (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = getReqAuthUser(req)!;
+    try {
+      const usage = getPlaylistUsageMapForUser(authUser.id);
+      res.json({ playlistUsage: usage });
+    } catch (err) {
+      console.error(
+        '[VYBE UserData] GET /api/user/playlist-usage failed:',
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to load playlist playback usage.',
+      });
+    }
+  });
+
+  app.post('/api/user/playlist-usage', requireAuth, (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res.status(403).json({
+        error: 'FORBIDDEN_ORIGIN',
+        message: 'Request origin is not permitted.',
+      });
+      return;
+    }
+    const authUser = getReqAuthUser(req)!;
+    const body = (req.body || {}) as { playlistId?: unknown; kind?: unknown };
+    const playlistId =
+      typeof body.playlistId === 'string' ? body.playlistId.trim() : '';
+    const kind = body.kind === 'local' ? 'local' : body.kind === 'spotify' ? 'spotify' : null;
+    if (!playlistId || playlistId.length > 160 || !kind) {
+      res.status(400).json({
+        error: 'VALIDATION_ERROR',
+        message: 'Valid playlistId and kind ("local" or "spotify") are required.',
+      });
+      return;
+    }
+    try {
+      const record = recordPlaylistUsageForUser(authUser.id, playlistId, kind);
+      res.json({ ok: true, record });
+    } catch (err) {
+      console.error(
+        `[VYBE UserData] POST /api/user/playlist-usage failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to record playlist playback usage.',
+      });
+    }
+  });
 }
 
 // Per-user Spotify OAuth & token storage helpers

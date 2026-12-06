@@ -752,19 +752,9 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                     <p className="text-xs font-semibold text-white truncate">
                       {currentTrack.title}
                     </p>
-                    <button
-                      type="button"
-                      onClick={(e) => {
-                        e.stopPropagation();
-                        navigateTo('artist', {
-                          artistId: currentTrack.artistId || undefined,
-                          artistName: currentTrack.artistName,
-                        });
-                      }}
-                      className="text-[11px] text-zinc-200/80 hover:text-white hover:underline truncate block max-w-full text-left"
-                    >
+                    <p className="text-[11px] text-zinc-200/80 truncate">
                       {formatArtistNames(currentTrack)}
-                    </button>
+                    </p>
                   </div>
                   <button
                     type="button"
@@ -932,17 +922,6 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           className="flex items-center gap-0.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {!isRemote && (
-                            <button
-                              type="button"
-                              onClick={() => removeManualQueueItem(item.uid)}
-                              title={t('queue.removeFromQueue')}
-                              aria-label={`${t('queue.removeFromQueue')}: ${track.title}`}
-                              className="hidden @[265px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
-                            >
-                              <X className="w-3 h-3" />
-                            </button>
-                          )}
                           <button
                             type="button"
                             onClick={(e) =>
@@ -1033,15 +1012,6 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                         className="flex items-center gap-0.5 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
-                        <button
-                          type="button"
-                          onClick={() => removeFromQueue(queueIdx)}
-                          title={t('queue.removeFromQueue')}
-                          aria-label={`${t('queue.removeFromQueue')}: ${track.title}`}
-                          className="hidden @[265px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 sm:group-focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-400 hover:text-rose-300 hover:bg-white/15 transition-colors"
-                        >
-                          <X className="w-3 h-3" />
-                        </button>
                         <button
                           type="button"
                           onClick={(e) =>
@@ -1248,15 +1218,6 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                         >
                           <button
                             type="button"
-                            onClick={() => void addToQueue(tr.id, tr)}
-                            title={t('common.addToQueue')}
-                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
-                          >
-                            <ListPlus className="w-3.5 h-3.5" />
-                          </button>
-                          <button
-                            type="button"
                             onClick={(e) =>
                               openTrackMenu(e, {
                                 key: menuKey,
@@ -1403,15 +1364,6 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           className="flex items-center gap-0.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <button
-                            type="button"
-                            onClick={() => void addToQueue(tr.id, tr)}
-                            title={t('common.addToQueue')}
-                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
-                          >
-                            <ListPlus className="w-3.5 h-3.5" />
-                          </button>
                           <button
                             type="button"
                             onClick={(e) =>
@@ -1568,15 +1520,6 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                               >
                                 <button
                                   type="button"
-                                  onClick={() => void addToQueue(tr.id, tr)}
-                                  title={t('common.addToQueue')}
-                                  aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                                  className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
-                                >
-                                  <ListPlus className="w-3.5 h-3.5" />
-                                </button>
-                                <button
-                                  type="button"
                                   onClick={(e) =>
                                     openTrackMenu(e, {
                                       key: menuKey,
@@ -1703,15 +1646,6 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                           className="flex items-center gap-0.5 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          <button
-                            type="button"
-                            onClick={() => void addToQueue(tr.id, tr)}
-                            title={t('common.addToQueue')}
-                            aria-label={`${t('common.addToQueue')}: ${tr.title}`}
-                            className="hidden @[245px]:inline-flex opacity-90 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100 p-1.5 sm:p-1 rounded text-zinc-300 hover:text-white hover:bg-white/15"
-                          >
-                            <ListPlus className="w-3.5 h-3.5" />
-                          </button>
                           <button
                             type="button"
                             onClick={(e) =>

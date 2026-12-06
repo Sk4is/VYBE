@@ -20,6 +20,7 @@ export type RepeatMode = 'off' | 'all' | 'one';
 
 export type AppView =
   | 'home'
+  | 'discover'
   | 'search'
   | 'library'
   | 'album'
@@ -48,8 +49,28 @@ export type LyricStylePreset =
   | 'karaoke-glow'
   | 'minimal';
 
-export type LyricSizeLevel = 'small' | 'medium' | 'large';
+export type LyricSizeLevel =
+  | 'small'
+  | 'medium'
+  | 'large'
+  | 'xlarge'
+  | 'custom';
 export type LyricIntensityLevel = 'low' | 'medium' | 'high';
+
+export type CarouselContentType = 'albums' | 'songs';
+
+export type LibraryPlaylistSortMode =
+  | 'recently-played'
+  | 'most-played'
+  | 'alphabetical'
+  | 'recently-added';
+
+export interface PlaylistUsageRecord {
+  playlistId: string;
+  kind: 'local' | 'spotify';
+  playCount: number;
+  lastPlayedAt: number;
+}
 
 export interface AudioBandLevels {
   bass: number; // 0..1 normalized low-frequency energy
@@ -306,7 +327,28 @@ export interface SpotifyCarouselPool {
   preferenceAlbums: SpotifyAlbumSummary[];
   libraryAlbums: SpotifyAlbumSummary[];
   discoveryAlbums: SpotifyAlbumSummary[];
+  preferenceTracks?: Track[];
+  libraryTracks?: Track[];
+  discoveryTracks?: Track[];
   spotifyUserId: string | null;
+  fetchedAt: number;
+}
+
+export interface SpotifyDiscoverShelf {
+  id: string;
+  title: string;
+  subtitle: string;
+  artist: SpotifyArtistSummary | null;
+  albums: SpotifyAlbumSummary[];
+  tracks: Track[];
+}
+
+export interface SpotifyDiscoverData {
+  relatedArtistAlbums: SpotifyAlbumSummary[];
+  freshTracks: Track[];
+  newReleases: SpotifyAlbumSummary[];
+  curatedShelves: SpotifyDiscoverShelf[];
+  topArtists: SpotifyArtistSummary[];
   fetchedAt: number;
 }
 
@@ -616,13 +658,16 @@ export interface VybeSettings {
   backgroundIntensity: number;
   lyricsStyle: LyricStylePreset;
   lyricsFontSize: LyricSizeLevel;
+  lyricsCustomScale?: number;
   lyricsAnimationIntensity: LyricIntensityLevel;
   lyricsBackdropContrast: LyricIntensityLevel;
   lyricsInactiveOpacity: number;
   reducedMotion: boolean;
   volume: number;
   carouselMode: CarouselDiscoveryMode;
+  carouselContentType?: CarouselContentType;
   carouselAutoRotate: boolean;
+  libraryPlaylistSort?: LibraryPlaylistSortMode;
 }
 
 export type ProviderId = 'spotify' | 'local';
@@ -710,6 +755,7 @@ export interface UserAccountDataPayload {
   lyricsOverrides?: Record<string, TrackLyricsOverride>;
   metadataOverrides?: Record<string, TrackMetadataOverride>;
   trackCache?: Record<string, Track>;
+  playlistUsage?: Record<string, PlaylistUsageRecord>;
   updatedAt?: number;
 }
 

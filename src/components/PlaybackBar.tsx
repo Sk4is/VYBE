@@ -282,8 +282,10 @@ export function PlaybackControlsCapsule({
     activePlaybackBarConfig,
     activePalette,
     spotifyStatus,
+    spotifySdkReady,
     spotifyCompatibility,
     spotifyDevices,
+    activeConnectDevice,
     spotifyDevicesLoading,
     selectedConnectDeviceId,
     setSelectedConnectDeviceId,
@@ -806,16 +808,27 @@ export function PlaybackControlsCapsule({
               }}
               aria-label={t('player.connectDevices')}
               aria-expanded={connectOpen}
-              title={t('player.connectDevices')}
-              className={`flex p-1.5 rounded-full transition-colors shrink-0 ${
-                connectOpen
-                  ? 'bg-white/20 text-white'
-                  : !spotifyCompatibility.drmSupported
-                    ? 'text-amber-300 hover:bg-white/10'
-                    : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+              title={
+                activeConnectDevice
+                  ? t('player.listeningOn', { device: activeConnectDevice.name })
+                  : t('player.connectDevices')
+              }
+              className={`flex items-center gap-1.5 rounded-full transition-colors shrink-0 ${
+                activeConnectDevice && !spotifySdkReady
+                  ? 'px-2.5 py-1 bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  : connectOpen
+                    ? 'p-1.5 bg-white/20 text-white'
+                    : !spotifyCompatibility.drmSupported
+                      ? 'p-1.5 text-amber-300 hover:bg-white/10'
+                      : 'p-1.5 text-zinc-300/80 hover:text-white hover:bg-white/10'
               }`}
             >
-              <MonitorSpeaker className="w-3.5 h-3.5" />
+              <MonitorSpeaker className="w-3.5 h-3.5 shrink-0" />
+              {activeConnectDevice && !spotifySdkReady && (
+                <span className="hidden lg:inline max-w-[100px] truncate text-[10px] font-medium">
+                  {activeConnectDevice.name}
+                </span>
+              )}
             </button>
 
             {connectOpen && (

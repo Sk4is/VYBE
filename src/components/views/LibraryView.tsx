@@ -1,13 +1,11 @@
 import {
   AlertTriangle,
+  ArrowUpDown,
   Bookmark,
   Clock,
-  CornerDownRight,
   Disc3,
   Heart,
   History,
-  ListMusic,
-  ListPlus,
   Loader2,
   Pause,
   Play,
@@ -22,13 +20,34 @@ import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime, formatTotalDuration } from '../../services/musicProvider';
 import { startSpotifyAuthPopup } from '../../services/spotifyProvider';
-import { SpotifyAlbumSummary, Track } from '../../types/music';
-import { AddToPlaylistButton } from '../AddToPlaylistButton';
+import {
+  LibraryPlaylistSortMode,
+  Playlist,
+  SpotifyAlbumSummary,
+  SpotifyPlaylistSummary,
+  Track,
+} from '../../types/music';
 import { ArtworkImage } from '../ArtworkImage';
 import { PlaylistArtwork } from '../PlaylistArtwork';
 import { PlaylistEditorModal } from '../PlaylistEditorModal';
+import { SongRowContextMenu } from '../SongRowContextMenu';
 
 type LibraryTab = 'playlists' | 'favorites' | 'albums' | 'history' | 'local';
+
+interface UnifiedPlaylistCard {
+  id: string;
+  kind: 'local' | 'spotify';
+  title: string;
+  subtitle: string;
+  trackCount: number;
+  totalDuration: number;
+  lastPlayedAt: number;
+  playCount: number;
+  addedAt: number;
+  localPlaylist?: Playlist;
+  localArtworks?: string[];
+  spotifyPlaylist?: SpotifyPlaylistSummary;
+}
 
 function readInitialLibraryTab(): LibraryTab {
   try {
@@ -61,9 +80,6 @@ export function LibraryView() {
     getTrackById,
     playPlaylist,
     playTrackList,
-    playNext,
-    addToQueue,
-    isFavoriteTrack,
     toggleFavoriteTrack,
     toggleSaveAlbum,
     currentTrack,
@@ -71,6 +87,8 @@ export function LibraryView() {
     togglePlay,
     navigateTo,
     settings,
+    updateSettings,
+    playlistUsage,
     spotifyStatus,
     refreshSpotifyStatus,
     recentlyPlayedHistory,
@@ -80,6 +98,7 @@ export function LibraryView() {
     recentlyPlayedLastSyncedAt,
     refreshRecentlyPlayed,
     playLocalMediaFile,
+    isFavoriteTrack,
   } = useVybe();
   const { t, formatPlayedAt } = useTranslation();
 
@@ -126,47 +145,101 @@ export function LibraryView() {
     return Array.from(byId.values());
   }, [homeFeed, savedAlbums]);
 
-  const spotifyPlaylists = homeFeed?.playlists || [];
+  const spotifyPlaylists = useMemo(
+    () => homeFeed?.playlists || [],
+    [homeFeed?.playlists]
+  );
+
+  const librarySortMode: LibraryPlaylistSortMode =
+    settings.libraryPlaylistSort || 'recently-played';
+
+  const sortedPlaylists = useMemo<UnifiedPlaylistCard[]>(() => {
+    const items: UnifiedPlaylistCard[] = [];
+
+    playlists.forEach((pl, idx) => {
+      const resolvedTracks = pl.trackIds
+        .map((id) => getTrackById(id))
+        .filter((tr): tr is Track => Boolean(tr));
+      const totalDuration = resolvedTracks.reduce(
+        (sum, tr) => sum + tr.duration,
+        0
+      );
+      const usage = playlistUsage[pl.id];
+      items.push({
+        id: pl.id,
+        kind: 'local',
+        title: pl.name,
+        subtitle: pl.description || t('library.customPlaylistDesc'),
+        trackCount: pl.trackIds.length,
+        totalDuration,
+        lastPlayedAt: usage?.lastPlayedAt ?? 0,
+        playCount: usage?.playCount ?? 0,
+        addedAt: Number.isFinite(pl.createdAt) ? pl.createdAt : playlists.length - idx,
+        localPlaylist: pl,
+        localArtworks: resolvedTracks.map((tr) => tr.artwork),
+      });
+    });
+
+    spotifyPlaylists.forEach((pl, idx) => {
+      const usage = playlistUsage[pl.id] || playlistUsage[pl.spotifyId];
+      items.push({
+        id: pl.id,
+        kind: 'spotify',
+        title: pl.title,
+        subtitle: pl.ownerName,
+        trackCount: pl.trackCount,
+        totalDuration: 0,
+        lastPlayedAt: usage?.lastPlayedAt ?? 0,
+        playCount: usage?.playCount ?? 0,
+        addedAt: spotifyPlaylists.length - idx,
+        spotifyPlaylist: pl,
+      });
+    });
+
+    return items.sort((a, b) => {
+      if (librarySortMode === 'recently-played') {
+        if (b.lastPlayedAt !== a.lastPlayedAt) {
+          return b.lastPlayedAt - a.lastPlayedAt;
+        }
+        if (b.playCount !== a.playCount) {
+          return b.playCount - a.playCount;
+        }
+        return a.title.localeCompare(b.title);
+      }
+      if (librarySortMode === 'most-played') {
+        if (b.playCount !== a.playCount) {
+          return b.playCount - a.playCount;
+        }
+        if (b.lastPlayedAt !== a.lastPlayedAt) {
+          return b.lastPlayedAt - a.lastPlayedAt;
+        }
+        return a.title.localeCompare(b.title);
+      }
+      if (librarySortMode === 'alphabetical') {
+        return a.title.localeCompare(b.title);
+      }
+      // recently-added
+      if (a.kind !== b.kind && (a.addedAt > 1_000_000 || b.addedAt > 1_000_000)) {
+        return b.addedAt - a.addedAt;
+      }
+      if (b.addedAt !== a.addedAt) {
+        return b.addedAt - a.addedAt;
+      }
+      return a.title.localeCompare(b.title);
+    });
+  }, [playlists, spotifyPlaylists, playlistUsage, librarySortMode, getTrackById, t]);
 
   const handleConnectSpotify = async () => {
     await startSpotifyAuthPopup();
     await refreshSpotifyStatus();
   };
 
-  const renderTrackArtists = (track: Track) => {
-    const list =
+  const formatTrackSubtitle = (track: Track) => {
+    const artistNames =
       track.artists && track.artists.length > 0
-        ? track.artists
-        : [
-            {
-              id: track.artistId,
-              spotifyId: track.artistId.replace(/^sp-art-/, ''),
-              name: track.artistName,
-            },
-          ];
-
-    return (
-      <span className="truncate">
-        {list.map((a, idx) => (
-          <span key={`${a.id}-${idx}`}>
-            {idx > 0 && ', '}
-            <button
-              type="button"
-              onClick={(e) => {
-                e.stopPropagation();
-                navigateTo('artist', {
-                  artistId: a.id || undefined,
-                  artistName: a.name,
-                });
-              }}
-              className="hover:text-white hover:underline underline-offset-2 text-left"
-            >
-              {a.name}
-            </button>
-          </span>
-        ))}
-      </span>
-    );
+        ? track.artists.map((a) => a.name).join(', ')
+        : track.artistName;
+    return track.albumTitle ? `${artistNames} · ${track.albumTitle}` : artistNames;
   };
 
   const tabOptions: { id: LibraryTab; label: string }[] = [
@@ -234,135 +307,174 @@ export function LibraryView() {
 
         {/* Tab: Playlists */}
         {tab === 'playlists' && (
-          <div className="space-y-6">
-            <section className="space-y-3">
+          <div className="space-y-5">
+            <div className="flex flex-wrap items-center justify-between gap-3">
               <h2 className="font-display text-sm font-semibold text-white uppercase tracking-wider">
-                {t('library.vybePlaylists')}
+                {t('library.vybeAndSpotifyPlaylists')}
               </h2>
-              {playlists.length === 0 ? (
-                <div className="py-10 px-4 text-center text-zinc-400 text-sm vybe-glass-subtle rounded-2xl space-y-3">
-                  <p>{t('library.playlistsEmptyBody')}</p>
-                  <button
-                    type="button"
-                    onClick={() => setCreatorOpen(true)}
-                    className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white transition-colors"
-                  >
-                    <Plus className="w-3.5 h-3.5" />
-                    <span>{t('library.createFirstPlaylist')}</span>
-                  </button>
-                </div>
-              ) : (
-                <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                  {playlists.map((pl) => {
-                    const resolvedTracks = pl.trackIds
-                      .map((id) => getTrackById(id))
-                      .filter((t): t is Track => Boolean(t));
-                    const totalDur = resolvedTracks.reduce(
-                      (sum, tr) => sum + tr.duration,
-                      0
-                    );
 
+              <div className="flex items-center gap-2 overflow-x-auto no-scrollbar max-w-full">
+                <span className="inline-flex items-center gap-1.5 text-[11px] font-medium text-zinc-400 shrink-0">
+                  <ArrowUpDown className="w-3.5 h-3.5" />
+                  <span className="hidden sm:inline">{t('library.sortLabel')}:</span>
+                </span>
+                <div className="inline-flex items-center gap-1 p-1 rounded-xl bg-white/[0.05] border border-white/10">
+                  {(
+                    [
+                      {
+                        id: 'recently-played',
+                        label: t('library.sortRecentlyPlayed'),
+                      },
+                      {
+                        id: 'most-played',
+                        label: t('library.sortMostPlayed'),
+                      },
+                      {
+                        id: 'alphabetical',
+                        label: t('library.sortAlphabetical'),
+                      },
+                      {
+                        id: 'recently-added',
+                        label: t('library.sortRecentlyAdded'),
+                      },
+                    ] as const
+                  ).map((opt) => {
+                    const active = librarySortMode === opt.id;
                     return (
-                      <div
-                        key={pl.id}
+                      <button
+                        key={opt.id}
+                        type="button"
                         onClick={() =>
-                          navigateTo('playlist', { playlistId: pl.id })
+                          updateSettings({ libraryPlaylistSort: opt.id })
                         }
-                        className="group p-4 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors cursor-pointer flex flex-col justify-between gap-4"
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition-colors ${
+                          active
+                            ? 'bg-[#4A3BD1] text-white shadow-sm'
+                            : 'text-zinc-300 hover:text-white hover:bg-white/10'
+                        }`}
                       >
-                        <div className="flex items-start gap-3.5">
-                          <div className="w-16 h-16 rounded-xl overflow-hidden bg-white/10 shrink-0 ring-1 ring-white/10">
+                        {opt.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              </div>
+            </div>
+
+            {sortedPlaylists.length === 0 ? (
+              <div className="py-12 px-4 text-center text-zinc-400 text-sm vybe-glass-subtle rounded-2xl space-y-3">
+                <p>{t('library.playlistsEmptyBody')}</p>
+                <button
+                  type="button"
+                  onClick={() => setCreatorOpen(true)}
+                  className="inline-flex items-center gap-1.5 px-4 py-2 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white transition-colors"
+                >
+                  <Plus className="w-3.5 h-3.5" />
+                  <span>{t('library.createFirstPlaylist')}</span>
+                </button>
+              </div>
+            ) : (
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                {sortedPlaylists.map((item) => {
+                  const lastPlayedLabel =
+                    item.lastPlayedAt > 0
+                      ? t('library.lastPlayed', {
+                          time: formatPlayedAt(
+                            new Date(item.lastPlayedAt).toISOString()
+                          ),
+                        })
+                      : t('library.neverPlayed');
+
+                  return (
+                    <div
+                      key={item.id}
+                      onClick={() =>
+                        navigateTo('playlist', { playlistId: item.id })
+                      }
+                      className="group p-4 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors cursor-pointer flex flex-col justify-between gap-4 border border-white/[0.06]"
+                    >
+                      <div className="flex items-start gap-3.5">
+                        <div className="w-16 h-16 rounded-xl overflow-hidden bg-zinc-900 shrink-0 ring-1 ring-white/10 flex items-center justify-center">
+                          {item.kind === 'local' && item.localPlaylist ? (
                             <PlaylistArtwork
-                              customArtwork={pl.customArtwork}
-                              trackArtworks={resolvedTracks.map(
-                                (tr) => tr.artwork
-                              )}
-                              alt={pl.name}
+                              customArtwork={item.localPlaylist.customArtwork}
+                              trackArtworks={item.localArtworks || []}
+                              alt={item.title}
                               className="w-full h-full"
                             />
-                          </div>
-                          <div className="min-w-0 flex-1">
-                            <h3 className="font-display text-base font-semibold text-white truncate">
-                              {pl.name}
-                            </h3>
-                            <p className="text-xs text-zinc-400 line-clamp-2 mt-0.5">
-                              {pl.description ||
-                                t('library.customPlaylistDesc')}
-                            </p>
-                          </div>
+                          ) : item.spotifyPlaylist?.artwork ? (
+                            <ArtworkImage
+                              src={item.spotifyPlaylist.artwork}
+                              alt={item.title}
+                              className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                            />
+                          ) : (
+                            <Disc3 className="w-7 h-7 text-zinc-500" />
+                          )}
                         </div>
+                        <div className="min-w-0 flex-1">
+                          <div className="flex items-center justify-between gap-2">
+                            <span
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider ${
+                                item.kind === 'spotify'
+                                  ? 'bg-emerald-500/15 text-emerald-300'
+                                  : 'bg-[#4A3BD1]/30 text-[#B9AEFF]'
+                              }`}
+                            >
+                              {item.kind === 'spotify' ? 'Spotify' : 'VYBE'}
+                            </span>
+                            {item.playCount > 0 && (
+                              <span className="text-[10px] text-zinc-400 tabular-nums">
+                                {t('library.playsCountShort', {
+                                  count: item.playCount,
+                                })}
+                              </span>
+                            )}
+                          </div>
+                          <h3 className="font-display text-base font-semibold text-white truncate mt-1">
+                            {item.title}
+                          </h3>
+                          <p className="text-xs text-zinc-400 line-clamp-1 mt-0.5">
+                            {item.subtitle}
+                          </p>
+                          <p className="text-[11px] text-zinc-500 truncate mt-1">
+                            {lastPlayedLabel}
+                          </p>
+                        </div>
+                      </div>
 
-                        <div className="flex items-center justify-between pt-2 border-t border-white/10">
-                          <span className="text-xs text-zinc-400 tabular-nums">
-                            {t('album.tracksCount', {
-                              count: pl.trackIds.length,
-                            })}
-                            {totalDur > 0
-                              ? ` · ${formatTotalDuration(totalDur)}`
-                              : ''}
-                          </span>
+                      <div className="flex items-center justify-between pt-2 border-t border-white/10">
+                        <span className="text-xs text-zinc-400 tabular-nums">
+                          {t('album.tracksCount', { count: item.trackCount })}
+                          {item.totalDuration > 0
+                            ? ` · ${formatTotalDuration(item.totalDuration)}`
+                            : ''}
+                        </span>
 
+                        {item.kind === 'local' ? (
                           <button
                             type="button"
-                            disabled={pl.trackIds.length === 0}
+                            disabled={item.trackCount === 0}
                             onClick={(e) => {
                               e.stopPropagation();
-                              playPlaylist(pl.id, 0);
+                              playPlaylist(item.id, 0);
                             }}
-                            aria-label={`${t('common.play')} ${pl.name}`}
+                            aria-label={`${t('common.play')} ${item.title}`}
                             className="flex items-center gap-1.5 px-3 py-1.5 rounded-lg text-xs font-medium bg-white/15 hover:bg-white/25 text-white disabled:opacity-35 transition-colors"
                           >
                             <Play className="w-3 h-3 fill-white" />
                             <span>{t('common.play')}</span>
                           </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              )}
-            </section>
-
-            {spotifyPlaylists.length > 0 && (
-              <section className="space-y-3">
-                <div className="flex items-center gap-2">
-                  <ListMusic className="w-4 h-4 text-zinc-400" />
-                  <h2 className="font-display text-sm font-semibold text-white uppercase tracking-wider">
-                    {t('library.spotifyPlaylists')}
-                  </h2>
-                </div>
-                <div className="grid grid-cols-2 sm:grid-cols-3 lg:grid-cols-4 gap-4">
-                  {spotifyPlaylists.map((pl) => (
-                    <button
-                      key={pl.id}
-                      type="button"
-                      onClick={() =>
-                        navigateTo('playlist', { playlistId: pl.id })
-                      }
-                      className="group text-left p-3.5 rounded-2xl vybe-glass-subtle hover:bg-white/10 transition-colors"
-                    >
-                      <div className="aspect-square rounded-xl overflow-hidden bg-zinc-900 mb-3 flex items-center justify-center">
-                        {pl.artwork ? (
-                          <ArtworkImage
-                            src={pl.artwork}
-                            alt={pl.title}
-                            className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                          />
                         ) : (
-                          <Disc3 className="w-7 h-7 text-zinc-500" />
+                          <span className="text-[11px] font-medium text-[#B9AEFF] group-hover:text-white transition-colors">
+                            {t('search.openPlaylist')}
+                          </span>
                         )}
                       </div>
-                      <h3 className="font-display text-sm font-semibold text-white truncate">
-                        {pl.title}
-                      </h3>
-                      <p className="text-xs text-zinc-400 truncate mt-0.5 tabular-nums">
-                        {pl.ownerName} ·{' '}
-                        {t('album.tracksCount', { count: pl.trackCount })}
-                      </p>
-                    </button>
-                  ))}
-                </div>
-              </section>
+                    </div>
+                  );
+                })}
+              </div>
             )}
           </div>
         )}
@@ -415,13 +527,13 @@ export function LibraryView() {
                             {track.title}
                           </p>
                           <p className="text-xs text-zinc-400 truncate">
-                            {track.artistName} · {track.albumTitle}
+                            {formatTrackSubtitle(track)}
                           </p>
                         </div>
                       </div>
 
                       <div
-                        className="flex items-center gap-1 sm:gap-1.5 shrink-0"
+                        className="flex items-center gap-1 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
                         <button
@@ -432,28 +544,9 @@ export function LibraryView() {
                         >
                           <Heart className="w-4 h-4 fill-rose-400" />
                         </button>
-                        <button
-                          type="button"
-                          onClick={() => playNext(track.id, track)}
-                          title={t('common.playNext')}
-                          aria-label={t('common.playNext')}
-                          className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
-                        >
-                          <CornerDownRight className="w-4 h-4" />
-                        </button>
-                        <button
-                          type="button"
-                          onClick={() => addToQueue(track.id, track)}
-                          title={t('common.addToQueue')}
-                          aria-label={t('common.addToQueue')}
-                          className="p-2 sm:p-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10"
-                        >
-                          <ListPlus className="w-4 h-4" />
-                        </button>
-                        <AddToPlaylistButton
-                          trackId={track.id}
-                          trackObj={track}
-                          compact
+                        <SongRowContextMenu
+                          track={track}
+                          onPlay={() => playTrackList(favoriteTracks, idx)}
                         />
                         <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                           {formatTime(track.duration)}
@@ -696,32 +789,14 @@ export function LibraryView() {
                             <p className="text-sm font-medium text-white truncate">
                               {track.title}
                             </p>
-                            <div className="text-xs text-zinc-400 truncate flex items-center gap-1.5">
-                              {renderTrackArtists(track)}
-                              {track.albumTitle &&
-                                track.albumId.startsWith('sp-alb-') && (
-                                  <>
-                                    <span>·</span>
-                                    <button
-                                      type="button"
-                                      onClick={(e) => {
-                                        e.stopPropagation();
-                                        navigateTo('album', {
-                                          albumId: track.albumId,
-                                        });
-                                      }}
-                                      className="hover:text-white hover:underline underline-offset-2 truncate"
-                                    >
-                                      {track.albumTitle}
-                                    </button>
-                                  </>
-                                )}
-                            </div>
+                            <p className="text-xs text-zinc-400 truncate">
+                              {formatTrackSubtitle(track)}
+                            </p>
                           </div>
                         </div>
 
                         <div
-                          className="flex items-center gap-1 sm:gap-1.5 shrink-0"
+                          className="flex items-center gap-1 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
                           {playedLabel && (
@@ -737,7 +812,7 @@ export function LibraryView() {
                                 ? t('common.removeFavorite')
                                 : t('common.favorite')
                             }
-                            className={`p-1.5 rounded-lg transition-colors ${
+                            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
                               liked
                                 ? 'text-rose-400'
                                 : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
@@ -747,31 +822,13 @@ export function LibraryView() {
                               className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
                             />
                           </button>
-                          <button
-                            type="button"
-                            onClick={() => playNext(track.id, track)}
-                            title={t('common.playNext')}
-                            aria-label={t('common.playNext')}
-                            className="hidden sm:inline-flex p-1.5 rounded-lg text-zinc-400 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10"
-                          >
-                            <CornerDownRight className="w-4 h-4" />
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => addToQueue(track.id, track)}
-                            title={t('common.addToQueue')}
-                            aria-label={t('common.addToQueue')}
-                            className="p-2 sm:p-1.5 rounded-lg text-zinc-400 opacity-85 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white hover:bg-white/10"
-                          >
-                            <ListPlus className="w-4 h-4" />
-                          </button>
-                          <div className="opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus-within:opacity-100">
-                            <AddToPlaylistButton
-                              trackId={track.id}
-                              trackObj={track}
-                              compact
-                            />
-                          </div>
+                          <SongRowContextMenu
+                            track={track}
+                            onPlay={() => {
+                              if (!playable) return;
+                              playTrackList(recentlyPlayedHistory, idx);
+                            }}
+                          />
                           <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
                             {formatTime(track.duration)}
                           </span>

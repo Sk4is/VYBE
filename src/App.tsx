@@ -24,12 +24,14 @@ import {
   PlaybackControlsCapsule,
   PlaybackProgressBar,
 } from './components/PlaybackBar';
+import { OfflineConnectivityBanner } from './components/PWAInstallControl';
 import { QueuePanel } from './components/QueuePanel';
 import { TopBar } from './components/TopBar';
 import { UnsavedSettingsDialog } from './components/UnsavedSettingsDialog';
 import { VisualModesStage } from './components/VisualModesStage';
 import { AlbumDetailsView } from './components/views/AlbumDetailsView';
 import { ArtistProfileView } from './components/views/ArtistProfileView';
+import { DiscoverView } from './components/views/DiscoverView';
 import { LibraryView } from './components/views/LibraryView';
 import { PlaylistView } from './components/views/PlaylistView';
 import { SearchView } from './components/views/SearchView';
@@ -304,6 +306,8 @@ function VybeShell() {
     }
 
     switch (activeView) {
+      case 'discover':
+        return <DiscoverView />;
       case 'album':
         return <AlbumDetailsView />;
       case 'artist':
@@ -332,7 +336,7 @@ function VybeShell() {
     isMobileViewport && !isEditingLayout && isQueueOpen && activeView !== 'settings';
 
   const stageTransitionKey = !isNormalMode
-    ? 'mode-visual-stage'
+    ? `mode-${settings.visualMode}`
     : activeView === 'home'
       ? homeSurfaceMode === 'feed'
         ? 'home-feed'
@@ -386,10 +390,10 @@ function VybeShell() {
             <AnimatePresence initial={false}>
               <motion.div
                 key={stageTransitionKey}
-                initial={{ opacity: 0 }}
-                animate={{ opacity: 1 }}
-                exit={{ opacity: 0 }}
-                transition={{ duration: 0.24, ease: [0.22, 1, 0.36, 1] }}
+                initial={{ opacity: 0, scale: 0.988 }}
+                animate={{ opacity: 1, scale: 1 }}
+                exit={{ opacity: 0, scale: 0.992 }}
+                transition={{ duration: 0.32, ease: [0.22, 1, 0.36, 1] }}
                 className={`absolute inset-0 w-full h-full flex items-center justify-center ${
                   isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
                 }`}
@@ -421,7 +425,7 @@ function VybeShell() {
         {/* Discreet Floating Back Button below Header (only when backward navigation is available) */}
         {canGoBack && activeView !== 'home' && isNormalMode && (
           <div
-            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[64px] left-3 sm:left-7 z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
+            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(64px,calc(env(safe-area-inset-top,0px)+58px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] sm:left-[max(1.75rem,env(safe-area-inset-left,0px))] z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
               isUiHidden ? 'opacity-0' : 'opacity-100'
             }`}
           >
@@ -560,6 +564,9 @@ function VybeShell() {
         )}
       </AnimatePresence>
 
+      {/* Subtle Offline Connectivity Notice */}
+      <OfflineConnectivityBanner />
+
       {/* Dismissible Playback Notice (e.g. Spotify DRM / Free account / Spotify Connect fallback) */}
       {playbackError && (
         <div
@@ -652,6 +659,7 @@ function VybeRoot() {
     return (
       <>
         <LandingPage />
+        <OfflineConnectivityBanner />
         <AuthModal />
       </>
     );

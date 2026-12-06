@@ -70,6 +70,7 @@ export default defineConfig(() => {
           cleanupOutdatedCaches: true,
           clientsClaim: true,
           skipWaiting: true,
+          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: [
             '**/canvas-catalog.json',
@@ -82,7 +83,9 @@ export default defineConfig(() => {
           navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
           runtimeCaching: [
             {
-              urlPattern: /^\/(?:api|auth)\/.*/i,
+              urlPattern: ({url}) =>
+                url.pathname.startsWith('/api/') ||
+                url.pathname.startsWith('/auth/'),
               handler: 'NetworkOnly',
             },
             {

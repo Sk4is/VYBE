@@ -378,6 +378,7 @@ export function LyricsEngine({
     syncPickMode,
     settings.reducedMotion,
     settings.lyricsFontSize,
+    settings.lyricsCustomScale,
     settings.lyricsStyle,
     settings.lyricsAnimationIntensity,
     animateScrollTo,
@@ -476,10 +477,14 @@ export function LyricsEngine({
 
   const fontSizeMult =
     settings.lyricsFontSize === 'small'
-      ? 0.82
+      ? 0.85
       : settings.lyricsFontSize === 'large'
-        ? 1.16
-        : 1;
+        ? 1.18
+        : settings.lyricsFontSize === 'xlarge'
+          ? 1.34
+          : settings.lyricsFontSize === 'custom'
+            ? Math.max(0.75, Math.min(1.6, (settings.lyricsCustomScale ?? 100) / 100))
+            : 1;
 
   const avoidFilterAndClip = isMobileViewport || settings.reducedMotion;
 
@@ -913,7 +918,10 @@ export function LyricsEngine({
           {plainLines.map((row, idx) => (
             <p
               key={idx}
-              className="font-display text-base sm:text-xl font-medium text-zinc-100/90 leading-relaxed break-words [overflow-wrap:anywhere]"
+              style={{
+                fontSize: `${Math.round((isMobileViewport ? 18 : 22) * fontSizeMult)}px`,
+              }}
+              className="font-display font-medium text-zinc-100/90 leading-relaxed break-words [overflow-wrap:anywhere]"
             >
               {row}
             </p>
@@ -1208,17 +1216,17 @@ export function LyricsEngine({
       const len = text.length;
       const baseDesktop = isMobileViewport
         ? compactStage
-          ? 23
+          ? 24
           : stageHeight < 280
-            ? 22
-            : 27
+            ? 24
+            : 30
         : compactStage
-          ? 33
-          : 46;
+          ? 35
+          : 50;
       const lengthFactor =
         len > 105 ? 0.62 : len > 74 ? 0.74 : len > 48 ? 0.86 : 1;
       const px = Math.round(baseDesktop * fontSizeMult * lengthFactor);
-      return Math.max(isMobileViewport ? 16 : 20, Math.min(60, px));
+      return Math.max(isMobileViewport ? 17 : 22, Math.min(68, px));
     };
 
     // Smooth continuous transition config (no overshoot bounce, fast controlled crossfade on seek)
@@ -1493,12 +1501,13 @@ export function LyricsEngine({
   // ===========================================================================
   // Constant typography dimensions prevent document-flow reflow when lines highlight;
   // emphasis is driven strictly via GPU-composited scale, opacity, stroke, and text-local shadow.
-  const scrollFontClass =
-    settings.lyricsFontSize === 'small'
-      ? 'text-[15px] sm:text-[18px]'
-      : settings.lyricsFontSize === 'large'
-        ? 'text-[19px] sm:text-[26px]'
-        : 'text-[17px] sm:text-[22px]';
+  const scrollFontPx = Math.max(
+    15,
+    Math.min(
+      44,
+      Math.round((isMobileViewport ? 20 : 27) * fontSizeMult)
+    )
+  );
 
   const scrollDuration =
     settings.reducedMotion
@@ -1618,12 +1627,13 @@ export function LyricsEngine({
               } ${isSyncSelected ? 'ring-1 ring-white/40 px-2 bg-white/10' : ''}`}
             >
               <span
-                className={`block w-[94%] sm:w-[92%] leading-[1.3] sm:leading-[1.36] tracking-tight transition-colors duration-300 break-words [overflow-wrap:anywhere] ${scrollFontClass} ${
+                className={`block w-[94%] sm:w-[92%] leading-[1.32] sm:leading-[1.38] tracking-tight transition-colors duration-300 break-words [overflow-wrap:anywhere] ${
                   lyricStyle === 'minimal'
                     ? 'font-medium'
                     : 'font-display font-semibold'
                 } ${isActive ? 'text-white' : 'text-white/80 hover:text-white'}`}
                 style={{
+                  fontSize: `${scrollFontPx}px`,
                   color:
                     isActive &&
                     lyricStyle === 'karaoke-glow' &&
