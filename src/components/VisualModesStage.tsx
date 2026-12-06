@@ -21,15 +21,32 @@ export function VisualModesStage() {
     Boolean(currentTrack?.videoUrl) && settings.backgroundMode === 'video';
   const lyricsHidden = Boolean(settings.lyricsHiddenInLyricsMode);
 
+  const stagePadTransition = settings.reducedMotion
+    ? ''
+    : 'transition-[padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]';
+
+  const fullImmersiveSafePad =
+    'pt-[max(20px,env(safe-area-inset-top,0px))] pb-[max(20px,env(safe-area-inset-bottom,0px))]';
+
   // Idle stage across visual modes
   if (!currentTrack) {
     if (settings.visualMode === 'canvas-lyrics') {
       return (
-        <div className="w-full h-full flex flex-col items-center justify-center pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] px-4 sm:px-8 text-center">
+        <div
+          className={`w-full h-full flex flex-col items-center justify-center px-4 sm:px-8 text-center ${stagePadTransition} ${
+            isUiHidden
+              ? fullImmersiveSafePad
+              : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))]'
+          }`}
+        >
           <div className="shrink-0 mb-3 sm:mb-4 max-w-[calc(100vw-112px)] sm:max-w-none">
             <LargeClock />
           </div>
-          <div className="vybe-glass-subtle rounded-2xl px-5 py-4 max-w-sm w-full space-y-2.5">
+          <div
+            className={`vybe-glass-subtle rounded-2xl px-5 py-4 max-w-sm w-full space-y-2.5 transition-opacity duration-[380ms] ${
+              isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
+            }`}
+          >
             <p className="text-sm font-medium text-white">
               {t('player.noTrackSelected')}
             </p>
@@ -62,8 +79,18 @@ export function VisualModesStage() {
     }
 
     return (
-      <div className="w-full h-full flex items-center justify-center px-4 sm:px-10 pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))]">
-        <div className="vybe-glass-floating rounded-3xl p-6 sm:p-8 max-w-sm w-full text-center space-y-3">
+      <div
+        className={`w-full h-full flex items-center justify-center px-4 sm:px-10 ${stagePadTransition} ${
+          isUiHidden
+            ? fullImmersiveSafePad
+            : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))]'
+        }`}
+      >
+        <div
+          className={`vybe-glass-floating rounded-3xl p-6 sm:p-8 max-w-sm w-full text-center space-y-3 transition-opacity duration-[380ms] ${
+            isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
+          }`}
+        >
           <Disc3 className="w-9 h-9 text-zinc-400 mx-auto" />
           <h2 className="font-display text-lg font-semibold text-white">
             {t('player.noTrackSelected')}
@@ -103,7 +130,13 @@ export function VisualModesStage() {
   // MODE 2 — CANVAS + LYRICS (strictly centered to full viewport)
   if (settings.visualMode === 'canvas-lyrics') {
     return (
-      <div className="w-full h-full flex flex-col items-center justify-center gap-1 sm:gap-3 pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(58px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)] px-3 sm:px-8">
+      <div
+        className={`w-full h-full flex flex-col items-center justify-center gap-1 sm:gap-3 px-3 sm:px-8 ${stagePadTransition} ${
+          isUiHidden
+            ? fullImmersiveSafePad
+            : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(58px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)]'
+        }`}
+      >
         <div className="w-full max-w-[calc(100vw-112px)] sm:max-w-none flex items-center justify-center shrink-0 [@media(max-height:460px)]:scale-[0.75] [@media(max-height:460px)]:-my-2">
           <LargeClock />
         </div>
@@ -116,40 +149,49 @@ export function VisualModesStage() {
   }
 
   // MODE 3 — LYRICS ONLY (Hide Lyrics / Show Lyrics toggle + Centered Artwork fallback)
-  const renderVisibilityToggle = (inlineMobile = false) =>
-    !isUiHidden && (
-      <button
-        type="button"
-        data-testid="lyrics-visibility-toggle"
-        onClick={() =>
-          updateSettings({ lyricsHiddenInLyricsMode: !lyricsHidden })
-        }
-        aria-pressed={lyricsHidden}
-        aria-label={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
-        title={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
-        className={`${
-          inlineMobile
-            ? 'lg:absolute lg:top-[max(60px,7.5vh)] lg:right-[max(2rem,env(safe-area-inset-right,0px))]'
-            : 'absolute top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(60px,7.5vh)] right-[max(0.75rem,env(safe-area-inset-right,0px))] sm:right-[max(2rem,env(safe-area-inset-right,0px))]'
-        } z-30 pointer-events-auto min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-colors shadow-lg`}
-      >
-        {lyricsHidden ? (
-          <>
-            <Eye className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-white shrink-0" />
-            <span>{t('lyrics.showOverlay')}</span>
-          </>
-        ) : (
-          <>
-            <EyeOff className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-zinc-300 shrink-0" />
-            <span className="hidden min-[400px]:inline">{t('lyrics.hideOverlay')}</span>
-          </>
-        )}
-      </button>
-    );
+  const renderVisibilityToggle = (inlineMobile = false) => (
+    <button
+      type="button"
+      data-testid="lyrics-visibility-toggle"
+      onClick={() =>
+        updateSettings({ lyricsHiddenInLyricsMode: !lyricsHidden })
+      }
+      aria-pressed={lyricsHidden}
+      aria-hidden={isUiHidden}
+      tabIndex={isUiHidden ? -1 : 0}
+      aria-label={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+      title={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+      className={`${
+        inlineMobile
+          ? 'lg:absolute lg:top-[max(60px,7.5vh)] lg:right-[max(2rem,env(safe-area-inset-right,0px))]'
+          : 'absolute top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(60px,7.5vh)] right-[max(0.75rem,env(safe-area-inset-right,0px))] sm:right-[max(2rem,env(safe-area-inset-right,0px))]'
+      } z-30 min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-[opacity,background-color] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] shadow-lg ${
+        isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
+      }`}
+    >
+      {lyricsHidden ? (
+        <>
+          <Eye className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-white shrink-0" />
+          <span>{t('lyrics.showOverlay')}</span>
+        </>
+      ) : (
+        <>
+          <EyeOff className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-zinc-300 shrink-0" />
+          <span className="hidden min-[400px]:inline">{t('lyrics.hideOverlay')}</span>
+        </>
+      )}
+    </button>
+  );
 
   if (isHtml5VideoActive) {
     return (
-      <div className="relative w-full h-full pointer-events-none max-w-7xl mx-auto px-3.5 sm:px-10 pt-[max(58px,calc(env(safe-area-inset-top,0px)+54px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-10 items-end lg:items-center">
+      <div
+        className={`relative w-full h-full pointer-events-none max-w-7xl mx-auto px-3.5 sm:px-10 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-10 items-end lg:items-center ${stagePadTransition} ${
+          isUiHidden
+            ? fullImmersiveSafePad
+            : 'pt-[max(58px,calc(env(safe-area-inset-top,0px)+54px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))]'
+        }`}
+      >
         {renderVisibilityToggle(false)}
 
         <div
@@ -157,30 +199,32 @@ export function VisualModesStage() {
             lyricsHidden ? 'lg:col-span-12 items-center justify-center' : 'lg:col-span-5 items-center justify-end pb-1'
           } flex flex-col h-full pointer-events-none`}
         >
-          {!isUiHidden && (
-            <div className="pointer-events-auto text-center max-w-xs vybe-glass-subtle rounded-2xl px-4 py-2.5">
-              <h2 className="font-display text-base sm:text-lg font-semibold text-white tracking-tight truncate">
-                {currentTrack.title}
-              </h2>
-              <button
-                type="button"
-                onClick={() =>
-                  navigateTo('artist', {
-                    artistId: currentTrack.artistId || undefined,
-                    artistName: currentTrack.artistName,
-                  })
-                }
-                className="text-xs sm:text-sm text-zinc-300/80 hover:text-white hover:underline underline-offset-2 transition-colors mt-0.5 truncate max-w-full block mx-auto"
-              >
-                {featuredLine}
-              </button>
-              {currentTrack.albumTitle && (
-                <p className="text-[11px] text-zinc-400/80 truncate mt-0.5">
-                  {currentTrack.albumTitle}
-                </p>
-              )}
-            </div>
-          )}
+          <div
+            className={`text-center max-w-xs vybe-glass-subtle rounded-2xl px-4 py-2.5 transition-opacity duration-[380ms] ${
+              isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
+            }`}
+          >
+            <h2 className="font-display text-base sm:text-lg font-semibold text-white tracking-tight truncate">
+              {currentTrack.title}
+            </h2>
+            <button
+              type="button"
+              onClick={() =>
+                navigateTo('artist', {
+                  artistId: currentTrack.artistId || undefined,
+                  artistName: currentTrack.artistName,
+                })
+              }
+              className="text-xs sm:text-sm text-zinc-300/80 hover:text-white hover:underline underline-offset-2 transition-colors mt-0.5 truncate max-w-full block mx-auto"
+            >
+              {featuredLine}
+            </button>
+            {currentTrack.albumTitle && (
+              <p className="text-[11px] text-zinc-400/80 truncate mt-0.5">
+                {currentTrack.albumTitle}
+              </p>
+            )}
+          </div>
         </div>
 
         {!lyricsHidden && (
@@ -193,7 +237,13 @@ export function VisualModesStage() {
   }
 
   return (
-    <div className="relative w-full h-full flex items-center justify-center pl-[max(14px,env(safe-area-inset-left,0px))] pr-[max(14px,env(safe-area-inset-right,0px))] sm:pl-[max(40px,env(safe-area-inset-left,0px))] sm:pr-[max(40px,env(safe-area-inset-right,0px))] pt-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(68px,8.5vh)] sm:pb-[clamp(142px,18.5vh,178px)]">
+    <div
+      className={`relative w-full h-full flex items-center justify-center pl-[max(14px,env(safe-area-inset-left,0px))] pr-[max(14px,env(safe-area-inset-right,0px))] sm:pl-[max(40px,env(safe-area-inset-left,0px))] sm:pr-[max(40px,env(safe-area-inset-right,0px))] ${stagePadTransition} ${
+        isUiHidden
+          ? fullImmersiveSafePad
+          : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+52px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(68px,8.5vh)] sm:pb-[clamp(142px,18.5vh,178px)]'
+      }`}
+    >
       {lyricsHidden && renderVisibilityToggle(false)}
 
       <AnimatePresence mode="wait" initial={false}>

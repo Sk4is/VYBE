@@ -117,9 +117,13 @@ export const EN_TRANSLATIONS = {
   'visibility.auto5s': 'Hide After 5s',
   'visibility.auto5sDesc':
     'Fade controls after 5 seconds of inactivity; restores on mouse move.',
+  'visibility.delay3s': '3 seconds',
+  'visibility.delay5s': '5 seconds',
+  'visibility.delay10s': '10 seconds',
+  'visibility.delay15s': '15 seconds',
   'visibility.manualImmersive': 'Manual Immersive',
   'visibility.manualImmersiveDesc':
-    'Hide nonessential panels until you choose to reveal them.',
+    'Hide navigation, playback controls, and side panels on demand until you restore them.',
 
   'preset.cinematic-minimal.name': 'Cinematic Minimal',
   'preset.cinematic-minimal.tag': 'Top-Center Clock · 3D Carousel · Floating Left Queue',
@@ -337,10 +341,11 @@ export const EN_TRANSLATIONS = {
   'carousel.emptyTitle': 'Your Stage Awaits',
   'carousel.emptyBody':
     'Connect Spotify or search any artist, album, or song to illuminate the stage.',
-  'carousel.connectPromptTitle': 'Connect Spotify to discover your albums',
+  'carousel.connectPromptTitle': 'Connect Spotify to discover your music',
   'carousel.connectCta': 'Connect Spotify',
   'carousel.loadingAlbums': 'Loading your Spotify albums...',
-  'carousel.errorTitle': 'Could not load your Spotify albums',
+  'carousel.loadingMusic': 'Loading your Spotify music...',
+  'carousel.errorTitle': 'Could not load your Spotify music',
   'carousel.retryBtn': 'Retry',
   'carousel.loadingReleases': 'Loading artist discography...',
   'carousel.prevRelease': 'Previous release',
@@ -784,7 +789,15 @@ export const EN_TRANSLATIONS = {
   'settings.clockGlassTransparency': 'Glass transparency',
   'settings.clockBackdropContrast': 'Backdrop contrast',
 
-  'settings.visibilityTitle': 'Interface Visibility & Auto-Hide',
+  'settings.visibilityTitle': 'Immersive Mode',
+  'settings.immersiveSubtitle':
+    'Automatically hide navigation, playback controls, and side overlays after inactivity while centering lyrics, artwork, Canvas, and clock.',
+  'settings.autoHideToggle': 'Auto-hide interface on inactivity',
+  'settings.autoHideToggleDesc':
+    'Hide controls automatically after the selected delay; restores immediately on interaction.',
+  'settings.autoHideDelayTitle': 'Inactivity delay',
+  'settings.autoHideDelayDesc':
+    'Time without pointer, keyboard, or wheel activity before entering full immersion (default 5 seconds).',
   'settings.motionAtmosphereTitle': 'Motion, Atmosphere & Output',
   'settings.bgCanvasIntensity': 'Ambient canvas intensity',
   'settings.bgCanvasIntensityDesc':
@@ -1589,9 +1602,13 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'visibility.auto5s': 'Ocultar tras 5 s',
   'visibility.auto5sDesc':
     'Atenúa los controles tras 5 segundos de inactividad; reaparecen al mover el ratón.',
-  'visibility.manualImmersive': 'Inmersivo manual',
+  'visibility.delay3s': '3 segundos',
+  'visibility.delay5s': '5 segundos',
+  'visibility.delay10s': '10 segundos',
+  'visibility.delay15s': '15 segundos',
+  'visibility.manualImmersive': 'Modo inmersivo manual',
   'visibility.manualImmersiveDesc':
-    'Oculta los paneles secundarios hasta que decidas mostrarlos.',
+    'Oculta la barra superior, controles de reproducción y paneles laterales hasta que decidas mostrarlos.',
 
   'preset.cinematic-minimal.name': 'Minimalista cinematográfico',
   'preset.cinematic-minimal.tag': 'Reloj superior · Carrusel 3D · Cola lateral',
@@ -1809,10 +1826,11 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'carousel.emptyTitle': 'Tu escenario te espera',
   'carousel.emptyBody':
     'Conecta tu cuenta de Spotify o busca cualquier artista, álbum o canción para empezar.',
-  'carousel.connectPromptTitle': 'Conecta Spotify para descubrir tus álbumes',
+  'carousel.connectPromptTitle': 'Conecta Spotify para descubrir tu música',
   'carousel.connectCta': 'Conectar Spotify',
   'carousel.loadingAlbums': 'Cargando tus álbumes de Spotify...',
-  'carousel.errorTitle': 'No pudimos cargar tus álbumes',
+  'carousel.loadingMusic': 'Cargando tu música de Spotify...',
+  'carousel.errorTitle': 'No pudimos cargar tu música de Spotify',
   'carousel.retryBtn': 'Reintentar',
   'carousel.loadingReleases': 'Cargando discografía del artista...',
   'carousel.prevRelease': 'Lanzamiento anterior',
@@ -2260,7 +2278,15 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'settings.clockGlassTransparency': 'Transparencia de cristal',
   'settings.clockBackdropContrast': 'Contraste de fondo',
 
-  'settings.visibilityTitle': 'Visibilidad de la interfaz y ocultación',
+  'settings.visibilityTitle': 'Modo inmersivo',
+  'settings.immersiveSubtitle':
+    'Oculta automáticamente la navegación, controles de reproducción y paneles tras inactividad para centrar letras, carátulas, Canvas y reloj.',
+  'settings.autoHideToggle': 'Ocultar interfaz automáticamente por inactividad',
+  'settings.autoHideToggleDesc':
+    'Oculta los controles tras el tiempo configurado; vuelven al instante al interactuar.',
+  'settings.autoHideDelayTitle': 'Tiempo de inactividad',
+  'settings.autoHideDelayDesc':
+    'Espera sin movimiento, teclado ni scroll antes de ocultar la interfaz (5 segundos por defecto).',
   'settings.motionAtmosphereTitle': 'Movimiento, atmósfera y salida',
   'settings.bgCanvasIntensity': 'Intensidad del lienzo ambiental',
   'settings.bgCanvasIntensityDesc':

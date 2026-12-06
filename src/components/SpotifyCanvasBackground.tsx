@@ -264,7 +264,7 @@ export function SpotifyCanvasBackground() {
     return () => window.removeEventListener('keydown', onEsc);
   }, [controlsOpen]);
 
-  const showControls = canvasModeEnabled && activeView === 'home' && !isUiHidden;
+  const showControls = canvasModeEnabled && activeView === 'home';
   const visible = Boolean(
     trackId &&
       currentTrack?.sourceType === 'spotify' &&
@@ -330,8 +330,8 @@ export function SpotifyCanvasBackground() {
           onMouseLeave={() => setControlsHovered(false)}
           onFocus={() => setControlsFocused(true)}
           onBlur={() => setControlsFocused(false)}
-          className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[64px] right-3 sm:right-6 z-[38] flex flex-col items-end gap-1 transition-opacity duration-300 ${
-            controlsAutoHidden && !controlsOpen
+          className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[64px] right-3 sm:right-6 z-[38] flex flex-col items-end gap-1 transition-opacity duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            (controlsAutoHidden || isUiHidden) && !controlsOpen
               ? 'opacity-0 pointer-events-none'
               : 'opacity-100 pointer-events-auto'
           }`}

@@ -139,6 +139,8 @@ export function LyricsEngine({
     clearManualLyricsSelection,
     updateTrackMetadataOverride,
     isMobileViewport,
+    isUiHidden,
+    setMenuInteracting,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -228,7 +230,17 @@ export function LyricsEngine({
     setManualResults(lyricsState.candidates || []);
   }, [currentTrack?.title, currentTrack?.artistName, lyricsState.candidates]);
 
-  // Observe stage height so distant lines gracefully hide only if out of bounds
+  // Suspend auto-hide while lyrics sync/picker tools are open
+  const isLyricToolOpen = pickerOpen || offsetOpen || syncPickMode;
+  useEffect(() => {
+    if (!isLyricToolOpen) return;
+    setMenuInteracting(true);
+    return () => setMenuInteracting(false);
+  }, [isLyricToolOpen, setMenuInteracting]);
+
+  // Observe stage height & scrolling container height so lyrics dynamically recenter on UI collapse/resize
+  const [scrollContainerHeight, setScrollContainerHeight] = useState<number>(0);
+
   useEffect(() => {
     const el = stageRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
@@ -236,6 +248,22 @@ export function LyricsEngine({
       for (const entry of entries) {
         if (entry.contentRect.height > 0) {
           setStageHeight(entry.contentRect.height);
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [variant, lyricsState.status]);
+
+  useEffect(() => {
+    if (variant !== 'scrolling') return;
+    const el = containerRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const h = Math.round(entry.contentRect.height);
+        if (h > 0) {
+          setScrollContainerHeight((prev) => (Math.abs(prev - h) > 2 ? h : prev));
         }
       }
     });
@@ -365,9 +393,10 @@ export function LyricsEngine({
     const activeEl = lineRefs.current[activeIndex];
     if (!activeEl) return;
 
+    const centerRatio = isUiHidden ? 0.5 : 0.44;
     const targetTop =
       activeEl.offsetTop -
-      container.clientHeight * 0.4 +
+      container.clientHeight * centerRatio +
       activeEl.clientHeight / 2;
 
     animateScrollTo(container, targetTop, tweenMs);
@@ -376,6 +405,8 @@ export function LyricsEngine({
     activeIndex,
     manualScrolling,
     syncPickMode,
+    isUiHidden,
+    scrollContainerHeight,
     settings.reducedMotion,
     settings.lyricsFontSize,
     settings.lyricsCustomScale,
@@ -390,9 +421,10 @@ export function LyricsEngine({
     const targetIdx = Math.max(0, activeIndex);
     const activeEl = lineRefs.current[targetIdx];
     if (container && activeEl) {
+      const centerRatio = isUiHidden ? 0.5 : 0.44;
       const targetTop =
         activeEl.offsetTop -
-        container.clientHeight * 0.4 +
+        container.clientHeight * centerRatio +
         activeEl.clientHeight / 2;
       animateScrollTo(container, targetTop, settings.reducedMotion ? 0 : 420);
     }
@@ -554,7 +586,10 @@ export function LyricsEngine({
     const chosenLine = lines?.[selectedSyncLineIdx];
 
     return (
-      <div className="absolute bottom-12 right-2 left-2 sm:left-auto sm:right-3 sm:w-[376px] max-h-[75dvh] overflow-y-auto vybe-scroll z-40 vybe-glass rounded-2xl p-3.5 space-y-3 shadow-2xl">
+      <div
+        data-immersive-suspend="true"
+        className="absolute bottom-12 right-2 left-2 sm:left-auto sm:right-3 sm:w-[376px] max-h-[75dvh] overflow-y-auto vybe-scroll z-40 vybe-glass rounded-2xl p-3.5 space-y-3 shadow-2xl"
+      >
         <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2">
           <div>
             <p className="text-xs font-semibold text-white">
@@ -687,7 +722,13 @@ export function LyricsEngine({
 
   const renderPickerModal = () =>
     pickerOpen && (
-      <div className="absolute inset-x-2 top-2 bottom-2 sm:inset-4 max-h-[82dvh] z-40 max-w-[95vw] mx-auto vybe-glass rounded-2xl p-3.5 sm:p-5 flex flex-col gap-3 shadow-2xl overflow-hidden">
+      <div
+        data-immersive-suspend="true"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('lyrics.pickerModalTitle')}
+        className="absolute inset-x-2 top-2 bottom-2 sm:inset-4 max-h-[82dvh] z-40 max-w-[95vw] mx-auto vybe-glass rounded-2xl p-3.5 sm:p-5 flex flex-col gap-3 shadow-2xl overflow-hidden"
+      >
         <div className="flex items-center justify-between gap-2 border-b border-white/10 pb-2.5">
           <div>
             <h3 className="font-display text-sm font-semibold text-white">
@@ -813,6 +854,8 @@ export function LyricsEngine({
     );
 
   const isCanvasVariant = variant === 'dimensional-3d';
+  const hideLyricsChrome =
+    isUiHidden && !offsetOpen && !pickerOpen && !syncPickMode;
 
   if (!currentTrack) {
     return (
@@ -884,7 +927,16 @@ export function LyricsEngine({
           <p className="text-xs text-zinc-300 leading-relaxed">
             {lyricsState.errorMessage || t('lyrics.providerUnavailable')}
           </p>
-          {renderUtilityControls()}
+          <div
+            aria-hidden={hideLyricsChrome}
+            className={`transition-[opacity,max-height] duration-[380ms] overflow-hidden ${
+              hideLyricsChrome
+                ? 'max-h-0 opacity-0 pt-0 pointer-events-none'
+                : 'max-h-20 opacity-100 pt-1'
+            }`}
+          >
+            {renderUtilityControls()}
+          </div>
         </div>
         {renderPickerModal()}
       </div>
@@ -900,7 +952,14 @@ export function LyricsEngine({
     const plainLines = lyricsState.plainLyrics.split(/\r?\n/).filter(Boolean);
     return (
       <div className="relative w-full h-full flex flex-col min-h-0 overflow-hidden">
-        <div className="px-3 sm:px-6 pt-1.5 pb-1 flex flex-wrap items-center justify-between gap-2 shrink-0">
+        <div
+          aria-hidden={hideLyricsChrome}
+          className={`flex flex-wrap items-center justify-between gap-2 shrink-0 overflow-hidden transition-[max-height,opacity,padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            hideLyricsChrome
+              ? 'max-h-0 opacity-0 pt-0 pb-0 px-3 sm:px-6 pointer-events-none'
+              : 'max-h-20 opacity-100 pt-1.5 pb-1 px-3 sm:px-6'
+          }`}
+        >
           <span className="text-[11px] font-medium text-zinc-400">
             {t('lyrics.plainHeader', { source: lyricsState.source || 'LRCLIB' })}
           </span>
@@ -959,7 +1018,16 @@ export function LyricsEngine({
                   artist: currentTrack.artistName,
                 })}
           </p>
-          <div className="pt-1">{renderUtilityControls()}</div>
+          <div
+            aria-hidden={hideLyricsChrome}
+            className={`transition-[opacity,max-height] duration-[380ms] overflow-hidden ${
+              hideLyricsChrome
+                ? 'max-h-0 opacity-0 pt-0 pointer-events-none'
+                : 'max-h-20 opacity-100 pt-1'
+            }`}
+          >
+            {renderUtilityControls()}
+          </div>
         </div>
         {renderPickerModal()}
       </div>
@@ -1485,7 +1553,12 @@ export function LyricsEngine({
         {/* Dedicated Non-Overlapping Bottom Sync Toolbar */}
         <div
           data-testid="lyrics-sync-toolbar"
-          className="shrink-0 pt-2 pb-1 px-3 flex items-center justify-center z-30"
+          aria-hidden={hideLyricsChrome}
+          className={`shrink-0 flex items-center justify-center z-30 overflow-hidden transition-[max-height,opacity,padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            hideLyricsChrome
+              ? 'max-h-0 opacity-0 pt-0 pb-0 px-3 pointer-events-none'
+              : 'max-h-20 opacity-100 pt-2 pb-1 px-3'
+          }`}
         >
           {renderUtilityControls()}
         </div>
@@ -1541,7 +1614,7 @@ export function LyricsEngine({
         onWheel={() => setManualScrolling(true)}
         onTouchMove={() => setManualScrolling(true)}
         data-testid="lyrics-scrolling-container"
-        className="flex-1 overflow-y-auto overflow-x-hidden lyrics-scroll-container px-2 sm:px-5 py-[7dvh] sm:py-[16vh] space-y-2.5 sm:space-y-4.5"
+        className="flex-1 overflow-y-auto overflow-x-hidden lyrics-scroll-container px-2 sm:px-5 py-[14dvh] sm:py-[22vh] space-y-2.5 sm:space-y-4.5"
         style={{
           maskImage:
             'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.82) 10%, black 18%, black 82%, rgba(0,0,0,0.82) 90%, transparent 100%)',
@@ -1653,7 +1726,12 @@ export function LyricsEngine({
       {/* Dedicated Non-Overlapping Bottom Sync Toolbar (above playback bar) */}
       <div
         data-testid="lyrics-sync-toolbar"
-        className="shrink-0 pt-1.5 pb-1 px-2 sm:px-3 flex flex-wrap items-center justify-between gap-2 z-30"
+        aria-hidden={hideLyricsChrome}
+        className={`shrink-0 flex flex-wrap items-center justify-between gap-2 z-30 overflow-hidden transition-[max-height,opacity,padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+          hideLyricsChrome
+            ? 'max-h-0 opacity-0 pt-0 pb-0 px-2 sm:px-3 pointer-events-none'
+            : 'max-h-20 opacity-100 pt-1.5 pb-1 px-2 sm:px-3'
+        }`}
       >
         <div>
           {manualScrolling && (

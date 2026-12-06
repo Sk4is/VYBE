@@ -33,6 +33,7 @@ export function DraggablePanel({
     updateModuleGeometry,
     activeClockConfig,
     updateClockConfig,
+    isUiHidden,
   } = useVybe();
 
   const editorCtx = useLayoutEditorContext();
@@ -257,9 +258,15 @@ export function DraggablePanel({
     });
   };
 
+  const hasCustomDesktopGeom = Boolean(
+    settings.layoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
+  );
   const hasCustomMobileGeom = Boolean(
     settings.mobileLayoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
   );
+  const hasCustomGeom = isMobileViewport
+    ? hasCustomMobileGeom
+    : hasCustomDesktopGeom;
   const useMobileBottomDock =
     (isMobileViewport || isShortLandscape) &&
     !isEditingLayout &&
@@ -311,6 +318,40 @@ export function DraggablePanel({
   const responsiveMinHeightStyle =
     moduleId === 'controls' ? 'max-content' : undefined;
 
+  const clockGeom = getModuleGeometry('clock');
+  let immersiveShiftY = '';
+  if (
+    isUiHidden &&
+    !isEditingLayout &&
+    !hasCustomGeom &&
+    settings.visualMode === 'normal'
+  ) {
+    const isCenterpiece =
+      moduleId === 'carousel' ||
+      moduleId === 'aetherStage' ||
+      moduleId === 'nocturneStage' ||
+      moduleId === 'orbit';
+    const isSideClockDesktop =
+      !isMobileViewport && (clockGeom.xPct < 35 || clockGeom.xPct > 65);
+
+    if (isCenterpiece) {
+      if (isSideClockDesktop) {
+        const shiftDvh = Number((50 - geom.yPct).toFixed(2));
+        if (Math.abs(shiftDvh) > 0.2) {
+          immersiveShiftY = ` translateY(${shiftDvh}dvh)`;
+        }
+      } else {
+        immersiveShiftY = ' translateY(4.5dvh)';
+      }
+    } else if (moduleId === 'clock' && !isSideClockDesktop) {
+      immersiveShiftY = ' translateY(3.5dvh)';
+    }
+  }
+
+  const baseTransform = useMobileBottomDock
+    ? 'translate(-50%, 0)'
+    : 'translate(-50%, -50%)';
+
   return (
     <div
       data-layout-module={moduleId}
@@ -332,9 +373,7 @@ export function DraggablePanel({
               : `${hPct}%`,
         minHeight:
           moduleId === 'controls' ? responsiveMinHeightStyle : undefined,
-        transform: useMobileBottomDock
-          ? 'translate(-50%, 0)'
-          : 'translate(-50%, -50%)',
+        transform: `${baseTransform}${immersiveShiftY}`,
         zIndex: isEditingLayout
           ? dragging || resizing
             ? 55
@@ -343,7 +382,11 @@ export function DraggablePanel({
               : zIndex
           : zIndex,
       }}
-      className={`fixed transition-[box-shadow] duration-200 ${
+      className={`fixed ${
+        settings.reducedMotion
+          ? 'transition-[box-shadow] duration-200'
+          : 'transition-[transform,box-shadow] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]'
+      } ${
         isEditingLayout
           ? `pointer-events-auto cursor-grab active:cursor-grabbing rounded-2xl ${
               hasCollision

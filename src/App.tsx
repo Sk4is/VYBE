@@ -1,6 +1,6 @@
 import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Database, ExternalLink, Eye, Info, MonitorSpeaker, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
-import { useEffect } from 'react';
+import { useEffect, useRef } from 'react';
 import { AccountModal } from './components/AccountModal';
 import { AetherStage } from './components/AetherStage';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
@@ -60,7 +60,7 @@ function ModularHomeStage() {
     (m) => m !== 'progress' && m !== 'controls'
   );
 
-  const fadeClass = `transition-opacity duration-500 ease-out ${
+  const fadeClass = `transition-opacity duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
     isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
   }`;
 
@@ -101,7 +101,7 @@ function ModularHomeStage() {
       case 'carousel':
         return (
           <DraggablePanel key="carousel" moduleId="carousel" zIndex={24}>
-            <div className={`w-full h-full ${fadeClass}`}>
+            <div className="w-full h-full">
               <AlbumCarousel3D embedded />
             </div>
           </DraggablePanel>
@@ -109,7 +109,7 @@ function ModularHomeStage() {
       case 'aetherStage':
         return (
           <DraggablePanel key="aetherStage" moduleId="aetherStage" zIndex={24}>
-            <div className={`w-full h-full ${fadeClass}`}>
+            <div className="w-full h-full">
               <AetherStage />
             </div>
           </DraggablePanel>
@@ -121,7 +121,7 @@ function ModularHomeStage() {
             moduleId="nocturneStage"
             zIndex={24}
           >
-            <div className={`w-full h-full ${fadeClass}`}>
+            <div className="w-full h-full">
               <NocturneStage />
             </div>
           </DraggablePanel>
@@ -129,7 +129,7 @@ function ModularHomeStage() {
       case 'orbit':
         return (
           <DraggablePanel key="orbit" moduleId="orbit" zIndex={24}>
-            <div className={`w-full h-full ${fadeClass}`}>
+            <div className="w-full h-full">
               <OrbitPlayer />
             </div>
           </DraggablePanel>
@@ -223,10 +223,12 @@ function VybeShell() {
     goBack,
     navigateTo,
     isUiHidden,
+    autoHideDelayMs,
     isEditingLayout,
     setIsEditingLayout,
     revealControls,
     hideControlsManually,
+    toggleUiHidden,
     togglePlay,
     playbackError,
     clearPlaybackError,
@@ -237,6 +239,7 @@ function VybeShell() {
     isQueueOpen,
     isMobileViewport,
   } = useVybe();
+  const stageTapRef = useRef<{ x: number; y: number; pointerType: string } | null>(null);
   const { t, presetCopy } = useTranslation();
 
   const presetMeta =
@@ -274,16 +277,8 @@ function VybeShell() {
         } else if (isUiHidden) {
           revealControls();
         }
-      } else if (
-        (e.key === 'i' || e.key === 'I') &&
-        settings.visibilityMode === 'manual-immersive' &&
-        !isEditingLayout
-      ) {
-        if (isUiHidden) {
-          revealControls();
-        } else {
-          hideControlsManually();
-        }
+      } else if ((e.key === 'i' || e.key === 'I') && !isEditingLayout && activeView !== 'settings') {
+        toggleUiHidden();
       }
     };
 
@@ -293,12 +288,12 @@ function VybeShell() {
     togglePlay,
     isUiHidden,
     isEditingLayout,
+    activeView,
     previewLayoutPreset,
     cancelPreviewLayoutPreset,
     setIsEditingLayout,
     revealControls,
-    hideControlsManually,
-    settings.visibilityMode,
+    toggleUiHidden,
   ]);
 
   const renderMainStage = () => {
@@ -344,12 +339,48 @@ function VybeShell() {
         : 'home-modular'
       : `view-${activeView}`;
 
-  const playbackFadeClass = `transition-opacity duration-500 ease-out ${
-    isUiHidden ? '!opacity-0 !pointer-events-none' : 'opacity-100'
+  const playbackFadeClass = `transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+    isUiHidden ? '!opacity-0 translate-y-3 !pointer-events-none' : 'opacity-100 translate-y-0'
   }`;
+
+  const interactiveTapExclusionSelector =
+    'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="dialog"], [data-no-immersive="true"]';
 
   return (
     <div
+      onPointerDown={(e) => {
+        if (isEditingLayout || activeView === 'settings') {
+          stageTapRef.current = null;
+          return;
+        }
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(interactiveTapExclusionSelector)) {
+          stageTapRef.current = null;
+          return;
+        }
+        stageTapRef.current = {
+          x: e.clientX,
+          y: e.clientY,
+          pointerType: e.pointerType,
+        };
+      }}
+      onClick={(e) => {
+        const start = stageTapRef.current;
+        stageTapRef.current = null;
+        if (!start || isEditingLayout || activeView === 'settings') return;
+        if (Math.hypot(e.clientX - start.x, e.clientY - start.y) > 10) return;
+        const target = e.target as HTMLElement | null;
+        if (target?.closest(interactiveTapExclusionSelector)) return;
+        if (isUiHidden) {
+          revealControls();
+        } else if (
+          start.pointerType === 'touch' ||
+          isMobileViewport ||
+          settings.visibilityMode === 'manual-immersive'
+        ) {
+          hideControlsManually();
+        }
+      }}
       className={`relative w-full h-[100dvh] overflow-hidden bg-[#040509] ${
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
@@ -412,10 +443,10 @@ function VybeShell() {
 
         {/* Top Navigation Bar (fixed top-0 z-30, fades smoothly on Auto-Hide) */}
         <div
-          className={`fixed top-0 inset-x-0 z-30 transition-opacity duration-500 ease-out ${
+          className={`fixed top-0 inset-x-0 z-30 transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
             isUiHidden
-              ? 'opacity-0 pointer-events-none'
-              : 'opacity-100 pointer-events-auto'
+              ? 'opacity-0 -translate-y-3 pointer-events-none'
+              : 'opacity-100 translate-y-0 pointer-events-auto'
           }`}
         >
           <ErrorBoundary sectionName="Navigation" compact>
@@ -426,8 +457,8 @@ function VybeShell() {
         {/* Discreet Floating Back Button below Header (only when backward navigation is available) */}
         {canGoBack && activeView !== 'home' && isNormalMode && (
           <div
-            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(64px,calc(env(safe-area-inset-top,0px)+58px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] sm:left-[max(1.75rem,env(safe-area-inset-left,0px))] z-[31] pointer-events-none transition-opacity duration-500 ease-out ${
-              isUiHidden ? 'opacity-0' : 'opacity-100'
+            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(64px,calc(env(safe-area-inset-top,0px)+58px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] sm:left-[max(1.75rem,env(safe-area-inset-left,0px))] z-[31] pointer-events-none transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isUiHidden ? 'opacity-0 -translate-y-2' : 'opacity-100 translate-y-0'
             }`}
           >
             <button
@@ -482,10 +513,10 @@ function VybeShell() {
         {/* Queue Overlay: Left Floating Panel on Desktop Canvas+Lyrics, or Full Responsive Drawer on Mobile */}
         {(showDesktopOuterQueueLayer || showMobileQueueDrawer) && (
           <div
-            className={`transition-opacity duration-500 ease-out ${
+            className={`transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               isUiHidden
-                ? 'opacity-0 pointer-events-none'
-                : 'opacity-100 pointer-events-auto'
+                ? 'opacity-0 -translate-x-3 pointer-events-none'
+                : 'opacity-100 translate-x-0 pointer-events-auto'
             }`}
           >
             <ErrorBoundary
@@ -617,13 +648,13 @@ function VybeShell() {
         </div>
       )}
 
-      {/* Accessible Exit from Manual Immersive Mode */}
-      {isUiHidden && settings.visibilityMode === 'manual-immersive' && (
+      {/* Accessible Exit from Manual Immersive Mode (hidden at rest, appears on hover/keyboard focus) */}
+      {isUiHidden && autoHideDelayMs === 0 && (
         <button
           type="button"
           onClick={revealControls}
           aria-label={t('nav.showControls')}
-          className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom,0px))] left-4 sm:left-6 z-40 min-h-[44px] flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium text-zinc-200 vybe-glass-subtle opacity-80 hover:opacity-100 hover:bg-white/15 transition-all"
+          className="fixed bottom-[max(1.5rem,env(safe-area-inset-bottom,0px))] left-4 sm:left-6 z-40 min-h-[44px] flex items-center gap-2 px-4 py-2 rounded-full text-xs font-medium text-zinc-200 vybe-glass-subtle opacity-0 hover:opacity-95 focus-visible:opacity-100 transition-opacity duration-200"
         >
           <Eye className="w-3.5 h-3.5" />
           <span>{t('nav.showControls')}</span>

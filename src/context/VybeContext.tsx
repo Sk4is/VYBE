@@ -38,8 +38,7 @@ import {
   transferSpotifyPlayback,
 } from '../services/spotifyProvider';
 import {
-  buildPersonalizedCarouselSelection,
-  buildPersonalizedSongCarouselSelection,
+  buildUnifiedCarouselSelection,
   CarouselSourceBucket,
   DiscoveryAlbumCandidate,
   pickNextCarouselReserveCandidate,
@@ -91,7 +90,6 @@ import {
   BackgroundMode,
   CanvasBackgroundMode,
   CanvasLayout,
-  CarouselContentType,
   CarouselDiscoveryMode,
   ClockConfig,
   HomeSurfaceMode,
@@ -537,11 +535,13 @@ function normalizeVybeSettings(
       parsed.visibilityMode === 'always' ||
       parsed.visibilityMode === 'auto-3s' ||
       parsed.visibilityMode === 'auto-5s' ||
+      parsed.visibilityMode === 'auto-10s' ||
+      parsed.visibilityMode === 'auto-15s' ||
       parsed.visibilityMode === 'manual-immersive'
     ) {
       visibilityMode = parsed.visibilityMode;
     } else if (parsed.visibilityMode === 'auto-hide') {
-      visibilityMode = 'auto-3s';
+      visibilityMode = 'auto-5s';
     }
 
     let backgroundMode: BackgroundMode =
@@ -792,7 +792,7 @@ function normalizeVybeSettings(
         ? parsed.carouselMode
         : 'personalized';
 
-    const validCarouselContentType: CarouselContentType =
+    const validCarouselContentType =
       parsed.carouselContentType === 'songs' ? 'songs' : 'albums';
 
     const validLibraryPlaylistSort: LibraryPlaylistSortMode =
@@ -1316,8 +1316,10 @@ interface VybeContextValue {
 
   // Interface Visibility
   isUiHidden: boolean;
+  autoHideDelayMs: number;
   revealControls: () => void;
   hideControlsManually: () => void;
+  toggleUiHidden: () => void;
   setMenuInteracting: (interacting: boolean) => void;
 
   // Multi-User Account, Session & Migration
@@ -1873,6 +1875,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (controller.signal.aborted || carouselPoolReqSeqRef.current !== reqSeq) {
         return;
       }
+      const poolTracks = [
+        ...(pool.preferenceTracks || []),
+        ...(pool.libraryTracks || []),
+        ...(pool.discoveryTracks || []),
+      ];
+      if (poolTracks.length > 0) {
+        registerTracks(poolTracks);
+      }
       setCarouselPool(pool);
     } catch (err) {
       if (controller.signal.aborted || carouselPoolReqSeqRef.current !== reqSeq) {
@@ -1887,6 +1897,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           try {
             const retriedPool = await fetchSpotifyCarouselPool(true, controller.signal);
             if (!controller.signal.aborted && carouselPoolReqSeqRef.current === reqSeq) {
+              const retriedTracks = [
+                ...(retriedPool.preferenceTracks || []),
+                ...(retriedPool.libraryTracks || []),
+                ...(retriedPool.discoveryTracks || []),
+              ];
+              if (retriedTracks.length > 0) {
+                registerTracks(retriedTracks);
+              }
               setCarouselPool(retriedPool);
               setCarouselPoolError(null);
             }
@@ -1922,7 +1940,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setCarouselPoolLoading(false);
       }
     }
-  }, []);
+  }, [registerTracks]);
 
   const refreshHomeFeed = useCallback(
     async (force = false) => {
@@ -2771,9 +2789,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const baseCarouselSelection = useMemo(() => {
-    const contentType: CarouselContentType =
-      effectiveSettings.carouselContentType === 'songs' ? 'songs' : 'albums';
-    const commonParams = {
+    return buildUnifiedCarouselSelection({
       mode: effectiveSettings.carouselMode,
       carouselPool,
       homeFeed,
@@ -2784,18 +2800,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       recentlyShownIds: sessionRecentCarouselIds,
       sessionSeed: carouselSessionSeed,
       spotifyAuthenticated: Boolean(spotifyStatus?.authenticated),
-    };
-    return contentType === 'songs'
-      ? buildPersonalizedSongCarouselSelection({
-          ...commonParams,
-          targetCount: 16,
-        })
-      : buildPersonalizedCarouselSelection({
-          ...commonParams,
-          targetCount: 14,
-        });
+      targetCount: 16,
+    });
   }, [
-    effectiveSettings.carouselContentType,
     effectiveSettings.carouselMode,
     carouselPool,
     homeFeed,
@@ -2833,7 +2840,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       .filter((e) => e.id.startsWith('sp-alb-') || e.id.startsWith('sp-trk-'))
       .map((e) => e.id);
     if (shownRealIds.length > 0 && spotifyStatus?.authenticated) {
-      const sig = `${user?.id || 'anon'}::${spotifyStatus?.userId || 'no-sp'}::${effectiveSettings.carouselContentType || 'albums'}::${carouselSessionSeed}::${shownRealIds.join(',')}`;
+      const sig = `${user?.id || 'anon'}::${spotifyStatus?.userId || 'no-sp'}::unified::${carouselSessionSeed}::${shownRealIds.join(',')}`;
       if (lastRecordedCarouselSigRef.current !== sig) {
         lastRecordedCarouselSigRef.current = sig;
         recordShownCarouselAlbumIds(
@@ -2848,7 +2855,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     user?.id,
     spotifyStatus?.authenticated,
     spotifyStatus?.userId,
-    effectiveSettings.carouselContentType,
     carouselSessionSeed,
   ]);
 
@@ -2935,7 +2941,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     spotifyStatus?.userId,
   ]);
 
-  // Keep carouselIndex anchored on the active track's release whenever the active track or content mode changes
+  // Keep carouselIndex anchored on the active track's release whenever the active track changes
   useEffect(() => {
     if (!currentTrack) {
       lastSyncedCarouselTrackIdRef.current = null;
@@ -2945,8 +2951,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
-    const activeIdx = carouselEntries.findIndex((e) => e.isCurrentRelease);
-    const syncKey = `${currentTrack.id}::${effectiveSettings.carouselContentType || 'albums'}`;
+    let activeIdx = carouselEntries.findIndex((e) => e.isCurrentRelease);
+    if (activeIdx === -1) {
+      activeIdx = carouselEntries.findIndex(
+        (e) =>
+          (e.track && e.track.id === currentTrack.id) ||
+          (currentTrack.albumId && e.spotifyAlbum?.id === currentTrack.albumId)
+      );
+    }
+    const syncKey = currentTrack.id;
     if (lastSyncedCarouselTrackIdRef.current !== syncKey) {
       lastSyncedCarouselTrackIdRef.current = syncKey;
       setCarouselIndex(activeIdx !== -1 ? activeIdx : 0);
@@ -2958,7 +2971,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [
     currentTrack?.id,
-    effectiveSettings.carouselContentType,
+    currentTrack?.albumId,
     carouselEntries,
     carouselIndex,
   ]);
@@ -7142,15 +7155,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       ? 3000
       : effectiveSettings.visibilityMode === 'auto-5s'
         ? 5000
-        : 0;
+        : effectiveSettings.visibilityMode === 'auto-10s'
+          ? 10000
+          : effectiveSettings.visibilityMode === 'auto-15s'
+            ? 15000
+            : 0;
+
+  const hasBlockingOverlay = Boolean(
+    authModalOpen ||
+      accountModalOpen ||
+      pendingUnsavedAction ||
+      pendingLocalMigration
+  );
+
+  const manualHideTimestampRef = useRef<number>(0);
 
   useEffect(() => {
-    if (autoHideDelayMs === 0 || isEditingLayout) {
+    if (autoHideDelayMs === 0 || isEditingLayout || hasBlockingOverlay || activeView === 'settings') {
       setAutoHidden(false);
       return;
     }
 
     let timeoutId: number | null = null;
+    let draggingSlider = false;
 
     const isInputFocused = () => {
       const el = document.activeElement;
@@ -7164,22 +7191,64 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       );
     };
 
-    const scheduleHide = () => {
-      if (timeoutId !== null) window.clearTimeout(timeoutId);
+    const isSuspended = () => {
       if (
         menuInteracting ||
-        isEditingLayout ||
-        activeView === 'settings' ||
+        draggingSlider ||
         isInputFocused()
       ) {
+        return true;
+      }
+      if (typeof document !== 'undefined') {
+        const blockingEl = document.querySelector(
+          '[role="dialog"]:not([data-allow-immersive="true"]), [aria-modal="true"]:not([data-allow-immersive="true"]), [data-portal-menu="true"], [data-immersive-suspend="true"], [data-queue-interacting="true"]'
+        );
+        if (blockingEl) return true;
+      }
+      return false;
+    };
+
+    const scheduleHide = () => {
+      if (timeoutId !== null) window.clearTimeout(timeoutId);
+      if (isSuspended()) {
         setAutoHidden(false);
         return;
       }
       timeoutId = window.setTimeout(() => {
-        if (!isInputFocused() && !isEditingLayout) {
+        if (!isSuspended()) {
           setAutoHidden(true);
+        } else {
+          scheduleHide();
         }
       }, autoHideDelayMs);
+    };
+
+    const handlePointerMove = () => {
+      if (performance.now() - manualHideTimestampRef.current < 450) {
+        return;
+      }
+      setAutoHidden(false);
+      scheduleHide();
+    };
+
+    const handlePointerDown = (e: PointerEvent) => {
+      const target = e.target as HTMLElement | null;
+      if (
+        target?.closest(
+          'input[type="range"], [role="slider"], [data-seek-bar="true"]'
+        )
+      ) {
+        draggingSlider = true;
+      }
+      setAutoHidden(false);
+      scheduleHide();
+    };
+
+    const handlePointerUp = () => {
+      if (draggingSlider) {
+        draggingSlider = false;
+      }
+      scheduleHide();
     };
 
     const handleActivity = () => {
@@ -7187,21 +7256,33 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       scheduleHide();
     };
 
+    const handleFocusChange = () => {
+      scheduleHide();
+    };
+
     scheduleHide();
 
-    window.addEventListener('pointermove', handleActivity, { passive: true });
-    window.addEventListener('pointerdown', handleActivity, { passive: true });
+    window.addEventListener('pointermove', handlePointerMove, { passive: true });
+    window.addEventListener('pointerdown', handlePointerDown, { passive: true });
+    window.addEventListener('pointerup', handlePointerUp, { passive: true });
+    window.addEventListener('pointercancel', handlePointerUp, { passive: true });
     window.addEventListener('keydown', handleActivity);
     window.addEventListener('wheel', handleActivity, { passive: true });
+    window.addEventListener('focusin', handleFocusChange);
+    window.addEventListener('focusout', handleFocusChange);
 
     return () => {
       if (timeoutId !== null) window.clearTimeout(timeoutId);
-      window.removeEventListener('pointermove', handleActivity);
-      window.removeEventListener('pointerdown', handleActivity);
+      window.removeEventListener('pointermove', handlePointerMove);
+      window.removeEventListener('pointerdown', handlePointerDown);
+      window.removeEventListener('pointerup', handlePointerUp);
+      window.removeEventListener('pointercancel', handlePointerUp);
       window.removeEventListener('keydown', handleActivity);
       window.removeEventListener('wheel', handleActivity);
+      window.removeEventListener('focusin', handleFocusChange);
+      window.removeEventListener('focusout', handleFocusChange);
     };
-  }, [autoHideDelayMs, menuInteracting, isEditingLayout, activeView]);
+  }, [autoHideDelayMs, menuInteracting, isEditingLayout, activeView, hasBlockingOverlay]);
 
   const revealControls = useCallback(() => {
     setAutoHidden(false);
@@ -7209,19 +7290,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const hideControlsManually = useCallback(() => {
-    if (effectiveSettings.visibilityMode === 'manual-immersive' && !isEditingLayout) {
+    if (isEditingLayout) return;
+    manualHideTimestampRef.current = performance.now();
+    if (autoHideDelayMs > 0) {
+      setAutoHidden(true);
+    } else {
       setManualHidden(true);
     }
-  }, [effectiveSettings.visibilityMode, isEditingLayout]);
+  }, [autoHideDelayMs, isEditingLayout]);
 
-  const isUiHidden = isEditingLayout
-    ? false
-    : effectiveSettings.visibilityMode === 'auto-3s' ||
-        effectiveSettings.visibilityMode === 'auto-5s'
-      ? autoHidden
-      : effectiveSettings.visibilityMode === 'manual-immersive'
-        ? manualHidden
-        : false;
+  const isUiHidden =
+    isEditingLayout || hasBlockingOverlay || activeView === 'settings'
+      ? false
+      : autoHideDelayMs > 0
+        ? autoHidden
+        : manualHidden;
+
+  const toggleUiHidden = useCallback(() => {
+    if (isUiHidden) {
+      revealControls();
+    } else {
+      hideControlsManually();
+    }
+  }, [isUiHidden, revealControls, hideControlsManually]);
 
   const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
 
@@ -8109,8 +8200,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     toggleVideoWindowHidden,
     toggleVideoWindowMinimized,
     isUiHidden,
+    autoHideDelayMs,
     revealControls,
     hideControlsManually,
+    toggleUiHidden,
     setMenuInteracting,
     user,
     authLoading,

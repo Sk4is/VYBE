@@ -541,7 +541,7 @@ export function TopBar() {
                         <span className="truncate">{t('nav.editLayout')}</span>
                       </button>
 
-                      {settings.visibilityMode === 'manual-immersive' && (
+                      {activeView !== 'settings' && !isEditingLayout && (
                         <button
                           type="button"
                           onClick={() => {
@@ -815,7 +815,7 @@ export function TopBar() {
             </button>
           )}
 
-          {settings.visibilityMode === 'manual-immersive' && !isEditingLayout && (
+          {activeView !== 'settings' && !isEditingLayout && (
             <button
               type="button"
               onClick={hideControlsManually}

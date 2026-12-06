@@ -12,6 +12,8 @@ export type VisibilityMode =
   | 'always'
   | 'auto-3s'
   | 'auto-5s'
+  | 'auto-10s'
+  | 'auto-15s'
   | 'manual-immersive';
 
 export type ClockFormat = '12h' | '24h';

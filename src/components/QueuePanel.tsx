@@ -617,9 +617,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   const minMovableContextIdx = activeQueueIdx >= 0 ? activeQueueIdx + 1 : 0;
 
+  const [queueHovered, setQueueHovered] = useState(false);
+
   const panelCard = (
     <aside
       data-testid="queue-panel"
+      data-queue-interacting={queueHovered || Boolean(menuTarget) ? 'true' : undefined}
+      onPointerEnter={() => setQueueHovered(true)}
+      onPointerLeave={() => setQueueHovered(false)}
       aria-label={t('queue.title')}
       className={`@container w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto min-w-0 ${
         embedded

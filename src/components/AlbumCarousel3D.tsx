@@ -5,7 +5,6 @@ import {
   Heart,
   ListPlus,
   Loader2,
-  Music2,
   Play,
   RefreshCw,
   Search,
@@ -55,11 +54,9 @@ export function AlbumCarousel3D({
     toggleFavoriteTrack,
     addToQueue,
     settings,
-    updateSettings,
+    isUiHidden,
   } = useVybe();
   const { t } = useTranslation();
-
-  const contentType = settings.carouselContentType === 'songs' ? 'songs' : 'albums';
 
   const total = carouselEntries.length;
   const safeIndex = total > 0 ? carouselIndex % total : 0;
@@ -166,97 +163,30 @@ export function AlbumCarousel3D({
     }
   };
 
-  const modeTogglePill = (
-    <div
-      role="tablist"
-      aria-label={t('panel.carousel')}
-      className="inline-flex items-center p-[3px] rounded-full vybe-liquid-glass-pill mb-2 z-30"
-    >
-      <button
-        type="button"
-        role="tab"
-        aria-selected={contentType === 'albums'}
-        onClick={() => updateSettings({ carouselContentType: 'albums' })}
-        className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] transition-colors whitespace-nowrap ${
-          contentType === 'albums'
-            ? 'text-white font-semibold'
-            : 'text-white/62 font-medium hover:text-white/90'
-        }`}
-      >
-        {contentType === 'albums' && (
-          <motion.span
-            layoutId="carousel-mode-pill"
-            transition={
-              settings.reducedMotion
-                ? { duration: 0 }
-                : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
-            }
-            aria-hidden="true"
-            className="absolute inset-0 rounded-full bg-white/[0.15] border border-white/[0.24] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_10px_rgba(0,0,0,0.25)] pointer-events-none"
-          />
-        )}
-        <Disc3 className="relative z-10 w-3 h-3 shrink-0" />
-        <span className="relative z-10">{t('carousel.modeAlbums')}</span>
-      </button>
-      <button
-        type="button"
-        role="tab"
-        aria-selected={contentType === 'songs'}
-        onClick={() => updateSettings({ carouselContentType: 'songs' })}
-        className={`relative flex items-center gap-1.5 px-3.5 py-1.5 rounded-full text-[11px] transition-colors whitespace-nowrap ${
-          contentType === 'songs'
-            ? 'text-white font-semibold'
-            : 'text-white/62 font-medium hover:text-white/90'
-        }`}
-      >
-        {contentType === 'songs' && (
-          <motion.span
-            layoutId="carousel-mode-pill"
-            transition={
-              settings.reducedMotion
-                ? { duration: 0 }
-                : { duration: 0.24, ease: [0.22, 1, 0.36, 1] }
-            }
-            aria-hidden="true"
-            className="absolute inset-0 rounded-full bg-white/[0.15] border border-white/[0.24] shadow-[inset_0_1px_0_rgba(255,255,255,0.28),0_2px_10px_rgba(0,0,0,0.25)] pointer-events-none"
-          />
-        )}
-        <Music2 className="relative z-10 w-3 h-3 shrink-0" />
-        <span className="relative z-10">{t('carousel.modeSongs')}</span>
-      </button>
-    </div>
-  );
-
   // Preserve exact carousel stage dimensions during loading, unauthenticated, or empty states (prevents layout shifts)
   if (total === 0) {
     return (
       <section
         aria-label={
           isLoadingCarouselData
-            ? contentType === 'songs'
-              ? t('carousel.loadingSongs')
-              : t('carousel.loadingAlbums')
+            ? t('carousel.loadingMusic')
             : !isSpotifyConnected
-              ? contentType === 'songs'
-                ? t('carousel.connectPromptSongsTitle')
-                : t('carousel.connectPromptTitle')
-              : contentType === 'songs'
-                ? t('carousel.emptySongsTitle')
-                : t('carousel.emptyTitle')
+              ? t('carousel.connectPromptTitle')
+              : t('carousel.emptyTitle')
         }
         className={`relative flex flex-col items-center justify-center w-full select-none ${
           embedded ? 'h-full' : 'py-1'
         }`}
       >
-        {modeTogglePill}
         <div className="relative w-full max-w-4xl h-[196px] sm:h-[214px] xl:h-[232px] flex items-center justify-center px-4">
           {isLoadingCarouselData ? (
-            <div className="w-[154px] h-[154px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl vybe-liquid-glass flex flex-col items-center justify-center gap-3">
+            <div
+              data-testid="carousel-loading-state"
+              className="w-[154px] h-[154px] sm:w-[194px] sm:h-[194px] xl:w-[206px] xl:h-[206px] rounded-2xl vybe-liquid-glass flex flex-col items-center justify-center gap-3"
+            >
               <Loader2 className="w-6 h-6 text-white/80 animate-spin" />
               <span className="text-[11px] text-white/80 px-3 text-center leading-snug">
-                {contentType === 'songs'
-                  ? t('carousel.loadingSongs')
-                  : t('carousel.loadingAlbums')}
+                {t('carousel.loadingMusic')}
               </span>
             </div>
           ) : !isSpotifyConnected ? (
@@ -268,9 +198,7 @@ export function AlbumCarousel3D({
                 <Disc3 className="w-5 h-5 text-white/85" />
               </div>
               <p className="font-display text-sm font-medium text-white leading-snug">
-                {contentType === 'songs'
-                  ? t('carousel.connectPromptSongsTitle')
-                  : t('carousel.connectPromptTitle')}
+                {t('carousel.connectPromptTitle')}
               </p>
               <div className="flex items-center justify-center">
                 <button
@@ -300,9 +228,7 @@ export function AlbumCarousel3D({
                 <p className="font-display text-sm font-semibold text-white">
                   {carouselPoolError || homeFeedError
                     ? t('carousel.errorTitle')
-                    : contentType === 'songs'
-                      ? t('carousel.emptySongsTitle')
-                      : t('carousel.emptyTitle')}
+                    : t('carousel.emptyTitle')}
                 </p>
                 <p className="text-[11px] text-white/65 leading-relaxed">
                   {carouselPoolError || homeFeedError || t('carousel.emptyBody')}
@@ -337,7 +263,7 @@ export function AlbumCarousel3D({
           )}
         </div>
         {/* Reserve matching caption/dots vertical footprint so layout never jumps */}
-        <div className="mt-2 h-[34px]" aria-hidden="true" />
+        <div className="mt-2.5 h-[44px]" aria-hidden="true" />
       </section>
     );
   }
@@ -368,6 +294,7 @@ export function AlbumCarousel3D({
 
   return (
     <section
+      data-testid="album-carousel-3d"
       aria-label={t('panel.carousel')}
       onWheel={handleWheel}
       onPointerEnter={() => notifyCarouselInteraction(true)}
@@ -376,7 +303,6 @@ export function AlbumCarousel3D({
         embedded ? 'h-full' : 'py-1'
       }`}
     >
-      {modeTogglePill}
       {/* Compact Curved CoverFlow 3D Perspective Stage */}
       <div
         ref={stageRef}
@@ -554,37 +480,44 @@ export function AlbumCarousel3D({
                   />
                 )}
 
-                <div className="absolute inset-0 rounded-2xl bg-gradient-to-tr from-black/25 via-transparent to-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
-                  {isCenter && entry.kind === 'spotify-album' && (
-                    <div className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] font-medium text-white border border-white/20 flex items-center gap-1.5">
-                      <Disc3 className="w-3.5 h-3.5" />
-                      <span>{t('carousel.openAlbum')}</span>
-                    </div>
-                  )}
-                  {isCenter && entry.kind === 'spotify-song' && (
-                    <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-[11px] font-medium text-white border border-white/25 flex items-center gap-1.5 shadow-lg">
-                      <Play className="w-3.5 h-3.5 fill-current" />
-                      <span>
-                        {currentTrack?.id === entry.track?.id && isPlaying
-                          ? t('common.pause')
-                          : t('carousel.playSong')}
-                      </span>
-                    </div>
-                  )}
-                </div>
+                {!isUiHidden && (
+                  <div className="absolute inset-0 rounded-2xl bg-gradient-to-tr from-black/25 via-transparent to-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
+                    {isCenter && entry.kind === 'spotify-album' && (
+                      <div className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] font-medium text-white border border-white/20 flex items-center gap-1.5">
+                        <Disc3 className="w-3.5 h-3.5" />
+                        <span>{t('carousel.openAlbum')}</span>
+                      </div>
+                    )}
+                    {isCenter && entry.kind === 'spotify-song' && (
+                      <div className="px-3 py-1 rounded-full bg-black/60 backdrop-blur-md text-[11px] font-medium text-white border border-white/25 flex items-center gap-1.5 shadow-lg">
+                        <Play className="w-3.5 h-3.5 fill-current" />
+                        <span>
+                          {currentTrack?.id === entry.track?.id && isPlaying
+                            ? t('common.pause')
+                            : t('carousel.playSong')}
+                        </span>
+                      </div>
+                    )}
+                  </div>
+                )}
               </div>
             </motion.div>
           );
         })}
 
-        {/* Prev / Next Arrows */}
+        {/* Prev / Next Arrows (hidden simultaneously when immersive UI hides) */}
         {total > 1 && (
           <>
             <button
               type="button"
               onClick={() => stepCarousel(-1)}
               aria-label={t('carousel.prevRelease')}
-              className="absolute left-1.5 sm:left-3 z-50 w-10 h-10 sm:w-auto sm:h-auto sm:p-2 flex items-center justify-center rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-80 hover:opacity-100"
+              tabIndex={isUiHidden ? -1 : 0}
+              className={`absolute left-1.5 sm:left-3 z-50 w-10 h-10 sm:w-auto sm:h-auto sm:p-2 flex items-center justify-center rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all duration-300 ${
+                isUiHidden
+                  ? 'opacity-0 pointer-events-none scale-95'
+                  : 'opacity-80 hover:opacity-100'
+              }`}
             >
               <ChevronLeft className="w-4 h-4" />
             </button>
@@ -592,7 +525,12 @@ export function AlbumCarousel3D({
               type="button"
               onClick={() => stepCarousel(1)}
               aria-label={t('carousel.nextRelease')}
-              className="absolute right-1.5 sm:right-3 z-50 w-10 h-10 sm:w-auto sm:h-auto sm:p-2 flex items-center justify-center rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all opacity-80 hover:opacity-100"
+              tabIndex={isUiHidden ? -1 : 0}
+              className={`absolute right-1.5 sm:right-3 z-50 w-10 h-10 sm:w-auto sm:h-auto sm:p-2 flex items-center justify-center rounded-full vybe-glass-subtle text-zinc-200/80 hover:text-white hover:bg-white/15 transition-all duration-300 ${
+                isUiHidden
+                  ? 'opacity-0 pointer-events-none scale-95'
+                  : 'opacity-80 hover:opacity-100'
+              }`}
             >
               <ChevronRight className="w-4 h-4" />
             </button>
@@ -600,18 +538,65 @@ export function AlbumCarousel3D({
         )}
       </div>
 
-      {/* Minimal Caption, Song Quick Actions & Pagination Dots */}
-      <div className="mt-2 flex flex-col items-center gap-1.5 z-20 max-w-[min(88vw,28rem)] px-4">
-        <div className="flex items-center justify-center gap-1.5 max-w-full">
-          <button
-            type="button"
-            onClick={handleActivateCenter}
-            className="text-xs font-medium tracking-wide text-zinc-100 hover:text-white transition-colors truncate max-w-[min(68vw,20rem)] drop-shadow-[0_2px_6px_rgba(0,0,0,0.75)]"
+      {/* Centered Two-Line Neutral Metadata (Title + Artist Name) & Pagination Indicators */}
+      <div className="mt-2.5 flex flex-col items-center gap-1.5 z-20 w-full max-w-[min(88vw,28rem)] px-4 text-center">
+        <button
+          type="button"
+          data-testid="carousel-centered-title"
+          onClick={handleActivateCenter}
+          className="text-xs sm:text-[13px] font-semibold tracking-wide text-white/95 hover:text-white transition-colors line-clamp-2 max-w-[min(82vw,24rem)] leading-snug drop-shadow-[0_2px_8px_rgba(0,0,0,0.78)]"
+        >
+          {selected.title}
+        </button>
+
+        {selected.subtitle && (
+          <p
+            data-testid="carousel-centered-artist"
+            className="text-[11px] sm:text-xs font-normal text-white/75 truncate max-w-[min(82vw,24rem)] -mt-0.5 drop-shadow-[0_1px_6px_rgba(0,0,0,0.78)]"
           >
-            {selected.title}
-          </button>
+            {selected.subtitle}
+          </p>
+        )}
+
+        <div
+          className={`flex items-center justify-center gap-2 transition-all duration-300 ${
+            isUiHidden
+              ? 'opacity-0 pointer-events-none max-h-0 overflow-hidden mt-0'
+              : 'opacity-100 max-h-8 mt-0.5'
+          }`}
+        >
+          {total > 1 && (
+            <div
+              className="flex items-center gap-1.5"
+              role="tablist"
+              aria-label={t('carousel.selectionAria')}
+            >
+              {carouselEntries.map((entry, idx) => {
+                const active = idx === safeIndex;
+                return (
+                  <button
+                    key={entry.id}
+                    type="button"
+                    role="tab"
+                    aria-selected={active}
+                    aria-label={t('carousel.selectReleaseAria', { title: entry.title })}
+                    onClick={() => {
+                      notifyCarouselInteraction();
+                      setCarouselIndex(idx);
+                    }}
+                    className={`rounded-full transition-all ${
+                      active
+                        ? 'w-4 h-1.5 bg-white'
+                        : 'w-1.5 h-1.5 bg-white/35 hover:bg-white/65'
+                    }`}
+                  />
+                );
+              })}
+            </div>
+          )}
+
           {selected.kind === 'spotify-song' && selected.track && (
-            <div className="flex items-center gap-1 shrink-0">
+            <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-white/15">
               <button
                 type="button"
                 onClick={(e) => {
@@ -648,41 +633,6 @@ export function AlbumCarousel3D({
             </div>
           )}
         </div>
-        {selected.kind === 'spotify-song' && selected.subtitle && (
-          <p className="text-[11px] text-white/70 truncate max-w-[min(80vw,20rem)] -mt-1 drop-shadow-[0_1px_6px_rgba(0,0,0,0.75)]">
-            {selected.subtitle}
-          </p>
-        )}
-
-        {total > 1 && (
-          <div
-            className="flex items-center gap-1.5"
-            role="tablist"
-            aria-label={t('carousel.selectionAria')}
-          >
-            {carouselEntries.map((entry, idx) => {
-              const active = idx === safeIndex;
-              return (
-                <button
-                  key={entry.id}
-                  type="button"
-                  role="tab"
-                  aria-selected={active}
-                  aria-label={t('carousel.selectReleaseAria', { title: entry.title })}
-                  onClick={() => {
-                    notifyCarouselInteraction();
-                    setCarouselIndex(idx);
-                  }}
-                  className={`rounded-full transition-all ${
-                    active
-                      ? 'w-4 h-1.5 bg-white'
-                      : 'w-1.5 h-1.5 bg-white/35 hover:bg-white/65'
-                  }`}
-                />
-              );
-            })}
-          </div>
-        )}
       </div>
     </section>
   );

@@ -723,32 +723,21 @@ export function SettingsView() {
     ...lyricStyleCopy(id),
   }));
 
-  const visibilityModes: {
-    id: VisibilityMode;
-    title: string;
-    desc: string;
+  const autoHideDelays: {
+    id: Extract<VisibilityMode, 'auto-3s' | 'auto-5s' | 'auto-10s' | 'auto-15s'>;
+    label: string;
   }[] = [
-    {
-      id: 'always',
-      title: t('visibility.always'),
-      desc: t('visibility.alwaysDesc'),
-    },
-    {
-      id: 'auto-3s',
-      title: t('visibility.auto3s'),
-      desc: t('visibility.auto3sDesc'),
-    },
-    {
-      id: 'auto-5s',
-      title: t('visibility.auto5s'),
-      desc: t('visibility.auto5sDesc'),
-    },
-    {
-      id: 'manual-immersive',
-      title: t('visibility.manualImmersive'),
-      desc: t('visibility.manualImmersiveDesc'),
-    },
+    { id: 'auto-3s', label: t('visibility.delay3s') },
+    { id: 'auto-5s', label: t('visibility.delay5s') },
+    { id: 'auto-10s', label: t('visibility.delay10s') },
+    { id: 'auto-15s', label: t('visibility.delay15s') },
   ];
+
+  const isAutoHideEnabled =
+    draft.visibilityMode === 'auto-3s' ||
+    draft.visibilityMode === 'auto-5s' ||
+    draft.visibilityMode === 'auto-10s' ||
+    draft.visibilityMode === 'auto-15s';
 
   const isRealAnalysis =
     currentTrack?.sourceType === 'local' &&
@@ -3245,34 +3234,125 @@ export function SettingsView() {
         {/* 6. Interface Visibility, Reactive Borders, Music Sources & Diagnostics */}
         {showSection('interface-audio') && (
           <>
-            {/* Interface Auto-Hide */}
+            {/* Immersive Mode & Auto-Hide */}
             <section className="space-y-3">
-              <h2 className="font-display text-base font-semibold text-white">
-                {t('settings.visibilityTitle')}
-              </h2>
-              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3">
-                {visibilityModes.map((mode) => {
-                  const active = draft.visibilityMode === mode.id;
-                  return (
-                    <button
-                      key={mode.id}
-                      type="button"
-                      onClick={() => updateDraft({ visibilityMode: mode.id })}
-                      className={`p-4 rounded-2xl text-left transition-all border ${
-                        active
-                          ? 'bg-white/15 border-white/30'
-                          : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
+              <div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  {t('settings.visibilityTitle')}
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {t('settings.immersiveSubtitle')}
+                </p>
+              </div>
+              <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
+                {/* Auto-Hide Enable / Disable Switch */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">
+                      {t('settings.autoHideToggle')}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {t('settings.autoHideToggleDesc')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={isAutoHideEnabled}
+                    aria-label={t('settings.autoHideToggle')}
+                    onClick={() =>
+                      updateDraft({
+                        visibilityMode: isAutoHideEnabled ? 'always' : 'auto-5s',
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      isAutoHideEnabled ? 'bg-white/85' : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                        isAutoHideEnabled ? 'translate-x-5' : 'translate-x-0'
                       }`}
+                    />
+                  </button>
+                </div>
+
+                {/* Inactivity Delay Selector (only active when Auto-Hide is enabled) */}
+                {isAutoHideEnabled && (
+                  <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white">
+                        {t('settings.autoHideDelayTitle')}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {t('settings.autoHideDelayDesc')}
+                      </p>
+                    </div>
+                    <div
+                      role="group"
+                      aria-label={t('settings.autoHideDelayTitle')}
+                      className="flex flex-wrap items-center gap-1.5 shrink-0"
                     >
-                      <p className="text-sm font-semibold text-white">
-                        {mode.title}
-                      </p>
-                      <p className="text-xs text-zinc-400 mt-1 leading-relaxed">
-                        {mode.desc}
-                      </p>
-                    </button>
-                  );
-                })}
+                      {autoHideDelays.map((opt) => {
+                        const active = draft.visibilityMode === opt.id;
+                        return (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() => updateDraft({ visibilityMode: opt.id })}
+                            aria-pressed={active}
+                            className={`px-3.5 py-2 rounded-xl text-xs font-semibold tabular-nums transition-all border ${
+                              active
+                                ? 'bg-white text-zinc-950 border-white shadow-sm'
+                                : 'bg-white/[0.06] text-zinc-300 border-white/10 hover:bg-white/12 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* Manual Immersive Toggle (Hide controls only on explicit toggle) */}
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">
+                      {t('visibility.manualImmersive')}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {t('visibility.manualImmersiveDesc')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={draft.visibilityMode === 'manual-immersive'}
+                    aria-label={t('visibility.manualImmersive')}
+                    onClick={() =>
+                      updateDraft({
+                        visibilityMode:
+                          draft.visibilityMode === 'manual-immersive'
+                            ? 'always'
+                            : 'manual-immersive',
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      draft.visibilityMode === 'manual-immersive'
+                        ? 'bg-white/85'
+                        : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                        draft.visibilityMode === 'manual-immersive'
+                          ? 'translate-x-5'
+                          : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
               </div>
             </section>
 
