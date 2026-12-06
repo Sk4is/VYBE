@@ -2514,7 +2514,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const controller = new AbortController();
     void refreshSpotifyCompatibility();
 
-    const checkAuthSession = async (isInitialBoot: boolean) => {
+    let retryTimer: number | null = null;
+    const scheduleTransientRetry = (attempt: number) => {
+      if (!active || attempt > 3 || hydratedUserIdRef.current) return;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
+      retryTimer = window.setTimeout(() => {
+        if (active && bootAuthPendingRetryRef.current && !hydratedUserIdRef.current) {
+          void checkAuthSession(false, attempt + 1);
+        }
+      }, attempt === 1 ? 1500 : 3500);
+    };
+
+    const checkAuthSession = async (isInitialBoot: boolean, attempt = 1) => {
       try {
         let oauthRedirectOutcome: string | null = null;
         if (isInitialBoot && typeof window !== 'undefined') {
@@ -2554,6 +2565,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         // transient 5xx or gateway errors never log users out.
         if (!res.ok) {
           bootAuthPendingRetryRef.current = true;
+          scheduleTransientRetry(attempt);
           return;
         }
 
@@ -2584,8 +2596,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           setUser(null);
         }
       } catch {
-        // Offline or aborted — preserve current session state and retry when back online
+        // Offline or aborted — preserve current session state and retry automatically / when back online
         bootAuthPendingRetryRef.current = true;
+        scheduleTransientRetry(attempt);
       } finally {
         if (active && isInitialBoot) setAuthLoading(false);
       }
@@ -2603,18 +2616,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         void checkAuthSession(false);
       }
     };
-    // Gentle hourly keep-alive sliding cookie check while app remains open
+    // Gentle keep-alive sliding cookie check while app remains open
     const keepAliveTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && hydratedUserIdRef.current) {
         void checkAuthSession(false);
       }
-    }, 30 * 60 * 1000);
+    }, 15 * 60 * 1000);
 
     document.addEventListener('visibilitychange', onReconnectCheck);
     window.addEventListener('online', onOnline);
 
     return () => {
       active = false;
+      if (retryTimer !== null) window.clearTimeout(retryTimer);
       controller.abort();
       window.clearInterval(keepAliveTimer);
       document.removeEventListener('visibilitychange', onReconnectCheck);

@@ -481,6 +481,13 @@ export function ArtistProfileView() {
               playTrackList(trackList, idx);
             }}
           />
+          {typeof track.streamCount === 'number' &&
+            Number.isFinite(track.streamCount) &&
+            track.streamCount > 0 && (
+              <span className="text-xs font-mono-tabular text-zinc-400 hidden md:inline-block pr-2">
+                {formatNumber(track.streamCount)}
+              </span>
+            )}
           <span className="text-xs font-mono-tabular text-zinc-400 w-10 sm:w-11 text-right hidden sm:inline-block">
             {formatTime(track.duration)}
           </span>
@@ -491,6 +498,15 @@ export function ArtistProfileView() {
 
   const isSearchingArtist = artistSearchInput.trim().length > 0;
   const followersLabel = profile ? formatFollowers(profile.followers) : null;
+  const monthlyListenersLabel =
+    profile &&
+    typeof profile.monthlyListeners === 'number' &&
+    Number.isFinite(profile.monthlyListeners) &&
+    profile.monthlyListeners > 0
+      ? t('artist.monthlyListenersCount', {
+          count: formatNumber(profile.monthlyListeners),
+        })
+      : null;
 
   return (
     <motion.div
@@ -591,9 +607,11 @@ export function ArtistProfileView() {
                   {profile.name}
                 </h1>
 
-                {followersLabel && (
+                {(followersLabel || monthlyListenersLabel) && (
                   <p className="mt-1.5 text-sm text-zinc-300 tabular-nums">
-                    {followersLabel}
+                    {[monthlyListenersLabel, followersLabel]
+                      .filter(Boolean)
+                      .join(' · ')}
                   </p>
                 )}
 

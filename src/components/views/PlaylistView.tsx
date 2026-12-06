@@ -11,8 +11,10 @@ import {
   Pause,
   Play,
   Plus,
+  Search,
   Shuffle,
   Trash2,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useCallback, useEffect, useMemo, useState } from 'react';
@@ -40,6 +42,14 @@ import { PlaylistEditorModal } from '../PlaylistEditorModal';
 import { PlaylistSongSearch } from '../PlaylistSongSearch';
 import { PlaylistSortControl } from '../PlaylistSortControl';
 import { SongRowContextMenu } from '../SongRowContextMenu';
+
+function normalizePlaylistSearchText(value: string): string {
+  return (value || '')
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
 
 export function PlaylistView() {
   const {
@@ -90,6 +100,7 @@ export function PlaylistView() {
   const [confirmDelete, setConfirmDelete] = useState(false);
   const [dragIdx, setDragIdx] = useState<number | null>(null);
   const [dragOverIdx, setDragOverIdx] = useState<number | null>(null);
+  const [playlistSearchQuery, setPlaylistSearchQuery] = useState('');
 
   const loadSpotifyPlaylist = useCallback(
     async (signal?: AbortSignal) => {
@@ -163,6 +174,7 @@ export function PlaylistView() {
 
   useEffect(() => {
     setSortPreference(loadPlaylistSortPreference(activeSortPlaylistId));
+    setPlaylistSearchQuery('');
     setDragIdx(null);
     setDragOverIdx(null);
   }, [activeSortPlaylistId]);
@@ -179,13 +191,41 @@ export function PlaylistView() {
     [activeSortPlaylistId]
   );
 
+  const normalizedPlaylistQuery = useMemo(
+    () => normalizePlaylistSearchText(playlistSearchQuery),
+    [playlistSearchQuery]
+  );
+  const isFilteringPlaylist = normalizedPlaylistQuery.length > 0;
+
+  const matchesPlaylistSearch = useCallback(
+    (track: Track) => {
+      if (!normalizedPlaylistQuery) return true;
+      const artistList =
+        track.artists && track.artists.length > 0
+          ? track.artists.map((a) => a.name).join(' ')
+          : '';
+      const haystack = normalizePlaylistSearchText(
+        `${track.title} ${track.artistName} ${artistList} ${track.albumTitle || ''}`
+      );
+      return haystack.includes(normalizedPlaylistQuery);
+    },
+    [normalizedPlaylistQuery]
+  );
+
   const spSortedEntries = useMemo(
     () => sortPlaylistEntries(spPlaylist?.tracks || [], sortPreference),
     [spPlaylist?.tracks, sortPreference]
   );
+  const spFilteredEntries = useMemo(
+    () =>
+      isFilteringPlaylist
+        ? spSortedEntries.filter((entry) => matchesPlaylistSearch(entry.track))
+        : spSortedEntries,
+    [spSortedEntries, isFilteringPlaylist, matchesPlaylistSearch]
+  );
   const spDisplayedTracks = useMemo(
-    () => spSortedEntries.map((entry) => entry.track),
-    [spSortedEntries]
+    () => spFilteredEntries.map((entry) => entry.track),
+    [spFilteredEntries]
   );
 
   const localResolvedItems = useMemo(
@@ -207,9 +247,59 @@ export function PlaylistView() {
     () => sortPlaylistEntries(localRawTracks, sortPreference),
     [localRawTracks, sortPreference]
   );
+  const localFilteredEntries = useMemo(
+    () =>
+      isFilteringPlaylist
+        ? localSortedEntries.filter((entry) => matchesPlaylistSearch(entry.track))
+        : localSortedEntries,
+    [localSortedEntries, isFilteringPlaylist, matchesPlaylistSearch]
+  );
   const localDisplayedTracks = useMemo(
-    () => localSortedEntries.map((entry) => entry.track),
-    [localSortedEntries]
+    () => localFilteredEntries.map((entry) => entry.track),
+    [localFilteredEntries]
+  );
+
+  const renderInPlaylistSearchBar = (
+    matchedCount: number,
+    totalCount: number
+  ) => (
+    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2">
+      <div className="relative flex items-center flex-1 sm:max-w-sm rounded-xl bg-white/[0.06] border border-white/12 focus-within:border-white/30 transition-colors">
+        <Search className="w-4 h-4 text-zinc-400 ml-3 shrink-0 pointer-events-none" />
+        <input
+          type="text"
+          value={playlistSearchQuery}
+          onChange={(e) => setPlaylistSearchQuery(e.target.value)}
+          onKeyDown={(e) => {
+            if (e.key === 'Escape' && playlistSearchQuery) {
+              e.preventDefault();
+              setPlaylistSearchQuery('');
+            }
+          }}
+          placeholder={t('playlist.searchInPlaylist')}
+          aria-label={t('playlist.searchInPlaylist')}
+          className="w-full min-h-[40px] sm:min-h-[36px] bg-transparent px-2.5 py-1.5 text-sm sm:text-xs text-white placeholder:text-zinc-400 focus:outline-none"
+        />
+        {playlistSearchQuery && (
+          <button
+            type="button"
+            onClick={() => setPlaylistSearchQuery('')}
+            aria-label={t('search.clearQuery')}
+            className="p-1.5 mr-1.5 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+          >
+            <X className="w-3.5 h-3.5" />
+          </button>
+        )}
+      </div>
+      {isFilteringPlaylist && (
+        <span className="text-xs text-zinc-400 tabular-nums shrink-0 px-1">
+          {t('playlist.searchMatchCount', {
+            count: matchedCount,
+            total: totalCount,
+          })}
+        </span>
+      )}
+    </div>
   );
 
   const formatTrackSubtitle = (track: Track) => {
@@ -226,7 +316,7 @@ export function PlaylistView() {
       spPlaylist?.canEdit && spotifyStatus?.canModifyPlaylists
     );
     const canReorderSpotify =
-      canWriteSpotify && sortPreference.field === 'custom';
+      canWriteSpotify && sortPreference.field === 'custom' && !isFilteringPlaylist;
     const ownerNeedsScopeUpgrade = Boolean(
       spPlaylist?.canEdit && !spotifyStatus?.canModifyPlaylists
     );
@@ -570,16 +660,38 @@ export function PlaylistView() {
                   {t('playlist.emptySpotifyHint')}
                 </div>
               ) : (
-                <div className="space-y-2">
+                <div className="space-y-3">
+                  {renderInPlaylistSearchBar(
+                    spFilteredEntries.length,
+                    spSortedEntries.length
+                  )}
                   <PlaylistSortControl
                     preference={sortPreference}
                     onChange={handleSortChange}
                     showReorderHint={
-                      canWriteSpotify && spPlaylist.tracks.length > 1
+                      canWriteSpotify &&
+                      !isFilteringPlaylist &&
+                      spPlaylist.tracks.length > 1
                     }
                   />
-                  <div className="space-y-1">
-                    {spSortedEntries.map((entry, idx) => {
+                  {spFilteredEntries.length === 0 ? (
+                    <div className="py-10 px-4 text-center space-y-2.5 vybe-glass-subtle rounded-2xl">
+                      <p className="text-sm text-zinc-200">
+                        {t('playlist.noSearchMatches', {
+                          query: playlistSearchQuery.trim(),
+                        })}
+                      </p>
+                      <button
+                        type="button"
+                        onClick={() => setPlaylistSearchQuery('')}
+                        className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white transition-colors"
+                      >
+                        {t('search.clearQuery')}
+                      </button>
+                    </div>
+                  ) : (
+                    <div className="space-y-1">
+                      {spFilteredEntries.map((entry, idx) => {
                       const track = entry.track;
                       const originalIdx = entry.originalIndex;
                       const isActive = currentTrack?.id === track.id;
@@ -729,7 +841,8 @@ export function PlaylistView() {
                         </div>
                     );
                   })}
-                  </div>
+                    </div>
+                  )}
                 </div>
               )}
 
@@ -778,7 +891,7 @@ export function PlaylistView() {
     (acc, tr) => acc + tr.duration,
     0
   );
-  const canReorderLocal = sortPreference.field === 'custom';
+  const canReorderLocal = sortPreference.field === 'custom' && !isFilteringPlaylist;
 
   return (
     <motion.div
@@ -961,14 +1074,34 @@ export function PlaylistView() {
             )}
           </div>
         ) : (
-          <div className="space-y-2">
+          <div className="space-y-3">
+            {renderInPlaylistSearchBar(
+              localFilteredEntries.length,
+              localSortedEntries.length
+            )}
             <PlaylistSortControl
               preference={sortPreference}
               onChange={handleSortChange}
-              showReorderHint={localRawTracks.length > 1}
+              showReorderHint={!isFilteringPlaylist && localRawTracks.length > 1}
             />
-            <div className="space-y-1">
-              {localSortedEntries.map((entry, idx) => {
+            {localFilteredEntries.length === 0 ? (
+              <div className="py-10 px-4 text-center space-y-2.5 vybe-glass-subtle rounded-2xl">
+                <p className="text-sm text-zinc-200">
+                  {t('playlist.noSearchMatches', {
+                    query: playlistSearchQuery.trim(),
+                  })}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => setPlaylistSearchQuery('')}
+                  className="px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-medium text-white transition-colors"
+                >
+                  {t('search.clearQuery')}
+                </button>
+              </div>
+            ) : (
+              <div className="space-y-1">
+                {localFilteredEntries.map((entry, idx) => {
                 const track = entry.track;
                 const rawIdx =
                   localResolvedItems[entry.originalIndex]?.rawIndex ??
@@ -1116,7 +1249,8 @@ export function PlaylistView() {
                   </div>
                 );
               })}
-            </div>
+              </div>
+            )}
           </div>
         )}
 

@@ -334,7 +334,11 @@ function VybeShell() {
   };
 
   const showDesktopOuterQueueLayer =
-    !isMobileViewport && !isModularHome && isCanvasLyrics && activeView === 'home';
+    !isMobileViewport &&
+    !isModularHome &&
+    isCanvasLyrics &&
+    activeView === 'home' &&
+    isQueueOpen;
   const showMobileQueueDrawer =
     isMobileViewport && !isEditingLayout && isQueueOpen && activeView !== 'settings';
 
@@ -513,23 +517,39 @@ function VybeShell() {
           </div>
         )}
 
-        {/* Queue Overlay: Left Floating Panel on Desktop Canvas+Lyrics, or Full Responsive Drawer on Mobile */}
-        {(showDesktopOuterQueueLayer || showMobileQueueDrawer) && (
-          <div
-            className={`transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-              isUiHidden
-                ? 'opacity-0 -translate-x-3 pointer-events-none'
-                : 'opacity-100 translate-x-0 pointer-events-auto'
-            }`}
+        {/* Queue Overlay: Desktop Canvas+Lyrics Left Sidebar (matches Normal mode geometry, glass & collapse parity) */}
+        {showDesktopOuterQueueLayer && (
+          <DraggablePanel
+            key="canvas-queue"
+            moduleId="queue"
+            zIndex={32}
+            allowPointerEventsInNormal={!settings.leftPanelCollapsed}
           >
-            <ErrorBoundary
-              sectionName="Playback Queue"
-              compact
-              resetKey={`${activeView}-${settings.visualMode}-${isMobileViewport ? 'm' : 'd'}`}
+            <div
+              className={`w-full h-full transition-opacity duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
+              }`}
             >
-              <QueuePanel />
-            </ErrorBoundary>
-          </div>
+              <ErrorBoundary
+                sectionName="Playback Queue"
+                compact
+                resetKey={`${activeView}-${settings.visualMode}-d`}
+              >
+                <QueuePanel embedded />
+              </ErrorBoundary>
+            </div>
+          </DraggablePanel>
+        )}
+
+        {/* Mobile Queue Drawer (portals cleanly to document.body at z-[115]/z-[185]) */}
+        {showMobileQueueDrawer && (
+          <ErrorBoundary
+            sectionName="Playback Queue"
+            compact
+            resetKey={`${activeView}-${settings.visualMode}-m`}
+          >
+            <QueuePanel />
+          </ErrorBoundary>
         )}
 
         {/* Single Persistent Bottom Playback Bar (hidden in Settings while preserving background audio & playback state) */}
@@ -690,6 +710,9 @@ function VybeRoot() {
           <div className="w-28 h-[2px] rounded-full bg-white/10 overflow-hidden">
             <div className="h-full w-1/2 bg-gradient-to-r from-[#4A3BD1] to-[#7969F5] animate-pulse" />
           </div>
+          <p className="text-xs text-zinc-400 tracking-wide">
+            {t('auth.restoringSession')}
+          </p>
         </div>
       </div>
     );

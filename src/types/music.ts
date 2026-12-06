@@ -215,6 +215,7 @@ export interface Track {
   addedAt?: string;
   playedAt?: string;
   popularity?: number;
+  streamCount?: number | null;
   lyrics: LyricLine[] | null;
   audioUrl?: string;
   videoUrl?: string;
@@ -284,6 +285,7 @@ export interface SpotifyArtistSummary {
   artwork: string;
   genres: string[];
   followers: number | null;
+  monthlyListeners?: number | null;
   externalUrl: string | null;
 }
 

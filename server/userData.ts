@@ -649,7 +649,9 @@ export function getUserSpotifyConnection(
   const refreshDec = decryptSecretToken(row.refresh_token);
 
   if (accessDec.decryptFailed || refreshDec.decryptFailed) {
-    // Ciphertext cannot be decrypted (e.g. encryption secret changed across restarts).
+    console.warn(
+      `[VYBE Spotify] Stored token ciphertext for user=${vybeUserId} could not be decrypted (check VYBE_TOKEN_ENCRYPTION_KEY consistency). Clearing stale record.`
+    );
     db.prepare('DELETE FROM spotify_connections WHERE user_id = ?').run(vybeUserId);
     return null;
   }

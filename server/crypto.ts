@@ -1,9 +1,12 @@
 import crypto from 'node:crypto';
+import fs from 'node:fs';
+import path from 'node:path';
+import { VYBE_DB_PATH } from './db.ts';
 
 const TOKEN_PREFIX = 'enc:v1:';
-let ephemeralFallbackKey: Buffer | null = null;
+let cachedFallbackSecret: string | null = null;
 
-function resolveRawSecret(): string | null {
+function resolveConfiguredEnvSecret(): string | null {
   const candidates = [
     process.env.VYBE_TOKEN_ENCRYPTION_KEY,
     process.env.VYBE_SESSION_SECRET,
@@ -17,22 +20,53 @@ function resolveRawSecret(): string | null {
   return null;
 }
 
+function getPersistentKeyFilePath(): string {
+  return path.join(path.dirname(VYBE_DB_PATH), '.vybe-token-secret');
+}
+
+function resolveOrCreatePersistentFallbackSecret(): string {
+  if (cachedFallbackSecret) return cachedFallbackSecret;
+  const keyFile = getPersistentKeyFilePath();
+  try {
+    const existing = fs.readFileSync(keyFile, 'utf8').trim();
+    if (existing.length >= 16) {
+      cachedFallbackSecret = existing;
+      return existing;
+    }
+  } catch {
+    // Key file not created yet
+  }
+
+  fs.mkdirSync(path.dirname(keyFile), { recursive: true });
+  const generated = crypto.randomBytes(32).toString('base64url');
+  try {
+    fs.writeFileSync(keyFile, `${generated}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
+    cachedFallbackSecret = generated;
+    return generated;
+  } catch (err) {
+    if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
+      const raced = fs.readFileSync(keyFile, 'utf8').trim();
+      if (raced.length >= 16) {
+        cachedFallbackSecret = raced;
+        return raced;
+      }
+    }
+    cachedFallbackSecret = generated;
+    return generated;
+  }
+}
+
 export function hasConfiguredTokenEncryptionSecret(): boolean {
-  return resolveRawSecret() !== null;
+  return resolveConfiguredEnvSecret() !== null;
 }
 
 function getEncryptionKey(): Buffer {
-  const secret = resolveRawSecret();
-  if (secret) {
-    return crypto
-      .createHash('sha256')
-      .update(`vybe-oauth-token-encryption-v1:${secret}`)
-      .digest();
-  }
-  if (!ephemeralFallbackKey) {
-    ephemeralFallbackKey = crypto.randomBytes(32);
-  }
-  return ephemeralFallbackKey;
+  const secret =
+    resolveConfiguredEnvSecret() || resolveOrCreatePersistentFallbackSecret();
+  return crypto
+    .createHash('sha256')
+    .update(`vybe-oauth-token-encryption-v1:${secret}`)
+    .digest();
 }
 
 export function isEncryptedToken(value: string | null | undefined): boolean {

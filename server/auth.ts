@@ -223,7 +223,8 @@ export function buildAuthCookie(
 ): string {
   const encoded = encodeURIComponent(token);
   if (isHttpsRequest(req)) {
-    if (options?.forcePartitioned ?? isCrossSiteIframeRequest(req)) {
+    const usePartitioned = options?.forcePartitioned ?? true;
+    if (usePartitioned) {
       return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
     }
     return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; Secure; SameSite=Lax; Max-Age=${maxAgeSec}`;
@@ -293,8 +294,8 @@ function lookupAuthenticatedSession(req: Request): {
     }
 
     let refreshed = false;
-    // Sliding refresh once per hour
-    if (now - row.session_last_seen_at > 60 * 60 * 1000) {
+    // Sliding refresh every 15 minutes of active usage
+    if (now - row.session_last_seen_at > 15 * 60 * 1000) {
       db.prepare(
         'UPDATE user_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?'
       ).run(now, now + SESSION_TTL_MS, row.session_id);

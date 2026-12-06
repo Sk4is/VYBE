@@ -646,7 +646,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                   ? t('queue.tabPlaylists')
                   : t('queue.title')}
           </h2>
-          <p className="text-[11px] text-zinc-300/75 truncate tabular-nums">
+          <p className="text-[11px] text-zinc-300/85 truncate tabular-nums">
             {headerSubtitle}
           </p>
         </div>
@@ -661,7 +661,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             }}
             title={t('player.searchSpotifyCta')}
             aria-label={t('player.searchSpotifyCta')}
-            className="text-zinc-300/80 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
+            className="text-zinc-300/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
           >
             <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
@@ -671,7 +671,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               onClick={handleToggleCollapse}
               title={t('queue.collapse')}
               aria-label={t('queue.collapse')}
-              className="text-zinc-300/80 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
+              className="text-zinc-300/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
             >
               <ChevronLeft className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
@@ -684,7 +684,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               }}
               title={t('common.close')}
               aria-label={t('common.close')}
-              className="text-zinc-300/80 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
+              className="text-zinc-300/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/10 transition-colors"
             >
               <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
@@ -697,7 +697,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         <div
           role="tablist"
           aria-label={t('queue.title')}
-          className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/30 border border-white/[0.08]"
+          className="grid grid-cols-4 gap-0.5 p-0.5 rounded-xl bg-black/40 border border-white/[0.12]"
         >
           {MODE_TABS.map((tab) => {
             const selected = activeMode === tab.id;
@@ -710,8 +710,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 onClick={() => handleSetMode(tab.id)}
                 className={`min-h-[38px] sm:min-h-0 py-1.5 px-1 rounded-lg text-[11px] sm:text-[10px] font-medium transition-all truncate min-w-0 ${
                   selected
-                    ? 'bg-white/18 text-white shadow-sm'
-                    : 'text-zinc-400 hover:text-white'
+                    ? 'bg-white/22 text-white shadow-sm ring-1 ring-white/15'
+                    : 'text-zinc-300 hover:text-white'
                 }`}
               >
                 {t(tab.labelKey)}

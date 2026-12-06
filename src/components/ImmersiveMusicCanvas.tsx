@@ -618,6 +618,7 @@ export function ImmersiveMusicCanvas({
       let width = 0;
       let height = 0;
       let t = 0;
+      let energy2d = 0.14;
       let last = performance.now();
 
       const renderedPal = {
@@ -663,10 +664,23 @@ export function ImmersiveMusicCanvas({
         }
         const dt = Math.min(0.05, rawDt);
         const st = stateRef.current;
+        const bands = readAudioBandsRef.current();
         const snap = getPlaybackTimingSnapshotRef.current();
         const playingNow = snap.isPlaying;
+        const interpolatedPosSec = playingNow
+          ? snap.currentTime + Math.max(0, (now - snap.lastUpdatedPerfMs) / 1000)
+          : snap.currentTime;
+        const targetEnergy2d = bands.live
+          ? 0.18 + bands.bass * 0.44 + bands.mid * 0.22 + bands.transient * 0.16
+          : playingNow
+            ? 0.24 +
+              (Math.sin(interpolatedPosSec * 0.42 + st.seedNorm * TWO_PI) + 1) * 0.09 +
+              (Math.cos(interpolatedPosSec * 0.21) + 1) * 0.05
+            : 0.12;
+        energy2d += (targetEnergy2d - energy2d) * expSmoothFactor(3.2, dt);
+
         if (st.motionEnabled) {
-          t += dt * st.speedNorm * (playingNow ? 0.24 : 0.14);
+          t += dt * st.speedNorm * (0.16 + energy2d * 0.14);
         }
 
         const palAlpha = expSmoothFactor(2.8, dt);
@@ -686,31 +700,33 @@ export function ImmersiveMusicCanvas({
         ctx.fillRect(0, 0, width, height);
 
         ctx.globalCompositeOperation = 'screen';
+        const energyScale = 1 + energy2d * 0.08;
         const blobs = [
           {
             x: width * (0.28 + Math.sin(t * 0.22) * 0.14),
             y: height * (0.32 + Math.cos(t * 0.18) * 0.14),
             c: p,
-            r: Math.max(width, height) * 0.55,
+            r: Math.max(width, height) * 0.55 * energyScale,
           },
           {
             x: width * (0.72 + Math.cos(t * 0.16) * 0.14),
             y: height * (0.66 + Math.sin(t * 0.20) * 0.14),
             c: s,
-            r: Math.max(width, height) * 0.58,
+            r: Math.max(width, height) * 0.58 * energyScale,
           },
           {
             x: width * (0.5 + Math.sin(t * 0.24 + 1.2) * 0.18),
             y: height * (0.48 + Math.cos(t * 0.19) * 0.16),
             c: a,
-            r: Math.max(width, height) * 0.42,
+            r: Math.max(width, height) * 0.42 * energyScale,
           },
         ];
+        const blobAlpha = Math.min(0.68, (0.42 + energy2d * 0.22) * st.intensity);
         for (const b of blobs) {
           const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
           g.addColorStop(
             0,
-            `rgba(${b.c[0]}, ${b.c[1]}, ${b.c[2]}, ${(0.48 * st.intensity).toFixed(3)})`
+            `rgba(${b.c[0]}, ${b.c[1]}, ${b.c[2]}, ${blobAlpha.toFixed(3)})`
           );
           g.addColorStop(1, 'rgba(0,0,0,0)');
           ctx.fillStyle = g;

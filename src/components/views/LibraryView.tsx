@@ -375,17 +375,7 @@ export function LibraryView() {
               </div>
             ) : (
               <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
-                {sortedPlaylists.map((item) => {
-                  const lastPlayedLabel =
-                    item.lastPlayedAt > 0
-                      ? t('library.lastPlayed', {
-                          time: formatPlayedAt(
-                            new Date(item.lastPlayedAt).toISOString()
-                          ),
-                        })
-                      : t('library.neverPlayed');
-
-                  return (
+                {sortedPlaylists.map((item) => (
                     <div
                       key={item.id}
                       onClick={() =>
@@ -423,22 +413,12 @@ export function LibraryView() {
                             >
                               {item.kind === 'spotify' ? 'Spotify' : 'VYBE'}
                             </span>
-                            {item.playCount > 0 && (
-                              <span className="text-[10px] text-zinc-400 tabular-nums">
-                                {t('library.playsCountShort', {
-                                  count: item.playCount,
-                                })}
-                              </span>
-                            )}
                           </div>
-                          <h3 className="font-display text-base font-semibold text-white truncate mt-1">
+                          <h3 className="font-display text-base font-semibold text-white truncate mt-1.5">
                             {item.title}
                           </h3>
                           <p className="text-xs text-zinc-400 line-clamp-1 mt-0.5">
                             {item.subtitle}
-                          </p>
-                          <p className="text-[11px] text-zinc-500 truncate mt-1">
-                            {lastPlayedLabel}
                           </p>
                         </div>
                       </div>
@@ -472,8 +452,7 @@ export function LibraryView() {
                         )}
                       </div>
                     </div>
-                  );
-                })}
+                  ))}
               </div>
             )}
           </div>

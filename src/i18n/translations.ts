@@ -1547,6 +1547,13 @@ export const EN_TRANSLATIONS = {
   'mobileShare.shareListenOn': 'Listening on VYBE',
   'mobileShare.cardSaved': 'Card image saved',
   'mobileShare.exportError': 'Could not generate share image.',
+
+  // Session, Playlist Search & Verified Artist Stats
+  'auth.restoringSession': 'Restoring session...',
+  'playlist.searchInPlaylist': 'Search in this playlist...',
+  'playlist.searchMatchCount': '{count} of {total} songs',
+  'playlist.noSearchMatches': 'No songs matching “{query}” in this playlist.',
+  'artist.monthlyListenersCount': '{count} monthly listeners',
 } as const;
 
 export type TranslationKey = keyof typeof EN_TRANSLATIONS;
@@ -3104,6 +3111,13 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'mobileShare.shareListenOn': 'Escuchando en VYBE',
   'mobileShare.cardSaved': 'Tarjeta guardada',
   'mobileShare.exportError': 'No se pudo generar la imagen para compartir.',
+
+  // Session, Playlist Search & Verified Artist Stats
+  'auth.restoringSession': 'Restaurando sesión...',
+  'playlist.searchInPlaylist': 'Buscar en esta playlist...',
+  'playlist.searchMatchCount': '{count} de {total} canciones',
+  'playlist.noSearchMatches': 'No hay canciones que coincidan con “{query}” en esta playlist.',
+  'artist.monthlyListenersCount': '{count} oyentes mensuales',
 } as const;
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {
