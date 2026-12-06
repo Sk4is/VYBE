@@ -1,4 +1,5 @@
 import {
+  ChevronUp,
   Disc3,
   ExternalLink,
   Film,
@@ -240,6 +241,242 @@ function IntegratedProgressStrip({
               ? `0 0 10px rgba(${glowRgb}, ${glowAlpha.toFixed(2)})`
               : undefined,
         }}
+      />
+    </div>
+  );
+}
+
+function MobileMiniProgressBar({
+  hasTrack,
+  duration,
+  primaryRgb,
+  accentRgb,
+}: {
+  hasTrack: boolean;
+  duration: number;
+  primaryRgb: string;
+  accentRgb: string;
+}) {
+  const currentTime = usePlaybackTime(hasTrack, 220);
+  const safeDuration = hasTrack && duration > 0 ? duration : 0;
+  const pct =
+    safeDuration > 0
+      ? Math.min(100, Math.max(0, (currentTime / safeDuration) * 100))
+      : 0;
+
+  return (
+    <div
+      aria-hidden="true"
+      className="absolute bottom-0 inset-x-3 h-[2px] rounded-full bg-white/12 overflow-hidden pointer-events-none"
+    >
+      <div
+        className="h-full rounded-full transition-[width] duration-150"
+        style={{
+          width: `${pct}%`,
+          background: `linear-gradient(90deg, rgba(${primaryRgb}, 0.95), rgb(${accentRgb}))`,
+        }}
+      />
+    </div>
+  );
+}
+
+function MobileExpandableMiniPlayer({
+  rgb,
+  playButtonStyle,
+}: {
+  rgb: { primary: string; accent: string; glow: string };
+  playButtonStyle: React.CSSProperties;
+}) {
+  const {
+    currentTrack,
+    duration,
+    queue,
+    isPlaying,
+    togglePlay,
+    openMobileNowPlaying,
+    navigateTo,
+    settings,
+  } = useVybe();
+  const { t } = useTranslation();
+  const [swipeOffsetY, setSwipeOffsetY] = useState(0);
+  const touchTrackerRef = useRef<{
+    x: number;
+    y: number;
+    startMs: number;
+    swiped: boolean;
+  } | null>(null);
+
+  const canPlayOrExpand = Boolean(currentTrack) || queue.length > 0;
+  const displayTitle = currentTrack?.title || t('player.readyToPlay');
+  const artistDisplay = currentTrack
+    ? currentTrack.featuredArtists &&
+      currentTrack.featuredArtists.length > 0 &&
+      !currentTrack.artistName.toLowerCase().includes('ft.') &&
+      !currentTrack.artistName.toLowerCase().includes('feat.')
+      ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
+      : currentTrack.artistName
+    : t('player.selectTrackHint');
+
+  const handleExpandAction = () => {
+    if (canPlayOrExpand) {
+      openMobileNowPlaying();
+    } else {
+      navigateTo('search');
+    }
+  };
+
+  return (
+    <div
+      data-testid="mobile-expandable-mini-player"
+      role="button"
+      tabIndex={0}
+      aria-label={
+        currentTrack
+          ? `${t('mobilePlayer.expandAria')}: ${displayTitle}`
+          : t('player.searchSpotifyCta')
+      }
+      onClick={() => {
+        if (touchTrackerRef.current?.swiped) {
+          touchTrackerRef.current = null;
+          return;
+        }
+        handleExpandAction();
+      }}
+      onKeyDown={(e) => {
+        if (e.key === 'Enter' || e.key === ' ') {
+          e.preventDefault();
+          handleExpandAction();
+        }
+      }}
+      onTouchStart={(e) => {
+        const target = e.target as HTMLElement | null;
+        if (target?.closest('[data-mini-action="true"]')) return;
+        const t0 = e.touches[0];
+        if (!t0) return;
+        touchTrackerRef.current = {
+          x: t0.clientX,
+          y: t0.clientY,
+          startMs: performance.now(),
+          swiped: false,
+        };
+      }}
+      onTouchMove={(e) => {
+        const tracker = touchTrackerRef.current;
+        const t1 = e.touches[0];
+        if (!tracker || !t1) return;
+        const dy = t1.clientY - tracker.y;
+        const dx = Math.abs(t1.clientX - tracker.x);
+        if (dy < -8 && Math.abs(dy) > dx) {
+          tracker.swiped = true;
+          if (!settings.reducedMotion) {
+            setSwipeOffsetY(Math.max(-28, dy * 0.45));
+          }
+        }
+      }}
+      onTouchEnd={(e) => {
+        const tracker = touchTrackerRef.current;
+        const t1 = e.changedTouches[0];
+        setSwipeOffsetY(0);
+        if (!tracker || !t1) return;
+        const dy = t1.clientY - tracker.y;
+        const dx = Math.abs(t1.clientX - tracker.x);
+        const elapsed = Math.max(1, performance.now() - tracker.startMs);
+        const velocityUp = -dy / elapsed;
+        if ((dy < -26 || velocityUp > 0.35) && Math.abs(dy) > dx) {
+          handleExpandAction();
+          window.setTimeout(() => {
+            if (touchTrackerRef.current) touchTrackerRef.current.swiped = false;
+          }, 80);
+        } else {
+          touchTrackerRef.current = null;
+        }
+      }}
+      onTouchCancel={() => {
+        setSwipeOffsetY(0);
+        touchTrackerRef.current = null;
+      }}
+      style={{
+        transform: `translate3d(0, ${swipeOffsetY}px, 0)`,
+        background:
+          'linear-gradient(180deg, rgba(28, 22, 52, 0.9) 0%, rgba(15, 12, 26, 0.94) 100%)',
+        boxShadow:
+          'inset 0 1px 0 rgba(185, 174, 255, 0.22), 0 14px 36px -8px rgba(0, 0, 0, 0.78), 0 0 28px -10px rgba(74, 59, 209, 0.38)',
+      }}
+      className="relative w-full min-h-[60px] px-2.5 py-2 rounded-2xl border border-[#B9AEFF]/18 backdrop-blur-xl flex items-center justify-between gap-2.5 cursor-pointer select-none transition-transform duration-150 ease-out active:scale-[0.99] overflow-hidden"
+    >
+      {/* Subtle top drag indicator */}
+      <span
+        aria-hidden="true"
+        className="pointer-events-none absolute top-1 left-1/2 -translate-x-1/2 w-8 h-[3px] rounded-full bg-[#B9AEFF]/30"
+      />
+
+      {/* Artwork + Title + Artist */}
+      <div className="flex items-center gap-2.5 min-w-0 flex-1 pt-0.5">
+        <div className="w-10 h-10 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-[#21183D] flex items-center justify-center shadow-md">
+          {currentTrack?.artwork ? (
+            <ArtworkImage
+              src={currentTrack.artwork}
+              alt={`${currentTrack.albumTitle} artwork`}
+              className="w-full h-full object-cover"
+            />
+          ) : (
+            <Disc3 className="w-4 h-4 text-[#B9AEFF]" />
+          )}
+        </div>
+        <div className="min-w-0 flex-1 text-left">
+          <p className="font-display text-[13px] font-semibold text-[#F8F7FF] truncate leading-tight">
+            {displayTitle}
+          </p>
+          <p className="text-[11px] text-[#B9AEFF]/80 truncate leading-tight mt-0.5">
+            {artistDisplay}
+          </p>
+        </div>
+      </div>
+
+      {/* Play/Pause + Expand Up Chevron */}
+      <div className="flex items-center gap-1 shrink-0 pt-0.5">
+        <button
+          type="button"
+          data-mini-action="true"
+          data-testid="mobile-mini-play-btn"
+          onClick={(e) => {
+            e.stopPropagation();
+            togglePlay();
+          }}
+          disabled={!canPlayOrExpand}
+          aria-label={isPlaying ? t('common.pause') : t('common.play')}
+          style={playButtonStyle}
+          className="min-w-[44px] min-h-[44px] w-11 h-11 rounded-full flex items-center justify-center transition-transform active:scale-95 disabled:opacity-40 disabled:pointer-events-none"
+        >
+          {isPlaying ? (
+            <Pause className="w-4 h-4 fill-current" />
+          ) : (
+            <Play className="w-4 h-4 fill-current ml-0.5" />
+          )}
+        </button>
+
+        {canPlayOrExpand && (
+          <button
+            type="button"
+            data-mini-action="true"
+            data-testid="mobile-mini-expand-btn"
+            onClick={(e) => {
+              e.stopPropagation();
+              openMobileNowPlaying();
+            }}
+            aria-label={t('mobilePlayer.expandAria')}
+            className="min-w-[40px] min-h-[44px] w-10 h-11 rounded-xl flex items-center justify-center text-[#B9AEFF] hover:text-white hover:bg-white/10 active:scale-95 transition-all"
+          >
+            <ChevronUp className="w-5 h-5" />
+          </button>
+        )}
+      </div>
+
+      <MobileMiniProgressBar
+        hasTrack={Boolean(currentTrack)}
+        duration={duration}
+        primaryRgb={rgb.primary}
+        accentRgb={rgb.accent}
       />
     </div>
   );
@@ -516,6 +753,15 @@ export function PlaybackControlsCapsule({
   const displayTitle =
     currentTrack?.title ||
     (previewMode ? 'Midnight Horizon' : t('player.readyToPlay'));
+
+  if (isMobileViewport && !previewMode) {
+    return (
+      <MobileExpandableMiniPlayer
+        rgb={rgb}
+        playButtonStyle={playButtonStyle}
+      />
+    );
+  }
 
   return (
     <div

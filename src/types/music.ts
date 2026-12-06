@@ -668,6 +668,8 @@ export interface VybeSettings {
   carouselContentType?: CarouselContentType;
   carouselAutoRotate: boolean;
   libraryPlaylistSort?: LibraryPlaylistSortMode;
+  mobileLyricsOverlay?: boolean;
+  mobileNowPlayingMode?: 'canvas' | 'lyrics-only';
 }
 
 export type ProviderId = 'spotify' | 'local';

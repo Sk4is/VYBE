@@ -1,0 +1,1652 @@
+import {
+  AlignLeft,
+  ChevronDown,
+  ChevronRight,
+  Disc3,
+  ExternalLink,
+  Film,
+  Heart,
+  ListMusic,
+  Mic2,
+  MicOff,
+  MonitorSpeaker,
+  MoreHorizontal,
+  Music2,
+  Pause,
+  Play,
+  RefreshCw,
+  Repeat,
+  Repeat1,
+  Settings,
+  Share2,
+  Shuffle,
+  SkipBack,
+  SkipForward,
+  Sparkles,
+  Upload,
+  User,
+  X,
+} from 'lucide-react';
+import { AnimatePresence, motion } from 'motion/react';
+import React, { useEffect, useMemo, useRef, useState } from 'react';
+import { createPortal } from 'react-dom';
+import { usePlaybackTime, useVybe } from '../context/VybeContext';
+import { useTranslation } from '../i18n/useTranslation';
+import {
+  canvasBelongsToCurrentTrack,
+  extractSpotifyTrackId,
+  lookupAuthorizedCanvasDetailed,
+} from '../services/authorizedCanvasProvider';
+import { formatTime } from '../services/musicProvider';
+import {
+  fetchSpotifyAlbum,
+  fetchSpotifyArtistProfile,
+} from '../services/spotifyProvider';
+import {
+  LyricLine,
+  SpotifyAlbumDetailData,
+  SpotifyArtistProfileData,
+  Track,
+} from '../types/music';
+import { AddToPlaylistButton } from './AddToPlaylistButton';
+import { ArtworkImage } from './ArtworkImage';
+import { LyricsEngine } from './LyricsEngine';
+import { MobileShareSheet } from './MobileShareSheet';
+
+function computeActiveIndex(
+  lines: LyricLine[] | null | undefined,
+  effectiveTime: number
+): number {
+  if (!lines || lines.length === 0) return -1;
+  if (effectiveTime < lines[0].time - 0.15) return -1;
+  let idx = 0;
+  for (let i = 0; i < lines.length; i++) {
+    if (lines[i].time <= effectiveTime + 0.15) idx = i;
+    else break;
+  }
+  return idx;
+}
+
+function MobileCanvasKaraokeLine({
+  line,
+  lyricsOffset,
+}: {
+  line: LyricLine;
+  lyricsOffset: number;
+}) {
+  const currentTime = usePlaybackTime(true, 85);
+  const effectiveTime = currentTime - lyricsOffset;
+  return (
+    <>
+      {line.words?.map((w, idx) => {
+        const reached = effectiveTime >= w.time;
+        return (
+          <span
+            key={`${w.time}-${idx}`}
+            className="transition-colors duration-150"
+            style={{
+              color: reached ? '#B9AEFF' : '#F8F7FF',
+              textShadow: reached
+                ? '0 0 18px rgba(121, 105, 245, 0.85), 0 2px 10px rgba(0, 0, 0, 0.9)'
+                : '0 2px 12px rgba(0, 0, 0, 0.88)',
+            }}
+          >
+            {w.text}{' '}
+          </span>
+        );
+      })}
+    </>
+  );
+}
+
+function MobileCanvasSyncedLyrics({
+  trackId,
+  lines,
+  plainLyrics,
+  lyricsOffset,
+  reducedMotion,
+  seek,
+}: {
+  trackId: string;
+  lines: LyricLine[] | null;
+  plainLyrics: string | null;
+  lyricsOffset: number;
+  reducedMotion: boolean;
+  seek: (seconds: number) => void;
+}) {
+  const { getPlaybackTimingSnapshot, subscribePlaybackTiming } = useVybe();
+  const [activeIndex, setActiveIndex] = useState<number>(() =>
+    computeActiveIndex(
+      lines,
+      getPlaybackTimingSnapshot().currentTime - lyricsOffset
+    )
+  );
+
+  useEffect(() => {
+    const sync = () => {
+      const snap = getPlaybackTimingSnapshot();
+      const next = computeActiveIndex(lines, snap.currentTime - lyricsOffset);
+      setActiveIndex((prev) => (prev === next ? prev : next));
+    };
+    sync();
+    return subscribePlaybackTiming(sync);
+  }, [lines, lyricsOffset, getPlaybackTimingSnapshot, subscribePlaybackTiming]);
+
+  if (lines && lines.length > 0) {
+    const anchor = activeIndex >= 0 ? activeIndex : 0;
+    const offsets = [-1, 0, 1];
+    return (
+      <div
+        data-testid="mobile-canvas-lyrics-overlay"
+        className="w-full max-w-md mx-auto px-5 py-4 flex flex-col items-center justify-center gap-3.5 text-center select-none"
+      >
+        <AnimatePresence mode="popLayout" initial={false}>
+          {offsets.map((offset) => {
+            const idx = anchor + offset;
+            if (idx < 0 || idx >= lines.length) return null;
+            const line = lines[idx];
+            const isCenter = offset === 0 && activeIndex >= 0;
+            const hasWords = Boolean(isCenter && line.words && line.words.length > 0);
+
+            return (
+              <motion.button
+                key={`${trackId}-canvas-line-${idx}`}
+                type="button"
+                data-no-immersive="true"
+                onClick={(e) => {
+                  e.stopPropagation();
+                  seek(Math.max(0, line.time + lyricsOffset));
+                }}
+                initial={
+                  reducedMotion
+                    ? false
+                    : { opacity: 0, y: offset >= 0 ? 18 : -18, scale: 0.94 }
+                }
+                animate={{
+                  opacity: isCenter ? 1 : 0.56,
+                  y: 0,
+                  scale: isCenter ? 1.03 : 0.92,
+                }}
+                exit={
+                  reducedMotion
+                    ? { opacity: 0 }
+                    : { opacity: 0, y: offset <= 0 ? -16 : 16, scale: 0.9 }
+                }
+                transition={{
+                  duration: reducedMotion ? 0 : 0.34,
+                  ease: [0.16, 1, 0.3, 1],
+                }}
+                style={{ willChange: 'transform, opacity' }}
+                className="w-full bg-transparent border-0 p-1 focus-visible:outline-none cursor-pointer"
+              >
+                <span
+                  className={`block font-display text-balance break-words leading-snug tracking-tight ${
+                    isCenter
+                      ? 'text-[22px] min-[390px]:text-[25px] font-bold text-[#F8F7FF]'
+                      : 'text-[16px] min-[390px]:text-[18px] font-semibold text-[#E8E5FF]/85'
+                  }`}
+                  style={{
+                    textShadow: isCenter
+                      ? '0 3px 18px rgba(0, 0, 0, 0.92), 0 0 26px rgba(121, 105, 245, 0.45)'
+                      : '0 2px 12px rgba(0, 0, 0, 0.88)',
+                  }}
+                >
+                  {hasWords ? (
+                    <MobileCanvasKaraokeLine
+                      line={line}
+                      lyricsOffset={lyricsOffset}
+                    />
+                  ) : (
+                    line.text
+                  )}
+                </span>
+              </motion.button>
+            );
+          })}
+        </AnimatePresence>
+      </div>
+    );
+  }
+
+  if (plainLyrics) {
+    const rows = plainLyrics.split(/\r?\n/).filter(Boolean);
+    return (
+      <div
+        data-testid="mobile-canvas-plain-lyrics-overlay"
+        data-no-immersive="true"
+        className="w-full max-w-md max-h-[42dvh] overflow-y-auto lyrics-scroll-container px-5 py-3 text-center space-y-2.5"
+        style={{
+          maskImage:
+            'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+          WebkitMaskImage:
+            'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
+        }}
+      >
+        {rows.map((row, idx) => (
+          <p
+            key={idx}
+            className="font-display text-base font-medium text-[#F8F7FF]/90 leading-relaxed drop-shadow-[0_2px_10px_rgba(0,0,0,0.9)]"
+          >
+            {row}
+          </p>
+        ))}
+      </div>
+    );
+  }
+
+  return null;
+}
+
+function MobileSeekProgressBar({
+  track,
+  duration,
+  seek,
+}: {
+  track: Track;
+  duration: number;
+  seek: (seconds: number) => void;
+}) {
+  const { t } = useTranslation();
+  const currentTime = usePlaybackTime(true, 150);
+  const safeDuration = duration > 0 ? duration : track.duration || 0;
+  const pct =
+    safeDuration > 0
+      ? Math.min(100, Math.max(0, (currentTime / safeDuration) * 100))
+      : 0;
+
+  return (
+    <div className="w-full space-y-1" data-no-immersive="true">
+      <div className="relative h-7 flex items-center group">
+        <div className="w-full h-1.5 rounded-full bg-white/18 overflow-hidden backdrop-blur-sm">
+          <div
+            className="h-full rounded-full transition-[width] duration-75"
+            style={{
+              width: `${pct}%`,
+              background:
+                'linear-gradient(90deg, #4A3BD1 0%, #7969F5 65%, #B9AEFF 100%)',
+              boxShadow: '0 0 12px rgba(121, 105, 245, 0.55)',
+            }}
+          />
+        </div>
+        <input
+          type="range"
+          min={0}
+          max={safeDuration || 1}
+          step={0.1}
+          value={Math.min(currentTime, safeDuration || currentTime)}
+          disabled={safeDuration <= 0}
+          onChange={(e) => seek(Number(e.target.value))}
+          aria-label={t('player.seek')}
+          className="vybe-slider absolute inset-0 w-full h-full opacity-90"
+        />
+      </div>
+      <div className="flex items-center justify-between text-[11px] font-mono-tabular tabular-nums text-[#B9AEFF]/80">
+        <span>{formatTime(currentTime)}</span>
+        <span>{formatTime(safeDuration)}</span>
+      </div>
+    </div>
+  );
+}
+
+export function MobileNowPlaying() {
+  const {
+    isMobileViewport,
+    isMobileNowPlayingOpen,
+    closeMobileNowPlaying,
+    currentTrack,
+    duration,
+    isPlaying,
+    togglePlay,
+    nextTrack,
+    prevTrack,
+    seek,
+    shuffle,
+    toggleShuffle,
+    repeat,
+    cycleRepeat,
+    isFavoriteTrack,
+    toggleFavoriteTrack,
+    lyricsState,
+    lyricsOffset,
+    settings,
+    updateSettings,
+    setCanvasBackgroundMode,
+    activePalette,
+    lastPlaylistContext,
+    isQueueOpen,
+    setIsQueueOpen,
+    navigateTo,
+    playTrack,
+    playLocalMediaFile,
+    spotifyStatus,
+    spotifyDevices,
+    activeConnectDevice,
+    spotifyDevicesLoading,
+    selectedConnectDeviceId,
+    setSelectedConnectDeviceId,
+    refreshSpotifyDevices,
+    transferToConnectDevice,
+    playOnConnectDevice,
+  } = useVybe();
+  const { t } = useTranslation();
+
+  const [immersiveHidden, setImmersiveHidden] = useState(false);
+  const [shareSheetOpen, setShareSheetOpen] = useState(false);
+  const [overflowOpen, setOverflowOpen] = useState(false);
+  const [canvasState, setCanvasState] = useState<{
+    id: string;
+    url: string;
+  } | null>(null);
+  const [readyCanvasUrl, setReadyCanvasUrl] = useState<string | null>(null);
+  const [failedCanvasUrl, setFailedCanvasUrl] = useState<string | null>(null);
+  const [dragY, setDragY] = useState(0);
+  const [isDraggingSheet, setIsDraggingSheet] = useState(false);
+
+  const [artistProfile, setArtistProfile] =
+    useState<SpotifyArtistProfileData | null>(null);
+  const [albumDetail, setAlbumDetail] = useState<SpotifyAlbumDetailData | null>(
+    null
+  );
+  const [metadataLoading, setMetadataLoading] = useState(false);
+
+  const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const canvasVideoRef = useRef<HTMLVideoElement | null>(null);
+  const localMediaInputRef = useRef<HTMLInputElement | null>(null);
+  const headerTouchRef = useRef<{
+    x: number;
+    y: number;
+    startMs: number;
+    tracking: boolean;
+  } | null>(null);
+  const stageTapRef = useRef<{ x: number; y: number } | null>(null);
+
+  const isVisible = Boolean(
+    isMobileViewport && isMobileNowPlayingOpen && currentTrack
+  );
+
+  const mobileMode: 'canvas' | 'lyrics-only' =
+    settings.mobileNowPlayingMode === 'lyrics-only' ? 'lyrics-only' : 'canvas';
+  const lyricsOverlayPref = settings.mobileLyricsOverlay ?? true;
+  const wantsSpotifyCanvas =
+    (settings.canvasBackgroundMode ?? 'spotify-canvas') === 'spotify-canvas';
+
+  const spotifyTrackId =
+    currentTrack?.sourceType === 'spotify'
+      ? extractSpotifyTrackId(currentTrack.spotifyId) ||
+        extractSpotifyTrackId(currentTrack.id)
+      : null;
+
+  // Reset transient overlays and scroll top when opening
+  useEffect(() => {
+    if (!isVisible) {
+      setImmersiveHidden(false);
+      setShareSheetOpen(false);
+      setOverflowOpen(false);
+      setDragY(0);
+      setIsDraggingSheet(false);
+      return;
+    }
+    if (scrollContainerRef.current) {
+      scrollContainerRef.current.scrollTop = 0;
+    }
+  }, [isVisible]);
+
+  // Escape key closes share/overflow or the full-screen player
+  useEffect(() => {
+    if (!isVisible) return;
+    const onKey = (e: KeyboardEvent) => {
+      if (e.key !== 'Escape') return;
+      if (shareSheetOpen) setShareSheetOpen(false);
+      else if (overflowOpen) setOverflowOpen(false);
+      else closeMobileNowPlaying();
+    };
+    window.addEventListener('keydown', onKey);
+    return () => window.removeEventListener('keydown', onKey);
+  }, [isVisible, shareSheetOpen, overflowOpen, closeMobileNowPlaying]);
+
+  // Lookup Spotify Canvas for current track while player is open
+  useEffect(() => {
+    setCanvasState(null);
+    setReadyCanvasUrl(null);
+    setFailedCanvasUrl(null);
+    if (!isVisible || !spotifyTrackId || !wantsSpotifyCanvas) return;
+
+    const controller = new AbortController();
+    const timeout = window.setTimeout(() => controller.abort(), 8000);
+    lookupAuthorizedCanvasDetailed(
+      {
+        trackId: spotifyTrackId,
+        title: currentTrack?.title ?? '',
+        artist: currentTrack?.artistName ?? '',
+        album: currentTrack?.albumTitle,
+        durationMs: currentTrack?.duration
+          ? currentTrack.duration * 1000
+          : undefined,
+      },
+      controller.signal
+    )
+      .then(({ url }) => {
+        if (controller.signal.aborted || !url) return;
+        setCanvasState({ id: spotifyTrackId, url });
+      })
+      .catch(() => {
+        // Reactive background handles fallback seamlessly
+      })
+      .finally(() => window.clearTimeout(timeout));
+
+    return () => {
+      window.clearTimeout(timeout);
+      controller.abort();
+    };
+  }, [
+    isVisible,
+    spotifyTrackId,
+    currentTrack?.title,
+    currentTrack?.artistName,
+    currentTrack?.albumTitle,
+    currentTrack?.duration,
+    wantsSpotifyCanvas,
+  ]);
+
+  const activeCanvasUrl =
+    wantsSpotifyCanvas &&
+    canvasBelongsToCurrentTrack(canvasState?.id, spotifyTrackId)
+      ? canvasState!.url
+      : null;
+
+  const showCanvasVideo = Boolean(
+    isVisible &&
+      mobileMode === 'canvas' &&
+      activeCanvasUrl &&
+      readyCanvasUrl === activeCanvasUrl &&
+      failedCanvasUrl !== activeCanvasUrl
+  );
+
+  // Sync Canvas video playback with play/pause & visibility without resetting time
+  useEffect(() => {
+    const video = canvasVideoRef.current;
+    if (!video || !activeCanvasUrl) return;
+    if (!isPlaying || mobileMode !== 'canvas') {
+      video.pause();
+    } else {
+      void video.play().catch(() => {});
+    }
+  }, [isPlaying, activeCanvasUrl, mobileMode]);
+
+  useEffect(() => {
+    if (!isVisible || !activeCanvasUrl) return;
+    const onVisible = () => {
+      if (
+        document.visibilityState === 'visible' &&
+        isPlaying &&
+        mobileMode === 'canvas' &&
+        canvasVideoRef.current?.paused
+      ) {
+        void canvasVideoRef.current.play().catch(() => {});
+      }
+    };
+    document.addEventListener('visibilitychange', onVisible);
+    return () => document.removeEventListener('visibilitychange', onVisible);
+  }, [isVisible, activeCanvasUrl, isPlaying, mobileMode]);
+
+  // Fetch real Spotify Artist & Album metadata for the scrollable details section
+  useEffect(() => {
+    if (!isVisible || !currentTrack) return;
+    if (currentTrack.sourceType !== 'spotify' || !spotifyStatus?.authenticated) {
+      setArtistProfile(null);
+      setAlbumDetail(null);
+      setMetadataLoading(false);
+      return;
+    }
+
+    let cancelled = false;
+    const controller = new AbortController();
+    setMetadataLoading(true);
+
+    const artistPromise =
+      currentTrack.artistId || currentTrack.artistName
+        ? fetchSpotifyArtistProfile(
+            {
+              id: currentTrack.artistId || undefined,
+              name: currentTrack.artistName,
+            },
+            controller.signal
+          ).catch(() => null)
+        : Promise.resolve(null);
+
+    const albumIdClean =
+      currentTrack.albumId && currentTrack.albumId.startsWith('sp-alb-')
+        ? currentTrack.albumId
+        : null;
+    const albumPromise = albumIdClean
+      ? fetchSpotifyAlbum(albumIdClean, controller.signal).catch(() => null)
+      : Promise.resolve(null);
+
+    Promise.all([artistPromise, albumPromise])
+      .then(([artistData, albumData]) => {
+        if (cancelled) return;
+        setArtistProfile(artistData);
+        setAlbumDetail(albumData);
+      })
+      .finally(() => {
+        if (!cancelled) setMetadataLoading(false);
+      });
+
+    return () => {
+      cancelled = true;
+      controller.abort();
+    };
+  }, [
+    isVisible,
+    currentTrack?.id,
+    currentTrack?.artistId,
+    currentTrack?.artistName,
+    currentTrack?.albumId,
+    currentTrack?.sourceType,
+    spotifyStatus?.authenticated,
+  ]);
+
+  const hasSyncedLyrics = Boolean(
+    lyricsState.status === 'loaded' &&
+      lyricsState.lines &&
+      lyricsState.lines.length > 0
+  );
+  const hasPlainLyrics = Boolean(
+    lyricsState.status === 'loaded' &&
+      (!lyricsState.lines || lyricsState.lines.length === 0) &&
+      lyricsState.plainLyrics
+  );
+  const hasAnyLyrics = hasSyncedLyrics || hasPlainLyrics;
+
+  const sourceHeading = useMemo(() => {
+    if (!currentTrack) return '';
+    if (currentTrack.albumTitle) return currentTrack.albumTitle;
+    if (lastPlaylistContext?.kind === 'spotify') return t('playlist.spotifyBadge');
+    return currentTrack.sourceLabel || 'VYBE';
+  }, [currentTrack, lastPlaylistContext, t]);
+
+  const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
+
+  const moreReleases = useMemo(() => {
+    if (!artistProfile) return [];
+    const seen = new Set<string>();
+    const combined = [...artistProfile.albums, ...artistProfile.singlesAndEps];
+    return combined
+      .filter((alb) => {
+        if (seen.has(alb.id)) return false;
+        seen.add(alb.id);
+        return true;
+      })
+      .slice(0, 8);
+  }, [artistProfile]);
+
+  const ambientBgStyle: React.CSSProperties = {
+    background: `radial-gradient(circle at 30% 22%, rgba(${activePalette.primary.join(',')}, 0.42) 0%, transparent 58%), radial-gradient(circle at 75% 70%, rgba(${activePalette.accent.join(',')}, 0.28) 0%, transparent 62%), linear-gradient(180deg, #120E24 0%, #08070D 100%)`,
+  };
+
+  if (typeof document === 'undefined') return null;
+
+  const navigateAway = (fn: () => void) => {
+    setOverflowOpen(false);
+    closeMobileNowPlaying();
+    fn();
+  };
+
+  const openArtistPage = () => {
+    if (!currentTrack) return;
+    navigateAway(() =>
+      navigateTo('artist', {
+        artistId: currentTrack.artistId || artistProfile?.id || undefined,
+        artistName: currentTrack.artistName,
+      })
+    );
+  };
+
+  const openAlbumPage = (albumIdOverride?: string) => {
+    const targetAlb = albumIdOverride || currentTrack?.albumId;
+    if (!targetAlb || !targetAlb.startsWith('sp-alb-')) {
+      openArtistPage();
+      return;
+    }
+    navigateAway(() => navigateTo('album', { albumId: targetAlb }));
+  };
+
+  return createPortal(
+    <>
+      <AnimatePresence>
+        {isVisible && currentTrack && (
+          <motion.div
+            key="mobile-now-playing-overlay"
+            role="dialog"
+            aria-modal="true"
+            aria-label={currentTrack.title}
+            data-testid="mobile-now-playing-overlay"
+            initial={settings.reducedMotion ? false : { y: '100%', opacity: 0.92 }}
+            animate={{ y: dragY, opacity: 1 }}
+            exit={settings.reducedMotion ? { opacity: 0 } : { y: '100%', opacity: 0.9 }}
+            transition={
+              isDraggingSheet
+                ? { duration: 0 }
+                : { duration: 0.34, ease: [0.16, 1, 0.3, 1] }
+            }
+            style={{ willChange: 'transform, opacity' }}
+            className="fixed inset-0 z-[150] md:hidden bg-[#08070D] text-[#F8F7FF] flex flex-col overflow-hidden"
+          >
+            {/* Scrollable Root: Section 1 (100dvh Player) + Section 2 (About Artist & Track Details) */}
+            <div
+              ref={scrollContainerRef}
+              data-testid="mobile-np-scroll-container"
+              className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden vybe-scroll overscroll-y-contain scroll-smooth"
+            >
+              {/* =============================================================== */}
+              {/* SECTION 1: FULL-SCREEN NOW PLAYING (100dvh)                     */}
+              {/* =============================================================== */}
+              <section
+                onPointerDown={(e) => {
+                  const target = e.target as HTMLElement | null;
+                  if (
+                    target?.closest(
+                      'button, a, input, select, [role="slider"], [data-no-immersive="true"]'
+                    )
+                  ) {
+                    stageTapRef.current = null;
+                    return;
+                  }
+                  stageTapRef.current = { x: e.clientX, y: e.clientY };
+                }}
+                onClick={(e) => {
+                  const start = stageTapRef.current;
+                  stageTapRef.current = null;
+                  if (!start) return;
+                  const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
+                  if (dist > 10) return;
+                  const target = e.target as HTMLElement | null;
+                  if (
+                    target?.closest(
+                      'button, a, input, select, [role="slider"], [data-no-immersive="true"]'
+                    )
+                  ) {
+                    return;
+                  }
+                  setImmersiveHidden((prev) => !prev);
+                }}
+                className="relative w-full min-h-[100dvh] h-[100dvh] flex flex-col justify-between overflow-hidden shrink-0"
+              >
+                {/* Reactive Ambient Layer (Always Ready Fallback) */}
+                <div
+                  aria-hidden="true"
+                  style={ambientBgStyle}
+                  className="absolute inset-0 pointer-events-none"
+                />
+
+                {/* Soft Artwork Backdrop Blur when in Canvas mode without video */}
+                {mobileMode === 'canvas' && !showCanvasVideo && currentTrack.artwork && (
+                  <img
+                    src={currentTrack.artwork}
+                    alt=""
+                    aria-hidden="true"
+                    className="absolute inset-0 w-full h-full object-cover scale-110 blur-3xl opacity-35 saturate-125 pointer-events-none"
+                  />
+                )}
+
+                {/* Persistent Spotify Canvas Video Layer (mounted for entire Canvas session so toggling lyrics NEVER reloads!) */}
+                {mobileMode === 'canvas' &&
+                  activeCanvasUrl &&
+                  failedCanvasUrl !== activeCanvasUrl && (
+                    <video
+                      ref={canvasVideoRef}
+                      key={activeCanvasUrl}
+                      src={activeCanvasUrl}
+                      autoPlay={isPlaying}
+                      loop
+                      muted
+                      playsInline
+                      preload="auto"
+                      aria-hidden="true"
+                      onCanPlay={() => setReadyCanvasUrl(activeCanvasUrl)}
+                      onLoadedData={() => setReadyCanvasUrl(activeCanvasUrl)}
+                      onError={() => {
+                        setFailedCanvasUrl(activeCanvasUrl);
+                        setReadyCanvasUrl(null);
+                      }}
+                      className={`absolute inset-0 w-full h-full object-cover object-center pointer-events-none transition-opacity duration-500 ${
+                        showCanvasVideo ? 'opacity-100' : 'opacity-0'
+                      }`}
+                    />
+                  )}
+
+                {/* Editorial Dimming in Lyrics-Only Mode */}
+                {mobileMode === 'lyrics-only' && (
+                  <div
+                    aria-hidden="true"
+                    className="absolute inset-0 bg-[#08070D]/72 backdrop-blur-2xl pointer-events-none"
+                  />
+                )}
+
+                {/* Contrast Vignettes (top & bottom readability over Canvas video) */}
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
+                    immersiveHidden ? 'opacity-35' : 'opacity-100'
+                  }`}
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(8,7,13,0.72) 0%, rgba(8,7,13,0.16) 28%, rgba(8,7,13,0.22) 56%, rgba(8,7,13,0.92) 92%, #08070D 100%)',
+                  }}
+                />
+
+                {/* DEDICATED TOP DRAG HEADER ZONE (Swipe-down dismiss without fighting content scroll) */}
+                <header
+                  data-testid="mobile-np-drag-header"
+                  data-no-immersive="true"
+                  onTouchStart={(e) => {
+                    const t0 = e.touches[0];
+                    if (!t0) return;
+                    headerTouchRef.current = {
+                      x: t0.clientX,
+                      y: t0.clientY,
+                      startMs: performance.now(),
+                      tracking: true,
+                    };
+                    setIsDraggingSheet(true);
+                  }}
+                  onTouchMove={(e) => {
+                    const tr = headerTouchRef.current;
+                    const t1 = e.touches[0];
+                    if (!tr || !tr.tracking || !t1) return;
+                    const dy = t1.clientY - tr.y;
+                    const dx = Math.abs(t1.clientX - tr.x);
+                    if (dy > 0 && dy > dx) {
+                      setDragY(dy);
+                    }
+                  }}
+                  onTouchEnd={(e) => {
+                    const tr = headerTouchRef.current;
+                    const t1 = e.changedTouches[0];
+                    headerTouchRef.current = null;
+                    setIsDraggingSheet(false);
+                    if (!tr || !t1) {
+                      setDragY(0);
+                      return;
+                    }
+                    const dy = t1.clientY - tr.y;
+                    const elapsed = Math.max(1, performance.now() - tr.startMs);
+                    const velocityDown = dy / elapsed;
+                    if (dy > 90 || velocityDown > 0.42) {
+                      setDragY(0);
+                      closeMobileNowPlaying();
+                    } else {
+                      setDragY(0);
+                    }
+                  }}
+                  onTouchCancel={() => {
+                    headerTouchRef.current = null;
+                    setIsDraggingSheet(false);
+                    setDragY(0);
+                  }}
+                  className={`relative z-20 shrink-0 px-3 pt-[max(10px,env(safe-area-inset-top,0px))] pb-2 transition-opacity duration-300 ${
+                    immersiveHidden
+                      ? 'opacity-0 pointer-events-none'
+                      : 'opacity-100 pointer-events-auto'
+                  }`}
+                >
+                  <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-1.5" />
+                  <div className="flex items-center justify-between gap-2">
+                    <button
+                      type="button"
+                      data-testid="mobile-np-close-btn"
+                      onClick={closeMobileNowPlaying}
+                      aria-label={t('mobilePlayer.collapseAria')}
+                      className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
+                    >
+                      <ChevronDown className="w-6 h-6" />
+                    </button>
+
+                    <div className="min-w-0 flex-1 text-center px-1">
+                      <p className="text-[10px] font-semibold uppercase tracking-[0.16em] text-[#B9AEFF]/75 truncate">
+                        {t('mobilePlayer.playingFrom')}
+                      </p>
+                      <p className="text-xs font-semibold text-[#F8F7FF] truncate">
+                        {sourceHeading}
+                      </p>
+                    </div>
+
+                    <button
+                      type="button"
+                      data-testid="mobile-np-overflow-btn"
+                      onClick={() => {
+                        setOverflowOpen(true);
+                        if (spotifyStatus?.authenticated) {
+                          void refreshSpotifyDevices();
+                        }
+                      }}
+                      aria-label={t('mobilePlayer.optionsBtn')}
+                      className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
+                    >
+                      <MoreHorizontal className="w-5 h-5" />
+                    </button>
+                  </div>
+                </header>
+
+                {/* CENTER STAGE: Canvas + Centered Lyrics OR Full Lyrics-Only Mode */}
+                <div className="relative z-10 flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+                  {mobileMode === 'canvas' ? (
+                    lyricsOverlayPref && hasAnyLyrics ? (
+                      <MobileCanvasSyncedLyrics
+                        trackId={currentTrack.id}
+                        lines={lyricsState.lines}
+                        plainLyrics={lyricsState.plainLyrics}
+                        lyricsOffset={lyricsOffset}
+                        reducedMotion={settings.reducedMotion}
+                        seek={seek}
+                      />
+                    ) : null
+                  ) : (
+                    <div
+                      data-testid="mobile-np-lyrics-only-stage"
+                      data-no-immersive="true"
+                      className="w-full h-full px-3 pt-1 pb-2 overflow-hidden"
+                    >
+                      <LyricsEngine variant="scrolling" compactStage />
+                    </div>
+                  )}
+                </div>
+
+                {/* Subtle Restore Hint ONLY while Immersive Hide is Active */}
+                {immersiveHidden && (
+                  <div className="pointer-events-none absolute inset-x-0 bottom-[max(1.25rem,env(safe-area-inset-bottom,0px))] z-20 flex justify-center">
+                    <span className="text-[11px] font-medium text-white/45 tracking-wide">
+                      {t('mobilePlayer.tapToRestoreUi')}
+                    </span>
+                  </div>
+                )}
+
+                {/* LOWER PLAYBACK CONTROLS AREA */}
+                <div
+                  className={`relative z-20 shrink-0 px-5 pt-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))] space-y-3 transition-opacity duration-300 ${
+                    immersiveHidden
+                      ? 'opacity-0 pointer-events-none'
+                      : 'opacity-100 pointer-events-auto'
+                  }`}
+                >
+                  {/* Track Row: Artwork + Title/Artist + Favorite */}
+                  <div className="flex items-center gap-3 min-w-0" data-no-immersive="true">
+                    <button
+                      type="button"
+                      onClick={() => openAlbumPage()}
+                      aria-label={currentTrack.albumTitle || currentTrack.title}
+                      className="w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-[#21183D] shadow-lg"
+                    >
+                      {currentTrack.artwork ? (
+                        <ArtworkImage
+                          src={currentTrack.artwork}
+                          alt={currentTrack.title}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <Disc3 className="w-5 h-5 text-[#B9AEFF]" />
+                        </div>
+                      )}
+                    </button>
+
+                    <div className="min-w-0 flex-1">
+                      <h1 className="font-display text-lg font-bold text-[#F8F7FF] truncate leading-tight">
+                        {currentTrack.title}
+                      </h1>
+                      <button
+                        type="button"
+                        onClick={openArtistPage}
+                        className="text-xs font-medium text-[#B9AEFF]/90 hover:text-white truncate max-w-full block text-left mt-0.5"
+                      >
+                        {currentTrack.artistName}
+                      </button>
+                    </div>
+
+                    <button
+                      type="button"
+                      onClick={() =>
+                        toggleFavoriteTrack(currentTrack.id, currentTrack)
+                      }
+                      aria-label={
+                        liked ? t('common.removeFavorite') : t('common.favorite')
+                      }
+                      className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
+                    >
+                      <Heart
+                        className={`w-5 h-5 transition-colors ${
+                          liked ? 'fill-rose-400 text-rose-400' : 'text-zinc-200'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {/* Seekable Progress Bar */}
+                  <MobileSeekProgressBar
+                    track={currentTrack}
+                    duration={duration}
+                    seek={seek}
+                  />
+
+                  {/* Main Transport Controls */}
+                  <div
+                    className="flex items-center justify-between gap-2 pt-0.5"
+                    data-no-immersive="true"
+                  >
+                    <button
+                      type="button"
+                      onClick={toggleShuffle}
+                      aria-pressed={shuffle}
+                      aria-label={
+                        shuffle ? t('player.shuffleOn') : t('player.shuffleOff')
+                      }
+                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors ${
+                        shuffle
+                          ? 'text-[#B9AEFF] bg-[#4A3BD1]/25'
+                          : 'text-zinc-300/80 hover:text-white'
+                      }`}
+                    >
+                      <Shuffle className="w-5 h-5" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={prevTrack}
+                      aria-label={t('player.previous')}
+                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all"
+                    >
+                      <SkipBack className="w-6 h-6 fill-current" />
+                    </button>
+
+                    <button
+                      type="button"
+                      data-testid="mobile-np-play-btn"
+                      onClick={togglePlay}
+                      aria-label={isPlaying ? t('common.pause') : t('common.play')}
+                      style={{
+                        background:
+                          'linear-gradient(135deg, #4A3BD1 0%, #7969F5 100%)',
+                        boxShadow:
+                          '0 10px 28px rgba(74, 59, 209, 0.55), inset 0 1px 0 rgba(255,255,255,0.28)',
+                      }}
+                      className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center text-white active:scale-95 transition-transform"
+                    >
+                      {isPlaying ? (
+                        <Pause className="w-6 h-6 fill-current" />
+                      ) : (
+                        <Play className="w-6 h-6 fill-current ml-0.5" />
+                      )}
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={nextTrack}
+                      aria-label={t('player.next')}
+                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all"
+                    >
+                      <SkipForward className="w-6 h-6 fill-current" />
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={cycleRepeat}
+                      aria-label={
+                        repeat === 'one'
+                          ? t('player.repeatOne')
+                          : repeat === 'all'
+                            ? t('player.repeatAll')
+                            : t('player.repeatOff')
+                      }
+                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-colors ${
+                        repeat !== 'off'
+                          ? 'text-[#B9AEFF] bg-[#4A3BD1]/25'
+                          : 'text-zinc-300/80 hover:text-white'
+                      }`}
+                    >
+                      {repeat === 'one' ? (
+                        <Repeat1 className="w-5 h-5" />
+                      ) : (
+                        <Repeat className="w-5 h-5" />
+                      )}
+                    </button>
+                  </div>
+
+                  {/* Secondary Cluster: Quick Lyrics Toggle + Direct View Switcher + Share + Queue */}
+                  <div
+                    className="flex items-center justify-between gap-2 pt-1"
+                    data-no-immersive="true"
+                  >
+                    <div className="flex items-center gap-1.5">
+                      {/* Quick Lyrics Overlay Toggle (Mic icon — remembers preference, zero Canvas reload) */}
+                      <button
+                        type="button"
+                        data-testid="mobile-np-lyrics-toggle"
+                        disabled={!hasAnyLyrics}
+                        onClick={() => {
+                          if (mobileMode !== 'canvas') {
+                            updateSettings({
+                              mobileNowPlayingMode: 'canvas',
+                              mobileLyricsOverlay: true,
+                            });
+                          } else {
+                            updateSettings({
+                              mobileLyricsOverlay: !lyricsOverlayPref,
+                            });
+                          }
+                        }}
+                        aria-pressed={
+                          mobileMode === 'canvas' && lyricsOverlayPref && hasAnyLyrics
+                        }
+                        aria-label={
+                          lyricsOverlayPref
+                            ? t('mobilePlayer.lyricsHide')
+                            : t('mobilePlayer.lyricsShow')
+                        }
+                        title={
+                          !hasAnyLyrics
+                            ? t('mobilePlayer.lyricsUnavailableTip')
+                            : lyricsOverlayPref
+                              ? t('mobilePlayer.lyricsHide')
+                              : t('mobilePlayer.lyricsShow')
+                        }
+                        className={`min-w-[44px] min-h-[44px] px-2.5 rounded-xl flex items-center justify-center gap-1.5 text-xs font-medium border transition-colors ${
+                          !hasAnyLyrics
+                            ? 'bg-white/[0.04] border-white/8 text-zinc-500 opacity-50'
+                            : mobileMode === 'canvas' && lyricsOverlayPref
+                              ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-[#F8F7FF]'
+                              : 'bg-white/[0.07] border-white/12 text-zinc-200'
+                        }`}
+                      >
+                        {mobileMode === 'canvas' && lyricsOverlayPref && hasAnyLyrics ? (
+                          <Mic2 className="w-4 h-4 shrink-0" />
+                        ) : (
+                          <MicOff className="w-4 h-4 shrink-0" />
+                        )}
+                      </button>
+
+                      {/* Direct Compact Mode Switch: Canvas <-> Lyrics-Only */}
+                      <button
+                        type="button"
+                        data-testid="mobile-np-view-switch"
+                        onClick={() =>
+                          updateSettings({
+                            mobileNowPlayingMode:
+                              mobileMode === 'canvas' ? 'lyrics-only' : 'canvas',
+                          })
+                        }
+                        aria-pressed={mobileMode === 'lyrics-only'}
+                        aria-label={
+                          mobileMode === 'canvas'
+                            ? t('mobilePlayer.switchToLyricsOnly')
+                            : t('mobilePlayer.switchToCanvas')
+                        }
+                        className={`min-h-[44px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium border transition-colors ${
+                          mobileMode === 'lyrics-only'
+                            ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-[#F8F7FF]'
+                            : 'bg-white/[0.07] border-white/12 text-zinc-200'
+                        }`}
+                      >
+                        {mobileMode === 'lyrics-only' ? (
+                          <>
+                            <Film className="w-4 h-4 shrink-0 text-[#B9AEFF]" />
+                            <span className="whitespace-nowrap">
+                              {t('mobilePlayer.modeCanvasOnly')}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <AlignLeft className="w-4 h-4 shrink-0 text-[#B9AEFF]" />
+                            <span className="whitespace-nowrap">
+                              {t('mobilePlayer.modeLyricsOnly')}
+                            </span>
+                          </>
+                        )}
+                      </button>
+                    </div>
+
+                    <div className="flex items-center gap-1.5">
+                      <button
+                        type="button"
+                        data-testid="mobile-np-share-btn"
+                        onClick={() => setShareSheetOpen(true)}
+                        aria-label={t('mobilePlayer.shareBtn')}
+                        className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-[#F8F7FF] hover:bg-white/15 transition-colors"
+                      >
+                        <Share2 className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="mobile-np-queue-btn"
+                        onClick={() => setIsQueueOpen(!isQueueOpen)}
+                        aria-label={t('player.toggleQueue')}
+                        aria-pressed={isQueueOpen}
+                        className={`min-w-[44px] min-h-[44px] rounded-xl border flex items-center justify-center transition-colors ${
+                          isQueueOpen
+                            ? 'bg-[#4A3BD1]/40 border-[#7969F5]/60 text-white'
+                            : 'bg-white/[0.07] border-white/12 text-[#F8F7FF] hover:bg-white/15'
+                        }`}
+                      >
+                        <ListMusic className="w-4 h-4" />
+                      </button>
+                    </div>
+                  </div>
+
+                  {/* Subtle Scroll Hint to Below-the-Fold Artist & Release Info */}
+                  <button
+                    type="button"
+                    data-no-immersive="true"
+                    onClick={() => {
+                      if (scrollContainerRef.current) {
+                        scrollContainerRef.current.scrollTo({
+                          top: window.innerHeight * 0.85,
+                          behavior: settings.reducedMotion ? 'auto' : 'smooth',
+                        });
+                      }
+                    }}
+                    className="w-full py-1 flex items-center justify-center gap-1.5 text-[11px] font-medium text-[#B9AEFF]/70 hover:text-[#F8F7FF] transition-colors"
+                  >
+                    <span>{t('mobilePlayer.scrollForArtistInfo')}</span>
+                    <ChevronDown className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              </section>
+
+              {/* =============================================================== */}
+              {/* SECTION 2: REAL SPOTIFY ARTIST, RELEASE & TRACK INFO            */}
+              {/* =============================================================== */}
+              <section
+                data-testid="mobile-np-artist-section"
+                className="relative bg-gradient-to-b from-[#08070D] via-[#0E0B1A] to-[#08070D] px-4 pt-5 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] space-y-5"
+              >
+                {/* About the Artist Card (Real Spotify metadata only) */}
+                {artistProfile ? (
+                  <div className="rounded-3xl bg-[#14111F]/90 border border-[#B9AEFF]/15 overflow-hidden shadow-xl">
+                    <div className="relative h-44 w-full bg-[#21183D] overflow-hidden">
+                      {artistProfile.artwork ? (
+                        <ArtworkImage
+                          src={artistProfile.artwork}
+                          alt={artistProfile.name}
+                          className="w-full h-full object-cover"
+                        />
+                      ) : (
+                        <div className="w-full h-full flex items-center justify-center">
+                          <User className="w-12 h-12 text-[#B9AEFF]/60" />
+                        </div>
+                      )}
+                      <div className="absolute inset-0 bg-gradient-to-t from-[#14111F] via-[#14111F]/35 to-transparent" />
+                      <div className="absolute bottom-3 left-4 right-4">
+                        <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]">
+                          {t('mobilePlayer.aboutArtist')}
+                        </p>
+                        <h2 className="font-display text-xl font-bold text-[#F8F7FF] truncate">
+                          {artistProfile.name}
+                        </h2>
+                      </div>
+                    </div>
+
+                    <div className="p-4 space-y-3">
+                      {(artistProfile.followers !== null ||
+                        artistProfile.genres.length > 0) && (
+                        <p className="text-xs text-[#B9AEFF]/85 leading-relaxed">
+                          {[
+                            artistProfile.followers !== null
+                              ? t('mobilePlayer.followersCount', {
+                                  count: artistProfile.followers.toLocaleString(),
+                                })
+                              : null,
+                            artistProfile.genres.length > 0
+                              ? artistProfile.genres.slice(0, 3).join(' · ')
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      )}
+
+                      <button
+                        type="button"
+                        onClick={openArtistPage}
+                        className="w-full min-h-[44px] px-4 rounded-xl bg-[#4A3BD1]/25 hover:bg-[#4A3BD1]/40 border border-[#7969F5]/45 text-xs font-semibold text-[#F8F7FF] flex items-center justify-between transition-colors"
+                      >
+                        <span>{t('mobilePlayer.viewArtistProfile')}</span>
+                        <ChevronRight className="w-4 h-4 text-[#B9AEFF]" />
+                      </button>
+                    </div>
+                  </div>
+                ) : (
+                  <div className="rounded-3xl bg-[#14111F]/90 border border-[#B9AEFF]/15 p-4 space-y-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]">
+                      {t('mobilePlayer.sourceTrackInfo')}
+                    </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-12 h-12 rounded-xl overflow-hidden bg-[#21183D] shrink-0">
+                        {currentTrack.artwork ? (
+                          <ArtworkImage
+                            src={currentTrack.artwork}
+                            alt={currentTrack.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Music2 className="w-5 h-5 text-[#B9AEFF]" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <p className="font-display text-sm font-bold text-[#F8F7FF] truncate">
+                          {currentTrack.title}
+                        </p>
+                        <p className="text-xs text-[#B9AEFF]/80 truncate">
+                          {currentTrack.artistName}
+                          {currentTrack.albumTitle ? ` · ${currentTrack.albumTitle}` : ''}
+                        </p>
+                      </div>
+                    </div>
+                    <p className="text-xs text-zinc-400">
+                      {t('mobilePlayer.durationLabel')}: {formatTime(duration || currentTrack.duration)} ·{' '}
+                      {currentTrack.sourceLabel}
+                    </p>
+                    {metadataLoading && (
+                      <div className="h-2 w-24 rounded-full bg-white/10 animate-pulse" />
+                    )}
+                  </div>
+                )}
+
+                {/* Release / Album Card */}
+                {(albumDetail || currentTrack.albumTitle) && (
+                  <div className="rounded-3xl bg-[#14111F]/80 border border-white/10 p-4 space-y-3">
+                    <p className="text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]/80">
+                      {t('mobilePlayer.albumDetails')}
+                    </p>
+                    <div className="flex items-center gap-3 min-w-0">
+                      <div className="w-16 h-16 rounded-xl overflow-hidden bg-[#21183D] shrink-0 ring-1 ring-white/15">
+                        {albumDetail?.artwork || currentTrack.artwork ? (
+                          <ArtworkImage
+                            src={albumDetail?.artwork || currentTrack.artwork}
+                            alt={albumDetail?.title || currentTrack.albumTitle}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Disc3 className="w-6 h-6 text-[#B9AEFF]" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p className="font-display text-sm font-bold text-[#F8F7FF] truncate">
+                          {albumDetail?.title || currentTrack.albumTitle}
+                        </p>
+                        <p className="text-xs text-[#B9AEFF]/80 truncate">
+                          {[
+                            albumDetail?.albumType || currentTrack.releaseType,
+                            albumDetail?.releaseDate || currentTrack.releaseDate,
+                            albumDetail?.totalTracks
+                              ? t('common.songsCount', {
+                                  count: albumDetail.totalTracks,
+                                })
+                              : null,
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                        {albumDetail?.label && (
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {albumDetail.label}
+                          </p>
+                        )}
+                      </div>
+                    </div>
+
+                    {currentTrack.albumId?.startsWith('sp-alb-') && (
+                      <button
+                        type="button"
+                        onClick={() => openAlbumPage()}
+                        className="w-full min-h-[42px] px-3.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.11] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-between transition-colors"
+                      >
+                        <span>{t('mobilePlayer.viewAlbum')}</span>
+                        <ChevronRight className="w-4 h-4 text-[#B9AEFF]" />
+                      </button>
+                    )}
+                  </div>
+                )}
+
+                {/* Popular Tracks by Artist */}
+                {artistProfile && artistProfile.popularTracks.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h3 className="px-1 font-display text-sm font-bold text-[#F8F7FF] truncate">
+                      {t('mobilePlayer.popularTracks', {
+                        artist: artistProfile.name,
+                      })}
+                    </h3>
+                    <div className="rounded-2xl bg-[#14111F]/75 border border-white/10 divide-y divide-white/[0.06] overflow-hidden">
+                      {artistProfile.popularTracks.slice(0, 5).map((trk) => {
+                        const active = trk.id === currentTrack.id;
+                        return (
+                            <button
+                            key={trk.id}
+                            type="button"
+                            onClick={() => playTrack(trk.id, undefined, trk)}
+                            className="w-full min-h-[56px] px-3 py-2 flex items-center gap-3 text-left hover:bg-white/[0.06] transition-colors"
+                          >
+                            <div className="w-10 h-10 rounded-lg overflow-hidden bg-[#21183D] shrink-0">
+                              <ArtworkImage
+                                src={trk.artwork}
+                                alt={trk.title}
+                                className="w-full h-full object-cover"
+                              />
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p
+                                className={`text-xs font-semibold truncate ${
+                                  active ? 'text-[#B9AEFF]' : 'text-[#F8F7FF]'
+                                }`}
+                              >
+                                {trk.title}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {trk.albumTitle}
+                              </p>
+                            </div>
+                            <span className="text-[11px] font-mono-tabular tabular-nums text-zinc-400 shrink-0">
+                              {formatTime(trk.duration)}
+                            </span>
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                )}
+
+                {/* More Releases by Artist */}
+                {moreReleases.length > 0 && (
+                  <div className="space-y-2.5">
+                    <h3 className="px-1 font-display text-sm font-bold text-[#F8F7FF]">
+                      {t('mobilePlayer.moreReleases')}
+                    </h3>
+                    <div className="flex gap-3 overflow-x-auto no-scrollbar pb-1">
+                      {moreReleases.map((alb) => (
+                        <button
+                          key={alb.id}
+                          type="button"
+                          onClick={() => openAlbumPage(alb.id)}
+                          className="w-32 shrink-0 text-left space-y-1.5 group"
+                        >
+                          <div className="w-32 h-32 rounded-2xl overflow-hidden bg-[#21183D] ring-1 ring-white/12 group-active:scale-[0.97] transition-transform">
+                            <ArtworkImage
+                              src={alb.artwork}
+                              alt={alb.title}
+                              className="w-full h-full object-cover"
+                            />
+                          </div>
+                          <p className="text-xs font-semibold text-[#F8F7FF] truncate">
+                            {alb.title}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {[alb.primaryType, alb.releaseDate?.slice(0, 4)]
+                              .filter(Boolean)
+                              .join(' · ')}
+                          </p>
+                        </button>
+                      ))}
+                    </div>
+                  </div>
+                )}
+              </section>
+            </div>
+
+            {/* Hidden Local Media Picker */}
+            <input
+              ref={localMediaInputRef}
+              type="file"
+              accept="audio/*,video/*"
+              className="hidden"
+              onChange={(e) => {
+                const file = e.target.files?.[0];
+                if (file) {
+                  playLocalMediaFile(file);
+                  setOverflowOpen(false);
+                }
+                e.target.value = '';
+              }}
+            />
+          </motion.div>
+        )}
+      </AnimatePresence>
+
+      {/* Overflow Options Bottom Sheet */}
+      {overflowOpen &&
+        isVisible &&
+        currentTrack &&
+        createPortal(
+          <div
+            className="fixed inset-0 z-[190] flex flex-col justify-end"
+            role="dialog"
+            aria-modal="true"
+            aria-label={t('mobilePlayer.optionsBtn')}
+          >
+            <div
+              onClick={() => setOverflowOpen(false)}
+              className="absolute inset-0 bg-[#08070D]/78 backdrop-blur-sm"
+            />
+            <div
+              onClick={(e) => e.stopPropagation()}
+              className="relative w-full max-h-[82dvh] overflow-y-auto vybe-scroll rounded-t-3xl bg-gradient-to-b from-[#171326] to-[#0B0912] border-t border-[#B9AEFF]/20 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] space-y-4 shadow-2xl"
+            >
+              <div className="flex items-center justify-between gap-3">
+                <div className="flex items-center gap-3 min-w-0">
+                  <div className="w-11 h-11 rounded-xl overflow-hidden bg-[#21183D] shrink-0">
+                    <ArtworkImage
+                      src={currentTrack.artwork}
+                      alt={currentTrack.title}
+                      className="w-full h-full object-cover"
+                    />
+                  </div>
+                  <div className="min-w-0">
+                    <p className="text-sm font-semibold text-[#F8F7FF] truncate">
+                      {currentTrack.title}
+                    </p>
+                    <p className="text-xs text-[#B9AEFF]/75 truncate">
+                      {currentTrack.artistName}
+                    </p>
+                  </div>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setOverflowOpen(false)}
+                  aria-label={t('common.close')}
+                  className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white/[0.08] text-zinc-200"
+                >
+                  <X className="w-5 h-5" />
+                </button>
+              </div>
+
+              {/* Background Source Switch (Canvas vs Reactive) */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-[#B9AEFF]/70">
+                  {t('canvasBg.backgroundType')}
+                </p>
+                <div className="grid grid-cols-2 gap-2">
+                  <button
+                    type="button"
+                    onClick={() => setCanvasBackgroundMode('spotify-canvas')}
+                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border ${
+                      wantsSpotifyCanvas
+                        ? 'bg-[#4A3BD1] border-[#7969F5]/60 text-white'
+                        : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    <Film className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{t('canvasBg.spotifyCanvas')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setCanvasBackgroundMode('reactive')}
+                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border ${
+                      !wantsSpotifyCanvas
+                        ? 'bg-[#4A3BD1] border-[#7969F5]/60 text-white'
+                        : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                    }`}
+                  >
+                    <Sparkles className="w-4 h-4 shrink-0" />
+                    <span className="truncate">{t('canvasBg.reactive')}</span>
+                  </button>
+                </div>
+              </div>
+
+              {/* Quick Actions */}
+              <div className="grid grid-cols-2 gap-2">
+                <div className="min-h-[44px] rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center px-2">
+                  <AddToPlaylistButton
+                    trackId={currentTrack.id}
+                    trackObj={currentTrack}
+                  />
+                </div>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setShareSheetOpen(true);
+                  }}
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-center gap-2"
+                >
+                  <Share2 className="w-4 h-4 text-[#B9AEFF]" />
+                  <span className="truncate">{t('mobileShare.title')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={openArtistPage}
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-center gap-2"
+                >
+                  <User className="w-4 h-4 text-[#B9AEFF]" />
+                  <span className="truncate">{t('songMenu.viewArtist')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => openAlbumPage()}
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-[#F8F7FF] flex items-center justify-center gap-2"
+                >
+                  <Disc3 className="w-4 h-4 text-[#B9AEFF]" />
+                  <span className="truncate">{t('songMenu.viewAlbum')}</span>
+                </button>
+              </div>
+
+              {/* Spotify Connect Devices */}
+              {spotifyStatus?.authenticated && (
+                <div className="rounded-2xl bg-white/[0.05] border border-white/10 p-3 space-y-2">
+                  <div className="flex items-center justify-between gap-2">
+                    <span className="text-xs font-semibold text-white flex items-center gap-1.5">
+                      <MonitorSpeaker className="w-4 h-4 text-emerald-400" />
+                      <span>
+                        {activeConnectDevice
+                          ? t('mobilePlayer.playingOnDevice', {
+                              device: activeConnectDevice.name,
+                            })
+                          : t('player.connectDevices')}
+                      </span>
+                    </span>
+                    <button
+                      type="button"
+                      onClick={() => void refreshSpotifyDevices()}
+                      disabled={spotifyDevicesLoading}
+                      className="min-h-[34px] px-2.5 rounded-lg bg-white/10 text-[11px] text-zinc-200 flex items-center gap-1"
+                    >
+                      <RefreshCw
+                        className={`w-3 h-3 ${spotifyDevicesLoading ? 'animate-spin' : ''}`}
+                      />
+                      <span>{t('common.refresh')}</span>
+                    </button>
+                  </div>
+
+                  {spotifyDevices.length === 0 ? (
+                    <p className="text-xs text-zinc-400">
+                      {t('player.noDevicesFound')}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-36 overflow-y-auto vybe-scroll">
+                      {spotifyDevices.map((dev) => (
+                        <button
+                          key={dev.id}
+                          type="button"
+                          disabled={dev.isRestricted}
+                          onClick={() => {
+                            setSelectedConnectDeviceId(dev.id);
+                            if (currentTrack.spotifyUri) {
+                              void playOnConnectDevice(currentTrack, dev.id);
+                            } else {
+                              void transferToConnectDevice(dev.id, true);
+                            }
+                            setOverflowOpen(false);
+                          }}
+                          className={`w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between gap-2 text-xs ${
+                            dev.isActive || selectedConnectDeviceId === dev.id
+                              ? 'bg-emerald-500/20 border border-emerald-400/35 text-white'
+                              : 'bg-white/[0.06] text-zinc-200'
+                          }`}
+                        >
+                          <span className="truncate font-medium">{dev.name}</span>
+                          <span className="text-[11px] text-emerald-300 shrink-0">
+                            {dev.isActive
+                              ? t('player.deviceActive')
+                              : t('player.useDevice')}
+                          </span>
+                        </button>
+                      ))}
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Bottom Shortcuts */}
+              <div className="grid grid-cols-2 gap-2">
+                <button
+                  type="button"
+                  onClick={() => localMediaInputRef.current?.click()}
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-zinc-200 flex items-center justify-center gap-2"
+                >
+                  <Upload className="w-4 h-4" />
+                  <span className="truncate">{t('library.uploadLocal')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => navigateAway(() => navigateTo('settings'))}
+                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-zinc-200 flex items-center justify-center gap-2"
+                >
+                  <Settings className="w-4 h-4" />
+                  <span className="truncate">{t('nav.settings')}</span>
+                </button>
+              </div>
+
+              {currentTrack.externalUrl && (
+                <a
+                  href={currentTrack.externalUrl}
+                  target="_blank"
+                  rel="noopener noreferrer"
+                  className="w-full min-h-[44px] px-3 rounded-xl bg-emerald-500/15 border border-emerald-400/30 text-xs font-semibold text-emerald-100 flex items-center justify-center gap-2"
+                >
+                  <span>{t('common.openInSpotify')}</span>
+                  <ExternalLink className="w-3.5 h-3.5" />
+                </a>
+              )}
+            </div>
+          </div>,
+          document.body
+        )}
+
+      {/* Customizable Share Bottom Sheet */}
+      {isVisible && currentTrack && (
+        <MobileShareSheet
+          open={shareSheetOpen}
+          onClose={() => setShareSheetOpen(false)}
+          track={currentTrack}
+          canvasVideoUrl={activeCanvasUrl}
+        />
+      )}
+    </>,
+    document.body
+  );
+}

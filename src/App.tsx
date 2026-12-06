@@ -15,6 +15,7 @@ import { SpotifyCanvasBackground } from './components/SpotifyCanvasBackground';
 import { LargeClock } from './components/LargeClock';
 import { LayoutEditorStage } from './components/LayoutEditor';
 import { LyricsEngine } from './components/LyricsEngine';
+import { MobileNowPlaying } from './components/MobileNowPlaying';
 import { MusicHubPanels } from './components/MusicHubPanels';
 import { MusicSourceSelector } from './components/MusicSourceSelector';
 import { NocturneStage } from './components/NocturneStage';
@@ -536,7 +537,7 @@ function VybeShell() {
             animate={{ opacity: 1, y: 0, scale: 1 }}
             exit={settings.reducedMotion ? { opacity: 0 } : { opacity: 0, y: -6, scale: 0.98 }}
             transition={{ duration: 0.2, ease: 'easeOut' }}
-            className={`fixed top-[62px] right-3 sm:right-7 z-[130] max-w-[min(360px,calc(100vw-24px))] px-3.5 py-2.5 rounded-2xl vybe-glass-strong flex items-center gap-2.5 text-xs shadow-2xl pointer-events-auto ${
+            className={`fixed top-[62px] right-3 sm:right-7 z-[195] max-w-[min(360px,calc(100vw-24px))] px-3.5 py-2.5 rounded-2xl vybe-glass-strong flex items-center gap-2.5 text-xs shadow-2xl pointer-events-auto ${
               queueNotice.type === 'error'
                 ? 'border border-rose-400/35 text-rose-100'
                 : queueNotice.type === 'success'
@@ -628,6 +629,11 @@ function VybeShell() {
           <span>{t('nav.showControls')}</span>
         </button>
       )}
+
+      {/* Mobile Full-Screen Expandable Now Playing & Custom Share Sheet */}
+      <ErrorBoundary sectionName="Mobile Now Playing" compact>
+        <MobileNowPlaying />
+      </ErrorBoundary>
     </div>
   );
 }

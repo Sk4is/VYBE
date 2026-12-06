@@ -57,6 +57,7 @@ export function SpotifyCanvasBackground() {
     isPlaying,
     isUiHidden,
     isMobileViewport,
+    isMobileNowPlayingOpen,
     setIsCanvasVideoCoveringStage,
   } = useVybe();
   const { t } = useTranslation();
@@ -69,8 +70,10 @@ export function SpotifyCanvasBackground() {
         extractSpotifyTrackId(currentTrack.id)
       : null;
 
-  // Isolate Spotify Canvas strictly to Canvas + Lyrics mode
-  const canvasModeEnabled = settings.visualMode === 'canvas-lyrics';
+  // Isolate Spotify Canvas strictly to Canvas + Lyrics mode (and yield cleanly on mobile when MobileNowPlaying is active)
+  const canvasModeEnabled =
+    settings.visualMode === 'canvas-lyrics' &&
+    !(isMobileViewport && isMobileNowPlayingOpen);
   const canvasBgMode: CanvasBackgroundMode =
     settings.canvasBackgroundMode === 'reactive' ? 'reactive' : 'spotify-canvas';
   const wantsSpotifyCanvas = canvasBgMode === 'spotify-canvas';

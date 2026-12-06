@@ -243,6 +243,8 @@ const DEFAULT_SETTINGS: VybeSettings = {
   carouselContentType: 'albums',
   carouselAutoRotate: true,
   libraryPlaylistSort: 'recently-played',
+  mobileLyricsOverlay: true,
+  mobileNowPlayingMode: 'canvas',
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -849,6 +851,12 @@ function normalizeVybeSettings(
           ? parsed.carouselAutoRotate
           : DEFAULT_SETTINGS.carouselAutoRotate,
       libraryPlaylistSort: validLibraryPlaylistSort,
+      mobileLyricsOverlay:
+        typeof parsed.mobileLyricsOverlay === 'boolean'
+          ? parsed.mobileLyricsOverlay
+          : true,
+      mobileNowPlayingMode:
+        parsed.mobileNowPlayingMode === 'lyrics-only' ? 'lyrics-only' : 'canvas',
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -1243,6 +1251,10 @@ interface VybeContextValue {
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
   isMobileViewport: boolean;
+  isMobileNowPlayingOpen: boolean;
+  setIsMobileNowPlayingOpen: (open: boolean) => void;
+  openMobileNowPlaying: () => void;
+  closeMobileNowPlaying: () => void;
   isCanvasVideoCoveringStage: boolean;
   setIsCanvasVideoCoveringStage: (covering: boolean) => void;
 
@@ -1507,11 +1519,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
     typeof window !== 'undefined' ? window.innerWidth < 768 : false
   );
+  const [isMobileNowPlayingOpen, setIsMobileNowPlayingOpen] =
+    useState<boolean>(false);
   useEffect(() => {
     if (typeof window === 'undefined') return;
-    const onResize = () => setIsMobileViewport(window.innerWidth < 768);
+    const onResize = () => {
+      const mobile = window.innerWidth < 768;
+      setIsMobileViewport(mobile);
+      if (!mobile) {
+        setIsMobileNowPlayingOpen(false);
+      }
+    };
     window.addEventListener('resize', onResize, { passive: true });
     return () => window.removeEventListener('resize', onResize);
+  }, []);
+  const openMobileNowPlaying = useCallback(() => {
+    if (!currentTrackId && queueRef.current.length === 0) return;
+    setIsQueueOpen(false);
+    setIsMobileNowPlayingOpen(true);
+  }, [currentTrackId]);
+  const closeMobileNowPlaying = useCallback(() => {
+    setIsMobileNowPlayingOpen(false);
   }, []);
   const [carouselIndex, setCarouselIndex] = useState<number>(0);
   const [playbackError, setPlaybackError] = useState<string | null>(null);
@@ -8039,6 +8067,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setVisibilityMode,
     activePalette,
     isMobileViewport,
+    isMobileNowPlayingOpen,
+    setIsMobileNowPlayingOpen,
+    openMobileNowPlaying,
+    closeMobileNowPlaying,
     isCanvasVideoCoveringStage,
     setIsCanvasVideoCoveringStage,
     settingsDirty,

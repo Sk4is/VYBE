@@ -84,6 +84,10 @@ export function DraggablePanel({
     return null;
   }
 
+  if (isMobileViewport && !isEditingLayout && moduleId === 'progress') {
+    return null;
+  }
+
   const wPct = geom.wPct ?? 24;
   const hPct = geom.hPct ?? 24;
 

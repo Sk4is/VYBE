@@ -1,11 +1,9 @@
 import {
-  Check,
   ChevronDown,
   ChevronRight,
   Compass,
   Disc3,
   EyeOff,
-  Film,
   Heart,
   Home,
   LayoutGrid,
@@ -18,8 +16,6 @@ import {
   Search,
   Settings,
   ShieldCheck,
-  Sparkles,
-  Type,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -27,7 +23,6 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
-import { CanvasBackgroundMode, VisualMode } from '../types/music';
 import { PWAInstallTrigger } from './PWAInstallControl';
 import { UserAvatar } from './UserAvatar';
 import { VybeLogo } from './VybeLogo';
@@ -42,7 +37,6 @@ export function TopBar() {
     settings,
     updateSettings,
     setVisualMode,
-    setCanvasBackgroundMode,
     effectiveLayoutPreset,
     activeClockConfig,
     isEditingLayout,
@@ -197,9 +191,6 @@ export function TopBar() {
 
   const closeMobileMenu = () => setMobileMenuOpen(false);
 
-  const canvasBgMode: CanvasBackgroundMode =
-    settings.canvasBackgroundMode === 'reactive' ? 'reactive' : 'spotify-canvas';
-
   const primaryNavItems = [
     {
       id: 'stage',
@@ -289,32 +280,6 @@ export function TopBar() {
         navigateTo('library', { libraryTab: 'favorites' });
         closeMobileMenu();
       },
-    },
-  ];
-
-  const visualModeItems: {
-    id: VisualMode;
-    label: string;
-    desc: string;
-    icon: typeof Disc3;
-  }[] = [
-    {
-      id: 'normal',
-      label: t('player.modeNormalShort'),
-      desc: t('nav.modeNormalDesc'),
-      icon: Disc3,
-    },
-    {
-      id: 'canvas-lyrics',
-      label: t('mode.canvasLyrics'),
-      desc: t('nav.modeCanvasDesc'),
-      icon: Film,
-    },
-    {
-      id: 'lyrics-only',
-      label: t('player.modeLyricsShort'),
-      desc: t('nav.modeLyricsDesc'),
-      icon: Type,
     },
   ];
 
@@ -479,94 +444,6 @@ export function TopBar() {
                         );
                       })}
                     </nav>
-
-                    {/* Visual Modes — Clear Non-Truncated Cards */}
-                    <div className="pt-4 border-t border-[#B9AEFF]/10 space-y-2">
-                      <p className="px-1.5 text-[11px] font-semibold uppercase tracking-[0.14em] text-[#B9AEFF]/60">
-                        {t('nav.visualModes')}
-                      </p>
-                      <div className="space-y-1.5">
-                        {visualModeItems.map((m) => {
-                          const Icon = m.icon;
-                          const active = settings.visualMode === m.id;
-                          return (
-                            <button
-                              key={m.id}
-                              type="button"
-                              onClick={() => {
-                                setHomeSurfaceMode('stage');
-                                setVisualMode(m.id);
-                                if (m.id !== 'canvas-lyrics') {
-                                  navigateTo('home');
-                                }
-                                closeMobileMenu();
-                              }}
-                              aria-pressed={active}
-                              className={`w-full min-h-[48px] px-3 py-2 rounded-xl flex items-center gap-3 text-left transition-all border ${
-                                active
-                                  ? 'bg-[#21183D]/90 border-[#7969F5]/55 text-[#F8F7FF] shadow-[0_6px_20px_rgba(74,59,209,0.25)]'
-                                  : 'bg-[#14111F]/65 border-[#B9AEFF]/10 text-[#B9AEFF]/85 hover:bg-[#14111F] hover:text-[#F8F7FF]'
-                              }`}
-                            >
-                              <span
-                                className={`w-8 h-8 rounded-lg flex items-center justify-center shrink-0 border ${
-                                  active
-                                    ? 'bg-[#4A3BD1] border-[#7969F5]/60 text-[#F8F7FF]'
-                                    : 'bg-[#08070D]/60 border-[#B9AEFF]/12 text-[#B9AEFF]/70'
-                                }`}
-                              >
-                                <Icon className="w-4 h-4" />
-                              </span>
-                              <div className="min-w-0 flex-1">
-                                <p className="text-xs font-semibold leading-snug text-[#F8F7FF]">
-                                  {m.label}
-                                </p>
-                                <p className="text-[11px] text-[#B9AEFF]/65 leading-tight mt-0.5">
-                                  {m.desc}
-                                </p>
-                              </div>
-                              {active && (
-                                <Check className="w-4 h-4 text-[#B9AEFF] shrink-0" />
-                              )}
-                            </button>
-                          );
-                        })}
-                      </div>
-
-                      {settings.visualMode === 'canvas-lyrics' && (
-                        <div className="rounded-xl bg-[#14111F]/90 border border-[#B9AEFF]/14 p-2.5 space-y-2 mt-1.5">
-                          <p className="text-[11px] font-medium text-[#B9AEFF]/80 px-1">
-                            {t('canvasBg.title')}
-                          </p>
-                          <div className="grid grid-cols-2 gap-1.5">
-                            <button
-                              type="button"
-                              onClick={() => setCanvasBackgroundMode('spotify-canvas')}
-                              className={`min-h-[42px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors ${
-                                canvasBgMode === 'spotify-canvas'
-                                  ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                                  : 'bg-[#08070D]/65 text-[#B9AEFF]/75 hover:text-[#F8F7FF]'
-                              }`}
-                            >
-                              <Film className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{t('canvasBg.spotifyCanvas')}</span>
-                            </button>
-                            <button
-                              type="button"
-                              onClick={() => setCanvasBackgroundMode('reactive')}
-                              className={`min-h-[42px] px-2.5 rounded-lg flex items-center justify-center gap-1.5 text-[11px] font-medium transition-colors ${
-                                canvasBgMode === 'reactive'
-                                  ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                                  : 'bg-[#08070D]/65 text-[#B9AEFF]/75 hover:text-[#F8F7FF]'
-                              }`}
-                            >
-                              <Sparkles className="w-3.5 h-3.5 shrink-0" />
-                              <span className="truncate">{t('canvasBg.reactive')}</span>
-                            </button>
-                          </div>
-                        </div>
-                      )}
-                    </div>
 
                     {/* Settings & Customization */}
                     <div className="pt-4 border-t border-[#B9AEFF]/10 space-y-1">

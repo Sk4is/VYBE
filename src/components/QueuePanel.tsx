@@ -139,6 +139,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     updateSettings,
     setMenuInteracting,
     isMobileViewport,
+    isMobileNowPlayingOpen,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -2119,7 +2120,9 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     return createPortal(
       <div
         data-testid="mobile-queue-drawer"
-        className="fixed inset-0 z-[115] md:hidden flex flex-col justify-end"
+        className={`fixed inset-0 ${
+          isMobileNowPlayingOpen ? 'z-[185]' : 'z-[115]'
+        } md:hidden flex flex-col justify-end`}
       >
         <div
           onClick={() => {
