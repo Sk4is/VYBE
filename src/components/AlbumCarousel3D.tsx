@@ -129,10 +129,10 @@ export function AlbumCarousel3D({
   const isConstrainedHeight =
     embedded && sectionHeight !== null && sectionHeight < 304;
   const maxStageHeightPx = isConstrainedHeight
-    ? Math.max(124, sectionHeight! - (sectionHeight! < 250 ? 58 : 66))
+    ? Math.max(120, sectionHeight! - (sectionHeight! < 250 ? 78 : 84))
     : null;
   const maxCoverSizePx = maxStageHeightPx !== null
-    ? Math.max(108, Math.floor(maxStageHeightPx - 18))
+    ? Math.max(104, Math.floor(maxStageHeightPx - 18))
     : null;
 
   const spacingScale =
@@ -291,8 +291,8 @@ export function AlbumCarousel3D({
             </div>
           )}
         </div>
-        {/* Reserve matching caption/dots vertical footprint so layout never jumps */}
-        <div className="mt-2.5 h-[44px]" aria-hidden="true" />
+        {/* Reserve matching fixed metadata/dots vertical footprint so layout never jumps */}
+        <div className="mt-2 h-[82px] sm:h-[86px] shrink-0" aria-hidden="true" />
       </section>
     );
   }
@@ -577,35 +577,48 @@ export function AlbumCarousel3D({
         )}
       </div>
 
-      {/* Centered Two-Line Neutral Metadata (Title + Artist Name) & Pagination Indicators */}
+      {/* Fixed-Height Metadata & Pagination Region (prevents stage shifts across 1-line/2-line titles) */}
       <div
-        className={`${
-          isConstrainedHeight ? 'mt-1.5 gap-1' : 'mt-2.5 gap-1.5'
-        } flex flex-col items-center z-20 w-full max-w-[min(88vw,28rem)] px-4 text-center`}
+        data-testid="carousel-fixed-metadata"
+        className={`shrink-0 overflow-hidden ${
+          isConstrainedHeight
+            ? 'mt-1.5 h-[72px]'
+            : 'mt-2 h-[82px] sm:h-[86px]'
+        } flex flex-col items-center justify-between z-20 w-full max-w-[min(88vw,28rem)] px-4 text-center`}
       >
-        <button
-          type="button"
-          data-testid="carousel-centered-title"
-          onClick={handleActivateCenter}
-          className="text-xs sm:text-[13px] font-semibold tracking-wide text-white/95 hover:text-white transition-colors line-clamp-2 max-w-[min(82vw,24rem)] leading-snug drop-shadow-[0_2px_8px_rgba(0,0,0,0.78)]"
+        <div
+          className={`w-full flex items-center justify-center shrink-0 ${
+            isConstrainedHeight ? 'h-[32px]' : 'h-[34px] sm:h-[36px]'
+          }`}
         >
-          {selected.title}
-        </button>
-
-        {selected.subtitle && (
-          <p
-            data-testid="carousel-centered-artist"
-            className="text-[11px] sm:text-xs font-normal text-white/75 truncate max-w-[min(82vw,24rem)] -mt-0.5 drop-shadow-[0_1px_6px_rgba(0,0,0,0.78)]"
+          <button
+            type="button"
+            data-testid="carousel-centered-title"
+            onClick={handleActivateCenter}
+            className="text-xs sm:text-[13px] font-semibold tracking-wide text-white/95 hover:text-white transition-colors line-clamp-2 max-w-[min(82vw,24rem)] leading-[1.2] drop-shadow-[0_2px_8px_rgba(0,0,0,0.78)]"
           >
-            {selected.subtitle}
-          </p>
-        )}
+            {selected.title}
+          </button>
+        </div>
+
+        <p
+          data-testid="carousel-centered-artist"
+          className={`w-full shrink-0 text-[11px] sm:text-xs font-normal text-white/75 truncate max-w-[min(82vw,24rem)] drop-shadow-[0_1px_6px_rgba(0,0,0,0.78)] ${
+            isConstrainedHeight
+              ? 'h-[16px] leading-[16px]'
+              : 'h-[18px] leading-[18px]'
+          }`}
+        >
+          {selected.subtitle || '\u00A0'}
+        </p>
 
         <div
-          className={`flex items-center justify-center gap-2 transition-all duration-300 ${
+          className={`w-full shrink-0 flex items-center justify-center gap-2 transition-opacity duration-300 ${
+            isConstrainedHeight ? 'h-[22px]' : 'h-[24px]'
+          } ${
             isUiHidden
-              ? 'opacity-0 pointer-events-none max-h-0 overflow-hidden mt-0'
-              : 'opacity-100 max-h-8 mt-0.5'
+              ? 'opacity-0 pointer-events-none'
+              : 'opacity-100'
           }`}
         >
           {total > 1 && (
@@ -621,6 +634,7 @@ export function AlbumCarousel3D({
                     key={entry.id}
                     type="button"
                     role="tab"
+                    tabIndex={isUiHidden ? -1 : 0}
                     aria-selected={active}
                     aria-label={t('carousel.selectReleaseAria', { title: entry.title })}
                     onClick={() => {
@@ -642,6 +656,7 @@ export function AlbumCarousel3D({
             <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-white/15">
               <button
                 type="button"
+                tabIndex={isUiHidden ? -1 : 0}
                 onClick={(e) => {
                   e.stopPropagation();
                   toggleFavoriteTrack(selected.track!.id, selected.track!);
@@ -663,6 +678,7 @@ export function AlbumCarousel3D({
               </button>
               <button
                 type="button"
+                tabIndex={isUiHidden ? -1 : 0}
                 onClick={(e) => {
                   e.stopPropagation();
                   void addToQueue(selected.track!.id, selected.track!);

@@ -7,6 +7,24 @@ export function insertManualPlayNext(
   return [entry, ...manualQueue];
 }
 
+export function insertManualPlayNextAfter(
+  manualQueue: ManualQueueItem[],
+  entry: ManualQueueItem,
+  afterUid: string | null | undefined
+): ManualQueueItem[] {
+  if (afterUid) {
+    const idx = manualQueue.findIndex((item) => item.uid === afterUid);
+    if (idx >= 0) {
+      return [
+        ...manualQueue.slice(0, idx + 1),
+        entry,
+        ...manualQueue.slice(idx + 1),
+      ];
+    }
+  }
+  return [entry, ...manualQueue];
+}
+
 export function appendManualQueue(
   manualQueue: ManualQueueItem[],
   entries: ManualQueueItem[]
@@ -46,13 +64,53 @@ export interface DualQueueNextStep {
   action: 'play-manual' | 'play-context' | 'stop';
   nextTrackId: string | null;
   nextManualQueue: ManualQueueItem[];
+  nextActiveManualUid?: string | null;
+  nextManualIndex?: number;
   nextContextIndex: number;
+}
+
+export function computeDualQueuePrevManualStep(params: {
+  manualQueue: ManualQueueItem[];
+  activeManualUid: string | null;
+  fallbackManualIndex?: number;
+  isTrackPlayable?: (trackId: string) => boolean;
+}): { uid: string; trackId: string; index: number } | null {
+  const {
+    manualQueue,
+    activeManualUid,
+    fallbackManualIndex,
+    isTrackPlayable = () => true,
+  } = params;
+
+  const len = manualQueue.length;
+  if (len === 0) return null;
+
+  const currentIdx = activeManualUid
+    ? manualQueue.findIndex((item) => item.uid === activeManualUid)
+    : -1;
+  const anchorIdx =
+    currentIdx >= 0
+      ? currentIdx
+      : typeof fallbackManualIndex === 'number' && fallbackManualIndex >= 0
+        ? Math.min(fallbackManualIndex, len - 1)
+        : 0;
+
+  for (let step = 1; step <= len; step++) {
+    const idx = (((anchorIdx - step) % len) + len) % len;
+    const candidate = manualQueue[idx];
+    if (candidate && isTrackPlayable(candidate.trackId)) {
+      return { uid: candidate.uid, trackId: candidate.trackId, index: idx };
+    }
+  }
+  return null;
 }
 
 /**
  * Computes the next track to play across VYBE's dual-layer queue:
  * 1. Consumes playable tracks from `manualQueue` first (even when Shuffle is on),
  *    preserving the exact context index so context playback resumes seamlessly afterward.
+ *    When `repeatQueue` is enabled, tracks remain in `manualQueue` and loop indefinitely
+ *    in exact order (`A -> B -> C -> A...`) without draining.
  * 2. Falls back cleanly to `contextQueue` starting after `contextIndex` (respecting Shuffle & Repeat).
  */
 export function computeDualQueueNextStep(params: {
@@ -63,6 +121,8 @@ export function computeDualQueueNextStep(params: {
   shuffle: boolean;
   repeat: RepeatMode;
   repeatQueue?: boolean;
+  activeManualUid?: string | null;
+  fallbackManualIndex?: number;
   isTrackPlayable?: (trackId: string) => boolean;
   randomFn?: () => number;
 }): DualQueueNextStep {
@@ -74,12 +134,13 @@ export function computeDualQueueNextStep(params: {
     shuffle,
     repeat,
     repeatQueue = false,
+    activeManualUid = null,
+    fallbackManualIndex,
     isTrackPlayable = () => true,
     randomFn = Math.random,
   } = params;
 
-  const effectiveRepeat: RepeatMode =
-    repeat === 'one' ? 'one' : repeatQueue || repeat === 'all' ? 'all' : 'off';
+  const effectiveRepeat: RepeatMode = repeat;
 
   const safeContextIndex =
     contextIndex >= 0 && contextIndex < contextQueue.length
@@ -88,17 +149,46 @@ export function computeDualQueueNextStep(params: {
         ? contextQueue.indexOf(currentTrackId)
         : -1;
 
-  // 1. Always drain manually queued tracks first in exact order
+  // 1. Handle manually queued tracks first in exact order
   if (manualQueue.length > 0) {
-    for (let i = 0; i < manualQueue.length; i++) {
-      const candidate = manualQueue[i];
-      if (isTrackPlayable(candidate.trackId)) {
-        return {
-          action: 'play-manual',
-          nextTrackId: candidate.trackId,
-          nextManualQueue: manualQueue.slice(i + 1),
-          nextContextIndex: safeContextIndex,
-        };
+    if (repeatQueue) {
+      const len = manualQueue.length;
+      const activeIdx = activeManualUid
+        ? manualQueue.findIndex((item) => item.uid === activeManualUid)
+        : -1;
+      const startIdx =
+        activeIdx >= 0
+          ? (activeIdx + 1) % len
+          : typeof fallbackManualIndex === 'number' && fallbackManualIndex >= 0
+            ? fallbackManualIndex % len
+            : 0;
+
+      for (let offset = 0; offset < len; offset++) {
+        const candIdx = (startIdx + offset) % len;
+        const candidate = manualQueue[candIdx];
+        if (candidate && isTrackPlayable(candidate.trackId)) {
+          return {
+            action: 'play-manual',
+            nextTrackId: candidate.trackId,
+            nextManualQueue: manualQueue,
+            nextActiveManualUid: candidate.uid,
+            nextManualIndex: candIdx,
+            nextContextIndex: safeContextIndex,
+          };
+        }
+      }
+    } else {
+      for (let i = 0; i < manualQueue.length; i++) {
+        const candidate = manualQueue[i];
+        if (isTrackPlayable(candidate.trackId)) {
+          return {
+            action: 'play-manual',
+            nextTrackId: candidate.trackId,
+            nextManualQueue: manualQueue.slice(i + 1),
+            nextActiveManualUid: null,
+            nextContextIndex: safeContextIndex,
+          };
+        }
       }
     }
   }
@@ -107,7 +197,8 @@ export function computeDualQueueNextStep(params: {
     return {
       action: 'stop',
       nextTrackId: null,
-      nextManualQueue: [],
+      nextManualQueue: repeatQueue ? manualQueue : [],
+      nextActiveManualUid: null,
       nextContextIndex: -1,
     };
   }
@@ -132,7 +223,8 @@ export function computeDualQueueNextStep(params: {
     return {
       action: 'stop',
       nextTrackId: null,
-      nextManualQueue: [],
+      nextManualQueue: repeatQueue ? manualQueue : [],
+      nextActiveManualUid: null,
       nextContextIndex: safeContextIndex,
     };
   }
@@ -140,7 +232,8 @@ export function computeDualQueueNextStep(params: {
   return {
     action: 'play-context',
     nextTrackId: contextQueue[step.nextIndex] ?? null,
-    nextManualQueue: [],
+    nextManualQueue: repeatQueue ? manualQueue : [],
+    nextActiveManualUid: null,
     nextContextIndex: step.nextIndex,
   };
 }

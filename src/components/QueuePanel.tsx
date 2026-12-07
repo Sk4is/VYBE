@@ -156,6 +156,7 @@ export function QueuePanel({
 }: QueuePanelProps) {
   const {
     manualQueue,
+    activeManualUid,
     queue,
     queueIndex,
     queueContextLabel,
@@ -307,11 +308,14 @@ export function QueuePanel({
   const activeCarouselEntry = carouselEntries[carouselIndex] || null;
 
   const targetAlbumId = useMemo(() => {
+    if (currentTrack?.albumId?.startsWith('sp-alb-')) {
+      return currentTrack.albumId;
+    }
     if (activeCarouselEntry?.spotifyAlbum?.id?.startsWith('sp-alb-')) {
       return activeCarouselEntry.spotifyAlbum.id;
     }
-    if (currentTrack?.albumId?.startsWith('sp-alb-')) {
-      return currentTrack.albumId;
+    if (activeCarouselEntry?.track?.albumId?.startsWith('sp-alb-')) {
+      return activeCarouselEntry.track.albumId;
     }
     return '';
   }, [activeCarouselEntry, currentTrack?.albumId]);
@@ -803,36 +807,6 @@ export function QueuePanel({
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
-              onClick={toggleRepeatQueue}
-              aria-pressed={repeatQueue}
-              aria-label={t('queue.repeatQueue')}
-              title={
-                repeatQueue
-                  ? `${t('queue.repeatQueue')} · ${t('common.active')}`
-                  : t('queue.repeatQueue')
-              }
-              data-testid="queue-repeat-toggle"
-              className={`w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg transition-[background-color,color,box-shadow,transform] duration-300 active:scale-95 ${
-                repeatQueue
-                  ? 'shadow-sm'
-                  : 'text-zinc-200/80 hover:text-white hover:bg-white/12'
-              }`}
-              style={
-                repeatQueue
-                  ? {
-                      background:
-                        'linear-gradient(135deg, rgba(var(--vybe-primary), 0.36) 0%, rgba(var(--music-accent-rgb), 0.24) 100%)',
-                      boxShadow:
-                        'inset 0 1px 0 rgba(255,255,255,0.22), 0 0 0 1px rgba(var(--music-accent-rgb), 0.44)',
-                      color: 'var(--music-accent)',
-                    }
-                  : undefined
-              }
-            >
-              <Repeat className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
-            </button>
-            <button
-              type="button"
               onClick={() => {
                 closeContextMenu();
                 if (isMobileViewport) setIsQueueOpen(false);
@@ -985,12 +959,42 @@ export function QueuePanel({
             )}
 
             {/* Section 1: Manually Queued Tracks (Never Auto-Polluted) */}
-            {(manualEntries.length > 0 || totalUpcomingCount === 0) && (
-              <div className="space-y-1">
-                <div className="px-1.5 pt-0.5 flex items-center justify-between gap-2">
-                  <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-300 truncate tabular-nums">
-                    {t('queue.manualSection')} ({manualEntries.length})
-                  </span>
+            <div className="space-y-1">
+              <div className="px-1.5 pt-0.5 flex items-center justify-between gap-2">
+                <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-300 truncate tabular-nums">
+                  {t('queue.manualSection')} ({manualEntries.length})
+                </span>
+                <div className="flex items-center gap-1.5 shrink-0">
+                  <button
+                    type="button"
+                    onClick={toggleRepeatQueue}
+                    aria-pressed={repeatQueue}
+                    aria-label={t('queue.repeatQueue')}
+                    title={
+                      repeatQueue
+                        ? `${t('queue.repeatQueue')} · ${t('common.active')}`
+                        : t('queue.repeatQueue')
+                    }
+                    data-testid="queue-repeat-toggle"
+                    className={`inline-flex items-center justify-center p-1.5 sm:p-1 rounded-lg transition-[background-color,color,box-shadow,transform] duration-200 active:scale-95 ${
+                      repeatQueue
+                        ? 'shadow-sm'
+                        : 'text-zinc-400 hover:text-white hover:bg-white/12'
+                    }`}
+                    style={
+                      repeatQueue
+                        ? {
+                            background:
+                              'rgba(var(--music-accent-rgb), 0.18)',
+                            boxShadow:
+                              'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.44)',
+                            color: 'var(--music-accent)',
+                          }
+                        : undefined
+                    }
+                  >
+                    <Repeat className="w-3.5 h-3.5 sm:w-3 sm:h-3" />
+                  </button>
                   {manualEntries.length > 0 && (
                     <button
                       type="button"
@@ -1007,6 +1011,7 @@ export function QueuePanel({
                     </button>
                   )}
                 </div>
+              </div>
 
                 {manualEntries.length === 0 && totalUpcomingCount === 0 ? (
                   <div className="py-6 flex flex-col items-center justify-center text-center px-3 text-zinc-300 text-xs space-y-2.5">
@@ -1035,6 +1040,10 @@ export function QueuePanel({
                       </button>
                     )}
                   </div>
+                ) : manualEntries.length === 0 ? (
+                  <p className="px-2 py-1 text-[11px] text-zinc-400/85">
+                    {t('queue.noManualQueued')}
+                  </p>
                 ) : (
                   manualEntries.map(({ item, manualIdx, track }) => {
                     const isRemote = Boolean(item.syncedRemote);
@@ -1044,6 +1053,8 @@ export function QueuePanel({
                       dragManualIdx !== manualIdx;
                     const menuKey = `manual-${item.uid}`;
                     const menuOpen = menuTarget?.key === menuKey;
+                    const isLoopActive =
+                      repeatQueue && activeManualUid === item.uid;
 
                     return (
                       <div
@@ -1078,15 +1089,31 @@ export function QueuePanel({
                           setDragManualIdx(null);
                           setDragOverManualIdx(null);
                         }}
-                        onClick={() => playManualQueueItem(item.uid)}
+                        onClick={() =>
+                          isLoopActive && currentTrack?.id === track.id
+                            ? togglePlay()
+                            : playManualQueueItem(item.uid)
+                        }
+                        style={
+                          isLoopActive
+                            ? {
+                                background:
+                                  'linear-gradient(135deg, rgba(var(--vybe-primary), 0.24) 0%, rgba(var(--music-accent-rgb), 0.14) 100%)',
+                                boxShadow:
+                                  'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.36)',
+                              }
+                            : undefined
+                        }
                         className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-all min-w-0 ${
                           isDragging
                             ? 'opacity-45 bg-white/10'
                             : isDragOver
                               ? 'bg-white/15 ring-1 ring-white/40'
-                              : menuOpen
-                                ? 'bg-white/12 ring-1 ring-white/20'
-                                : 'hover:bg-white/[0.08]'
+                              : isLoopActive
+                                ? ''
+                                : menuOpen
+                                  ? 'bg-white/12 ring-1 ring-white/20'
+                                  : 'hover:bg-white/[0.08]'
                         }`}
                       >
                         {isRemote ? (
@@ -1113,13 +1140,30 @@ export function QueuePanel({
                             alt={track.title}
                             className="w-full h-full object-cover"
                           />
-                          <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
-                            <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+                          <div
+                            className={`absolute inset-0 flex items-center justify-center bg-black/45 transition-opacity ${
+                              isLoopActive
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            {isLoopActive && isPlaying ? (
+                              <Pause className="w-3 h-3 text-white fill-white" />
+                            ) : (
+                              <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+                            )}
                           </div>
                         </div>
 
                         <div className="flex-1 min-w-0">
-                          <p className="text-xs font-medium text-white truncate">
+                          <p
+                            className="text-xs font-medium text-white truncate"
+                            style={
+                              isLoopActive
+                                ? { color: 'var(--music-accent)' }
+                                : undefined
+                            }
+                          >
                             {track.title}
                           </p>
                           <p className="text-[11px] text-zinc-200/75 truncate">
@@ -1158,8 +1202,7 @@ export function QueuePanel({
                     );
                   })
                 )}
-              </div>
-            )}
+            </div>
 
             {/* Section 2: Up Next Context Queue (Album / Playlist / Search) */}
             {upcomingEntries.length > 0 && (
@@ -1398,23 +1441,47 @@ export function QueuePanel({
                                 albumData.title
                               )
                         }
+                        style={
+                          isActive
+                            ? {
+                                background:
+                                  'rgba(var(--music-accent-rgb), 0.14)',
+                                boxShadow:
+                                  'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.30)',
+                              }
+                            : undefined
+                        }
                         className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
                           isActive
-                            ? 'bg-white/15'
+                            ? ''
                             : menuOpen
                               ? 'bg-white/10'
                               : 'hover:bg-white/[0.08]'
                         }`}
                       >
-                        <span className="w-5 text-center text-[11px] font-mono-tabular text-zinc-400 shrink-0">
+                        <span
+                          className="w-5 text-center text-[11px] font-mono-tabular text-zinc-400 shrink-0"
+                          style={
+                            isActive
+                              ? { color: 'var(--music-accent)' }
+                              : undefined
+                          }
+                        >
                           {isActive && isPlaying ? (
-                            <Pause className="w-3 h-3 text-white mx-auto" />
+                            <Pause className="w-3 h-3 mx-auto" />
                           ) : (
                             tr.trackNumber || idx + 1
                           )}
                         </span>
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-white truncate">
+                          <p
+                            className="text-xs font-medium text-white truncate"
+                            style={
+                              isActive
+                                ? { color: 'var(--music-accent)' }
+                                : undefined
+                            }
+                          >
                             {tr.title}
                           </p>
                           <p className="text-[10px] text-zinc-400 truncate tabular-nums">
@@ -1548,9 +1615,19 @@ export function QueuePanel({
                                 artistData.name
                               )
                         }
+                        style={
+                          isActive
+                            ? {
+                                background:
+                                  'rgba(var(--music-accent-rgb), 0.14)',
+                                boxShadow:
+                                  'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.30)',
+                              }
+                            : undefined
+                        }
                         className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
                           isActive
-                            ? 'bg-white/15'
+                            ? ''
                             : menuOpen
                               ? 'bg-white/10'
                               : 'hover:bg-white/[0.08]'
@@ -1562,7 +1639,14 @@ export function QueuePanel({
                           className="w-8 h-8 rounded-lg object-cover shrink-0"
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-white truncate">
+                          <p
+                            className="text-xs font-medium text-white truncate"
+                            style={
+                              isActive
+                                ? { color: 'var(--music-accent)' }
+                                : undefined
+                            }
+                          >
                             {tr.title}
                           </p>
                           <p className="text-[10px] text-zinc-400 truncate">
@@ -1604,6 +1688,63 @@ export function QueuePanel({
                     );
                   })}
                 </div>
+
+                {(artistData.albums.length > 0 ||
+                  artistData.singlesAndEps.length > 0) && (
+                  <div className="pt-2 border-t border-white/[0.08] space-y-1.5">
+                    <div className="px-1.5 flex items-center justify-between gap-2">
+                      <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 truncate">
+                        {t('artist.discography')}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() =>
+                          navigateTo('artist', {
+                            artistId: artistData.id,
+                            artistName: artistData.name,
+                          })
+                        }
+                        className="text-[10px] font-medium text-zinc-300 hover:text-white transition-colors shrink-0"
+                      >
+                        {t('queue.openArtist')}
+                      </button>
+                    </div>
+                    <div className="space-y-0.5">
+                      {[...artistData.albums, ...artistData.singlesAndEps]
+                        .slice(0, 6)
+                        .map((alb) => (
+                          <button
+                            key={alb.id}
+                            type="button"
+                            onClick={() =>
+                              navigateTo('album', { albumId: alb.id })
+                            }
+                            className="w-full flex items-center gap-2 px-2 py-1.5 rounded-xl hover:bg-white/[0.08] transition-colors text-left min-w-0"
+                          >
+                            <ArtworkImage
+                              src={alb.artwork}
+                              alt={alb.title}
+                              fallbackLabel={alb.title}
+                              className="w-8 h-8 rounded-lg object-cover shrink-0 bg-zinc-900"
+                            />
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs font-medium text-white truncate">
+                                {alb.title}
+                              </p>
+                              <p className="text-[10px] text-zinc-400 truncate tabular-nums">
+                                {alb.releaseDate
+                                  ? alb.releaseDate.slice(0, 4)
+                                  : ''}
+                                {alb.releaseDate ? ' · ' : ''}
+                                {alb.primaryType}
+                              </p>
+                            </div>
+                            <ChevronRight className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                          </button>
+                        ))}
+                    </div>
+                  </div>
+                )}
               </>
             ) : (
               <p className="py-8 px-3 text-center text-xs text-zinc-400">
@@ -1702,9 +1843,19 @@ export function QueuePanel({
                                   ? togglePlay()
                                   : playPlaylist(activeLocalPlaylist.id, idx)
                               }
+                              style={
+                                isActive
+                                  ? {
+                                      background:
+                                        'rgba(var(--music-accent-rgb), 0.14)',
+                                      boxShadow:
+                                        'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.30)',
+                                    }
+                                  : undefined
+                              }
                               className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
                                 isActive
-                                  ? 'bg-white/15'
+                                  ? ''
                                   : menuOpen
                                     ? 'bg-white/10'
                                     : 'hover:bg-white/[0.08]'
@@ -1716,7 +1867,14 @@ export function QueuePanel({
                                 className="w-8 h-8 rounded-lg object-cover shrink-0"
                               />
                               <div className="min-w-0 flex-1">
-                                <p className="text-xs font-medium text-white truncate">
+                                <p
+                                  className="text-xs font-medium text-white truncate"
+                                  style={
+                                    isActive
+                                      ? { color: 'var(--music-accent)' }
+                                      : undefined
+                                  }
+                                >
                                   {tr.title}
                                 </p>
                                 <p className="text-[10px] text-zinc-400 truncate">
@@ -1796,14 +1954,19 @@ export function QueuePanel({
                   {activeSpotifyPlaylist.tracks.length > 0 && (
                     <button
                       type="button"
-                      onClick={() =>
+                      onClick={() => {
+                        setLastPlaylistContext({
+                          kind: 'spotify',
+                          id: activeSpotifyPlaylist.id,
+                          title: activeSpotifyPlaylist.title,
+                        });
                         playTrackList(
                           activeSpotifyPlaylist.tracks,
                           0,
                           false,
                           activeSpotifyPlaylist.title
-                        )
-                      }
+                        );
+                      }}
                       aria-label={`${t('common.play')} ${activeSpotifyPlaylist.title}`}
                       className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                     >
@@ -1820,19 +1983,36 @@ export function QueuePanel({
                     return (
                       <div
                         key={`${tr.id}-${idx}`}
-                        onClick={() =>
+                        onClick={() => {
+                          if (isActive) {
+                            togglePlay();
+                          } else {
+                            setLastPlaylistContext({
+                              kind: 'spotify',
+                              id: activeSpotifyPlaylist.id,
+                              title: activeSpotifyPlaylist.title,
+                            });
+                            playTrackList(
+                              activeSpotifyPlaylist.tracks,
+                              idx,
+                              false,
+                              activeSpotifyPlaylist.title
+                            );
+                          }
+                        }}
+                        style={
                           isActive
-                            ? togglePlay()
-                            : playTrackList(
-                                activeSpotifyPlaylist.tracks,
-                                idx,
-                                false,
-                                activeSpotifyPlaylist.title
-                              )
+                            ? {
+                                background:
+                                  'rgba(var(--music-accent-rgb), 0.14)',
+                                boxShadow:
+                                  'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.30)',
+                              }
+                            : undefined
                         }
                         className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
                           isActive
-                            ? 'bg-white/15'
+                            ? ''
                             : menuOpen
                               ? 'bg-white/10'
                               : 'hover:bg-white/[0.08]'
@@ -1844,7 +2024,14 @@ export function QueuePanel({
                           className="w-8 h-8 rounded-lg object-cover shrink-0"
                         />
                         <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-white truncate">
+                          <p
+                            className="text-xs font-medium text-white truncate"
+                            style={
+                              isActive
+                                ? { color: 'var(--music-accent)' }
+                                : undefined
+                            }
+                          >
                             {tr.title}
                           </p>
                           <p className="text-[10px] text-zinc-400 truncate">
@@ -1862,13 +2049,19 @@ export function QueuePanel({
                                 key: menuKey,
                                 kind: 'track',
                                 track: tr,
-                                onPlayNow: () =>
+                                onPlayNow: () => {
+                                  setLastPlaylistContext({
+                                    kind: 'spotify',
+                                    id: activeSpotifyPlaylist.id,
+                                    title: activeSpotifyPlaylist.title,
+                                  });
                                   playTrackList(
                                     activeSpotifyPlaylist.tracks,
                                     idx,
                                     false,
                                     activeSpotifyPlaylist.title
-                                  ),
+                                  );
+                                },
                               })
                             }
                             aria-label={`${t('queue.itemActions')}: ${tr.title}`}

@@ -404,6 +404,7 @@ export type SpotifyArtistAlbumGroup =
   | 'appears_on';
 
 export interface SpotifyArtistProfileData extends SpotifyArtistSummary {
+  bannerUrl?: string | null;
   popularTracks: Track[];
   albums: SpotifyAlbumSummary[];
   singlesAndEps: SpotifyAlbumSummary[];

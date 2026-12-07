@@ -59,8 +59,9 @@ import {
 import {
   appendManualQueue,
   computeDualQueueNextStep,
+  computeDualQueuePrevManualStep,
   computePrevPlayableQueueIndex,
-  insertManualPlayNext,
+  insertManualPlayNextAfter,
   isNearEndPauseCandidate,
   moveManualQueueEntry,
   moveQueueTrack,
@@ -1163,6 +1164,7 @@ interface VybeContextValue {
   currentTrack: Track | null;
   currentAlbum: Album | null;
   manualQueue: ManualQueueItem[];
+  activeManualUid: string | null;
   queue: string[];
   queueIndex: number;
   queueContextLabel: string | null;
@@ -1579,6 +1581,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [manualQueue, setManualQueue] = useState<ManualQueueItem[]>([]);
   const manualQueueRef = useRef<ManualQueueItem[]>(manualQueue);
   manualQueueRef.current = manualQueue;
+  const [activeManualUid, setActiveManualUid] = useState<string | null>(null);
+  const activeManualUidRef = useRef<string | null>(activeManualUid);
+  activeManualUidRef.current = activeManualUid;
+  const activeManualIdxFallbackRef = useRef<number>(0);
   const [queue, setQueue] = useState<string[]>([]);
   const [queueIndex, setQueueIndex] = useState<number>(-1);
   const [queueContextLabel, setQueueContextLabel] = useState<string | null>(null);
@@ -1610,12 +1616,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [shuffle, setShuffle] = useState<boolean>(false);
   const [repeat, setRepeat] = useState<RepeatMode>('off');
   const repeatQueue = Boolean(effectiveSettings.repeatQueue);
-  useEffect(() => {
-    setRepeat((prev) => {
-      if (prev === 'one') return prev;
-      return repeatQueue ? 'all' : 'off';
-    });
-  }, [repeatQueue]);
   const [isMuted, setIsMuted] = useState<boolean>(false);
   const responsiveProfile = useResponsiveViewport();
   const isMobileViewport = responsiveProfile.isMobileViewport;
@@ -2309,7 +2309,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     queueIndexRef.current = -1;
     setQueue([]);
     setQueueIndex(-1);
+    manualQueueRef.current = [];
     setManualQueue([]);
+    activeManualUidRef.current = null;
+    setActiveManualUid(null);
+    activeManualIdxFallbackRef.current = 0;
     setCurrentTrackId(null);
     setIsPlaying(false);
     setCurrentTime(0);
@@ -2522,6 +2526,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      const rawCachedManualQueue = readUserScopedStorage<ManualQueueItem[]>(
+        nextUser.id,
+        'manualQueue',
+        []
+      );
+      const restoredManualQueue = Array.isArray(rawCachedManualQueue)
+        ? rawCachedManualQueue.filter(
+            (m) =>
+              m &&
+              typeof m.uid === 'string' &&
+              typeof m.trackId === 'string' &&
+              !m.syncedRemote
+          )
+        : [];
+      manualQueueRef.current = restoredManualQueue;
+      setManualQueue(restoredManualQueue);
+      activeManualUidRef.current = null;
+      setActiveManualUid(null);
+      activeManualIdxFallbackRef.current = 0;
+
       hydratedUserIdRef.current = nextUser.id;
       setUser(nextUser);
       await refreshSpotifyStatus();
@@ -2664,6 +2688,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         effectiveSettings.language === 'en' ? 'en' : 'es-ES';
     }
   }, [effectiveSettings.language]);
+
+  // Persist user's manual queue locally per authenticated account so looping queues survive reloads cleanly
+  useEffect(() => {
+    if (!user || hydratedUserIdRef.current !== user.id) return;
+    writeUserScopedStorage(
+      user.id,
+      'manualQueue',
+      manualQueue.filter((item) => !item.syncedRemote)
+    );
+  }, [user, manualQueue]);
 
   // Auto-save authenticated user preferences & library to DB + user-scoped offline backup
   useEffect(() => {
@@ -5118,10 +5152,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       shuffle,
       repeat,
       repeatQueue: Boolean(effectiveSettings.repeatQueue),
+      activeManualUid: activeManualUidRef.current,
+      fallbackManualIndex: activeManualIdxFallbackRef.current,
       isTrackPlayable,
     });
 
     if (step.action === 'stop' || !step.nextTrackId) {
+      activeManualUidRef.current = null;
+      setActiveManualUid(null);
+      activeManualIdxFallbackRef.current = 0;
       if (activeManualQueue.length > 0 && step.nextManualQueue.length !== activeManualQueue.length) {
         manualQueueRef.current = step.nextManualQueue;
         setManualQueue(step.nextManualQueue);
@@ -5156,11 +5195,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (step.action === 'play-manual') {
       manualQueueRef.current = step.nextManualQueue;
       setManualQueue(step.nextManualQueue);
+      const nextUid = step.nextActiveManualUid ?? null;
+      activeManualUidRef.current = nextUid;
+      setActiveManualUid(nextUid);
+      if (typeof step.nextManualIndex === 'number') {
+        activeManualIdxFallbackRef.current = step.nextManualIndex;
+      }
     } else {
       manualQueueRef.current = step.nextManualQueue;
-      if (activeManualQueue.length > 0) {
+      if (step.nextManualQueue.length !== activeManualQueue.length) {
         setManualQueue(step.nextManualQueue);
       }
+      activeManualUidRef.current = null;
+      setActiveManualUid(null);
+      activeManualIdxFallbackRef.current = 0;
       queueIndexRef.current = step.nextContextIndex;
       setQueueIndex(step.nextContextIndex);
     }
@@ -5512,6 +5560,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (!target) return;
 
       clearSdkNearEndTimer();
+      activeManualUidRef.current = null;
+      setActiveManualUid(null);
+      activeManualIdxFallbackRef.current = 0;
       userPausedRef.current = null;
       autoSkipBurstRef.current = { count: 0, windowStartMs: 0 };
       setPlaybackError(null);
@@ -5629,13 +5680,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const clicked = list[idx];
       const target = getTrackById(clicked.trackId);
       if (!target || target.isPlayable === false) return;
-      const nextManual = list.filter((item) => item.uid !== uid);
-      manualQueueRef.current = nextManual;
-      setManualQueue(nextManual);
+      if (effectiveSettings.repeatQueue) {
+        activeManualUidRef.current = uid;
+        setActiveManualUid(uid);
+        activeManualIdxFallbackRef.current = idx;
+      } else {
+        const nextManual = list.filter((item) => item.uid !== uid);
+        manualQueueRef.current = nextManual;
+        setManualQueue(nextManual);
+        activeManualUidRef.current = null;
+        setActiveManualUid(null);
+        activeManualIdxFallbackRef.current = 0;
+      }
       clearSdkNearEndTimer();
       startResolvedTrack(target);
     },
-    [clearSdkNearEndTimer, getTrackById, startResolvedTrack]
+    [
+      clearSdkNearEndTimer,
+      effectiveSettings.repeatQueue,
+      getTrackById,
+      startResolvedTrack,
+    ]
   );
 
   const playTrackList = useCallback(
@@ -5752,11 +5817,45 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (
+      effectiveSettings.repeatQueue &&
+      activeManualUidRef.current &&
+      manualQueueRef.current.length > 0
+    ) {
+      const isTrackPlayable = (trackId: string) => {
+        const tr =
+          allTracksMapRef.current.get(trackId) ??
+          liveRegisteredTracksRef.current.get(trackId);
+        return Boolean(tr && tr.isPlayable !== false);
+      };
+      const prevManual = computeDualQueuePrevManualStep({
+        manualQueue: manualQueueRef.current,
+        activeManualUid: activeManualUidRef.current,
+        fallbackManualIndex: activeManualIdxFallbackRef.current,
+        isTrackPlayable,
+      });
+      if (prevManual) {
+        const prevTarget =
+          allTracksMapRef.current.get(prevManual.trackId) ??
+          liveRegisteredTracksRef.current.get(prevManual.trackId) ??
+          getTrackById(prevManual.trackId);
+        if (prevTarget) {
+          activeManualUidRef.current = prevManual.uid;
+          setActiveManualUid(prevManual.uid);
+          activeManualIdxFallbackRef.current = prevManual.index;
+          startResolvedTrack(prevTarget);
+          return;
+        }
+      }
+    }
+
     // If the user interrupted playback with a manually queued song, return cleanly to the previous song
     if (playedHistoryRef.current.length > 0) {
       const prevId = playedHistoryRef.current[playedHistoryRef.current.length - 1];
       const prevHistTarget = getTrackById(prevId);
       if (prevHistTarget && prevHistTarget.isPlayable !== false) {
+        activeManualUidRef.current = null;
+        setActiveManualUid(null);
         playedHistoryRef.current = playedHistoryRef.current.slice(0, -1);
         const ctxIdx = queueRef.current.indexOf(prevId);
         if (ctxIdx !== -1) {
@@ -5861,9 +5960,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setCurrentTrackId(prevId);
   }, [
     clearSdkNearEndTimer,
+    effectiveSettings.repeatQueue,
     setCurrentTime,
     getTrackById,
     playOnConnectDevice,
+    startResolvedTrack,
     startSpotifyPlayback,
   ]);
 
@@ -5903,27 +6004,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
   const cycleRepeat = useCallback(() => {
-    setRepeat((r) => {
-      const next: RepeatMode = r === 'off' ? 'all' : r === 'all' ? 'one' : 'off';
-      if (next === 'all') {
-        setSettings((prev) =>
-          prev.repeatQueue ? prev : { ...prev, repeatQueue: true }
-        );
-      } else if (next === 'off') {
-        setSettings((prev) =>
-          prev.repeatQueue ? { ...prev, repeatQueue: false } : prev
-        );
-      }
-      return next;
-    });
+    setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off'));
   }, []);
   const toggleRepeatQueue = useCallback(() => {
     const nextEnabled = !repeatQueue;
     setSettings((prev) => ({ ...prev, repeatQueue: nextEnabled }));
-    setRepeat((prev) => {
-      if (prev === 'one') return prev;
-      return nextEnabled ? 'all' : 'off';
-    });
+    if (!nextEnabled && activeManualUidRef.current) {
+      const currentList = manualQueueRef.current;
+      const activeIdx = currentList.findIndex(
+        (item) => item.uid === activeManualUidRef.current
+      );
+      if (activeIdx >= 0) {
+        const remaining = currentList.slice(activeIdx + 1);
+        manualQueueRef.current = remaining;
+        setManualQueue(remaining);
+      }
+      activeManualUidRef.current = null;
+      setActiveManualUid(null);
+      activeManualIdxFallbackRef.current = 0;
+    }
     showQueueNotice(
       'info',
       translate(
@@ -5979,7 +6078,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         trackId,
         addedAt: now,
       };
-      const nextManual = insertManualPlayNext(manualQueueRef.current, entry);
+      const nextManual = insertManualPlayNextAfter(
+        manualQueueRef.current,
+        entry,
+        effectiveSettings.repeatQueue ? activeManualUidRef.current : null
+      );
       manualQueueRef.current = nextManual;
       setManualQueue(nextManual);
 
@@ -5987,7 +6090,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       showQueueNotice('success', msg);
       return { ok: true, addedCount: 1, syncedRemote: false, message: msg };
     },
-    [getTrackById, registerTracks, showQueueNotice]
+    [effectiveSettings.repeatQueue, getTrackById, registerTracks, showQueueNotice]
   );
 
   const addToQueue = useCallback(
@@ -6206,7 +6309,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const removeManualQueueItem = useCallback(
     (uid: string): boolean => {
-      const target = manualQueueRef.current.find((item) => item.uid === uid);
+      const removedIdx = manualQueueRef.current.findIndex(
+        (item) => item.uid === uid
+      );
+      const target =
+        removedIdx >= 0 ? manualQueueRef.current[removedIdx] : undefined;
       if (!target) return false;
       if (target.syncedRemote) {
         showQueueNotice(
@@ -6218,6 +6325,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const nextManual = removeManualQueueByUid(manualQueueRef.current, uid);
       manualQueueRef.current = nextManual;
       setManualQueue(nextManual);
+      if (activeManualUidRef.current === uid) {
+        activeManualUidRef.current = null;
+        setActiveManualUid(null);
+        activeManualIdxFallbackRef.current = Math.max(0, removedIdx);
+      }
       return true;
     },
     [showQueueNotice]
@@ -6239,6 +6351,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const nextManual = moveManualQueueEntry(current, fromIndex, toIndex);
       manualQueueRef.current = nextManual;
       setManualQueue(nextManual);
+      if (activeManualUidRef.current) {
+        const updatedActiveIdx = nextManual.findIndex(
+          (item) => item.uid === activeManualUidRef.current
+        );
+        if (updatedActiveIdx >= 0) {
+          activeManualIdxFallbackRef.current = updatedActiveIdx;
+        }
+      }
     },
     [showQueueNotice]
   );
@@ -6249,6 +6369,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const remoteKept = current.filter((item) => item.syncedRemote);
     manualQueueRef.current = remoteKept;
     setManualQueue(remoteKept);
+    activeManualUidRef.current = null;
+    setActiveManualUid(null);
+    activeManualIdxFallbackRef.current = 0;
     if (remoteKept.length > 0) {
       showQueueNotice(
         'info',
@@ -8489,6 +8612,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     currentTrack,
     currentAlbum,
     manualQueue,
+    activeManualUid,
     queue,
     queueIndex,
     queueContextLabel,

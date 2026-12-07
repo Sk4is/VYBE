@@ -31,6 +31,11 @@ import {
   SpotifyArtistProfileData,
   Track,
 } from '../../types/music';
+import {
+  extractArtworkShareSuggestions,
+  getFallbackShareColors,
+  ShareColorOption,
+} from '../../utils/artworkPalette';
 import { ArtworkImage } from '../ArtworkImage';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
@@ -51,6 +56,7 @@ export function ArtistProfileView() {
     toggleFavoriteTrack,
     navigateTo,
     settings,
+    activePalette,
   } = useVybe();
   const { t, formatNumber } = useTranslation();
 
@@ -97,6 +103,11 @@ export function ArtistProfileView() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRetryCounter, setSearchRetryCounter] = useState(0);
   const [bannerFailed, setBannerFailed] = useState(false);
+  const [bannerPalette, setBannerPalette] = useState<{
+    primaryHex: string;
+    secondaryHex: string;
+    accentHex: string;
+  } | null>(null);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const formatFollowers = (count: number | null): string | null => {
@@ -276,6 +287,51 @@ export function ArtistProfileView() {
     retryCounter,
     t,
   ]);
+
+  const distinctBannerUrl =
+    profile?.bannerUrl && profile.bannerUrl !== profile.artwork && !bannerFailed
+      ? profile.bannerUrl
+      : null;
+
+  useEffect(() => {
+    if (!profile || distinctBannerUrl) {
+      setBannerPalette(null);
+      return;
+    }
+
+    let cancelled = false;
+    const fallbackColors = getFallbackShareColors(activePalette);
+    const pickColors = (options: ShareColorOption[]) => {
+      const grad =
+        options.find((opt) => opt.kind === 'gradient') ||
+        options.find((opt) => opt.kind === 'dominant') ||
+        options[0];
+      const dom = options.find((opt) => opt.kind === 'dominant') || grad;
+      return {
+        primaryHex: grad.primaryHex,
+        secondaryHex: dom.secondaryHex,
+        accentHex: grad.accentHex,
+      };
+    };
+
+    setBannerPalette(pickColors(fallbackColors));
+
+    const sourceArt = profile.artwork || profile.popularTracks[0]?.artwork || null;
+    if (!sourceArt) {
+      return;
+    }
+
+    void extractArtworkShareSuggestions(sourceArt, activePalette).then(
+      (options) => {
+        if (cancelled) return;
+        setBannerPalette(pickColors(options));
+      }
+    );
+
+    return () => {
+      cancelled = true;
+    };
+  }, [profile, distinctBannerUrl, activePalette]);
 
   const handleConnectSpotify = async () => {
     await startSpotifyAuthPopup();
@@ -584,48 +640,44 @@ export function ArtistProfileView() {
           </div>
         ) : (
           <>
-            {/* Artist Hero with Full-Width Faded Header Banner */}
+            {/* Artist Hero with Dedicated Banner or Adaptive Palette Backdrop */}
             <div
               data-testid="artist-hero-banner"
               className="relative -mx-4 -mt-4 sm:-mx-8 sm:-mt-8 px-4 pt-7 pb-7 sm:px-8 sm:pt-12 sm:pb-8 border-b border-white/10 overflow-hidden"
             >
-              {/* Panoramic Faded Artist Backdrop */}
+              {/* Genuine Wide Artist Banner (only when distinct) or Smooth Palette Backdrop */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 overflow-hidden select-none"
               >
-                {profile.artwork && !bannerFailed ? (
+                {distinctBannerUrl ? (
                   <img
-                    src={profile.artwork}
+                    src={distinctBannerUrl}
                     alt=""
                     referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
                     onError={() => setBannerFailed(true)}
-                    className="w-full h-full object-cover object-[50%_24%] scale-115 blur-[10px] saturate-125 opacity-60"
+                    className="w-full h-full object-cover object-center"
                   />
                 ) : (
                   <div
-                    className="w-full h-full"
+                    data-testid="artist-hero-adaptive-backdrop"
+                    className="w-full h-full transition-[background] duration-700"
                     style={{
-                      background:
-                        'radial-gradient(circle at 24% 30%, rgba(var(--vybe-primary), 0.36) 0%, transparent 62%), radial-gradient(circle at 80% 40%, rgba(var(--vybe-accent), 0.2) 0%, transparent 60%)',
+                      background: bannerPalette
+                        ? `radial-gradient(ellipse 78% 92% at 18% 34%, ${bannerPalette.primaryHex}cc 0%, transparent 66%), radial-gradient(ellipse 68% 82% at 84% 28%, ${bannerPalette.accentHex}59 0%, transparent 64%), linear-gradient(135deg, ${bannerPalette.primaryHex}88 0%, ${bannerPalette.secondaryHex}ee 58%, rgba(12, 13, 20, 0.96) 100%)`
+                        : 'radial-gradient(ellipse 78% 92% at 18% 34%, rgba(var(--vybe-primary), 0.48) 0%, transparent 66%), radial-gradient(ellipse 68% 82% at 84% 28%, rgba(var(--vybe-accent), 0.28) 0%, transparent 64%), linear-gradient(135deg, rgba(var(--vybe-deep), 0.92) 0%, rgba(12, 13, 20, 0.96) 100%)',
                     }}
                   />
                 )}
-                {/* Multilayer atmospheric top, left, and bottom fade gradients */}
+                {/* Smooth atmospheric edge and bottom blend into the dark card surface */}
                 <div
                   className="absolute inset-0"
                   style={{
-                    background:
-                      'linear-gradient(180deg, rgba(10, 11, 18, 0.42) 0%, rgba(10, 11, 18, 0.22) 38%, rgba(10, 11, 18, 0.72) 82%, rgba(12, 13, 20, 0.94) 100%), linear-gradient(90deg, rgba(10, 11, 18, 0.56) 0%, rgba(10, 11, 18, 0.16) 55%, rgba(10, 11, 18, 0.44) 100%)',
-                  }}
-                />
-                <div
-                  className="absolute inset-0 opacity-45"
-                  style={{
-                    background:
-                      'radial-gradient(ellipse at 18% 45%, rgba(var(--vybe-primary), 0.28) 0%, transparent 58%)',
+                    background: distinctBannerUrl
+                      ? 'linear-gradient(180deg, rgba(10, 11, 18, 0.36) 0%, rgba(10, 11, 18, 0.22) 38%, rgba(10, 11, 18, 0.74) 82%, rgba(12, 13, 20, 0.96) 100%), linear-gradient(90deg, rgba(10, 11, 18, 0.56) 0%, rgba(10, 11, 18, 0.16) 55%, rgba(10, 11, 18, 0.42) 100%)'
+                      : 'linear-gradient(180deg, rgba(10, 11, 18, 0.18) 0%, rgba(10, 11, 18, 0.26) 46%, rgba(12, 13, 20, 0.78) 84%, rgba(12, 13, 20, 0.96) 100%), linear-gradient(90deg, rgba(10, 11, 18, 0.34) 0%, rgba(10, 11, 18, 0.08) 55%, rgba(10, 11, 18, 0.28) 100%)',
                   }}
                 />
               </div>
