@@ -427,6 +427,7 @@ export function ImmersiveMusicCanvas({
     activeView,
     activeVisualizerConfig,
     activePalette,
+    activeMoodAtmosphere,
     isMobileViewport,
     isCanvasVideoCoveringStage,
   } = useVybe();
@@ -445,11 +446,14 @@ export function ImmersiveMusicCanvas({
 
   const isLyricsOnly = !previewMode && settings.visualMode === 'lyrics-only';
   const isCanvasLyricsMode = !previewMode && settings.visualMode === 'canvas-lyrics';
+  const isCinemaMode = !previewMode && settings.visualMode === 'cinema';
+  const cinemaSubMode = settings.cinemaSubMode ?? 'canvas';
   const hasHtml5Video = Boolean(currentTrack?.videoUrl);
   const isStaticArtworkBg =
     !previewMode &&
     settings.backgroundMode === 'static-artwork' &&
-    !isCanvasLyricsMode;
+    !isCanvasLyricsMode &&
+    !isCinemaMode;
   const isVideoBg =
     !previewMode &&
     activeView === 'home' &&
@@ -457,7 +461,9 @@ export function ImmersiveMusicCanvas({
     hasHtml5Video;
 
   const isVisualizerActive =
-    (visConfig.enabled || isCanvasLyricsMode) && !isVideoBg && !isStaticArtworkBg;
+    (visConfig.enabled || isCanvasLyricsMode || isCinemaMode) &&
+    !isVideoBg &&
+    !isStaticArtworkBg;
   const isOccluded =
     !previewMode &&
     (isCanvasVideoCoveringStage || (activeView === 'settings' && isMobileViewport));
@@ -469,9 +475,27 @@ export function ImmersiveMusicCanvas({
         ? false
         : settings.reducedMotion;
 
-  const intensity = Math.max(0, Math.min(1, visConfig.intensity / 100));
-  const speedNorm = Math.max(0.15, Math.min(1.6, visConfig.speed / 100));
-  const glowScale = Math.max(0.15, Math.min(1.35, visConfig.glowIntensity / 100));
+  const baseIntensity = Math.max(0, Math.min(1, visConfig.intensity / 100));
+  const cinemaIntensityFactor = isCinemaMode
+    ? Math.max(0.18, Math.min(1.25, (settings.cinemaEffectIntensity ?? 78) / 72))
+    : 1;
+  const cinemaDimFactor = isCinemaMode
+    ? Math.max(0.32, 1 - ((settings.cinemaBgDim ?? 38) / 100) * 0.65)
+    : 1;
+  const intensity = Math.max(
+    0,
+    Math.min(1, baseIntensity * cinemaIntensityFactor * cinemaDimFactor)
+  );
+  const moodSpeedMult = activeMoodAtmosphere?.motionSpeed ?? 1;
+  const moodGlowMult = activeMoodAtmosphere?.glowBoost ?? 1;
+  const speedNorm = Math.max(
+    0.15,
+    Math.min(1.8, (visConfig.speed / 100) * moodSpeedMult)
+  );
+  const glowScale = Math.max(
+    0.15,
+    Math.min(1.5, (visConfig.glowIntensity / 100) * moodGlowMult * (isCinemaMode ? 1.08 : 1))
+  );
   // Softly absorb blur on mobile viewports in shader smoothness instead of expensive CSS filter pass
   const mobileSoftBoost =
     isMobileViewport && !previewMode && visConfig.blurPx > 0
@@ -483,7 +507,13 @@ export function ImmersiveMusicCanvas({
   );
   const particleDensity = effectiveReducedMotion
     ? 0
-    : Math.max(0, Math.min(1, visConfig.particleDensity / 100));
+    : Math.max(
+        0,
+        Math.min(
+          1,
+          (visConfig.particleDensity / 100) * (isCinemaMode && cinemaSubMode === 'ambient' ? 1.15 : 1)
+        )
+      );
   const motionEnabled =
     !effectiveReducedMotion && intensity > 0.02 && isVisualizerActive;
 
@@ -525,14 +555,45 @@ export function ImmersiveMusicCanvas({
   });
 
   useEffect(() => {
+    const parseHexNorm = (hex?: string | null): [number, number, number] | null => {
+      if (!hex) return null;
+      const clean = hex.replace('#', '');
+      if (clean.length !== 6) return null;
+      const r = parseInt(clean.slice(0, 2), 16);
+      const g = parseInt(clean.slice(2, 4), 16);
+      const b = parseInt(clean.slice(4, 6), 16);
+      if ([r, g, b].some((n) => Number.isNaN(n))) return null;
+      return [r / 255, g / 255, b / 255];
+    };
+
+    const blendNorm = (
+      base: [number, number, number],
+      tint: [number, number, number] | null,
+      weight: number
+    ): [number, number, number] => {
+      if (!tint) return base;
+      return [
+        base[0] * (1 - weight) + tint[0] * weight,
+        base[1] * (1 - weight) + tint[1] * weight,
+        base[2] * (1 - weight) + tint[2] * weight,
+      ];
+    };
+
+    const moodPrimary = parseHexNorm(activeMoodAtmosphere?.accentHex);
+    const moodSecondary = parseHexNorm(activeMoodAtmosphere?.secondaryHex);
     const fallbackDeep: [number, number, number] = activePalette.deep ?? [14, 18, 28];
     const syncPaletteCache = () => {
+      const baseP = readCssRgbNorm('--vybe-primary', activePalette.primary);
+      const baseS = readCssRgbNorm('--vybe-secondary', activePalette.secondary);
+      const baseA = readCssRgbNorm('--vybe-accent', activePalette.accent);
+      const baseG = readCssRgbNorm('--vybe-glow', activePalette.glow);
+      const baseD = readCssRgbNorm('--vybe-deep', fallbackDeep);
       paletteRgbRef.current = {
-        primary: readCssRgbNorm('--vybe-primary', activePalette.primary),
-        secondary: readCssRgbNorm('--vybe-secondary', activePalette.secondary),
-        accent: readCssRgbNorm('--vybe-accent', activePalette.accent),
-        glow: readCssRgbNorm('--vybe-glow', activePalette.glow),
-        deep: readCssRgbNorm('--vybe-deep', fallbackDeep),
+        primary: blendNorm(baseP, moodPrimary, 0.56),
+        secondary: blendNorm(baseS, moodSecondary, 0.52),
+        accent: blendNorm(baseA, moodPrimary, 0.62),
+        glow: blendNorm(baseG, moodSecondary ?? moodPrimary, 0.54),
+        deep: blendNorm(baseD, moodSecondary, 0.25),
       };
     };
     syncPaletteCache();
@@ -545,7 +606,7 @@ export function ImmersiveMusicCanvas({
       attributeFilter: ['style'],
     });
     return () => mo.disconnect();
-  }, [activePalette]);
+  }, [activePalette, activeMoodAtmosphere]);
 
   const trackVisualSignature = useMemo(() => {
     const seedInt = hashSeed(
@@ -1232,7 +1293,7 @@ export function ImmersiveMusicCanvas({
   }, [isVisualizerActive, glRecoveryTick]);
 
   const isCenteredMode =
-    visConfig.presentation === 'centered' && !isCanvasLyricsMode;
+    visConfig.presentation === 'centered' && !isCanvasLyricsMode && !isCinemaMode;
 
   const staticArtworkSrc =
     currentTrack?.officialArtwork || currentTrack?.artwork || '';

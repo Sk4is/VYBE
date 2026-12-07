@@ -80,7 +80,7 @@ export default defineConfig(() => {
             '**/*.mov',
           ],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/ws\//],
           runtimeCaching: [
             {
               urlPattern: ({url}) =>

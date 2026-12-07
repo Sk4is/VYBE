@@ -119,6 +119,7 @@ import {
   MobileLyricsPosition,
   MobileLyricsSpacing,
   MobileLyricsSpeed,
+  MoodAtmosphereOverride,
   MusicSourceFilter,
   PanelGeometry,
   PlaybackBarAccentSource,
@@ -323,6 +324,13 @@ const DEFAULT_SETTINGS: VybeSettings = {
   mobileLyricsOverlay: true,
   mobileNowPlayingMode: 'canvas',
   mobileCanvasLyrics: { ...DEFAULT_MOBILE_CANVAS_LYRICS },
+  cinemaSubMode: 'canvas',
+  cinemaShowLyrics: true,
+  cinemaEffectIntensity: 78,
+  cinemaBgDim: 38,
+  cinemaLyricsSize: 'large',
+  cinemaLyricsPosition: 'center',
+  cinemaAutoHideDesktop: true,
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -944,6 +952,36 @@ function normalizeVybeSettings(
       mobileCanvasLyrics: normalizeMobileCanvasLyricsConfig(
         parsed.mobileCanvasLyrics
       ),
+      cinemaSubMode:
+        parsed.cinemaSubMode === 'ambient' || parsed.cinemaSubMode === 'lyrics'
+          ? parsed.cinemaSubMode
+          : 'canvas',
+      cinemaShowLyrics:
+        typeof parsed.cinemaShowLyrics === 'boolean'
+          ? parsed.cinemaShowLyrics
+          : true,
+      cinemaEffectIntensity:
+        typeof parsed.cinemaEffectIntensity === 'number' &&
+        Number.isFinite(parsed.cinemaEffectIntensity)
+          ? Math.round(Math.max(0, Math.min(100, parsed.cinemaEffectIntensity)))
+          : 78,
+      cinemaBgDim:
+        typeof parsed.cinemaBgDim === 'number' &&
+        Number.isFinite(parsed.cinemaBgDim)
+          ? Math.round(Math.max(0, Math.min(85, parsed.cinemaBgDim)))
+          : 38,
+      cinemaLyricsSize:
+        parsed.cinemaLyricsSize === 'medium' || parsed.cinemaLyricsSize === 'xlarge'
+          ? parsed.cinemaLyricsSize
+          : 'large',
+      cinemaLyricsPosition:
+        parsed.cinemaLyricsPosition === 'upper' || parsed.cinemaLyricsPosition === 'lower'
+          ? parsed.cinemaLyricsPosition
+          : 'center',
+      cinemaAutoHideDesktop:
+        typeof parsed.cinemaAutoHideDesktop === 'boolean'
+          ? parsed.cinemaAutoHideDesktop
+          : true,
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -1344,6 +1382,17 @@ interface VybeContextValue {
   setBackgroundMode: (mode: BackgroundMode) => void;
   setVisibilityMode: (mode: VisibilityMode) => void;
   activePalette: ThemePalette;
+  activeMoodAtmosphere: MoodAtmosphereOverride | null;
+  setActiveMoodAtmosphere: (mood: MoodAtmosphereOverride | null) => void;
+  openMoodInCinema: (
+    mood: MoodAtmosphereOverride,
+    tracks?: Track[],
+    contextLabel?: string
+  ) => void;
+  activeRoomId: string | null;
+  setActiveRoomId: (roomId: string | null) => void;
+  pendingRoomInviteCode: string | null;
+  clearPendingRoomInvite: () => void;
   isMobileViewport: boolean;
   isMobileNowPlayingOpen: boolean;
   setIsMobileNowPlayingOpen: (open: boolean) => void;
@@ -1667,6 +1716,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [libraryTab, setLibraryTab] = useState<LibraryTabId>('favorites');
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
+  const [activeMoodAtmosphere, setActiveMoodAtmosphere] =
+    useState<MoodAtmosphereOverride | null>(null);
+  const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [pendingRoomInviteCode, setPendingRoomInviteCode] = useState<string | null>(() => {
+    try {
+      if (typeof window === 'undefined') return null;
+      const params = new URLSearchParams(window.location.search);
+      const raw = params.get('roomInvite');
+      if (!raw) return null;
+      const clean = raw.trim().toUpperCase();
+      return clean || null;
+    } catch {
+      return null;
+    }
+  });
+  const clearPendingRoomInvite = useCallback(() => {
+    setPendingRoomInviteCode(null);
+  }, []);
 
   // Unsaved Settings Protection Guard
   const settingsGuardRef = useRef<{
@@ -3732,6 +3799,177 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     () => playbackTimingRef.current,
     []
   );
+
+  // Honest VYBE Replay active-listening tracker (excludes pauses, seeks, and tab-sleep jumps)
+  const replayTrackerRef = useRef<{
+    trackId: string;
+    track: Track | null;
+    accumulatedMs: number;
+    lastTickMs: number;
+    startedAt: number;
+    isNewPlay: boolean;
+    lastFlushAt: number;
+    spotifyUserId: string;
+    roomId: string | null;
+  }>({
+    trackId: '',
+    track: null,
+    accumulatedMs: 0,
+    lastTickMs: 0,
+    startedAt: 0,
+    isNewPlay: true,
+    lastFlushAt: 0,
+    spotifyUserId: '',
+    roomId: null,
+  });
+
+  const flushReplayHeartbeat = useCallback(
+    (forceKeepalive = false) => {
+      const tr = replayTrackerRef.current;
+      const acc = Math.round(tr.accumulatedMs);
+      if (!user || !tr.track || acc < 1500) {
+        tr.accumulatedMs = 0;
+        return;
+      }
+      const track = tr.track;
+      const now = Date.now();
+      const listenedMs = Math.min(60_000, acc);
+      const startedAt = tr.startedAt || now - listenedMs;
+      const isNewPlay = tr.isNewPlay;
+      tr.accumulatedMs = 0;
+      tr.isNewPlay = false;
+      tr.lastFlushAt = now;
+      tr.startedAt = now;
+
+      const dt = new Date(now);
+      const dayKey = `${dt.getFullYear()}-${String(dt.getMonth() + 1).padStart(
+        2,
+        '0'
+      )}-${String(dt.getDate()).padStart(2, '0')}`;
+      const nonce = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+      const body = JSON.stringify({
+        sessionNonce: nonce,
+        spotifyUserId:
+          track.sourceType === 'local'
+            ? 'local'
+            : tr.spotifyUserId || spotifyStatusRef.current?.userId || '',
+        trackId: track.id,
+        trackTitle: track.title,
+        artistId: track.artistId || '',
+        artistName: track.artistName,
+        albumId: track.albumId || '',
+        albumTitle: track.albumTitle || '',
+        artwork: track.artwork || '',
+        genres: track.genre ? [track.genre] : [],
+        sourceType: track.sourceType,
+        listenedMs,
+        trackDurationMs: Math.max(0, Math.round((track.duration || 0) * 1000)),
+        startedAt,
+        endedAt: now,
+        dayKey,
+        hourOfDay: dt.getHours(),
+        roomId: tr.roomId || null,
+        isNewPlay,
+      });
+
+      void fetch('/api/replay/heartbeat', {
+        method: 'POST',
+        credentials: 'include',
+        keepalive: forceKeepalive,
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        body,
+      }).catch(() => {
+        // Non-fatal telemetry drop
+      });
+    },
+    [user]
+  );
+
+  useEffect(() => {
+    const tr = replayTrackerRef.current;
+    const nextTrackId = currentTrack?.id || '';
+    if (tr.trackId && tr.trackId !== nextTrackId) {
+      flushReplayHeartbeat(false);
+    }
+    if (!currentTrack) {
+      tr.trackId = '';
+      tr.track = null;
+      tr.accumulatedMs = 0;
+      tr.lastTickMs = 0;
+      return;
+    }
+    if (tr.trackId !== nextTrackId) {
+      const now = Date.now();
+      tr.trackId = nextTrackId;
+      tr.track = currentTrack;
+      tr.accumulatedMs = 0;
+      tr.lastTickMs = isPlaying ? now : 0;
+      tr.startedAt = now;
+      tr.isNewPlay = true;
+      tr.lastFlushAt = now;
+      tr.spotifyUserId = spotifyStatus?.userId || '';
+      tr.roomId = activeRoomId;
+    } else {
+      tr.track = currentTrack;
+      tr.spotifyUserId = spotifyStatus?.userId || tr.spotifyUserId;
+      tr.roomId = activeRoomId;
+    }
+  }, [currentTrack, isPlaying, spotifyStatus?.userId, activeRoomId, flushReplayHeartbeat]);
+
+  useEffect(() => {
+    const tr = replayTrackerRef.current;
+    if (!isPlaying) {
+      if (tr.lastTickMs > 0) {
+        const delta = Math.min(3000, Math.max(0, Date.now() - tr.lastTickMs));
+        tr.accumulatedMs += delta;
+        tr.lastTickMs = 0;
+      }
+      flushReplayHeartbeat(false);
+      return;
+    }
+    if (!user || !currentTrack) return;
+    tr.lastTickMs = Date.now();
+    if (!tr.startedAt) tr.startedAt = tr.lastTickMs;
+
+    const timer = window.setInterval(() => {
+      const cur = replayTrackerRef.current;
+      if (!isPlayingRef.current || !cur.track) return;
+      const now = Date.now();
+      // Clamp per-tick delta <= 3000ms so laptop sleep / tab freeze never inflates time
+      const delta =
+        cur.lastTickMs > 0 ? Math.min(3000, Math.max(0, now - cur.lastTickMs)) : 1000;
+      cur.lastTickMs = now;
+      cur.accumulatedMs += delta;
+      if (cur.accumulatedMs >= 15_000) {
+        flushReplayHeartbeat(false);
+      }
+    }, 1000);
+
+    const onPageHide = () => flushReplayHeartbeat(true);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      window.clearInterval(timer);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [isPlaying, user, currentTrack?.id, flushReplayHeartbeat]);
+
+  useEffect(() => {
+    if (!user || !pendingRoomInviteCode) return;
+    performNavigateToRef.current?.('rooms');
+    try {
+      const url = new URL(window.location.href);
+      if (url.searchParams.has('roomInvite')) {
+        url.searchParams.delete('roomInvite');
+        window.history.replaceState({}, '', `${url.pathname}${url.search}${url.hash}`);
+      }
+    } catch {
+      // Ignore URL cleanup errors
+    }
+  }, [user, pendingRoomInviteCode]);
 
   const repeatRef = useRef(repeat);
   repeatRef.current = repeat;
@@ -6909,6 +7147,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const performNavigateToRef = useRef(performNavigateTo);
+  performNavigateToRef.current = performNavigateTo;
+
   const navigateTo = useCallback(
     (
       view: AppView,
@@ -7126,16 +7367,44 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       ) {
         setUnsavedSaveError(null);
         setPendingUnsavedAction(() => () => {
-          if (visualMode === 'canvas-lyrics') setActiveView('home');
+          if (visualMode === 'canvas-lyrics' || visualMode === 'cinema') {
+            setActiveView('home');
+          }
           setSettings((prev) => ({ ...prev, visualMode }));
         });
         return;
       }
-      // Enter immersive home directly when selecting Canvas + Lyrics from Search.
-      if (visualMode === 'canvas-lyrics') setActiveView('home');
+      // Enter immersive home directly when selecting Canvas + Lyrics or Cinema.
+      if (visualMode === 'canvas-lyrics' || visualMode === 'cinema') {
+        setActiveView('home');
+      }
       setSettings((prev) => ({ ...prev, visualMode }));
     },
     [activeView]
+  );
+
+  const openMoodInCinema = useCallback(
+    (
+      mood: MoodAtmosphereOverride,
+      tracksToPlay?: Track[],
+      contextLabel?: string
+    ) => {
+      setActiveMoodAtmosphere(mood);
+      if (tracksToPlay && tracksToPlay.length > 0) {
+        registerTracks(tracksToPlay, false);
+        const ids = tracksToPlay.map((t) => t.id);
+        playTrack(
+          tracksToPlay[0].id,
+          ids,
+          tracksToPlay[0],
+          0,
+          contextLabel || `Mood · ${mood.moodId}`
+        );
+      }
+      setActiveView('home');
+      setSettings((prev) => ({ ...prev, visualMode: 'cinema' }));
+    },
+    [registerTracks, playTrack]
   );
 
   const setCanvasBackgroundMode = useCallback(
@@ -7603,7 +7872,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           ? 10000
           : effectiveSettings.visibilityMode === 'auto-15s'
             ? 15000
-            : 0;
+            : effectiveSettings.visualMode === 'cinema' &&
+                !isMobileViewport &&
+                (effectiveSettings.cinemaAutoHideDesktop ?? true)
+              ? 4500
+              : 0;
 
   const hasBlockingOverlay = Boolean(
     authModalOpen ||
@@ -8719,6 +8992,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setBackgroundMode,
     setVisibilityMode,
     activePalette,
+    activeMoodAtmosphere,
+    setActiveMoodAtmosphere,
+    openMoodInCinema,
+    activeRoomId,
+    setActiveRoomId,
+    pendingRoomInviteCode,
+    clearPendingRoomInvite,
     isMobileViewport,
     isMobileNowPlayingOpen,
     setIsMobileNowPlayingOpen,

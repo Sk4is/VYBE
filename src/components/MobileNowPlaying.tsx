@@ -2,6 +2,7 @@ import {
   AlignLeft,
   ChevronDown,
   ChevronRight,
+  Clapperboard,
   Disc3,
   ExternalLink,
   Film,
@@ -133,6 +134,7 @@ export function MobileNowPlaying() {
     settings,
     updateSettings,
     setCanvasBackgroundMode,
+    setVisualMode,
     activePalette,
     lastPlaylistContext,
     isQueueOpen,
@@ -1142,6 +1144,20 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     <div className="flex items-center gap-1.5">
                       <button
                         type="button"
+                        data-testid="mobile-np-cinema-btn"
+                        onClick={() => {
+                          setVisualMode('cinema');
+                          closeMobileNowPlaying();
+                        }}
+                        aria-label={t('nav.cinema')}
+                        title={t('nav.cinema')}
+                        className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-white hover:bg-white/15 transition-colors"
+                      >
+                        <Clapperboard className="w-4 h-4" />
+                      </button>
+
+                      <button
+                        type="button"
                         data-testid="mobile-np-share-btn"
                         onClick={() => setShareSheetOpen(true)}
                         aria-label={t('mobilePlayer.shareBtn')}
@@ -1670,6 +1686,19 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                 >
                   <Disc3 className="w-4 h-4 text-white/75" />
                   <span className="truncate">{t('songMenu.viewAlbum')}</span>
+                </button>
+
+                <button
+                  type="button"
+                  onClick={() => {
+                    setOverflowOpen(false);
+                    setVisualMode('cinema');
+                    closeMobileNowPlaying();
+                  }}
+                  className="col-span-2 min-h-[44px] px-3 rounded-xl bg-[#4A3BD1]/35 border border-[#7969F5]/45 text-xs font-semibold text-white flex items-center justify-center gap-2"
+                >
+                  <Clapperboard className="w-4 h-4 text-[#B9AEFF]" />
+                  <span className="truncate">{t('cinema.title')}</span>
                 </button>
               </div>
 

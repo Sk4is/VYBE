@@ -1,20 +1,35 @@
 import 'dotenv/config';
 import crypto from 'node:crypto';
 import fs from 'node:fs';
+import http from 'node:http';
 import express from 'express';
 import type { Request, Response } from 'express';
 import path from 'node:path';
 import { fileURLToPath } from 'node:url';
 import {
   getAuthenticatedUser,
+  getReqAuthUser,
   registerAuthAndAccountRoutes,
   requireAuth,
 } from './server/auth.ts';
 import { getDb } from './server/db.ts';
 import {
+  MOOD_CATALOG,
+  VALID_MOOD_IDS,
+  rankMoodCandidates,
+  registerMoodPreferenceRoutes,
+  upsertMoodPreferences,
+  type MoodId,
+  type MoodTrackCandidate,
+} from './server/moods.ts';
+import { registerReplayRoutes } from './server/replay.ts';
+import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
+import {
   consumePendingSpotifyAuth,
   deleteUserSpotifyConnection,
   getUserSpotifyConnection,
+  getUserStateSummary,
+  parseJsonSafe,
   registerUserDataRoutes,
   savePendingSpotifyAuth,
   upsertUserSpotifyConnection,
@@ -921,6 +936,9 @@ async function createServer() {
     },
   });
   registerUserDataRoutes(app, checkPostOrigin);
+  registerReplayRoutes(app, checkPostOrigin);
+  registerMoodPreferenceRoutes(app, checkPostOrigin);
+  registerRoomRoutes(app, checkPostOrigin);
 
   // Curated, authorized music-video catalogue. Only add clips with permission
   // to reproduce as a muted looping background; no scraping or third-party previews.
@@ -3370,6 +3388,272 @@ async function createServer() {
     }
   });
 
+  // Personalized Mood Engine Endpoint (strictly uses supported Spotify APIs, VYBE Replay history, & user feedback)
+  app.get('/api/moods/generate', requireAuth, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = getReqAuthUser(req)!;
+    const rawMood = String(req.query.mood || 'chill').trim() as MoodId;
+    if (!VALID_MOOD_IDS.has(rawMood)) {
+      res.status(400).json({ error: 'INVALID_MOOD', message: 'Unknown mood selected.' });
+      return;
+    }
+
+    const moodDef = MOOD_CATALOG.find((m) => m.id === rawMood) || MOOD_CATALOG[0];
+    const forceRefresh = req.query.refresh === '1';
+    const seedOffset =
+      typeof req.query.seed === 'string' && /^\d+$/.test(req.query.seed)
+        ? Number(req.query.seed) % 997
+        : forceRefresh
+          ? Math.floor(Date.now() / 1000) % 997
+          : Math.floor(Date.now() / (3 * 60 * 1000)) % 997;
+
+    if (req.query.recordRecent !== '0') {
+      upsertMoodPreferences(authUser.id, { recordRecentMood: rawMood });
+    }
+
+    const db = getDb();
+    const stateSummary = getUserStateSummary(authUser.id);
+    const favoriteTrackIds = new Set<string>(
+      parseJsonSafe<string[]>(stateSummary.rawFavorites, [])
+    );
+
+    // Count plays from VYBE Replay history
+    const replayCountRows = db
+      .prepare(
+        `SELECT track_id, COUNT(*) AS plays_cnt
+         FROM listening_events
+         WHERE user_id = ?
+         GROUP BY track_id
+         LIMIT 500`
+      )
+      .all(authUser.id) as Array<{ track_id: string; plays_cnt: number }>;
+    const replayCountsByTrack = new Map<string, number>();
+    for (const r of replayCountRows) {
+      replayCountsByTrack.set(r.track_id, Number(r.plays_cnt || 0));
+    }
+
+    const candidates: MoodTrackCandidate[] = [];
+
+    // Seed with user's recent VYBE Replay events
+    const replayRows = db
+      .prepare(
+        `SELECT track_id, track_title, artist_id, artist_name, album_id, album_title, artwork, genres_json, source_type
+         FROM listening_events
+         WHERE user_id = ?
+         ORDER BY ended_at DESC
+         LIMIT 60`
+      )
+      .all(authUser.id) as Array<{
+      track_id: string;
+      track_title: string;
+      artist_id: string;
+      artist_name: string;
+      album_id: string;
+      album_title: string;
+      artwork: string;
+      genres_json: string;
+      source_type: string;
+    }>;
+
+    for (const r of replayRows) {
+      candidates.push({
+        id: r.track_id,
+        spotifyId: r.track_id.startsWith('sp-trk-') ? r.track_id.slice(7) : undefined,
+        spotifyUri: r.track_id.startsWith('sp-trk-')
+          ? `spotify:track:${r.track_id.slice(7)}`
+          : undefined,
+        title: r.track_title,
+        artistId: r.artist_id || undefined,
+        artistName: r.artist_name,
+        albumId: r.album_id || undefined,
+        albumTitle: r.album_title || undefined,
+        duration: 180,
+        artwork: r.artwork,
+        genres: parseJsonSafe<string[]>(r.genres_json, []),
+        sourceType: r.source_type === 'local' ? 'local' : 'spotify',
+        sourceLabel: r.source_type === 'local' ? 'Local' : 'Spotify',
+        isPlayable: true,
+        fromRecent: true,
+        fromFavorite: favoriteTrackIds.has(r.track_id),
+      });
+    }
+
+    const tokenRes = await ensureFreshSpotifyTokenResult(req);
+    let spotifyConnected = false;
+
+    if (!tokenRes.transientError && tokenRes.sid && tokenRes.session && tokenRes.accessToken) {
+      spotifyConnected = true;
+      const scopeSet = getSessionScopeSet(tokenRes.session);
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'US';
+      const cacheKey = `sp:mood:${tokenRes.sid}:${rawMood}:${seedOffset % 7}`;
+      if (forceRefresh) deleteCachedByPrefix(`sp:mood:${tokenRes.sid}:${rawMood}`);
+
+      try {
+        const spCandidates = await cachedFetch(
+          cacheKey,
+          3 * 60 * 1000,
+          async () => {
+            const [topArtistsRes, topTracksRes, recentRes, savedRes, playlistsRes] =
+              await Promise.all([
+                scopeSet.has('user-top-read')
+                  ? fetchSpotifyWithAuth<{ items?: (SpotifyApiArtist | null)[] }>(
+                      req,
+                      'https://api.spotify.com/v1/me/top/artists?limit=16&time_range=medium_term'
+                    ).catch(() => null)
+                  : Promise.resolve(null),
+                scopeSet.has('user-top-read')
+                  ? fetchSpotifyWithAuth<{ items?: (SpotifyApiTrack | null)[] }>(
+                      req,
+                      'https://api.spotify.com/v1/me/top/tracks?limit=25&time_range=short_term'
+                    ).catch(() => null)
+                  : Promise.resolve(null),
+                scopeSet.has('user-read-recently-played')
+                  ? fetchSpotifyWithAuth<{
+                      items?: Array<{ track?: SpotifyApiTrack | null }>;
+                    }>(req, 'https://api.spotify.com/v1/me/player/recently-played?limit=25').catch(
+                      () => null
+                    )
+                  : Promise.resolve(null),
+                scopeSet.has('user-library-read')
+                  ? fetchSpotifyWithAuth<{
+                      items?: Array<{ track?: SpotifyApiTrack | null }>;
+                    }>(
+                      req,
+                      `https://api.spotify.com/v1/me/tracks?limit=40&market=${market}`
+                    ).catch(() => null)
+                  : Promise.resolve(null),
+                scopeSet.has('playlist-read-private') ||
+                scopeSet.has('playlist-read-collaborative')
+                  ? fetchSpotifyWithAuth<{
+                      items?: Array<{
+                        id?: string;
+                        name?: string;
+                        description?: string;
+                      }>;
+                    }>(req, 'https://api.spotify.com/v1/me/playlists?limit=20').catch(
+                      () => null
+                    )
+                  : Promise.resolve(null),
+              ]);
+
+            const artistGenresMap = new Map<string, string[]>();
+            for (const a of topArtistsRes?.items || []) {
+              if (a?.id && Array.isArray(a.genres)) {
+                artistGenresMap.set(`sp-art-${a.id}`, a.genres);
+              }
+            }
+
+            const collected: MoodTrackCandidate[] = [];
+            const pushMapped = (
+              rawTr: SpotifyApiTrack | null | undefined,
+              flags: Partial<MoodTrackCandidate>
+            ) => {
+              if (!rawTr?.id || !rawTr.name) return;
+              const mapped = mapSpotifyTrack(rawTr);
+              if (mapped.isPlayable === false) return;
+              collected.push({
+                id: mapped.id,
+                spotifyId: mapped.spotifyId,
+                spotifyUri: mapped.spotifyUri,
+                title: mapped.title,
+                artistId: mapped.artistId,
+                artistName: mapped.artistName,
+                albumId: mapped.albumId,
+                albumTitle: mapped.albumTitle,
+                duration: mapped.duration,
+                artwork: mapped.artwork,
+                externalUrl: mapped.externalUrl ?? undefined,
+                genres: mapped.artistId ? artistGenresMap.get(mapped.artistId) || [] : [],
+                sourceLabel: mapped.sourceLabel,
+                sourceType: 'spotify',
+                isPlayable: true,
+                fromFavorite: favoriteTrackIds.has(mapped.id),
+                ...flags,
+              });
+            };
+
+            for (const t of topTracksRes?.items || []) pushMapped(t, { fromTop: true });
+            for (const r of recentRes?.items || []) pushMapped(r?.track, { fromRecent: true });
+            for (const s of savedRes?.items || []) pushMapped(s?.track, { fromSaved: true });
+
+            // Pull tracks from up to 2 user playlists whose name/description aligns with the mood
+            const matchingPlaylists = (playlistsRes?.items || [])
+              .filter((pl) => {
+                if (!pl?.id || !pl.name) return false;
+                const txt = `${pl.name} ${pl.description || ''}`.toLowerCase();
+                return moodDef.keywords.some((kw) => txt.includes(kw));
+              })
+              .slice(0, 2);
+
+            await Promise.all(
+              matchingPlaylists.map(async (pl) => {
+                const plTracks = await fetchSpotifyWithAuth<{
+                  items?: Array<{ track?: SpotifyApiTrack | null }>;
+                }>(
+                  req,
+                  `https://api.spotify.com/v1/playlists/${encodeURIComponent(
+                    pl.id!
+                  )}/tracks?limit=20&market=${market}`
+                ).catch(() => null);
+                for (const it of plTracks?.items || []) {
+                  pushMapped(it?.track, { playlistContextName: pl.name || undefined });
+                }
+              })
+            );
+
+            // Supported Spotify Search combining mood query + user's top genre/artist affinity
+            const topGenre = (topArtistsRes?.items || [])
+              .flatMap((a) => a?.genres || [])
+              .find((g) => Boolean(g));
+            const topArtistName = topArtistsRes?.items?.[0]?.name || '';
+            const searchQuery =
+              moodDef.searchQueries[seedOffset % moodDef.searchQueries.length] +
+              (topGenre ? ` ${topGenre}` : topArtistName ? ` ${topArtistName}` : '');
+            const searchRes = await fetchSpotifyWithAuth<{
+              tracks?: { items?: (SpotifyApiTrack | null)[] };
+            }>(
+              req,
+              `https://api.spotify.com/v1/search?q=${encodeURIComponent(
+                searchQuery.trim()
+              )}&type=track&limit=18&offset=${(seedOffset % 3) * 10}&market=${market}`
+            ).catch(() => null);
+            for (const st of searchRes?.tracks?.items || []) {
+              pushMapped(st, {});
+            }
+
+            return collected;
+          },
+          true
+        );
+        candidates.push(...spCandidates);
+      } catch {
+        // Non-fatal: still return ranked local/Replay mood results if Spotify transiently fails
+      }
+    }
+
+    const ranked = rankMoodCandidates({
+      userId: authUser.id,
+      moodId: rawMood,
+      candidates,
+      replayCountsByTrack,
+      favoriteTrackIds,
+      seedOffset,
+      limit: 24,
+    });
+
+    res.json({
+      moodId: rawMood,
+      accentHex: moodDef.accentHex,
+      secondaryHex: moodDef.secondaryHex,
+      spotifyConnected,
+      items: ranked,
+      generatedAt: Date.now(),
+    });
+  });
+
   // Dedicated Spotify Listening History Endpoint
   app.get('/api/spotify/recently-played', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -5483,7 +5767,12 @@ async function createServer() {
     });
   }
 
-  app.listen(PORT, '0.0.0.0', () => {
+  const httpServer = http.createServer(app);
+  attachRoomWebSocketServer(httpServer, (origin, req) =>
+    isAllowedAppOrigin(origin, getSpotifyConfig().redirectOrigin, req)
+  );
+
+  httpServer.listen(PORT, '0.0.0.0', () => {
     console.log(`VYBE server listening on http://0.0.0.0:${PORT}`);
   });
 }

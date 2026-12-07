@@ -1,4 +1,8 @@
-export type VisualMode = 'normal' | 'canvas-lyrics' | 'lyrics-only';
+export type VisualMode = 'normal' | 'canvas-lyrics' | 'lyrics-only' | 'cinema';
+
+export type CinemaSubMode = 'canvas' | 'ambient' | 'lyrics';
+
+export type CinemaLyricsPosition = 'upper' | 'center' | 'lower';
 
 export type CanvasLayout = 'original' | 'lateral' | 'diffuse' | 'stage' | 'fullscreen';
 
@@ -28,6 +32,8 @@ export type AppView =
   | 'album'
   | 'artist'
   | 'playlist'
+  | 'replay'
+  | 'rooms'
   | 'settings';
 
 export type HomeSurfaceMode = 'stage' | 'feed';
@@ -701,6 +707,13 @@ export interface VybeSettings {
   mobileLyricsOverlay?: boolean;
   mobileNowPlayingMode?: 'canvas' | 'lyrics-only';
   mobileCanvasLyrics?: MobileCanvasLyricsConfig;
+  cinemaSubMode?: CinemaSubMode;
+  cinemaShowLyrics?: boolean;
+  cinemaEffectIntensity?: number;
+  cinemaBgDim?: number;
+  cinemaLyricsSize?: 'medium' | 'large' | 'xlarge';
+  cinemaLyricsPosition?: CinemaLyricsPosition;
+  cinemaAutoHideDesktop?: boolean;
 }
 
 export type ProviderId = 'spotify' | 'local';
@@ -797,5 +810,227 @@ export interface LocalMigrationSummary {
   favoritesCount: number;
   savedAlbumsCount: number;
   hasCustomSettings: boolean;
+}
+
+export type MoodId =
+  | 'chill'
+  | 'hype'
+  | 'sad'
+  | 'night-drive'
+  | 'focus'
+  | 'dreamy'
+  | 'energetic'
+  | 'nostalgic'
+  | 'romantic';
+
+export interface MoodAtmosphereOverride {
+  moodId: MoodId;
+  accentHex: string;
+  secondaryHex: string;
+  motionSpeed: number;
+  glowBoost: number;
+}
+
+export interface MoodTrackCandidate {
+  id: string;
+  spotifyId?: string;
+  spotifyUri?: string;
+  title: string;
+  artistId?: string;
+  artistName: string;
+  albumId?: string;
+  albumTitle?: string;
+  duration: number;
+  artwork: string;
+  externalUrl?: string;
+  genres?: string[];
+  sourceLabel?: string;
+  sourceType: 'spotify' | 'local';
+  isPlayable?: boolean;
+  playlistContextName?: string;
+  fromSaved?: boolean;
+  fromRecent?: boolean;
+  fromTop?: boolean;
+  fromFavorite?: boolean;
+}
+
+export interface RankedMoodTrack {
+  track: MoodTrackCandidate;
+  score: number;
+  reasons: string[];
+  userVote: number;
+  userTagged: boolean;
+}
+
+export interface MoodGenerateResponse {
+  moodId: MoodId;
+  accentHex: string;
+  secondaryHex: string;
+  spotifyConnected: boolean;
+  items: RankedMoodTrack[];
+  generatedAt: number;
+}
+
+export interface MoodPreferencesState {
+  favoriteMoods: MoodId[];
+  recentMoods: MoodId[];
+  selectedMood: MoodId | null;
+  feedback: Array<{
+    trackId: string;
+    moodId: string;
+    vote: number;
+    tagExplicit: boolean;
+  }>;
+}
+
+export type ReplayRange = 'today' | '7d' | '30d' | 'year' | 'all';
+
+export interface ReplaySummaryResponse {
+  range: ReplayRange;
+  activeScope: string;
+  trackingStartedAt: number | null;
+  availableScopes: Array<{
+    scopeId: string;
+    eventsCount: number;
+    totalMs: number;
+    isCurrentSpotify: boolean;
+  }>;
+  totals: {
+    listenedMs: number;
+    plays: number;
+    uniqueTracks: number;
+    uniqueArtists: number;
+    uniqueAlbums: number;
+    discoveredArtists: number;
+    activeDays: number;
+    streakDays: number;
+  };
+  patterns: {
+    peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
+    peakHour: number | null;
+    hourlyMs: number[];
+    periodTotals: {
+      morning: number;
+      afternoon: number;
+      evening: number;
+      night: number;
+    };
+    dailySeries: Array<{
+      dayKey: string;
+      listenedMs: number;
+      plays: number;
+    }>;
+  };
+  topTracks: Array<{
+    trackId: string;
+    title: string;
+    artistId: string;
+    artistName: string;
+    albumId: string;
+    albumTitle: string;
+    artwork: string;
+    sourceType: string;
+    listenedMs: number;
+    plays: number;
+    lastPlayedAt: number;
+  }>;
+  topArtists: Array<{
+    artistId: string;
+    artistName: string;
+    artwork: string;
+    listenedMs: number;
+    plays: number;
+    uniqueTracks: number;
+    genres: string[];
+  }>;
+  topAlbums: Array<{
+    albumId: string;
+    albumTitle: string;
+    artistName: string;
+    artwork: string;
+    listenedMs: number;
+    plays: number;
+    uniqueTracks: number;
+  }>;
+  topGenres: Array<{
+    genre: string;
+    listenedMs: number;
+  }>;
+  recentEvents: Array<{
+    id: string;
+    trackId: string;
+    title: string;
+    artistName: string;
+    albumTitle: string;
+    artwork: string;
+    listenedMs: number;
+    endedAt: number;
+    sourceType: string;
+    roomId: string | null;
+  }>;
+}
+
+export type RoomPresenceStatus =
+  | 'connected'
+  | 'waiting_playback'
+  | 'playback_unavailable'
+  | 'disconnected';
+
+export type RoomReactionKind = 'heart' | 'fire' | 'star' | 'music' | 'glow';
+
+export interface PublicRoomParticipant {
+  userId: string;
+  displayName: string;
+  avatarColor: string;
+  avatarUpdatedAt: number;
+  isHost: boolean;
+  status: RoomPresenceStatus;
+  lastSeenAt: number;
+}
+
+export interface RoomQueueItemPayload {
+  id: string;
+  trackId: string;
+  track: Track;
+  addedByUserId: string;
+  addedByName: string;
+  moodId: string | null;
+  position: number;
+  votes: number;
+  votedByMe: boolean;
+  createdAt: number;
+}
+
+export interface RoomReactionEvent {
+  id: string;
+  kind: RoomReactionKind;
+  userId: string;
+  displayName: string;
+  createdAt: number;
+}
+
+export interface VybeRoomState {
+  id: string;
+  inviteCode: string;
+  title: string;
+  hostUserId: string;
+  isHost: boolean;
+  endedAt: number | null;
+  createdAt: number;
+  permissions: {
+    hostControlsPlayback: boolean;
+    allowEveryoneSuggest: boolean;
+    allowEveryoneReorder: boolean;
+    votingEnabled: boolean;
+  };
+  playback: {
+    currentTrack: Track | null;
+    positionMs: number;
+    isPlaying: boolean;
+    updatedAtServerMs: number;
+    sequence: number;
+  };
+  participants: PublicRoomParticipant[];
+  queue: RoomQueueItemPayload[];
 }
 

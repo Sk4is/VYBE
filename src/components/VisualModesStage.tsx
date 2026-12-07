@@ -1,7 +1,20 @@
-import { Disc3, Eye, EyeOff, Search } from 'lucide-react';
+import {
+  Disc3,
+  Eye,
+  EyeOff,
+  Film,
+  LogOut,
+  Search,
+  SlidersHorizontal,
+  Sparkles,
+  Type,
+  X,
+} from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
+import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
+import { CinemaLyricsPosition, CinemaSubMode } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
 import { LargeClock } from './LargeClock';
 import { LyricsEngine } from './LyricsEngine';
@@ -10,12 +23,28 @@ export function VisualModesStage() {
   const {
     settings,
     updateSettings,
+    setVisualMode,
     currentTrack,
     navigateTo,
     setHomeSurfaceMode,
     isUiHidden,
+    activeMoodAtmosphere,
+    setActiveMoodAtmosphere,
+    activeRoomId,
+    setMenuInteracting,
+    lyricsState,
   } = useVybe();
   const { t } = useTranslation();
+  const [cinemaControlsOpen, setCinemaControlsOpen] = useState(false);
+
+  useEffect(() => {
+    if (settings.visualMode !== 'cinema') {
+      setCinemaControlsOpen(false);
+      return;
+    }
+    setMenuInteracting(cinemaControlsOpen);
+    return () => setMenuInteracting(false);
+  }, [settings.visualMode, cinemaControlsOpen, setMenuInteracting]);
 
   const isHtml5VideoActive =
     Boolean(currentTrack?.videoUrl) && settings.backgroundMode === 'video';
@@ -126,6 +155,377 @@ export function VisualModesStage() {
       });
     }
   };
+
+  // MODE 4 — VYBE CINEMA (Fullscreen atmospheric Canvas / Reactive / Lyrics stage)
+  if (settings.visualMode === 'cinema') {
+    const cinemaSubMode: CinemaSubMode = settings.cinemaSubMode ?? 'canvas';
+    const cinemaShowLyrics = settings.cinemaShowLyrics ?? true;
+    const cinemaLyricsPos: CinemaLyricsPosition =
+      settings.cinemaLyricsPosition ?? 'center';
+    const cinemaLyricsSize = settings.cinemaLyricsSize ?? 'large';
+    const cinemaBgDim = settings.cinemaBgDim ?? 38;
+    const cinemaIntensity = settings.cinemaEffectIntensity ?? 78;
+
+    const lyricsAlignClass =
+      cinemaLyricsPos === 'upper'
+        ? 'justify-start pt-4 sm:pt-8'
+        : cinemaLyricsPos === 'lower'
+          ? 'justify-end pb-4 sm:pb-8'
+          : 'justify-center';
+
+    const lyricsScaleStyle =
+      cinemaLyricsSize === 'xlarge'
+        ? { transform: 'scale(1.08)', transformOrigin: 'center center' }
+        : cinemaLyricsSize === 'medium'
+          ? { transform: 'scale(0.92)', transformOrigin: 'center center' }
+          : undefined;
+
+    return (
+      <div
+        data-testid="vybe-cinema-stage"
+        className={`relative w-full h-full flex flex-col items-center justify-center px-3 sm:px-8 overflow-hidden ${stagePadTransition} ${
+          isUiHidden
+            ? fullImmersiveSafePad
+            : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] sm:pt-[max(60px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)]'
+        }`}
+      >
+        {/* Ambient backdrop dimming scrim for reactive & lyrics submodes */}
+        {cinemaSubMode !== 'canvas' && (
+          <div
+            aria-hidden="true"
+            className="pointer-events-none fixed inset-0 z-[2] transition-opacity duration-500"
+            style={{
+              backgroundColor: `rgba(4, 5, 10, ${Math.min(0.85, Math.max(0.15, cinemaBgDim / 100))})`,
+            }}
+          />
+        )}
+
+        {/* Floating Top-Right Cinema Dock (Fades cleanly with auto-hide / tap-to-hide) */}
+        <div
+          data-no-immersive="true"
+          className={`fixed top-[max(62px,calc(env(safe-area-inset-top,0px)+58px))] sm:top-[64px] right-3 sm:right-6 z-[39] flex items-center gap-1.5 transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            isUiHidden && !cinemaControlsOpen
+              ? 'opacity-0 -translate-y-2 pointer-events-none'
+              : 'opacity-100 translate-y-0 pointer-events-auto'
+          }`}
+        >
+          {activeMoodAtmosphere && (
+            <button
+              type="button"
+              onClick={() => setActiveMoodAtmosphere(null)}
+              title={t('cinema.clearMood')}
+              className="hidden sm:inline-flex items-center gap-1.5 min-h-[36px] px-2.5 py-1 rounded-xl vybe-glass-subtle border border-white/15 text-[11px] font-medium text-zinc-100 hover:bg-white/15 transition-colors"
+            >
+              <span
+                className="w-2 h-2 rounded-full shrink-0"
+                style={{ backgroundColor: activeMoodAtmosphere.accentHex }}
+              />
+              <span>{t(`moods.${activeMoodAtmosphere.moodId}.name`)}</span>
+              <X className="w-3 h-3 text-zinc-400" />
+            </button>
+          )}
+
+          {/* Compact Submode Switcher */}
+          <div className="inline-flex items-center p-0.5 rounded-xl vybe-glass-subtle border border-white/14">
+            {(
+              [
+                { id: 'canvas', icon: Film, label: t('cinema.modeCanvas') },
+                { id: 'ambient', icon: Sparkles, label: t('cinema.modeAmbient') },
+                { id: 'lyrics', icon: Type, label: t('cinema.modeLyrics') },
+              ] as const
+            ).map((opt) => {
+              const Icon = opt.icon;
+              const active = cinemaSubMode === opt.id;
+              return (
+                <button
+                  key={opt.id}
+                  type="button"
+                  onClick={() => updateSettings({ cinemaSubMode: opt.id })}
+                  aria-pressed={active}
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                    active
+                      ? 'bg-[#4A3BD1] text-white shadow-sm'
+                      : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  <Icon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="hidden md:inline">{opt.label}</span>
+                </button>
+              );
+            })}
+          </div>
+
+          <button
+            type="button"
+            onClick={() => updateSettings({ cinemaShowLyrics: !cinemaShowLyrics })}
+            aria-pressed={cinemaShowLyrics}
+            title={cinemaShowLyrics ? t('cinema.hideLyrics') : t('cinema.showLyrics')}
+            className={`min-h-[36px] min-w-[36px] px-2.5 py-1 rounded-xl border text-[11px] font-medium flex items-center justify-center gap-1 transition-colors ${
+              cinemaShowLyrics
+                ? 'vybe-glass-subtle border-white/25 text-white'
+                : 'vybe-glass-subtle border-white/10 text-zinc-400 hover:text-white'
+            }`}
+          >
+            {cinemaShowLyrics ? <Eye className="w-3.5 h-3.5" /> : <EyeOff className="w-3.5 h-3.5" />}
+          </button>
+
+          <button
+            type="button"
+            onClick={() => setCinemaControlsOpen((v) => !v)}
+            aria-expanded={cinemaControlsOpen}
+            aria-label={t('cinema.openControls')}
+            title={t('cinema.openControls')}
+            className={`min-h-[36px] min-w-[36px] px-2.5 py-1 rounded-xl border flex items-center justify-center transition-colors ${
+              cinemaControlsOpen
+                ? 'bg-white/20 border-white/30 text-white'
+                : 'vybe-glass-subtle border-white/14 text-zinc-200 hover:text-white'
+            }`}
+          >
+            <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            onClick={() => {
+              setVisualMode('normal');
+              if (activeRoomId) {
+                navigateTo('rooms');
+              }
+            }}
+            aria-label={activeRoomId ? t('rooms.exitLocalCinema') : t('cinema.exit')}
+            title={activeRoomId ? t('rooms.exitLocalCinema') : t('cinema.exit')}
+            className="min-h-[36px] px-2.5 py-1 rounded-xl vybe-glass-subtle border border-white/14 text-[11px] font-medium text-zinc-200 hover:text-white hover:bg-white/15 flex items-center gap-1 transition-colors"
+          >
+            <LogOut className="w-3.5 h-3.5 shrink-0" />
+            <span className="hidden sm:inline">
+              {activeRoomId ? t('rooms.exitLocalCinema') : t('cinema.exit')}
+            </span>
+          </button>
+        </div>
+
+        {/* Cinema Controls Popover */}
+        {cinemaControlsOpen && (
+          <div
+            data-no-immersive="true"
+            role="dialog"
+            aria-label={t('cinema.title')}
+            className="fixed top-[max(110px,calc(env(safe-area-inset-top,0px)+106px))] right-3 sm:right-6 z-[45] w-[min(320px,calc(100vw-24px))] rounded-2xl vybe-glass-strong border border-white/18 p-4 shadow-2xl space-y-3.5 text-left"
+          >
+            <div className="flex items-center justify-between gap-2">
+              <div className="min-w-0">
+                <h3 className="font-display text-sm font-semibold text-white truncate">
+                  {t('cinema.title')}
+                </h3>
+                <p className="text-[11px] text-zinc-400 truncate">
+                  {currentTrack.title} · {currentTrack.artistName}
+                </p>
+              </div>
+              <button
+                type="button"
+                onClick={() => setCinemaControlsOpen(false)}
+                aria-label={t('common.close')}
+                className="w-8 h-8 rounded-full bg-white/[0.08] flex items-center justify-center text-zinc-300 hover:text-white"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
+
+            <label className="block space-y-1 text-xs text-zinc-200">
+              <div className="flex justify-between">
+                <span>{t('cinema.intensity')}</span>
+                <span className="font-mono-tabular text-zinc-400">{cinemaIntensity}%</span>
+              </div>
+              <input
+                type="range"
+                min={15}
+                max={100}
+                value={cinemaIntensity}
+                onChange={(e) =>
+                  updateSettings({ cinemaEffectIntensity: Number(e.target.value) })
+                }
+                className="w-full accent-[#7969F5]"
+              />
+            </label>
+
+            <label className="block space-y-1 text-xs text-zinc-200">
+              <div className="flex justify-between">
+                <span>{t('cinema.bgDim')}</span>
+                <span className="font-mono-tabular text-zinc-400">{cinemaBgDim}%</span>
+              </div>
+              <input
+                type="range"
+                min={10}
+                max={80}
+                value={cinemaBgDim}
+                onChange={(e) =>
+                  updateSettings({ cinemaBgDim: Number(e.target.value) })
+                }
+                className="w-full accent-[#7969F5]"
+              />
+            </label>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-zinc-300">
+                {t('cinema.lyricsSize')}
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(['medium', 'large', 'xlarge'] as const).map((sz) => (
+                  <button
+                    key={sz}
+                    type="button"
+                    onClick={() => updateSettings({ cinemaLyricsSize: sz })}
+                    className={`min-h-[34px] rounded-xl text-[11px] font-medium transition-colors ${
+                      cinemaLyricsSize === sz
+                        ? 'bg-[#4A3BD1] text-white'
+                        : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'
+                    }`}
+                  >
+                    {sz === 'medium' ? 'M' : sz === 'large' ? 'L' : 'XL'}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <div className="space-y-1.5">
+              <p className="text-[11px] font-medium text-zinc-300">
+                {t('cinema.lyricsPosition')}
+              </p>
+              <div className="grid grid-cols-3 gap-1.5">
+                {(
+                  [
+                    { id: 'upper', label: t('cinema.posUpper') },
+                    { id: 'center', label: t('cinema.posCenter') },
+                    { id: 'lower', label: t('cinema.posLower') },
+                  ] as const
+                ).map((pos) => (
+                  <button
+                    key={pos.id}
+                    type="button"
+                    onClick={() => updateSettings({ cinemaLyricsPosition: pos.id })}
+                    className={`min-h-[34px] rounded-xl text-[11px] font-medium transition-colors ${
+                      cinemaLyricsPos === pos.id
+                        ? 'bg-[#4A3BD1] text-white'
+                        : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'
+                    }`}
+                  >
+                    {pos.label}
+                  </button>
+                ))}
+              </div>
+            </div>
+
+            <button
+              type="button"
+              onClick={() => {
+                setCinemaControlsOpen(false);
+                navigateTo('settings');
+              }}
+              className="w-full min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/[0.12] border border-white/10 text-xs font-medium text-zinc-200 transition-colors"
+            >
+              {t('cinema.settingsLink')}
+            </button>
+          </div>
+        )}
+
+        {/* Main Cinema Stage Content */}
+        {cinemaSubMode === 'lyrics' ? (
+          <div className="relative z-10 w-full max-w-5xl h-full grid grid-cols-1 lg:grid-cols-[minmax(220px,300px)_minmax(0,560px)] lg:justify-center gap-4 lg:gap-12 items-center">
+            <div
+              className={`flex flex-row lg:flex-col items-center gap-3 transition-opacity duration-[380ms] ${
+                isUiHidden ? 'opacity-85' : 'opacity-100'
+              }`}
+            >
+              <button
+                type="button"
+                onClick={openAlbumOrArtist}
+                className="w-14 h-14 sm:w-20 sm:h-20 lg:w-64 lg:h-64 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-2xl shrink-0"
+              >
+                <ArtworkImage
+                  src={currentTrack.artwork}
+                  alt={currentTrack.title}
+                  className="w-full h-full object-cover"
+                />
+              </button>
+              <div className="min-w-0 flex-1 lg:text-center lg:w-full">
+                <h2 className="font-display text-base sm:text-xl font-bold text-white truncate">
+                  {currentTrack.title}
+                </h2>
+                <p className="text-xs sm:text-sm text-zinc-300/85 truncate mt-0.5">
+                  {featuredLine}
+                </p>
+              </div>
+            </div>
+            <div className="h-full min-h-0 w-full" style={lyricsScaleStyle}>
+              {cinemaShowLyrics ? (
+                <LyricsEngine variant="scrolling" />
+              ) : (
+                <div className="w-full h-full flex items-center justify-center text-xs text-zinc-400">
+                  {t('cinema.hideLyrics')}
+                </div>
+              )}
+            </div>
+          </div>
+        ) : (
+          <div className={`relative z-10 flex-1 w-full min-h-0 flex flex-col items-center ${lyricsAlignClass}`}>
+            {cinemaShowLyrics ? (
+              <div className="w-full flex-1 min-h-0 flex items-center justify-center" style={lyricsScaleStyle}>
+                {lyricsState.instrumental ? (
+                  <div className="text-center space-y-3">
+                    <button
+                      type="button"
+                      onClick={openAlbumOrArtist}
+                      className="w-44 h-44 sm:w-56 sm:h-56 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-2xl mx-auto block"
+                    >
+                      <ArtworkImage
+                        src={currentTrack.artwork}
+                        alt={currentTrack.title}
+                        className="w-full h-full object-cover"
+                      />
+                    </button>
+                    <p className="text-xs font-medium text-zinc-300">
+                      {t('cinema.instrumentalNotice')}
+                    </p>
+                  </div>
+                ) : (
+                  <LyricsEngine variant="dimensional-3d" />
+                )}
+              </div>
+            ) : (
+              <div
+                className={`flex flex-col items-center text-center transition-opacity duration-[500ms] ${
+                  isUiHidden ? 'opacity-60' : 'opacity-100'
+                }`}
+              >
+                <button
+                  type="button"
+                  onClick={openAlbumOrArtist}
+                  className="w-[min(320px,62vw,38dvh)] h-[min(320px,62vw,38dvh)] rounded-3xl overflow-hidden ring-1 ring-white/20 shadow-2xl hover:scale-[1.02] transition-transform"
+                  style={{
+                    boxShadow:
+                      '0 32px 90px -16px rgba(0,0,0,0.8), 0 0 80px -12px rgba(var(--vybe-glow), 0.36)',
+                  }}
+                >
+                  <ArtworkImage
+                    src={currentTrack.artwork}
+                    alt={currentTrack.title}
+                    className="w-full h-full object-cover"
+                  />
+                </button>
+                <div className="mt-4 max-w-md px-4">
+                  <h2 className="font-display text-lg sm:text-2xl font-bold text-white truncate">
+                    {currentTrack.title}
+                  </h2>
+                  <p className="text-xs sm:text-sm text-zinc-300/85 truncate mt-0.5">
+                    {featuredLine}
+                  </p>
+                </div>
+              </div>
+            )}
+          </div>
+        )}
+      </div>
+    );
+  }
 
   // MODE 2 — CANVAS + LYRICS (strictly centered to full viewport)
   if (settings.visualMode === 'canvas-lyrics') {

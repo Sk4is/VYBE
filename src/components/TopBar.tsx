@@ -1,6 +1,8 @@
 import {
+  BarChart3,
   ChevronDown,
   ChevronRight,
+  Clapperboard,
   Compass,
   Disc3,
   EyeOff,
@@ -13,6 +15,7 @@ import {
   Menu,
   Move,
   Music2,
+  Radio,
   Search,
   Settings,
   ShieldCheck,
@@ -514,6 +517,102 @@ export function TopBar() {
                         onClick={() => {
                           if (isEditingLayout) setIsEditingLayout(false);
                           cancelPreviewLayoutPreset();
+                          setVisualMode('cinema');
+                          closeMobileMenu();
+                        }}
+                        className={`relative w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-sm transition-colors whitespace-nowrap active:scale-[0.985] ${
+                          settings.visualMode === 'cinema'
+                            ? 'text-white font-semibold bg-white/[0.11] border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                            : 'border border-transparent text-white/72 font-medium hover:text-white hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <Clapperboard
+                          className={`w-[18px] h-[18px] shrink-0 ${
+                            settings.visualMode === 'cinema'
+                              ? 'text-white'
+                              : 'text-white/60'
+                          }`}
+                        />
+                        <span className="truncate flex-1 text-left">
+                          {t('nav.cinema')}
+                        </span>
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditingLayout) setIsEditingLayout(false);
+                          cancelPreviewLayoutPreset();
+                          if (settings.visualMode !== 'normal') {
+                            setVisualMode('normal');
+                          }
+                          navigateTo('replay');
+                          closeMobileMenu();
+                        }}
+                        className={`relative w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-sm transition-colors whitespace-nowrap active:scale-[0.985] ${
+                          activeView === 'replay'
+                            ? 'text-white font-semibold bg-white/[0.11] border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                            : 'border border-transparent text-white/72 font-medium hover:text-white hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <BarChart3
+                          className={`w-[18px] h-[18px] shrink-0 ${
+                            activeView === 'replay'
+                              ? 'text-white'
+                              : 'text-white/60'
+                          }`}
+                        />
+                        <span className="truncate flex-1 text-left">
+                          {t('nav.replay')}
+                        </span>
+                        {activeView === 'replay' && (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.65)] shrink-0"
+                          />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditingLayout) setIsEditingLayout(false);
+                          cancelPreviewLayoutPreset();
+                          if (settings.visualMode !== 'normal') {
+                            setVisualMode('normal');
+                          }
+                          navigateTo('rooms');
+                          closeMobileMenu();
+                        }}
+                        className={`relative w-full min-h-[44px] px-3.5 rounded-2xl flex items-center gap-3 text-sm transition-colors whitespace-nowrap active:scale-[0.985] ${
+                          activeView === 'rooms'
+                            ? 'text-white font-semibold bg-white/[0.11] border border-white/[0.18] shadow-[inset_0_1px_0_rgba(255,255,255,0.2)]'
+                            : 'border border-transparent text-white/72 font-medium hover:text-white hover:bg-white/[0.06]'
+                        }`}
+                      >
+                        <Radio
+                          className={`w-[18px] h-[18px] shrink-0 ${
+                            activeView === 'rooms'
+                              ? 'text-white'
+                              : 'text-white/60'
+                          }`}
+                        />
+                        <span className="truncate flex-1 text-left">
+                          {t('nav.rooms')}
+                        </span>
+                        {activeView === 'rooms' && (
+                          <span
+                            aria-hidden="true"
+                            className="w-1.5 h-1.5 rounded-full bg-white shadow-[0_0_8px_rgba(255,255,255,0.65)] shrink-0"
+                          />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (isEditingLayout) setIsEditingLayout(false);
+                          cancelPreviewLayoutPreset();
                           navigateTo('settings');
                           closeMobileMenu();
                         }}
@@ -958,6 +1057,57 @@ export function TopBar() {
                   >
                     <Settings className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
                     <span>{t('account.menuSettings')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      if (isEditingLayout) setIsEditingLayout(false);
+                      cancelPreviewLayoutPreset();
+                      setVisualMode('cinema');
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 md:py-2 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/10 transition-colors whitespace-nowrap text-left"
+                  >
+                    <Clapperboard className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span>{t('nav.cinema')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      if (isEditingLayout) setIsEditingLayout(false);
+                      cancelPreviewLayoutPreset();
+                      if (settings.visualMode !== 'normal') {
+                        setVisualMode('normal');
+                      }
+                      navigateTo('replay');
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 md:py-2 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/10 transition-colors whitespace-nowrap text-left"
+                  >
+                    <BarChart3 className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span>{t('nav.replay')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    role="menuitem"
+                    onClick={() => {
+                      setProfileOpen(false);
+                      if (isEditingLayout) setIsEditingLayout(false);
+                      cancelPreviewLayoutPreset();
+                      if (settings.visualMode !== 'normal') {
+                        setVisualMode('normal');
+                      }
+                      navigateTo('rooms');
+                    }}
+                    className="w-full flex items-center gap-2.5 px-3 py-2.5 md:py-2 rounded-xl text-xs font-medium text-zinc-100 hover:bg-white/10 transition-colors whitespace-nowrap text-left"
+                  >
+                    <Radio className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                    <span>{t('nav.rooms')}</span>
                   </button>
 
                   <button

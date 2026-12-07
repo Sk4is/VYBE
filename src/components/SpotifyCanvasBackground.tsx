@@ -70,12 +70,19 @@ export function SpotifyCanvasBackground() {
         extractSpotifyTrackId(currentTrack.id)
       : null;
 
-  // Isolate Spotify Canvas strictly to Canvas + Lyrics mode (and yield cleanly on mobile when MobileNowPlaying is active)
+  // Isolate Spotify Canvas to Canvas+Lyrics and Cinema (canvas submode), yielding cleanly on mobile when MobileNowPlaying is active
+  const isCinemaCanvas =
+    settings.visualMode === 'cinema' &&
+    (settings.cinemaSubMode ?? 'canvas') === 'canvas';
   const canvasModeEnabled =
-    settings.visualMode === 'canvas-lyrics' &&
+    (settings.visualMode === 'canvas-lyrics' || isCinemaCanvas) &&
     !(isMobileViewport && isMobileNowPlayingOpen);
   const canvasBgMode: CanvasBackgroundMode =
-    settings.canvasBackgroundMode === 'reactive' ? 'reactive' : 'spotify-canvas';
+    settings.visualMode === 'cinema'
+      ? 'spotify-canvas'
+      : settings.canvasBackgroundMode === 'reactive'
+        ? 'reactive'
+        : 'spotify-canvas';
   const wantsSpotifyCanvas = canvasBgMode === 'spotify-canvas';
   const autoHideEnabled = settings.canvasControlsAutoHide ?? true;
 
@@ -264,7 +271,10 @@ export function SpotifyCanvasBackground() {
     return () => window.removeEventListener('keydown', onEsc);
   }, [controlsOpen]);
 
-  const showControls = canvasModeEnabled && activeView === 'home';
+  const showControls =
+    settings.visualMode === 'canvas-lyrics' &&
+    canvasModeEnabled &&
+    activeView === 'home';
   const visible = Boolean(
     trackId &&
       currentTrack?.sourceType === 'spotify' &&
@@ -299,8 +309,11 @@ export function SpotifyCanvasBackground() {
   const isStage = layout === 'stage';
   const showForeground = !isDiffuse;
 
+  const cinemaFullscreen = settings.visualMode === 'cinema' && isCinemaCanvas;
   const coversStage = Boolean(
-    visible && showVideo && (isMobileViewport || isDiffuse || layout === 'fullscreen')
+    visible &&
+      showVideo &&
+      (cinemaFullscreen || isMobileViewport || isDiffuse || layout === 'fullscreen')
   );
   useEffect(() => {
     setIsCanvasVideoCoveringStage(coversStage);
@@ -611,17 +624,19 @@ export function SpotifyCanvasBackground() {
               >
                 <div
                   className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
-                    isOriginal
-                      ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
-                      : isLateral
-                        ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
-                        : isStage
-                          ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
-                          : 'h-full w-full'
+                    cinemaFullscreen
+                      ? '!h-full !w-full !rounded-none !shadow-none !transform-none !mask-none'
+                      : isOriginal
+                        ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
+                        : isLateral
+                          ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
+                          : isStage
+                            ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
+                            : 'h-full w-full'
                   }`}
                   style={{
-                    ...frameStyle,
-                    ...(featherMask
+                    ...(cinemaFullscreen ? { width: '100%', height: '100%' } : frameStyle),
+                    ...(!cinemaFullscreen && featherMask
                       ? { maskImage: featherMask, WebkitMaskImage: featherMask }
                       : {}),
                   }}
@@ -653,10 +668,11 @@ export function SpotifyCanvasBackground() {
           )}
 
           <div
-            className="absolute inset-0"
+            className="absolute inset-0 transition-opacity duration-500"
             style={{
-              background:
-                'radial-gradient(circle at 50% 48%, rgba(4,6,10,0.04) 0%, rgba(4,6,10,0.38) 100%)',
+              background: cinemaFullscreen
+                ? `rgba(4, 5, 9, ${Math.min(0.85, Math.max(0.12, (settings.cinemaBgDim ?? 38) / 100))})`
+                : 'radial-gradient(circle at 50% 48%, rgba(4,6,10,0.04) 0%, rgba(4,6,10,0.38) 100%)',
             }}
           />
         </div>

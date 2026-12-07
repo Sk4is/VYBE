@@ -2399,6 +2399,124 @@ export function SettingsView() {
                 {t('settings.backgroundArchNote')}
               </p>
             </div>
+
+            {/* VYBE Cinema Customization */}
+            <div className="vybe-glass-subtle rounded-2xl p-4 sm:p-5 space-y-4 border border-white/10">
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-white">
+                    {t('cinema.title')}
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    {t('cinema.subtitle')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setVisualMode('cinema')}
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-white text-xs font-semibold transition-colors"
+                >
+                  {t('nav.cinema')}
+                </button>
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {(['canvas', 'ambient', 'lyrics'] as const).map((sub) => (
+                  <button
+                    key={sub}
+                    type="button"
+                    onClick={() => updateDraft({ cinemaSubMode: sub })}
+                    className={`min-h-[40px] px-3 rounded-xl text-xs font-medium border transition-colors ${
+                      (draft.cinemaSubMode ?? 'canvas') === sub
+                        ? 'bg-white/15 border-white/30 text-white'
+                        : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.09]'
+                    }`}
+                  >
+                    {sub === 'canvas'
+                      ? t('cinema.modeCanvas')
+                      : sub === 'ambient'
+                        ? t('cinema.modeAmbient')
+                        : t('cinema.modeLyrics')}
+                  </button>
+                ))}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>{t('cinema.intensity')}</span>
+                    <span className="font-mono-tabular">
+                      {draft.cinemaEffectIntensity ?? 78}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={15}
+                    max={100}
+                    value={draft.cinemaEffectIntensity ?? 78}
+                    onChange={(e) =>
+                      updateDraft({
+                        cinemaEffectIntensity: Number(e.target.value),
+                      })
+                    }
+                    className="w-full accent-[#7969F5]"
+                  />
+                </label>
+
+                <label className="space-y-1 text-xs text-zinc-300">
+                  <div className="flex justify-between">
+                    <span>{t('cinema.bgDim')}</span>
+                    <span className="font-mono-tabular">
+                      {draft.cinemaBgDim ?? 38}%
+                    </span>
+                  </div>
+                  <input
+                    type="range"
+                    min={10}
+                    max={80}
+                    value={draft.cinemaBgDim ?? 38}
+                    onChange={(e) =>
+                      updateDraft({ cinemaBgDim: Number(e.target.value) })
+                    }
+                    className="w-full accent-[#7969F5]"
+                  />
+                </label>
+              </div>
+
+              <div className="flex items-center justify-between gap-4 pt-1 border-t border-white/10">
+                <div className="min-w-0">
+                  <p className="text-xs font-medium text-white">
+                    {t('cinema.autoHideDesktop')}
+                  </p>
+                  <p className="text-[11px] text-zinc-400">
+                    {t('cinema.autoHideDesktopDesc')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  role="switch"
+                  aria-checked={draft.cinemaAutoHideDesktop ?? true}
+                  onClick={() =>
+                    updateDraft({
+                      cinemaAutoHideDesktop: !(draft.cinemaAutoHideDesktop ?? true),
+                    })
+                  }
+                  className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                    (draft.cinemaAutoHideDesktop ?? true)
+                      ? 'bg-white/80'
+                      : 'bg-white/15'
+                  }`}
+                >
+                  <span
+                    className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                      (draft.cinemaAutoHideDesktop ?? true)
+                        ? 'translate-x-5'
+                        : 'translate-x-0'
+                    }`}
+                  />
+                </button>
+              </div>
+            </div>
           </section>
         )}
 

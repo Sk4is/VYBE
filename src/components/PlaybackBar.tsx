@@ -42,6 +42,7 @@ const VISUAL_MODES: { id: VisualMode; labelKey: TranslationKey }[] = [
   { id: 'normal', labelKey: 'player.modeNormalShort' },
   { id: 'canvas-lyrics', labelKey: 'player.modeCanvasShort' },
   { id: 'lyrics-only', labelKey: 'player.modeLyricsShort' },
+  { id: 'cinema', labelKey: 'player.modeCinemaShort' },
 ];
 
 function hexToRgbTuple(hex: string): RGBTuple {
@@ -1518,7 +1519,7 @@ export function PlaybackControlsCapsule({
                 <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
                   {t('player.visualModeHeading')}
                 </p>
-                <div className="grid grid-cols-3 gap-1.5">
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-1.5">
                   {VISUAL_MODES.map((mode) => {
                     const active = settings.visualMode === mode.id;
                     return (

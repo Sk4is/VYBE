@@ -115,6 +115,108 @@ export function getDb(): DatabaseSync {
       PRIMARY KEY (user_id, playlist_id)
     );
     CREATE INDEX IF NOT EXISTS idx_playlist_usage_user_last ON playlist_usage(user_id, last_played_at DESC);
+
+    CREATE TABLE IF NOT EXISTS listening_events (
+      id TEXT PRIMARY KEY,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      spotify_user_id TEXT NOT NULL DEFAULT 'local',
+      track_id TEXT NOT NULL,
+      track_title TEXT NOT NULL,
+      artist_id TEXT NOT NULL DEFAULT '',
+      artist_name TEXT NOT NULL,
+      album_id TEXT NOT NULL DEFAULT '',
+      album_title TEXT NOT NULL DEFAULT '',
+      artwork TEXT NOT NULL DEFAULT '',
+      genres_json TEXT NOT NULL DEFAULT '[]',
+      source_type TEXT NOT NULL DEFAULT 'spotify',
+      listened_ms INTEGER NOT NULL,
+      track_duration_ms INTEGER NOT NULL DEFAULT 0,
+      started_at INTEGER NOT NULL,
+      ended_at INTEGER NOT NULL,
+      day_key TEXT NOT NULL,
+      hour_of_day INTEGER NOT NULL,
+      room_id TEXT,
+      session_nonce TEXT NOT NULL,
+      is_new_play INTEGER NOT NULL DEFAULT 1
+    );
+    CREATE UNIQUE INDEX IF NOT EXISTS idx_listening_events_nonce
+      ON listening_events(user_id, session_nonce);
+    CREATE INDEX IF NOT EXISTS idx_listening_events_user_ended
+      ON listening_events(user_id, ended_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_listening_events_user_spotify_ended
+      ON listening_events(user_id, spotify_user_id, ended_at DESC);
+
+    CREATE TABLE IF NOT EXISTS mood_preferences (
+      user_id TEXT PRIMARY KEY REFERENCES users(id) ON DELETE CASCADE,
+      favorite_moods_json TEXT NOT NULL DEFAULT '[]',
+      recent_moods_json TEXT NOT NULL DEFAULT '[]',
+      selected_mood TEXT,
+      updated_at INTEGER NOT NULL
+    );
+
+    CREATE TABLE IF NOT EXISTS mood_feedback (
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      track_id TEXT NOT NULL,
+      mood_id TEXT NOT NULL,
+      vote INTEGER NOT NULL DEFAULT 0,
+      tag_explicit INTEGER NOT NULL DEFAULT 0,
+      track_json TEXT NOT NULL DEFAULT '{}',
+      updated_at INTEGER NOT NULL,
+      PRIMARY KEY (user_id, track_id, mood_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_mood_feedback_user_mood
+      ON mood_feedback(user_id, mood_id, updated_at DESC);
+
+    CREATE TABLE IF NOT EXISTS rooms (
+      id TEXT PRIMARY KEY,
+      invite_code TEXT NOT NULL UNIQUE,
+      title TEXT NOT NULL,
+      host_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      host_controls_playback INTEGER NOT NULL DEFAULT 1,
+      allow_everyone_suggest INTEGER NOT NULL DEFAULT 1,
+      allow_everyone_reorder INTEGER NOT NULL DEFAULT 0,
+      voting_enabled INTEGER NOT NULL DEFAULT 1,
+      current_track_json TEXT,
+      playback_position_ms INTEGER NOT NULL DEFAULT 0,
+      is_playing INTEGER NOT NULL DEFAULT 0,
+      playback_updated_at INTEGER NOT NULL DEFAULT 0,
+      playback_seq INTEGER NOT NULL DEFAULT 0,
+      ended_at INTEGER,
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_rooms_host_created ON rooms(host_user_id, created_at DESC);
+    CREATE INDEX IF NOT EXISTS idx_rooms_invite_code ON rooms(invite_code);
+
+    CREATE TABLE IF NOT EXISTS room_members (
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      joined_at INTEGER NOT NULL,
+      last_seen_at INTEGER NOT NULL,
+      PRIMARY KEY (room_id, user_id)
+    );
+    CREATE INDEX IF NOT EXISTS idx_room_members_user ON room_members(user_id, last_seen_at DESC);
+
+    CREATE TABLE IF NOT EXISTS room_queue (
+      id TEXT PRIMARY KEY,
+      room_id TEXT NOT NULL REFERENCES rooms(id) ON DELETE CASCADE,
+      track_id TEXT NOT NULL,
+      track_json TEXT NOT NULL,
+      added_by_user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      added_by_name TEXT NOT NULL,
+      mood_id TEXT,
+      position INTEGER NOT NULL,
+      status TEXT NOT NULL DEFAULT 'queued',
+      created_at INTEGER NOT NULL
+    );
+    CREATE INDEX IF NOT EXISTS idx_room_queue_room_status_pos
+      ON room_queue(room_id, status, position ASC, created_at ASC);
+
+    CREATE TABLE IF NOT EXISTS room_votes (
+      queue_item_id TEXT NOT NULL REFERENCES room_queue(id) ON DELETE CASCADE,
+      user_id TEXT NOT NULL REFERENCES users(id) ON DELETE CASCADE,
+      created_at INTEGER NOT NULL,
+      PRIMARY KEY (queue_item_id, user_id)
+    );
   `);
 
   // Safe forward-compatible column migrations for pre-existing databases
@@ -203,4 +305,46 @@ export interface DbPlaylistUsageRow {
   kind: string;
   play_count: number;
   last_played_at: number;
+}
+
+export interface DbListeningEventRow {
+  id: string;
+  user_id: string;
+  spotify_user_id: string;
+  track_id: string;
+  track_title: string;
+  artist_id: string;
+  artist_name: string;
+  album_id: string;
+  album_title: string;
+  artwork: string;
+  genres_json: string;
+  source_type: string;
+  listened_ms: number;
+  track_duration_ms: number;
+  started_at: number;
+  ended_at: number;
+  day_key: string;
+  hour_of_day: number;
+  room_id: string | null;
+  session_nonce: string;
+  is_new_play: number;
+}
+
+export interface DbRoomRow {
+  id: string;
+  invite_code: string;
+  title: string;
+  host_user_id: string;
+  host_controls_playback: number;
+  allow_everyone_suggest: number;
+  allow_everyone_reorder: number;
+  voting_enabled: number;
+  current_track_json: string | null;
+  playback_position_ms: number;
+  is_playing: number;
+  playback_updated_at: number;
+  playback_seq: number;
+  ended_at: number | null;
+  created_at: number;
 }

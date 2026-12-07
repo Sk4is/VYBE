@@ -1,6 +1,8 @@
 import crypto from 'crypto';
 import express, { type Express, type NextFunction, type Request, type Response } from 'express';
 import { getDb, type DbUserAvatarRow, type DbUserRow } from './db.ts';
+import { getMoodPreferences } from './moods.ts';
+import { buildReplaySummaryForUser } from './replay.ts';
 import {
   getPlaylistUsageMapForUser,
   getUserStateSummary,
@@ -1146,7 +1148,9 @@ export function registerAuthAndAccountRoutes(
         lyricsOverrides: parseJsonSafe(dataSummary.rawLyricsOverrides, {}),
         metadataOverrides: parseJsonSafe(dataSummary.rawMetadataOverrides, {}),
         playlistUsage: getPlaylistUsageMapForUser(authUser.id),
+        moodPreferences: getMoodPreferences(authUser.id),
       },
+      replaySummary: buildReplaySummaryForUser(authUser.id, { range: 'all' }),
     });
   });
 
