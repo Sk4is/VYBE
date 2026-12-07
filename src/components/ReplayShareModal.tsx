@@ -1,11 +1,12 @@
-import { Check, Download, Share2, Sparkles, X } from 'lucide-react';
+import { Check, Copy, Download, Share2, Sparkles, X } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { ReplayRange, ReplaySummaryResponse } from '../types/music';
 
-type ShareTheme = 'obsidian' | 'violet' | 'aurora' | 'monochrome';
+type ShareTheme = 'violet' | 'artwork' | 'obsidian' | 'aurora' | 'monochrome';
+type ShareSubject = 'summary' | 'artist' | 'track' | 'identity';
 
 function formatHoursMinutes(
   ms: number,
@@ -71,6 +72,37 @@ async function loadImageViaProxy(url: string): Promise<HTMLImageElement | null> 
   });
 }
 
+function sampleDominantRgb(img: HTMLImageElement | null): [number, number, number] {
+  if (!img) return [109, 86, 232];
+  try {
+    const c = document.createElement('canvas');
+    c.width = 16;
+    c.height = 16;
+    const g = c.getContext('2d');
+    if (!g) return [109, 86, 232];
+    g.drawImage(img, 0, 0, 16, 16);
+    const data = g.getImageData(0, 0, 16, 16).data;
+    let r = 0;
+    let gr = 0;
+    let b = 0;
+    let count = 0;
+    for (let i = 0; i < data.length; i += 4) {
+      r += data[i];
+      gr += data[i + 1];
+      b += data[i + 2];
+      count += 1;
+    }
+    if (!count) return [109, 86, 232];
+    return [
+      Math.max(40, Math.round(r / count)),
+      Math.max(35, Math.round(gr / count)),
+      Math.max(55, Math.round(b / count)),
+    ];
+  } catch {
+    return [109, 86, 232];
+  }
+}
+
 export function ReplayShareModal({
   open,
   onClose,
@@ -85,9 +117,11 @@ export function ReplayShareModal({
   const { user, showQueueNotice } = useVybe();
   const { t } = useTranslation();
   const [theme, setTheme] = useState<ShareTheme>('violet');
+  const [subject, setSubject] = useState<ShareSubject>('summary');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
   const [exported, setExported] = useState(false);
+  const [copiedText, setCopiedText] = useState(false);
 
   const rangeLabel =
     range === 'today'
@@ -115,9 +149,30 @@ export function ReplayShareModal({
       const ctx = canvas.getContext('2d');
       if (!ctx) return;
 
+      const topTrack = summary.topTracks[0];
+      const topArtist = summary.topArtists[0];
+      const heroArt =
+        subject === 'artist'
+          ? topArtist?.artwork || topTrack?.artwork || ''
+          : topTrack?.artwork || topArtist?.artwork || '';
+
+      const img = await loadImageViaProxy(heroArt);
+      if (cancelled) return;
+      const [ar, ag, ab] = sampleDominantRgb(img);
+
       // Background gradient per selected theme
       const bg = ctx.createLinearGradient(0, 0, W, H);
-      if (theme === 'violet') {
+      if (theme === 'artwork') {
+        bg.addColorStop(
+          0,
+          `rgb(${Math.round(ar * 0.48)}, ${Math.round(ag * 0.42)}, ${Math.round(ab * 0.56)})`
+        );
+        bg.addColorStop(
+          0.55,
+          `rgb(${Math.round(ar * 0.2)}, ${Math.round(ag * 0.18)}, ${Math.round(ab * 0.26)})`
+        );
+        bg.addColorStop(1, '#07070C');
+      } else if (theme === 'violet') {
         bg.addColorStop(0, '#1B133D');
         bg.addColorStop(0.55, '#0F0D1D');
         bg.addColorStop(1, '#07070C');
@@ -139,17 +194,19 @@ export function ReplayShareModal({
       const glow = ctx.createRadialGradient(540, 390, 40, 540, 390, 520);
       glow.addColorStop(
         0,
-        theme === 'aurora'
-          ? 'rgba(56, 189, 248, 0.28)'
-          : theme === 'monochrome'
-            ? 'rgba(255, 255, 255, 0.14)'
-            : 'rgba(121, 105, 245, 0.34)'
+        theme === 'artwork'
+          ? `rgba(${ar}, ${ag}, ${ab}, 0.42)`
+          : theme === 'aurora'
+            ? 'rgba(56, 189, 248, 0.28)'
+            : theme === 'monochrome'
+              ? 'rgba(255, 255, 255, 0.14)'
+              : 'rgba(121, 105, 245, 0.34)'
       );
       glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, W, H);
 
-      // Header branding (zero email or private data!)
+      // Header branding (strictly public nickname + stats — never email/PII)
       ctx.fillStyle = '#B9AEFF';
       ctx.font = '700 28px Inter, system-ui, sans-serif';
       ctx.fillText('VYBE REPLAY', 80, 106);
@@ -165,17 +222,12 @@ export function ReplayShareModal({
       ctx.font = '700 44px Inter, system-ui, sans-serif';
       ctx.fillText(truncateText(ctx, safeName, W - 160), 80, 170);
 
-      // Hero Artwork (top track or top artist)
-      const heroArt =
-        summary.topTracks[0]?.artwork || summary.topArtists[0]?.artwork || '';
-      const img = await loadImageViaProxy(heroArt);
-      if (cancelled) return;
-
-      const artSize = 440;
+      // Hero Artwork
+      const artSize = 420;
       const artX = (W - artSize) / 2;
       const artY = 230;
       ctx.save();
-      drawRoundedRect(ctx, artX, artY, artSize, artSize, 42);
+      drawRoundedRect(ctx, artX, artY, artSize, artSize, subject === 'artist' ? 210 : 42);
       ctx.clip();
       if (img) {
         ctx.drawImage(img, artX, artY, artSize, artSize);
@@ -188,36 +240,41 @@ export function ReplayShareModal({
       }
       ctx.restore();
 
-      // Subtle ring on artwork
       ctx.strokeStyle = 'rgba(255,255,255,0.22)';
       ctx.lineWidth = 3;
-      drawRoundedRect(ctx, artX, artY, artSize, artSize, 42);
+      drawRoundedRect(ctx, artX, artY, artSize, artSize, subject === 'artist' ? 210 : 42);
       ctx.stroke();
 
-      // Top Track & Top Artist Callout
-      const topTrack = summary.topTracks[0];
-      const topArtist = summary.topArtists[0];
+      // Subject Title & Subtitle
+      let headline = topTrack?.title || topArtist?.artistName || 'VYBE';
+      let subline = topTrack?.artistName || t('replay.badge');
+      if (subject === 'artist' && topArtist) {
+        headline = topArtist.artistName;
+        subline = `${formatHoursMinutes(topArtist.listenedMs, t)} · ${t('replay.artistShare', {
+          pct: topArtist.sharePct,
+        })}`;
+      } else if (subject === 'track' && topTrack) {
+        headline = topTrack.title;
+        subline = `${topTrack.artistName} · ${t('replay.playsCount', {
+          count: topTrack.plays,
+        })}`;
+      } else if (subject === 'identity') {
+        headline = summary.identity
+          ? t(`replay.archetype.${summary.identity.archetype}`)
+          : t('replay.identityTitle');
+        subline = summary.identity
+          ? t('replay.identityAvgDaily', { min: summary.identity.avgDailyMinutes })
+          : formatHoursMinutes(summary.totals.listenedMs, t);
+      }
 
       ctx.textAlign = 'center';
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '700 40px Inter, system-ui, sans-serif';
-      ctx.fillText(
-        truncateText(ctx, topTrack?.title || topArtist?.artistName || 'VYBE', W - 180),
-        W / 2,
-        742
-      );
+      ctx.fillText(truncateText(ctx, headline, W - 180), W / 2, 728);
 
       ctx.fillStyle = '#B9AEFF';
       ctx.font = '500 28px Inter, system-ui, sans-serif';
-      ctx.fillText(
-        truncateText(
-          ctx,
-          topTrack?.artistName || t('replay.badge'),
-          W - 200
-        ),
-        W / 2,
-        790
-      );
+      ctx.fillText(truncateText(ctx, subline, W - 200), W / 2, 776);
       ctx.textAlign = 'left';
 
       // Stats Grid (2x2 cards)
@@ -247,7 +304,7 @@ export function ReplayShareModal({
         const col = idx % 2;
         const row = Math.floor(idx / 2);
         const cx = 80 + col * (cardW + gap);
-        const cy = 855 + row * (cardH + 28);
+        const cy = 845 + row * (cardH + 28);
 
         ctx.fillStyle = 'rgba(255,255,255,0.06)';
         drawRoundedRect(ctx, cx, cy, cardW, cardH, 28);
@@ -281,7 +338,7 @@ export function ReplayShareModal({
     return () => {
       cancelled = true;
     };
-  }, [open, summary, theme, rangeLabel, user?.displayName, t]);
+  }, [open, summary, theme, subject, rangeLabel, user?.displayName, t]);
 
   if (!open || !summary || typeof document === 'undefined') return null;
 
@@ -289,17 +346,40 @@ export function ReplayShareModal({
     if (!previewUrl) return;
     const link = document.createElement('a');
     link.href = previewUrl;
-    link.download = `vybe-replay-${range}.png`;
+    link.download = `vybe-replay-${subject}-${range}.png`;
     link.click();
     setExported(true);
     showQueueNotice('success', t('replay.shareReady'));
+  };
+
+  const handleCopyTextSummary = async () => {
+    const topArtist = summary.topArtists[0]?.artistName || '—';
+    const topTrack = summary.topTracks[0]
+      ? `${summary.topTracks[0].title} — ${summary.topTracks[0].artistName}`
+      : '—';
+    const identityLine = summary.identity
+      ? ` · ${t(`replay.archetype.${summary.identity.archetype}`)}`
+      : '';
+    const text = `VYBE Replay (${rangeLabel})\n${t('replay.statListeningTime')}: ${formatHoursMinutes(
+      summary.totals.listenedMs,
+      t
+    )} · ${summary.totals.plays} ${t('replay.statPlays').toLowerCase()}\n#1 ${t(
+      'replay.topArtistsTitle'
+    )}: ${topArtist}\n#1 ${t('replay.topTracksTitle')}: ${topTrack}${identityLine}`;
+    try {
+      await navigator.clipboard.writeText(text);
+      setCopiedText(true);
+      window.setTimeout(() => setCopiedText(false), 2000);
+    } catch {
+      // Ignore clipboard failure
+    }
   };
 
   const handleShare = async () => {
     if (!previewUrl) return;
     try {
       const blob = await (await fetch(previewUrl)).blob();
-      const file = new File([blob], `vybe-replay-${range}.png`, {
+      const file = new File([blob], `vybe-replay-${subject}-${range}.png`, {
         type: 'image/png',
       });
       if (navigator.canShare?.({ files: [file] })) {
@@ -356,11 +436,37 @@ export function ReplayShareModal({
           </button>
         </div>
 
-        {/* Theme Switcher */}
+        {/* Subject Selector */}
         <div className="grid grid-cols-4 gap-1.5">
           {(
             [
+              { id: 'summary', label: t('replay.shareSubjectSummary') },
+              { id: 'artist', label: t('replay.shareSubjectArtist') },
+              { id: 'track', label: t('replay.shareSubjectTrack') },
+              { id: 'identity', label: t('replay.shareSubjectIdentity') },
+            ] as const
+          ).map((opt) => (
+            <button
+              key={opt.id}
+              type="button"
+              onClick={() => setSubject(opt.id)}
+              className={`min-h-[34px] px-2 rounded-xl text-[11px] font-medium transition-colors truncate ${
+                subject === opt.id
+                  ? 'bg-white text-zinc-950 font-semibold'
+                  : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+              }`}
+            >
+              {opt.label}
+            </button>
+          ))}
+        </div>
+
+        {/* Theme Switcher */}
+        <div className="grid grid-cols-5 gap-1.5">
+          {(
+            [
               { id: 'violet', label: t('replay.shareThemeViolet') },
+              { id: 'artwork', label: t('replay.shareThemeArtwork') },
               { id: 'obsidian', label: t('replay.shareThemeObsidian') },
               { id: 'aurora', label: t('replay.shareThemeAurora') },
               { id: 'monochrome', label: t('replay.shareThemeMonochrome') },
@@ -370,7 +476,7 @@ export function ReplayShareModal({
               key={opt.id}
               type="button"
               onClick={() => setTheme(opt.id)}
-              className={`min-h-[36px] px-2 rounded-xl text-[11px] font-medium transition-colors ${
+              className={`min-h-[36px] px-1.5 rounded-xl text-[11px] font-medium transition-colors truncate ${
                 theme === opt.id
                   ? 'bg-[#4A3BD1] text-white'
                   : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
@@ -382,7 +488,7 @@ export function ReplayShareModal({
         </div>
 
         {/* Card Preview */}
-        <div className="rounded-2xl overflow-hidden border border-white/12 bg-black/40 aspect-[4/5] max-h-[420px] mx-auto flex items-center justify-center">
+        <div className="rounded-2xl overflow-hidden border border-white/12 bg-black/40 aspect-[4/5] max-h-[400px] mx-auto flex items-center justify-center">
           {rendering || !previewUrl ? (
             <span className="text-xs text-zinc-400">{t('common.loading')}</span>
           ) : (
@@ -398,29 +504,44 @@ export function ReplayShareModal({
           {t('replay.sharePrivacyNote')}
         </p>
 
-        <div className="grid grid-cols-2 gap-2.5">
+        <div className="grid grid-cols-3 gap-2">
           <button
             type="button"
             disabled={!previewUrl || rendering}
             onClick={handleDownload}
-            className="min-h-[44px] rounded-xl bg-white/[0.09] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+            className="min-h-[44px] rounded-xl bg-white/[0.09] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
           >
             {exported ? (
               <Check className="w-4 h-4 text-emerald-400" />
             ) : (
               <Download className="w-4 h-4" />
             )}
-            <span>{t('replay.shareDownload')}</span>
+            <span className="truncate">{t('replay.shareDownload')}</span>
+          </button>
+
+          <button
+            type="button"
+            onClick={() => void handleCopyTextSummary()}
+            className="min-h-[44px] rounded-xl bg-white/[0.09] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors"
+          >
+            {copiedText ? (
+              <Check className="w-4 h-4 text-emerald-400" />
+            ) : (
+              <Copy className="w-4 h-4" />
+            )}
+            <span className="truncate">
+              {copiedText ? t('replay.shareCopiedText') : t('replay.shareCopyText')}
+            </span>
           </button>
 
           <button
             type="button"
             disabled={!previewUrl || rendering}
             onClick={() => void handleShare()}
-            className="min-h-[44px] rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-xs font-semibold text-white flex items-center justify-center gap-2 transition-colors disabled:opacity-50"
+            className="min-h-[44px] rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
           >
             <Share2 className="w-4 h-4" />
-            <span>{t('replay.shareNative')}</span>
+            <span className="truncate">{t('replay.shareNative')}</span>
           </button>
         </div>
       </div>

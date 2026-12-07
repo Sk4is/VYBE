@@ -1,6 +1,7 @@
+import { and, desc, eq } from 'drizzle-orm';
 import type { Express, Request, Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
-import { getDb } from './db.ts';
+import { db, moodFeedback, moodPreferences } from './db.ts';
 import { parseJsonSafe } from './userData.ts';
 
 export type MoodId =
@@ -131,35 +132,31 @@ export interface RankedMoodTrack {
   userTagged: boolean;
 }
 
-export function getMoodPreferences(userId: string): {
+export async function getMoodPreferences(userId: string): Promise<{
   favoriteMoods: MoodId[];
   recentMoods: MoodId[];
   selectedMood: MoodId | null;
-} {
-  const db = getDb();
-  const row = db
-    .prepare('SELECT * FROM mood_preferences WHERE user_id = ?')
-    .get(userId) as
-    | {
-        favorite_moods_json?: string;
-        recent_moods_json?: string;
-        selected_mood?: string | null;
-      }
-    | undefined;
-  const favs = parseJsonSafe<string[]>(row?.favorite_moods_json, []).filter((m): m is MoodId =>
-    VALID_MOOD_IDS.has(m as MoodId)
+}> {
+  const rows = await db
+    .select()
+    .from(moodPreferences)
+    .where(eq(moodPreferences.userId, userId))
+    .limit(1);
+  const row = rows[0];
+  const favs = parseJsonSafe<string[]>(row?.favoriteMoodsJson, []).filter(
+    (m): m is MoodId => VALID_MOOD_IDS.has(m as MoodId)
   );
-  const recents = parseJsonSafe<string[]>(row?.recent_moods_json, []).filter((m): m is MoodId =>
-    VALID_MOOD_IDS.has(m as MoodId)
+  const recents = parseJsonSafe<string[]>(row?.recentMoodsJson, []).filter(
+    (m): m is MoodId => VALID_MOOD_IDS.has(m as MoodId)
   );
   const sel =
-    row?.selected_mood && VALID_MOOD_IDS.has(row.selected_mood as MoodId)
-      ? (row.selected_mood as MoodId)
+    row?.selectedMood && VALID_MOOD_IDS.has(row.selectedMood as MoodId)
+      ? (row.selectedMood as MoodId)
       : null;
   return { favoriteMoods: favs, recentMoods: recents, selectedMood: sel };
 }
 
-export function upsertMoodPreferences(
+export async function upsertMoodPreferences(
   userId: string,
   patch: {
     favoriteMoods?: MoodId[];
@@ -168,9 +165,11 @@ export function upsertMoodPreferences(
     recordRecentMood?: MoodId;
   }
 ) {
-  const cur = getMoodPreferences(userId);
+  const cur = await getMoodPreferences(userId);
   const nextFavs = Array.isArray(patch.favoriteMoods)
-    ? Array.from(new Set(patch.favoriteMoods.filter((m) => VALID_MOOD_IDS.has(m)))).slice(0, 9)
+    ? Array.from(
+        new Set(patch.favoriteMoods.filter((m) => VALID_MOOD_IDS.has(m)))
+      ).slice(0, 9)
     : cur.favoriteMoods;
 
   let nextRecents = Array.isArray(patch.recentMoods)
@@ -193,16 +192,28 @@ export function upsertMoodPreferences(
           ? patch.recordRecentMood
           : cur.selectedMood;
 
-  const db = getDb();
-  db.prepare(
-    `INSERT INTO mood_preferences (user_id, favorite_moods_json, recent_moods_json, selected_mood, updated_at)
-     VALUES (?, ?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET
-       favorite_moods_json = excluded.favorite_moods_json,
-       recent_moods_json = excluded.recent_moods_json,
-       selected_mood = excluded.selected_mood,
-       updated_at = excluded.updated_at`
-  ).run(userId, JSON.stringify(nextFavs), JSON.stringify(nextRecents), nextSelected, Date.now());
+  const now = Date.now();
+  const favJson = JSON.stringify(nextFavs);
+  const recentJson = JSON.stringify(nextRecents);
+
+  await db
+    .insert(moodPreferences)
+    .values({
+      userId,
+      favoriteMoodsJson: favJson,
+      recentMoodsJson: recentJson,
+      selectedMood: nextSelected,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: moodPreferences.userId,
+      set: {
+        favoriteMoodsJson: favJson,
+        recentMoodsJson: recentJson,
+        selectedMood: nextSelected,
+        updatedAt: now,
+      },
+    });
 
   return {
     favoriteMoods: nextFavs,
@@ -211,7 +222,7 @@ export function upsertMoodPreferences(
   };
 }
 
-export function rankMoodCandidates(params: {
+export async function rankMoodCandidates(params: {
   userId: string;
   moodId: MoodId;
   candidates: MoodTrackCandidate[];
@@ -219,37 +230,38 @@ export function rankMoodCandidates(params: {
   favoriteTrackIds?: Set<string>;
   seedOffset?: number;
   limit?: number;
-}): RankedMoodTrack[] {
+}): Promise<RankedMoodTrack[]> {
   const def = MOOD_CATALOG.find((m) => m.id === params.moodId) || MOOD_CATALOG[0];
-  const db = getDb();
 
-  const feedbackRows = db
-    .prepare(
-      `SELECT track_id, vote, tag_explicit, track_json
-       FROM mood_feedback
-       WHERE user_id = ? AND mood_id = ?`
-    )
-    .all(params.userId, params.moodId) as Array<{
-    track_id: string;
-    vote: number;
-    tag_explicit: number;
-    track_json: string;
-  }>;
+  const feedbackRows = await db
+    .select({
+      trackId: moodFeedback.trackId,
+      vote: moodFeedback.vote,
+      tagExplicit: moodFeedback.tagExplicit,
+      trackJson: moodFeedback.trackJson,
+    })
+    .from(moodFeedback)
+    .where(
+      and(
+        eq(moodFeedback.userId, params.userId),
+        eq(moodFeedback.moodId, params.moodId)
+      )
+    );
 
   const feedbackMap = new Map<string, { vote: number; tagExplicit: boolean }>();
   const extraTaggedCandidates: MoodTrackCandidate[] = [];
   const candidateIds = new Set(params.candidates.map((c) => c.id));
 
   for (const row of feedbackRows) {
-    feedbackMap.set(row.track_id, {
+    feedbackMap.set(row.trackId, {
       vote: Number(row.vote || 0),
-      tagExplicit: Number(row.tag_explicit || 0) > 0,
+      tagExplicit: Number(row.tagExplicit || 0) > 0,
     });
     if (
-      (Number(row.tag_explicit || 0) > 0 || Number(row.vote || 0) > 0) &&
-      !candidateIds.has(row.track_id)
+      (Number(row.tagExplicit || 0) > 0 || Number(row.vote || 0) > 0) &&
+      !candidateIds.has(row.trackId)
     ) {
-      const parsed = parseJsonSafe<MoodTrackCandidate | null>(row.track_json, null);
+      const parsed = parseJsonSafe<MoodTrackCandidate | null>(row.trackJson, null);
       if (parsed && parsed.id && parsed.title && parsed.artistName) {
         extraTaggedCandidates.push(parsed);
         candidateIds.add(parsed.id);
@@ -282,7 +294,7 @@ export function rankMoodCandidates(params: {
 
   for (const track of deduped.values()) {
     const fb = feedbackMap.get(track.id);
-    if (fb && fb.vote < 0) continue; // User marked as irrelevant for this mood
+    if (fb && fb.vote < 0) continue;
 
     let score = 0;
     const reasons: string[] = [];
@@ -340,11 +352,9 @@ export function rankMoodCandidates(params: {
       score += 9;
       reasons.push('reason.replayHistory');
     } else if (replayPlays > 10) {
-      // Avoid excessive repetition of tracks just overplayed
       score -= 6;
     }
 
-    // Gentle deterministic rotation jitter based on session/refresh seed
     let hash = rotation;
     for (let i = 0; i < track.id.length; i++) {
       hash = (hash * 33 + track.id.charCodeAt(i)) >>> 0;
@@ -366,7 +376,6 @@ export function rankMoodCandidates(params: {
 
   results.sort((a, b) => b.score - a.score);
 
-  // Limit tracks per artist to keep discovery varied
   const artistCounts = new Map<string, number>();
   const diverse: RankedMoodTrack[] = [];
   for (const item of results) {
@@ -395,40 +404,51 @@ export function registerMoodPreferenceRoutes(
   app: Express,
   assertAllowedPostOrigin: (req: Request) => boolean
 ): void {
-  app.get('/api/moods/preferences', requireAuth, (req: Request, res: Response) => {
+  app.get('/api/moods/preferences', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = getReqAuthUser(req)!;
-    const prefs = getMoodPreferences(authUser.id);
-    const db = getDb();
-    const taggedRows = db
-      .prepare(
-        `SELECT track_id, mood_id, vote, tag_explicit
-         FROM mood_feedback
-         WHERE user_id = ?
-         ORDER BY updated_at DESC
-         LIMIT 500`
-      )
-      .all(authUser.id) as Array<{
-      track_id: string;
-      mood_id: string;
-      vote: number;
-      tag_explicit: number;
-    }>;
-    res.json({
-      ...prefs,
-      feedback: taggedRows.map((r) => ({
-        trackId: r.track_id,
-        moodId: r.mood_id,
-        vote: r.vote,
-        tagExplicit: Boolean(r.tag_explicit),
-      })),
-    });
+    try {
+      const [prefs, taggedRows] = await Promise.all([
+        getMoodPreferences(authUser.id),
+        db
+          .select({
+            trackId: moodFeedback.trackId,
+            moodId: moodFeedback.moodId,
+            vote: moodFeedback.vote,
+            tagExplicit: moodFeedback.tagExplicit,
+          })
+          .from(moodFeedback)
+          .where(eq(moodFeedback.userId, authUser.id))
+          .orderBy(desc(moodFeedback.updatedAt))
+          .limit(500),
+      ]);
+      res.json({
+        ...prefs,
+        feedback: taggedRows.map((r) => ({
+          trackId: r.trackId,
+          moodId: r.moodId,
+          vote: r.vote,
+          tagExplicit: Boolean(r.tagExplicit),
+        })),
+      });
+    } catch (err) {
+      console.error(
+        `[VYBE Moods] GET /api/moods/preferences failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to load mood preferences.',
+      });
+    }
   });
 
-  app.put('/api/moods/preferences', requireAuth, (req: Request, res: Response) => {
+  app.put('/api/moods/preferences', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
     const authUser = getReqAuthUser(req)!;
@@ -438,30 +458,46 @@ export function registerMoodPreferenceRoutes(
       recordRecentMood?: unknown;
     };
 
-    const next = upsertMoodPreferences(authUser.id, {
-      favoriteMoods: Array.isArray(body.favoriteMoods)
-        ? (body.favoriteMoods.filter((m): m is MoodId => VALID_MOOD_IDS.has(m as MoodId)))
-        : undefined,
-      selectedMood:
-        body.selectedMood === null
-          ? null
-          : typeof body.selectedMood === 'string' && VALID_MOOD_IDS.has(body.selectedMood as MoodId)
-            ? (body.selectedMood as MoodId)
-            : undefined,
-      recordRecentMood:
-        typeof body.recordRecentMood === 'string' &&
-        VALID_MOOD_IDS.has(body.recordRecentMood as MoodId)
-          ? (body.recordRecentMood as MoodId)
+    try {
+      const next = await upsertMoodPreferences(authUser.id, {
+        favoriteMoods: Array.isArray(body.favoriteMoods)
+          ? body.favoriteMoods.filter((m): m is MoodId =>
+              VALID_MOOD_IDS.has(m as MoodId)
+            )
           : undefined,
-    });
+        selectedMood:
+          body.selectedMood === null
+            ? null
+            : typeof body.selectedMood === 'string' &&
+                VALID_MOOD_IDS.has(body.selectedMood as MoodId)
+              ? (body.selectedMood as MoodId)
+              : undefined,
+        recordRecentMood:
+          typeof body.recordRecentMood === 'string' &&
+          VALID_MOOD_IDS.has(body.recordRecentMood as MoodId)
+            ? (body.recordRecentMood as MoodId)
+            : undefined,
+      });
 
-    res.json({ ok: true, ...next });
+      res.json({ ok: true, ...next });
+    } catch (err) {
+      console.error(
+        `[VYBE Moods] PUT /api/moods/preferences failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to save mood preferences.',
+      });
+    }
   });
 
-  app.post('/api/moods/feedback', requireAuth, (req: Request, res: Response) => {
+  app.post('/api/moods/feedback', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
     const authUser = getReqAuthUser(req)!;
@@ -481,8 +517,10 @@ export function registerMoodPreferenceRoutes(
       track?: unknown;
     };
 
-    const trackId = typeof body.trackId === 'string' ? body.trackId.trim().slice(0, 160) : '';
-    const moodId = typeof body.moodId === 'string' ? (body.moodId.trim() as MoodId) : null;
+    const trackId =
+      typeof body.trackId === 'string' ? body.trackId.trim().slice(0, 160) : '';
+    const moodId =
+      typeof body.moodId === 'string' ? (body.moodId.trim() as MoodId) : null;
     if (!trackId || !moodId || !VALID_MOOD_IDS.has(moodId)) {
       res.status(400).json({
         error: 'VALIDATION_ERROR',
@@ -498,29 +536,73 @@ export function registerMoodPreferenceRoutes(
         ? JSON.stringify(body.track).slice(0, 8192)
         : '{}';
 
-    const db = getDb();
-    if (vote === 0 && tagExplicit === 0) {
-      db.prepare(
-        'DELETE FROM mood_feedback WHERE user_id = ? AND track_id = ? AND mood_id = ?'
-      ).run(authUser.id, trackId, moodId);
-    } else {
-      db.prepare(
-        `INSERT INTO mood_feedback (user_id, track_id, mood_id, vote, tag_explicit, track_json, updated_at)
-         VALUES (?, ?, ?, ?, ?, ?, ?)
-         ON CONFLICT(user_id, track_id, mood_id) DO UPDATE SET
-           vote = excluded.vote,
-           tag_explicit = CASE
-             WHEN excluded.tag_explicit = 1 THEN 1
-             ELSE mood_feedback.tag_explicit
-           END,
-           track_json = CASE
-             WHEN excluded.track_json != '{}' THEN excluded.track_json
-             ELSE mood_feedback.track_json
-           END,
-           updated_at = excluded.updated_at`
-      ).run(authUser.id, trackId, moodId, vote, tagExplicit, trackJson, Date.now());
-    }
+    try {
+      if (vote === 0 && tagExplicit === 0) {
+        await db
+          .delete(moodFeedback)
+          .where(
+            and(
+              eq(moodFeedback.userId, authUser.id),
+              eq(moodFeedback.trackId, trackId),
+              eq(moodFeedback.moodId, moodId)
+            )
+          );
+      } else {
+        const existingRows = await db
+          .select({
+            tagExplicit: moodFeedback.tagExplicit,
+            trackJson: moodFeedback.trackJson,
+          })
+          .from(moodFeedback)
+          .where(
+            and(
+              eq(moodFeedback.userId, authUser.id),
+              eq(moodFeedback.trackId, trackId),
+              eq(moodFeedback.moodId, moodId)
+            )
+          )
+          .limit(1);
+        const prev = existingRows[0];
+        const finalTag = tagExplicit === 1 ? 1 : prev?.tagExplicit ?? 0;
+        const finalTrackJson =
+          trackJson !== '{}' ? trackJson : prev?.trackJson ?? '{}';
 
-    res.json({ ok: true, trackId, moodId, vote, tagExplicit: Boolean(tagExplicit) });
+        await db
+          .insert(moodFeedback)
+          .values({
+            userId: authUser.id,
+            trackId,
+            moodId,
+            vote,
+            tagExplicit: finalTag,
+            trackJson: finalTrackJson,
+            updatedAt: Date.now(),
+          })
+          .onConflictDoUpdate({
+            target: [
+              moodFeedback.userId,
+              moodFeedback.trackId,
+              moodFeedback.moodId,
+            ],
+            set: {
+              vote,
+              tagExplicit: finalTag,
+              trackJson: finalTrackJson,
+              updatedAt: Date.now(),
+            },
+          });
+      }
+
+      res.json({ ok: true, trackId, moodId, vote, tagExplicit: Boolean(tagExplicit) });
+    } catch (err) {
+      console.error(
+        `[VYBE Moods] POST /api/moods/feedback failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to save mood feedback.',
+      });
+    }
   });
 }

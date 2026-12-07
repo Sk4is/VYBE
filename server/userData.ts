@@ -1,12 +1,18 @@
+import { and, desc, eq, lte, sql } from 'drizzle-orm';
 import express, { type Express, type Request, type Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
-import { decryptSecretToken, encryptSecretToken } from './crypto.ts';
 import {
-  getDb,
-  type DbPlaylistUsageRow,
-  type DbSpotifyConnectionRow,
+  decryptSecretToken,
+  encryptSecretToken,
+  ensureTokenEncryptionReady,
+} from './crypto.ts';
+import {
+  db,
+  playlistUsage,
+  spotifyConnections,
+  spotifyPendingAuth,
+  userState,
   type DbSpotifyPendingRow,
-  type DbUserStateRow,
 } from './db.ts';
 
 export function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T {
@@ -18,20 +24,22 @@ export function parseJsonSafe<T>(raw: string | null | undefined, fallback: T): T
   }
 }
 
-export function getUserStateSummary(userId: string) {
-  const db = getDb();
-  const row = db
-    .prepare('SELECT * FROM user_state WHERE user_id = ?')
-    .get(userId) as DbUserStateRow | undefined;
+export async function getUserStateSummary(userId: string) {
+  const rows = await db
+    .select()
+    .from(userState)
+    .where(eq(userState.userId, userId))
+    .limit(1);
+  const row = rows[0];
   return {
-    rawSettings: row?.settings_json ?? null,
-    rawFavorites: row?.favorites_json ?? null,
-    rawSavedAlbums: row?.saved_albums_json ?? null,
-    rawPlaylists: row?.playlists_json ?? null,
-    rawLyricsOverrides: row?.lyrics_overrides_json ?? null,
-    rawMetadataOverrides: row?.metadata_overrides_json ?? null,
-    rawTrackCache: row?.track_cache_json ?? null,
-    updatedAt: row?.updated_at ?? 0,
+    rawSettings: row?.settingsJson ?? null,
+    rawFavorites: row?.favoritesJson ?? null,
+    rawSavedAlbums: row?.savedAlbumsJson ?? null,
+    rawPlaylists: row?.playlistsJson ?? null,
+    rawLyricsOverrides: row?.lyricsOverridesJson ?? null,
+    rawMetadataOverrides: row?.metadataOverridesJson ?? null,
+    rawTrackCache: row?.trackCacheJson ?? null,
+    updatedAt: row?.updatedAt ?? 0,
   };
 }
 
@@ -42,57 +50,59 @@ export interface PlaylistUsageRecordServer {
   lastPlayedAt: number;
 }
 
-export function getPlaylistUsageMapForUser(
+export async function getPlaylistUsageMapForUser(
   userId: string
-): Record<string, PlaylistUsageRecordServer> {
-  const db = getDb();
-  const rows = db
-    .prepare(
-      `SELECT user_id, playlist_id, kind, play_count, last_played_at
-       FROM playlist_usage
-       WHERE user_id = ?
-       ORDER BY last_played_at DESC
-       LIMIT 500`
-    )
-    .all(userId) as unknown as DbPlaylistUsageRow[];
+): Promise<Record<string, PlaylistUsageRecordServer>> {
+  const rows = await db
+    .select()
+    .from(playlistUsage)
+    .where(eq(playlistUsage.userId, userId))
+    .orderBy(desc(playlistUsage.lastPlayedAt))
+    .limit(500);
+
   const out: Record<string, PlaylistUsageRecordServer> = {};
   for (const r of rows) {
-    if (!r?.playlist_id) continue;
-    out[r.playlist_id] = {
-      playlistId: r.playlist_id,
+    if (!r?.playlistId) continue;
+    out[r.playlistId] = {
+      playlistId: r.playlistId,
       kind: r.kind === 'local' ? 'local' : 'spotify',
-      playCount: Math.max(1, Number(r.play_count || 1)),
-      lastPlayedAt: Number(r.last_played_at || 0),
+      playCount: Math.max(1, Number(r.playCount || 1)),
+      lastPlayedAt: Number(r.lastPlayedAt || 0),
     };
   }
   return out;
 }
 
-export function recordPlaylistUsageForUser(
+export async function recordPlaylistUsageForUser(
   userId: string,
   playlistId: string,
   kind: 'local' | 'spotify'
-): PlaylistUsageRecordServer {
-  const db = getDb();
+): Promise<PlaylistUsageRecordServer> {
   const now = Date.now();
-  db.prepare(
-    `INSERT INTO playlist_usage (user_id, playlist_id, kind, play_count, last_played_at)
-     VALUES (?, ?, ?, 1, ?)
-     ON CONFLICT(user_id, playlist_id) DO UPDATE SET
-       kind = excluded.kind,
-       play_count = playlist_usage.play_count + 1,
-       last_played_at = excluded.last_played_at`
-  ).run(userId, playlistId, kind, now);
-  const row = db
-    .prepare(
-      'SELECT user_id, playlist_id, kind, play_count, last_played_at FROM playlist_usage WHERE user_id = ? AND playlist_id = ?'
-    )
-    .get(userId, playlistId) as unknown as DbPlaylistUsageRow | undefined;
+  const [row] = await db
+    .insert(playlistUsage)
+    .values({
+      userId,
+      playlistId,
+      kind,
+      playCount: 1,
+      lastPlayedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [playlistUsage.userId, playlistUsage.playlistId],
+      set: {
+        kind,
+        playCount: sql`${playlistUsage.playCount} + 1`,
+        lastPlayedAt: now,
+      },
+    })
+    .returning();
+
   return {
     playlistId,
     kind,
-    playCount: Math.max(1, Number(row?.play_count || 1)),
-    lastPlayedAt: Number(row?.last_played_at || now),
+    playCount: Math.max(1, Number(row?.playCount || 1)),
+    lastPlayedAt: Number(row?.lastPlayedAt || now),
   };
 }
 
@@ -121,7 +131,13 @@ function sanitizePlainRecord(
   const out: Record<string, unknown> = {};
   let count = 0;
   for (const [k, v] of Object.entries(raw)) {
-    if (typeof k === 'string' && k.length > 0 && k.length <= 160 && v && typeof v === 'object') {
+    if (
+      typeof k === 'string' &&
+      k.length > 0 &&
+      k.length <= 160 &&
+      v &&
+      typeof v === 'object'
+    ) {
       out[k] = v;
       count++;
       if (count >= maxEntries) break;
@@ -198,44 +214,48 @@ export function registerUserDataRoutes(
     next(err);
   };
 
-  app.get('/api/user/data', requireAuth, (req: Request, res: Response) => {
+  app.get('/api/user/data', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
       const authUser = getReqAuthUser(req)!;
-      const db = getDb();
-      const row = db
-        .prepare('SELECT * FROM user_state WHERE user_id = ?')
-        .get(authUser.id) as DbUserStateRow | undefined;
+      const [rows, playlistUsageMap] = await Promise.all([
+        db
+          .select()
+          .from(userState)
+          .where(eq(userState.userId, authUser.id))
+          .limit(1),
+        getPlaylistUsageMapForUser(authUser.id),
+      ]);
+      const row = rows[0];
 
-      const playlistUsage = getPlaylistUsageMapForUser(authUser.id);
       const hasSavedState = Boolean(
         (row &&
-          (row.settings_json ||
-            row.favorites_json ||
-            row.saved_albums_json ||
-            row.playlists_json ||
-            row.lyrics_overrides_json ||
-            row.metadata_overrides_json)) ||
-          Object.keys(playlistUsage).length > 0
+          (row.settingsJson ||
+            row.favoritesJson ||
+            row.savedAlbumsJson ||
+            row.playlistsJson ||
+            row.lyricsOverridesJson ||
+            row.metadataOverridesJson)) ||
+          Object.keys(playlistUsageMap).length > 0
       );
 
       res.json({
         hasSavedState,
-        settings: parseJsonSafe(row?.settings_json, null),
-        favorites: parseJsonSafe<string[]>(row?.favorites_json, []),
-        savedAlbums: parseJsonSafe<string[]>(row?.saved_albums_json, []),
-        playlists: parseJsonSafe<unknown[]>(row?.playlists_json, []),
+        settings: parseJsonSafe(row?.settingsJson, null),
+        favorites: parseJsonSafe<string[]>(row?.favoritesJson, []),
+        savedAlbums: parseJsonSafe<string[]>(row?.savedAlbumsJson, []),
+        playlists: parseJsonSafe<unknown[]>(row?.playlistsJson, []),
         lyricsOverrides: parseJsonSafe<Record<string, unknown>>(
-          row?.lyrics_overrides_json,
+          row?.lyricsOverridesJson,
           {}
         ),
         metadataOverrides: parseJsonSafe<Record<string, unknown>>(
-          row?.metadata_overrides_json,
+          row?.metadataOverridesJson,
           {}
         ),
-        trackCache: parseJsonSafe<Record<string, unknown>>(row?.track_cache_json, {}),
-        playlistUsage,
-        updatedAt: row?.updated_at ?? 0,
+        trackCache: parseJsonSafe<Record<string, unknown>>(row?.trackCacheJson, {}),
+        playlistUsage: playlistUsageMap,
+        updatedAt: row?.updatedAt ?? 0,
       });
     } catch (err) {
       console.error(
@@ -254,7 +274,7 @@ export function registerUserDataRoutes(
     largeJson,
     handleBodyParserError,
     requireAuth,
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
       if (!assertAllowedPostOrigin(req)) {
         res.status(403).json({
@@ -307,92 +327,87 @@ export function registerUserDataRoutes(
         return;
       }
 
-      const db = getDb();
-      let txOpen = false;
       try {
-        db.exec('BEGIN IMMEDIATE');
-        txOpen = true;
-
-        const existing = db
-          .prepare('SELECT * FROM user_state WHERE user_id = ?')
-          .get(authUser.id) as DbUserStateRow | undefined;
-
-        const settingsJson = settingsValidation.provided
-          ? settingsValidation.json
-          : existing?.settings_json ?? null;
-
-        const favs = sanitizeStringArray(body.favorites, 2000);
-        const favoritesJson = favs ? JSON.stringify(favs) : existing?.favorites_json ?? null;
-
-        const albs = sanitizeStringArray(body.savedAlbums, 1000);
-        const savedAlbumsJson = albs ? JSON.stringify(albs) : existing?.saved_albums_json ?? null;
-
-        const playlistsJson = Array.isArray(body.playlists)
-          ? JSON.stringify(body.playlists.slice(0, 250))
-          : existing?.playlists_json ?? null;
-
-        const lyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500);
-        const lyricsOverridesJson = lyricsOv
-          ? JSON.stringify(lyricsOv)
-          : existing?.lyrics_overrides_json ?? null;
-
-        const metaOv = sanitizePlainRecord(body.metadataOverrides, 500);
-        const metadataOverridesJson = metaOv
-          ? JSON.stringify(metaOv)
-          : existing?.metadata_overrides_json ?? null;
-
-        const trackCache = sanitizePlainRecord(body.trackCache, 400);
-        const trackCacheJson = trackCache
-          ? JSON.stringify(trackCache)
-          : existing?.track_cache_json ?? null;
-
         const now = Date.now();
-        db.prepare(
-          `INSERT INTO user_state (
-             user_id, settings_json, favorites_json, saved_albums_json,
-             playlists_json, lyrics_overrides_json, metadata_overrides_json,
-             track_cache_json, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
-             settings_json = excluded.settings_json,
-             favorites_json = excluded.favorites_json,
-             saved_albums_json = excluded.saved_albums_json,
-             playlists_json = excluded.playlists_json,
-             lyrics_overrides_json = excluded.lyrics_overrides_json,
-             metadata_overrides_json = excluded.metadata_overrides_json,
-             track_cache_json = excluded.track_cache_json,
-             updated_at = excluded.updated_at`
-        ).run(
-          authUser.id,
-          settingsJson,
-          favoritesJson,
-          savedAlbumsJson,
-          playlistsJson,
-          lyricsOverridesJson,
-          metadataOverridesJson,
-          trackCacheJson,
-          now
-        );
+        await db.transaction(async (tx) => {
+          const existingRows = await tx
+            .select()
+            .from(userState)
+            .where(eq(userState.userId, authUser.id))
+            .limit(1);
+          const existing = existingRows[0];
 
-        db.exec('COMMIT');
-        txOpen = false;
+          const settingsJson = settingsValidation.provided
+            ? settingsValidation.json
+            : existing?.settingsJson ?? null;
+
+          const favs = sanitizeStringArray(body.favorites, 2000);
+          const favoritesJson = favs
+            ? JSON.stringify(favs)
+            : existing?.favoritesJson ?? null;
+
+          const albs = sanitizeStringArray(body.savedAlbums, 1000);
+          const savedAlbumsJson = albs
+            ? JSON.stringify(albs)
+            : existing?.savedAlbumsJson ?? null;
+
+          const playlistsJson = Array.isArray(body.playlists)
+            ? JSON.stringify(body.playlists.slice(0, 250))
+            : existing?.playlistsJson ?? null;
+
+          const lyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500);
+          const lyricsOverridesJson = lyricsOv
+            ? JSON.stringify(lyricsOv)
+            : existing?.lyricsOverridesJson ?? null;
+
+          const metaOv = sanitizePlainRecord(body.metadataOverrides, 500);
+          const metadataOverridesJson = metaOv
+            ? JSON.stringify(metaOv)
+            : existing?.metadataOverridesJson ?? null;
+
+          const trackCache = sanitizePlainRecord(body.trackCache, 400);
+          const trackCacheJson = trackCache
+            ? JSON.stringify(trackCache)
+            : existing?.trackCacheJson ?? null;
+
+          await tx
+            .insert(userState)
+            .values({
+              userId: authUser.id,
+              settingsJson,
+              favoritesJson,
+              savedAlbumsJson,
+              playlistsJson,
+              lyricsOverridesJson,
+              metadataOverridesJson,
+              trackCacheJson,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: userState.userId,
+              set: {
+                settingsJson,
+                favoritesJson,
+                savedAlbumsJson,
+                playlistsJson,
+                lyricsOverridesJson,
+                metadataOverridesJson,
+                trackCacheJson,
+                updatedAt: now,
+              },
+            });
+        });
 
         res.json({
           ok: true,
           updatedAt: now,
           clientWriteSeq:
-            typeof body.clientWriteSeq === 'number' && Number.isFinite(body.clientWriteSeq)
+            typeof body.clientWriteSeq === 'number' &&
+            Number.isFinite(body.clientWriteSeq)
               ? body.clientWriteSeq
               : undefined,
         });
       } catch (err) {
-        if (txOpen) {
-          try {
-            db.exec('ROLLBACK');
-          } catch {
-            // Ignore rollback error
-          }
-        }
         console.error(
           `[VYBE UserData] PUT /api/user/data failed for user=${authUser.id}:`,
           err instanceof Error ? err.message : String(err)
@@ -405,13 +420,12 @@ export function registerUserDataRoutes(
     }
   );
 
-  // Safe local data merge import (preserves existing account items, dedupes cleanly)
   app.post(
     '/api/user/data/import',
     largeJson,
     handleBodyParserError,
     requireAuth,
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
       if (!assertAllowedPostOrigin(req)) {
         res.status(403).json({
@@ -444,118 +458,125 @@ export function registerUserDataRoutes(
         return;
       }
 
-      const db = getDb();
-      let txOpen = false;
       try {
-        db.exec('BEGIN IMMEDIATE');
-        txOpen = true;
-
-        const existing = db
-          .prepare('SELECT * FROM user_state WHERE user_id = ?')
-          .get(authUser.id) as DbUserStateRow | undefined;
-
-        const curFavs = parseJsonSafe<string[]>(existing?.favorites_json, []);
-        const incFavs = sanitizeStringArray(body.favorites, 2000) || [];
-        const mergedFavs = Array.from(new Set([...curFavs, ...incFavs])).slice(0, 2000);
-
-        const curAlbums = parseJsonSafe<string[]>(existing?.saved_albums_json, []);
-        const incAlbums = sanitizeStringArray(body.savedAlbums, 1000) || [];
-        const mergedAlbums = Array.from(new Set([...curAlbums, ...incAlbums])).slice(0, 1000);
-
-        type PlLike = { id?: string; name?: string; [k: string]: unknown };
-        const curPlaylists = parseJsonSafe<PlLike[]>(existing?.playlists_json, []);
-        const incPlaylists = Array.isArray(body.playlists)
-          ? (body.playlists as PlLike[])
-          : [];
-        const existingPlIds = new Set(curPlaylists.map((p) => p.id).filter(Boolean));
-        const mergedPlaylists = [...curPlaylists];
-        for (const pl of incPlaylists) {
-          if (pl && typeof pl === 'object' && pl.id && !existingPlIds.has(pl.id)) {
-            existingPlIds.add(pl.id);
-            mergedPlaylists.push(pl);
-            if (mergedPlaylists.length >= 250) break;
-          }
-        }
-
-        const curLyricsOv = parseJsonSafe<Record<string, unknown>>(
-          existing?.lyrics_overrides_json,
-          {}
-        );
-        const incLyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500) || {};
-        const mergedLyricsOv = { ...incLyricsOv, ...curLyricsOv };
-
-        const curMetaOv = parseJsonSafe<Record<string, unknown>>(
-          existing?.metadata_overrides_json,
-          {}
-        );
-        const incMetaOv = sanitizePlainRecord(body.metadataOverrides, 500) || {};
-        const mergedMetaOv = { ...incMetaOv, ...curMetaOv };
-
-        const curCache = parseJsonSafe<Record<string, unknown>>(
-          existing?.track_cache_json,
-          {}
-        );
-        const incCache = sanitizePlainRecord(body.trackCache, 400) || {};
-        const mergedCacheEntries = Object.entries({ ...incCache, ...curCache }).slice(
-          0,
-          400
-        );
-        const mergedCache = Object.fromEntries(mergedCacheEntries);
-
-        const settingsJson = settingsValidation.provided
-          ? settingsValidation.json
-          : existing?.settings_json ?? null;
-
         const now = Date.now();
-        db.prepare(
-          `INSERT INTO user_state (
-             user_id, settings_json, favorites_json, saved_albums_json,
-             playlists_json, lyrics_overrides_json, metadata_overrides_json,
-             track_cache_json, updated_at
-           ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
-             settings_json = excluded.settings_json,
-             favorites_json = excluded.favorites_json,
-             saved_albums_json = excluded.saved_albums_json,
-             playlists_json = excluded.playlists_json,
-             lyrics_overrides_json = excluded.lyrics_overrides_json,
-             metadata_overrides_json = excluded.metadata_overrides_json,
-             track_cache_json = excluded.track_cache_json,
-             updated_at = excluded.updated_at`
-        ).run(
-          authUser.id,
-          settingsJson,
-          JSON.stringify(mergedFavs),
-          JSON.stringify(mergedAlbums),
-          JSON.stringify(mergedPlaylists),
-          JSON.stringify(mergedLyricsOv),
-          JSON.stringify(mergedMetaOv),
-          JSON.stringify(mergedCache),
-          now
-        );
+        const result = await db.transaction(async (tx) => {
+          const existingRows = await tx
+            .select()
+            .from(userState)
+            .where(eq(userState.userId, authUser.id))
+            .limit(1);
+          const existing = existingRows[0];
 
-        db.exec('COMMIT');
-        txOpen = false;
+          const curFavs = parseJsonSafe<string[]>(existing?.favoritesJson, []);
+          const incFavs = sanitizeStringArray(body.favorites, 2000) || [];
+          const mergedFavs = Array.from(new Set([...curFavs, ...incFavs])).slice(
+            0,
+            2000
+          );
+
+          const curAlbums = parseJsonSafe<string[]>(existing?.savedAlbumsJson, []);
+          const incAlbums = sanitizeStringArray(body.savedAlbums, 1000) || [];
+          const mergedAlbums = Array.from(
+            new Set([...curAlbums, ...incAlbums])
+          ).slice(0, 1000);
+
+          type PlLike = { id?: string; name?: string; [k: string]: unknown };
+          const curPlaylists = parseJsonSafe<PlLike[]>(existing?.playlistsJson, []);
+          const incPlaylists = Array.isArray(body.playlists)
+            ? (body.playlists as PlLike[])
+            : [];
+          const existingPlIds = new Set(
+            curPlaylists.map((p) => p.id).filter(Boolean)
+          );
+          const mergedPlaylists = [...curPlaylists];
+          for (const pl of incPlaylists) {
+            if (pl && typeof pl === 'object' && pl.id && !existingPlIds.has(pl.id)) {
+              existingPlIds.add(pl.id);
+              mergedPlaylists.push(pl);
+              if (mergedPlaylists.length >= 250) break;
+            }
+          }
+
+          const curLyricsOv = parseJsonSafe<Record<string, unknown>>(
+            existing?.lyricsOverridesJson,
+            {}
+          );
+          const incLyricsOv = sanitizePlainRecord(body.lyricsOverrides, 500) || {};
+          const mergedLyricsOv = { ...incLyricsOv, ...curLyricsOv };
+
+          const curMetaOv = parseJsonSafe<Record<string, unknown>>(
+            existing?.metadataOverridesJson,
+            {}
+          );
+          const incMetaOv = sanitizePlainRecord(body.metadataOverrides, 500) || {};
+          const mergedMetaOv = { ...incMetaOv, ...curMetaOv };
+
+          const curCache = parseJsonSafe<Record<string, unknown>>(
+            existing?.trackCacheJson,
+            {}
+          );
+          const incCache = sanitizePlainRecord(body.trackCache, 400) || {};
+          const mergedCacheEntries = Object.entries({ ...incCache, ...curCache }).slice(
+            0,
+            400
+          );
+          const mergedCache = Object.fromEntries(mergedCacheEntries);
+
+          const settingsJson = settingsValidation.provided
+            ? settingsValidation.json
+            : existing?.settingsJson ?? null;
+
+          await tx
+            .insert(userState)
+            .values({
+              userId: authUser.id,
+              settingsJson,
+              favoritesJson: JSON.stringify(mergedFavs),
+              savedAlbumsJson: JSON.stringify(mergedAlbums),
+              playlistsJson: JSON.stringify(mergedPlaylists),
+              lyricsOverridesJson: JSON.stringify(mergedLyricsOv),
+              metadataOverridesJson: JSON.stringify(mergedMetaOv),
+              trackCacheJson: JSON.stringify(mergedCache),
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: userState.userId,
+              set: {
+                settingsJson,
+                favoritesJson: JSON.stringify(mergedFavs),
+                savedAlbumsJson: JSON.stringify(mergedAlbums),
+                playlistsJson: JSON.stringify(mergedPlaylists),
+                lyricsOverridesJson: JSON.stringify(mergedLyricsOv),
+                metadataOverridesJson: JSON.stringify(mergedMetaOv),
+                trackCacheJson: JSON.stringify(mergedCache),
+                updatedAt: now,
+              },
+            });
+
+          return {
+            settingsJson,
+            mergedFavs,
+            mergedAlbums,
+            mergedPlaylists,
+            mergedLyricsOv,
+            mergedMetaOv,
+            mergedCache,
+          };
+        });
 
         res.json({
           ok: true,
-          settings: parseJsonSafe(settingsJson, null),
-          favorites: mergedFavs,
-          savedAlbums: mergedAlbums,
-          playlists: mergedPlaylists,
-          lyricsOverrides: mergedLyricsOv,
-          metadataOverrides: mergedMetaOv,
-          trackCache: mergedCache,
+          settings: parseJsonSafe(result.settingsJson, null),
+          favorites: result.mergedFavs,
+          savedAlbums: result.mergedAlbums,
+          playlists: result.mergedPlaylists,
+          lyricsOverrides: result.mergedLyricsOv,
+          metadataOverrides: result.mergedMetaOv,
+          trackCache: result.mergedCache,
           updatedAt: now,
         });
       } catch (err) {
-        if (txOpen) {
-          try {
-            db.exec('ROLLBACK');
-          } catch {
-            // Ignore rollback error
-          }
-        }
         console.error(
           `[VYBE UserData] POST /api/user/data/import failed for user=${authUser.id}:`,
           err instanceof Error ? err.message : String(err)
@@ -568,11 +589,11 @@ export function registerUserDataRoutes(
     }
   );
 
-  app.get('/api/user/playlist-usage', requireAuth, (req: Request, res: Response) => {
+  app.get('/api/user/playlist-usage', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = getReqAuthUser(req)!;
     try {
-      const usage = getPlaylistUsageMapForUser(authUser.id);
+      const usage = await getPlaylistUsageMapForUser(authUser.id);
       res.json({ playlistUsage: usage });
     } catch (err) {
       console.error(
@@ -586,7 +607,7 @@ export function registerUserDataRoutes(
     }
   });
 
-  app.post('/api/user/playlist-usage', requireAuth, (req: Request, res: Response) => {
+  app.post('/api/user/playlist-usage', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
       res.status(403).json({
@@ -599,7 +620,12 @@ export function registerUserDataRoutes(
     const body = (req.body || {}) as { playlistId?: unknown; kind?: unknown };
     const playlistId =
       typeof body.playlistId === 'string' ? body.playlistId.trim() : '';
-    const kind = body.kind === 'local' ? 'local' : body.kind === 'spotify' ? 'spotify' : null;
+    const kind =
+      body.kind === 'local'
+        ? 'local'
+        : body.kind === 'spotify'
+          ? 'spotify'
+          : null;
     if (!playlistId || playlistId.length > 160 || !kind) {
       res.status(400).json({
         error: 'VALIDATION_ERROR',
@@ -608,7 +634,7 @@ export function registerUserDataRoutes(
       return;
     }
     try {
-      const record = recordPlaylistUsageForUser(authUser.id, playlistId, kind);
+      const record = await recordPlaylistUsageForUser(authUser.id, playlistId, kind);
       res.json({ ok: true, record });
     } catch (err) {
       console.error(
@@ -636,65 +662,75 @@ export interface StoredSpotifySession {
   avatarUrl?: string | null;
 }
 
-export function getUserSpotifyConnection(
+export async function getUserSpotifyConnection(
   vybeUserId: string
-): StoredSpotifySession | null {
-  const db = getDb();
-  const row = db
-    .prepare('SELECT * FROM spotify_connections WHERE user_id = ?')
-    .get(vybeUserId) as DbSpotifyConnectionRow | undefined;
+): Promise<StoredSpotifySession | null> {
+  await ensureTokenEncryptionReady();
+  const rows = await db
+    .select()
+    .from(spotifyConnections)
+    .where(eq(spotifyConnections.userId, vybeUserId))
+    .limit(1);
+  const row = rows[0];
   if (!row) return null;
 
-  const accessDec = decryptSecretToken(row.access_token);
-  const refreshDec = decryptSecretToken(row.refresh_token);
+  const accessDec = decryptSecretToken(row.accessToken);
+  const refreshDec = decryptSecretToken(row.refreshToken);
 
   if (accessDec.decryptFailed || refreshDec.decryptFailed) {
     console.warn(
       `[VYBE Spotify] Stored token ciphertext for user=${vybeUserId} could not be decrypted (check VYBE_TOKEN_ENCRYPTION_KEY consistency). Clearing stale record.`
     );
-    db.prepare('DELETE FROM spotify_connections WHERE user_id = ?').run(vybeUserId);
+    await db
+      .delete(spotifyConnections)
+      .where(eq(spotifyConnections.userId, vybeUserId));
     return null;
   }
 
   const now = Date.now();
-  if (now >= row.expires_at && !refreshDec.value) {
-    db.prepare('DELETE FROM spotify_connections WHERE user_id = ?').run(vybeUserId);
+  if (now >= row.expiresAt && !refreshDec.value) {
+    await db
+      .delete(spotifyConnections)
+      .where(eq(spotifyConnections.userId, vybeUserId));
     return null;
   }
 
-  // Transparently migrate legacy plaintext rows to encrypted-at-rest format
   if (
     (accessDec.wasPlaintext && accessDec.value) ||
     (refreshDec.wasPlaintext && refreshDec.value)
   ) {
-    const encAccess = encryptSecretToken(accessDec.value) || row.access_token;
+    const encAccess = encryptSecretToken(accessDec.value) || row.accessToken;
     const encRefresh = refreshDec.value
       ? encryptSecretToken(refreshDec.value)
-      : row.refresh_token;
-    db.prepare(
-      'UPDATE spotify_connections SET access_token = ?, refresh_token = ? WHERE user_id = ?'
-    ).run(encAccess, encRefresh ?? null, vybeUserId);
+      : row.refreshToken;
+    await db
+      .update(spotifyConnections)
+      .set({
+        accessToken: encAccess,
+        refreshToken: encRefresh ?? null,
+      })
+      .where(eq(spotifyConnections.userId, vybeUserId));
   }
 
   return {
     accessToken: accessDec.value || '',
     refreshToken: refreshDec.value ?? undefined,
-    expiresAt: row.expires_at,
+    expiresAt: row.expiresAt,
     scope: row.scope || '',
-    userId: row.spotify_user_id ?? undefined,
-    displayName: row.display_name ?? undefined,
+    userId: row.spotifyUserId ?? undefined,
+    displayName: row.displayName ?? undefined,
     product: row.product ?? undefined,
     country: row.country ?? undefined,
-    avatarUrl: row.avatar_url ?? null,
+    avatarUrl: row.avatarUrl ?? null,
   };
 }
 
-export function upsertUserSpotifyConnection(
+export async function upsertUserSpotifyConnection(
   vybeUserId: string,
   session: StoredSpotifySession,
   options?: { replaceProfile?: boolean }
-): void {
-  const db = getDb();
+): Promise<void> {
+  await ensureTokenEncryptionReady();
   const now = Date.now();
   const encryptedAccess = encryptSecretToken(session.accessToken) || '';
   const encryptedRefresh = session.refreshToken
@@ -703,117 +739,120 @@ export function upsertUserSpotifyConnection(
   const replaceProfile = options?.replaceProfile === true;
 
   if (replaceProfile) {
-    db.prepare(
-      `INSERT INTO spotify_connections (
-         user_id, access_token, refresh_token, expires_at, scope,
-         spotify_user_id, display_name, product, country, avatar_url, updated_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-       ON CONFLICT(user_id) DO UPDATE SET
-         access_token = excluded.access_token,
-         refresh_token = COALESCE(
-           excluded.refresh_token,
-           CASE
-             WHEN spotify_connections.spotify_user_id IS NOT NULL
-              AND excluded.spotify_user_id IS NOT NULL
-              AND spotify_connections.spotify_user_id = excluded.spotify_user_id
-             THEN spotify_connections.refresh_token
-             ELSE NULL
-           END
-         ),
-         expires_at = excluded.expires_at,
-         scope = excluded.scope,
-         spotify_user_id = excluded.spotify_user_id,
-         display_name = excluded.display_name,
-         product = excluded.product,
-         country = excluded.country,
-         avatar_url = excluded.avatar_url,
-         updated_at = excluded.updated_at`
-    ).run(
-      vybeUserId,
-      encryptedAccess,
-      encryptedRefresh,
-      session.expiresAt,
-      session.scope || '',
-      session.userId ?? null,
-      session.displayName ?? null,
-      session.product ?? null,
-      session.country ?? null,
-      session.avatarUrl ?? null,
-      now
-    );
+    await db
+      .insert(spotifyConnections)
+      .values({
+        userId: vybeUserId,
+        accessToken: encryptedAccess,
+        refreshToken: encryptedRefresh,
+        expiresAt: session.expiresAt,
+        scope: session.scope || '',
+        spotifyUserId: session.userId ?? null,
+        displayName: session.displayName ?? null,
+        product: session.product ?? null,
+        country: session.country ?? null,
+        avatarUrl: session.avatarUrl ?? null,
+        updatedAt: now,
+      })
+      .onConflictDoUpdate({
+        target: spotifyConnections.userId,
+        set: {
+          accessToken: encryptedAccess,
+          refreshToken: sql`COALESCE(
+            ${encryptedRefresh},
+            CASE
+              WHEN ${spotifyConnections.spotifyUserId} IS NOT NULL
+               AND ${session.userId ?? null}::text IS NOT NULL
+               AND ${spotifyConnections.spotifyUserId} = ${session.userId ?? null}::text
+              THEN ${spotifyConnections.refreshToken}
+              ELSE NULL
+            END
+          )`,
+          expiresAt: session.expiresAt,
+          scope: session.scope || '',
+          spotifyUserId: session.userId ?? null,
+          displayName: session.displayName ?? null,
+          product: session.product ?? null,
+          country: session.country ?? null,
+          avatarUrl: session.avatarUrl ?? null,
+          updatedAt: now,
+        },
+      });
     return;
   }
 
-  db.prepare(
-    `INSERT INTO spotify_connections (
-       user_id, access_token, refresh_token, expires_at, scope,
-       spotify_user_id, display_name, product, country, avatar_url, updated_at
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
-     ON CONFLICT(user_id) DO UPDATE SET
-       access_token = excluded.access_token,
-       refresh_token = COALESCE(excluded.refresh_token, spotify_connections.refresh_token),
-       expires_at = excluded.expires_at,
-       scope = excluded.scope,
-       spotify_user_id = COALESCE(excluded.spotify_user_id, spotify_connections.spotify_user_id),
-       display_name = COALESCE(excluded.display_name, spotify_connections.display_name),
-       product = COALESCE(excluded.product, spotify_connections.product),
-       country = COALESCE(excluded.country, spotify_connections.country),
-       avatar_url = COALESCE(excluded.avatar_url, spotify_connections.avatar_url),
-       updated_at = excluded.updated_at`
-  ).run(
-    vybeUserId,
-    encryptedAccess,
-    encryptedRefresh,
-    session.expiresAt,
-    session.scope || '',
-    session.userId ?? null,
-    session.displayName ?? null,
-    session.product ?? null,
-    session.country ?? null,
-    session.avatarUrl ?? null,
-    now
-  );
+  await db
+    .insert(spotifyConnections)
+    .values({
+      userId: vybeUserId,
+      accessToken: encryptedAccess,
+      refreshToken: encryptedRefresh,
+      expiresAt: session.expiresAt,
+      scope: session.scope || '',
+      spotifyUserId: session.userId ?? null,
+      displayName: session.displayName ?? null,
+      product: session.product ?? null,
+      country: session.country ?? null,
+      avatarUrl: session.avatarUrl ?? null,
+      updatedAt: now,
+    })
+    .onConflictDoUpdate({
+      target: spotifyConnections.userId,
+      set: {
+        accessToken: encryptedAccess,
+        refreshToken: sql`COALESCE(${encryptedRefresh}, ${spotifyConnections.refreshToken})`,
+        expiresAt: session.expiresAt,
+        scope: session.scope || '',
+        spotifyUserId: sql`COALESCE(${session.userId ?? null}, ${spotifyConnections.spotifyUserId})`,
+        displayName: sql`COALESCE(${session.displayName ?? null}, ${spotifyConnections.displayName})`,
+        product: sql`COALESCE(${session.product ?? null}, ${spotifyConnections.product})`,
+        country: sql`COALESCE(${session.country ?? null}, ${spotifyConnections.country})`,
+        avatarUrl: sql`COALESCE(${session.avatarUrl ?? null}, ${spotifyConnections.avatarUrl})`,
+        updatedAt: now,
+      },
+    });
 }
 
-export function deleteUserSpotifyConnection(vybeUserId: string): void {
-  const db = getDb();
-  db.prepare('DELETE FROM spotify_connections WHERE user_id = ?').run(vybeUserId);
+export async function deleteUserSpotifyConnection(vybeUserId: string): Promise<void> {
+  await db
+    .delete(spotifyConnections)
+    .where(eq(spotifyConnections.userId, vybeUserId));
 }
 
-export function savePendingSpotifyAuth(params: {
+export async function savePendingSpotifyAuth(params: {
   state: string;
   vybeUserId: string;
   codeVerifier: string;
   redirectUri: string;
   openerOrigin: string;
   createdAt: number;
-}): void {
-  const db = getDb();
-  db.prepare('DELETE FROM spotify_pending_auth WHERE created_at <= ?').run(
-    params.createdAt - 10 * 60 * 1000
-  );
-  db.prepare(
-    `INSERT INTO spotify_pending_auth (state, user_id, code_verifier, redirect_uri, opener_origin, created_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(
-    params.state,
-    params.vybeUserId,
-    params.codeVerifier,
-    params.redirectUri,
-    params.openerOrigin,
-    params.createdAt
-  );
+}): Promise<void> {
+  await db
+    .delete(spotifyPendingAuth)
+    .where(lte(spotifyPendingAuth.createdAt, params.createdAt - 10 * 60 * 1000));
+  await db.insert(spotifyPendingAuth).values({
+    state: params.state,
+    userId: params.vybeUserId,
+    codeVerifier: params.codeVerifier,
+    redirectUri: params.redirectUri,
+    openerOrigin: params.openerOrigin,
+    createdAt: params.createdAt,
+  });
 }
 
-export function consumePendingSpotifyAuth(
+export async function consumePendingSpotifyAuth(
   state: string
-): (DbSpotifyPendingRow & { vybeUserId: string }) | null {
+): Promise<(DbSpotifyPendingRow & { vybeUserId: string }) | null> {
   if (!state) return null;
-  const db = getDb();
-  const row = db
-    .prepare('SELECT * FROM spotify_pending_auth WHERE state = ?')
-    .get(state) as DbSpotifyPendingRow | undefined;
+  const rows = await db
+    .select()
+    .from(spotifyPendingAuth)
+    .where(eq(spotifyPendingAuth.state, state))
+    .limit(1);
+  const row = rows[0];
   if (!row) return null;
-  db.prepare('DELETE FROM spotify_pending_auth WHERE state = ?').run(state);
-  return { ...row, vybeUserId: row.user_id };
+  await db
+    .delete(spotifyPendingAuth)
+    .where(and(eq(spotifyPendingAuth.state, state)));
+  return { ...row, vybeUserId: row.userId };
 }

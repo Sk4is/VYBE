@@ -1,0 +1,360 @@
+import { relations } from 'drizzle-orm';
+import {
+  bigint,
+  customType,
+  index,
+  integer,
+  pgTable,
+  primaryKey,
+  text,
+  uniqueIndex,
+} from 'drizzle-orm/pg-core';
+
+const bytea = customType<{ data: Buffer; driverData: Buffer }>({
+  dataType() {
+    return 'bytea';
+  },
+});
+
+export const users = pgTable(
+  'users',
+  {
+    id: text('id').primaryKey(),
+    uid: text('uid').unique(),
+    authProvider: text('auth_provider').notNull().default('password'),
+    email: text('email').notNull().unique(),
+    displayName: text('display_name').notNull(),
+    passwordHash: text('password_hash').notNull().default(''),
+    recoveryKeyHash: text('recovery_key_hash').notNull().default(''),
+    avatarColor: text('avatar_color').notNull(),
+    avatarUpdatedAt: bigint('avatar_updated_at', { mode: 'number' })
+      .notNull()
+      .default(0),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_users_uid').on(table.uid),
+    index('idx_users_email').on(table.email),
+  ]
+);
+
+export const userAvatars = pgTable('user_avatars', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  mimeType: text('mime_type').notNull(),
+  imageData: bytea('image_data').notNull(),
+  byteSize: integer('byte_size').notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
+export const userSessions = pgTable(
+  'user_sessions',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    lastSeenAt: bigint('last_seen_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_user_sessions_user_id').on(table.userId),
+    index('idx_user_sessions_expires').on(table.expiresAt),
+  ]
+);
+
+export const passwordResets = pgTable(
+  'password_resets',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    tokenHash: text('token_hash').notNull().unique(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+    usedAt: bigint('used_at', { mode: 'number' }),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [index('idx_password_resets_user_id').on(table.userId)]
+);
+
+export const userState = pgTable('user_state', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  settingsJson: text('settings_json'),
+  favoritesJson: text('favorites_json'),
+  savedAlbumsJson: text('saved_albums_json'),
+  playlistsJson: text('playlists_json'),
+  lyricsOverridesJson: text('lyrics_overrides_json'),
+  metadataOverridesJson: text('metadata_overrides_json'),
+  trackCacheJson: text('track_cache_json'),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
+export const spotifyConnections = pgTable('spotify_connections', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  accessToken: text('access_token').notNull(),
+  refreshToken: text('refresh_token'),
+  expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  scope: text('scope').notNull().default(''),
+  spotifyUserId: text('spotify_user_id'),
+  displayName: text('display_name'),
+  product: text('product'),
+  country: text('country'),
+  avatarUrl: text('avatar_url'),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
+export const spotifyPendingAuth = pgTable(
+  'spotify_pending_auth',
+  {
+    state: text('state').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    codeVerifier: text('code_verifier').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    openerOrigin: text('opener_origin').notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [index('idx_spotify_pending_created').on(table.createdAt)]
+);
+
+export const playlistUsage = pgTable(
+  'playlist_usage',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    playlistId: text('playlist_id').notNull(),
+    kind: text('kind').notNull(),
+    playCount: integer('play_count').notNull().default(1),
+    lastPlayedAt: bigint('last_played_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.playlistId] }),
+    index('idx_playlist_usage_user_last').on(table.userId, table.lastPlayedAt),
+  ]
+);
+
+export const listeningEvents = pgTable(
+  'listening_events',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    spotifyUserId: text('spotify_user_id').notNull().default('local'),
+    trackId: text('track_id').notNull(),
+    trackTitle: text('track_title').notNull(),
+    artistId: text('artist_id').notNull().default(''),
+    artistName: text('artist_name').notNull(),
+    albumId: text('album_id').notNull().default(''),
+    albumTitle: text('album_title').notNull().default(''),
+    artwork: text('artwork').notNull().default(''),
+    genresJson: text('genres_json').notNull().default('[]'),
+    sourceType: text('source_type').notNull().default('spotify'),
+    listenedMs: integer('listened_ms').notNull(),
+    trackDurationMs: integer('track_duration_ms').notNull().default(0),
+    startedAt: bigint('started_at', { mode: 'number' }).notNull(),
+    endedAt: bigint('ended_at', { mode: 'number' }).notNull(),
+    dayKey: text('day_key').notNull(),
+    hourOfDay: integer('hour_of_day').notNull(),
+    roomId: text('room_id'),
+    sessionNonce: text('session_nonce').notNull(),
+    isNewPlay: integer('is_new_play').notNull().default(1),
+  },
+  (table) => [
+    uniqueIndex('idx_listening_events_nonce').on(table.userId, table.sessionNonce),
+    index('idx_listening_events_user_ended').on(table.userId, table.endedAt),
+    index('idx_listening_events_user_spotify_ended').on(
+      table.userId,
+      table.spotifyUserId,
+      table.endedAt
+    ),
+  ]
+);
+
+export const moodPreferences = pgTable('mood_preferences', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  favoriteMoodsJson: text('favorite_moods_json').notNull().default('[]'),
+  recentMoodsJson: text('recent_moods_json').notNull().default('[]'),
+  selectedMood: text('selected_mood'),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
+export const moodFeedback = pgTable(
+  'mood_feedback',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    trackId: text('track_id').notNull(),
+    moodId: text('mood_id').notNull(),
+    vote: integer('vote').notNull().default(0),
+    tagExplicit: integer('tag_explicit').notNull().default(0),
+    trackJson: text('track_json').notNull().default('{}'),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.trackId, table.moodId] }),
+    index('idx_mood_feedback_user_mood').on(
+      table.userId,
+      table.moodId,
+      table.updatedAt
+    ),
+  ]
+);
+
+export const rooms = pgTable(
+  'rooms',
+  {
+    id: text('id').primaryKey(),
+    inviteCode: text('invite_code').notNull().unique(),
+    title: text('title').notNull(),
+    hostUserId: text('host_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    hostControlsPlayback: integer('host_controls_playback')
+      .notNull()
+      .default(1),
+    allowEveryoneSuggest: integer('allow_everyone_suggest')
+      .notNull()
+      .default(1),
+    allowEveryoneReorder: integer('allow_everyone_reorder')
+      .notNull()
+      .default(0),
+    votingEnabled: integer('voting_enabled').notNull().default(1),
+    currentTrackJson: text('current_track_json'),
+    playbackPositionMs: integer('playback_position_ms').notNull().default(0),
+    isPlaying: integer('is_playing').notNull().default(0),
+    playbackUpdatedAt: bigint('playback_updated_at', { mode: 'number' })
+      .notNull()
+      .default(0),
+    playbackSeq: integer('playback_seq').notNull().default(0),
+    endedAt: bigint('ended_at', { mode: 'number' }),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_rooms_host_created').on(table.hostUserId, table.createdAt),
+    index('idx_rooms_invite_code').on(table.inviteCode),
+  ]
+);
+
+export const roomMembers = pgTable(
+  'room_members',
+  {
+    roomId: text('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    joinedAt: bigint('joined_at', { mode: 'number' }).notNull(),
+    lastSeenAt: bigint('last_seen_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.roomId, table.userId] }),
+    index('idx_room_members_user').on(table.userId, table.lastSeenAt),
+  ]
+);
+
+export const roomQueue = pgTable(
+  'room_queue',
+  {
+    id: text('id').primaryKey(),
+    roomId: text('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    trackId: text('track_id').notNull(),
+    trackJson: text('track_json').notNull(),
+    addedByUserId: text('added_by_user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    addedByName: text('added_by_name').notNull(),
+    moodId: text('mood_id'),
+    position: integer('position').notNull(),
+    status: text('status').notNull().default('queued'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_room_queue_room_status_pos').on(
+      table.roomId,
+      table.status,
+      table.position,
+      table.createdAt
+    ),
+  ]
+);
+
+export const roomVotes = pgTable(
+  'room_votes',
+  {
+    queueItemId: text('queue_item_id')
+      .notNull()
+      .references(() => roomQueue.id, { onDelete: 'cascade' }),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [primaryKey({ columns: [table.queueItemId, table.userId] })]
+);
+
+export const appConfig = pgTable('app_config', {
+  key: text('key').primaryKey(),
+  value: text('value').notNull(),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
+// Drizzle Relations
+export const usersRelations = relations(users, ({ one, many }) => ({
+  avatar: one(userAvatars, {
+    fields: [users.id],
+    references: [userAvatars.userId],
+  }),
+  state: one(userState, {
+    fields: [users.id],
+    references: [userState.userId],
+  }),
+  spotifyConnection: one(spotifyConnections, {
+    fields: [users.id],
+    references: [spotifyConnections.userId],
+  }),
+  moodPreferences: one(moodPreferences, {
+    fields: [users.id],
+    references: [moodPreferences.userId],
+  }),
+  sessions: many(userSessions),
+  listeningEvents: many(listeningEvents),
+  playlistUsage: many(playlistUsage),
+  moodFeedback: many(moodFeedback),
+  hostedRooms: many(rooms),
+  roomMemberships: many(roomMembers),
+}));
+
+export const roomsRelations = relations(rooms, ({ one, many }) => ({
+  host: one(users, {
+    fields: [rooms.hostUserId],
+    references: [users.id],
+  }),
+  members: many(roomMembers),
+  queue: many(roomQueue),
+}));
+
+export const roomQueueRelations = relations(roomQueue, ({ one, many }) => ({
+  room: one(rooms, {
+    fields: [roomQueue.roomId],
+    references: [rooms.id],
+  }),
+  votes: many(roomVotes),
+}));

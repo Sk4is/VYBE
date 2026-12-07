@@ -28,6 +28,7 @@ export function AuthModal() {
     pendingRecoveryKey,
     dismissPendingRecoveryKey,
     login,
+    loginWithGoogle,
     register,
     forgotPassword,
     resetPassword,
@@ -155,6 +156,20 @@ export function AuthModal() {
     a.click();
     a.remove();
     URL.revokeObjectURL(url);
+  };
+
+  const handleGoogleSignIn = async () => {
+    if (busy) return;
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const res = await loginWithGoogle();
+      if (!res.ok) {
+        setErrorMsg(res.error || t('auth.errGoogleGeneric'));
+      }
+    } finally {
+      setBusy(false);
+    }
   };
 
   const handleLoginSubmit = async (e: React.FormEvent) => {
@@ -469,6 +484,44 @@ export function AuthModal() {
                   >
                     <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
                     <span className="leading-snug">{errorMsg}</span>
+                  </div>
+                )}
+
+                {(authModalOpen === 'login' || authModalOpen === 'signup') && (
+                  <div className="space-y-3">
+                    <button
+                      type="button"
+                      disabled={busy}
+                      onClick={() => void handleGoogleSignIn()}
+                      data-testid="auth-google-btn"
+                      className="w-full min-h-[44px] px-4 py-2.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-sm font-medium text-white flex items-center justify-center gap-2.5 transition-colors disabled:opacity-60"
+                    >
+                      <svg className="w-4 h-4 shrink-0" viewBox="0 0 24 24" aria-hidden="true">
+                        <path
+                          fill="#EA4335"
+                          d="M12 10.2v3.9h5.5c-.24 1.25-.96 2.31-2.05 3.02l3.32 2.58c1.94-1.79 3.06-4.42 3.06-7.53 0-.72-.06-1.41-.19-2.08H12z"
+                        />
+                        <path
+                          fill="#34A853"
+                          d="M12 22c2.77 0 5.1-.92 6.8-2.5l-3.32-2.58c-.92.62-2.1.99-3.48.99-2.67 0-4.93-1.8-5.74-4.22H2.83v2.66A10 10 0 0 0 12 22z"
+                        />
+                        <path
+                          fill="#4A90E2"
+                          d="M6.26 13.69a5.98 5.98 0 0 1 0-3.38V7.65H2.83a10 10 0 0 0 0 8.7l3.43-2.66z"
+                        />
+                        <path
+                          fill="#FBBC05"
+                          d="M12 6.09c1.51 0 2.86.52 3.92 1.54l2.94-2.94C17.09 3.04 14.77 2 12 2A10 10 0 0 0 2.83 7.65l3.43 2.66C7.07 7.89 9.33 6.09 12 6.09z"
+                        />
+                      </svg>
+                      <span>{t('auth.continueWithGoogle')}</span>
+                    </button>
+
+                    <div className="flex items-center gap-3 text-[11px] uppercase tracking-[0.14em] text-zinc-500">
+                      <span className="h-px flex-1 bg-white/10" />
+                      <span>{t('auth.orDivider')}</span>
+                      <span className="h-px flex-1 bg-white/10" />
+                    </div>
                   </div>
                 )}
 

@@ -7,6 +7,8 @@ import React, {
   useRef,
   useState,
 } from 'react';
+import { signInWithPopup } from 'firebase/auth';
+import { auth, googleAuthProvider } from '../lib/firebase';
 import {
   applyPaletteToCssVars,
   DEFAULT_OBSIDIAN_PALETTE,
@@ -1480,6 +1482,7 @@ interface VybeContextValue {
   importLocalDataToAccount: () => Promise<boolean>;
   dismissLocalMigration: () => void;
   login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
   register: (
     displayName: string,
     email: string,
@@ -1510,7 +1513,10 @@ interface VybeContextValue {
   uploadAvatar: (blob: Blob) => Promise<{ ok: boolean; error?: string }>;
   deleteAvatar: () => Promise<{ ok: boolean; error?: string }>;
   exportAccountData: () => Promise<boolean>;
-  deleteAccount: (password: string) => Promise<{ ok: boolean; error?: string }>;
+  deleteAccount: (
+    password: string,
+    confirmEmail?: string
+  ) => Promise<{ ok: boolean; error?: string }>;
 }
 
 const VybeContext = createContext<VybeContextValue | null>(null);
@@ -3823,6 +3829,88 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     roomId: null,
   });
 
+  const enqueuePendingReplayHeartbeat = useCallback(
+    (uid: string, payloadObj: Record<string, unknown>) => {
+      try {
+        const storageKey = `vybe_u_${uid}_replay_pending`;
+        const raw = localStorage.getItem(storageKey);
+        const list = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+        const safe = Array.isArray(list) ? list : [];
+        const nonce = String(payloadObj.sessionNonce || '');
+        if (nonce && !safe.some((item) => item?.sessionNonce === nonce)) {
+          safe.push(payloadObj);
+        }
+        localStorage.setItem(storageKey, JSON.stringify(safe.slice(-50)));
+      } catch {
+        // Ignore storage quota errors
+      }
+    },
+    []
+  );
+
+  const drainPendingReplayHeartbeats = useCallback(
+    async (uid: string) => {
+      const storageKey = `vybe_u_${uid}_replay_pending`;
+      let queue: Array<Record<string, unknown>> = [];
+      try {
+        const raw = localStorage.getItem(storageKey);
+        const parsed = raw ? (JSON.parse(raw) as Array<Record<string, unknown>>) : [];
+        if (Array.isArray(parsed)) queue = parsed;
+      } catch {
+        queue = [];
+      }
+      if (queue.length === 0) return;
+
+      const remaining: Array<Record<string, unknown>> = [];
+      let sentAny = false;
+      for (const item of queue) {
+        try {
+          const res = await fetch('/api/replay/heartbeat', {
+            method: 'POST',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(item),
+          });
+          if (res.ok) {
+            sentAny = true;
+          } else if (res.status >= 500 || res.status === 429) {
+            remaining.push(item);
+          }
+        } catch {
+          remaining.push(item);
+        }
+      }
+
+      try {
+        if (remaining.length > 0) {
+          localStorage.setItem(storageKey, JSON.stringify(remaining.slice(-50)));
+        } else {
+          localStorage.removeItem(storageKey);
+        }
+      } catch {
+        // Ignore
+      }
+
+      if (sentAny) {
+        window.dispatchEvent(new CustomEvent('vybe:replay-updated'));
+      }
+    },
+    []
+  );
+
+  useEffect(() => {
+    if (!user?.id) return;
+    void drainPendingReplayHeartbeats(user.id);
+    const onOnline = () => {
+      void drainPendingReplayHeartbeats(user.id);
+    };
+    window.addEventListener('online', onOnline);
+    return () => window.removeEventListener('online', onOnline);
+  }, [user?.id, drainPendingReplayHeartbeats]);
+
   const flushReplayHeartbeat = useCallback(
     (forceKeepalive = false) => {
       const tr = replayTrackerRef.current;
@@ -3848,7 +3936,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       )}-${String(dt.getDate()).padStart(2, '0')}`;
       const nonce = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
 
-      const body = JSON.stringify({
+      const rawGenre = (track.genre || '').trim().toLowerCase();
+      const cleanGenres =
+        rawGenre && !['spotify', 'local', 'vybe', 'unknown', 'other'].includes(rawGenre)
+          ? [rawGenre]
+          : [];
+
+      const payloadObj: Record<string, unknown> = {
         sessionNonce: nonce,
         spotifyUserId:
           track.sourceType === 'local'
@@ -3861,7 +3955,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         albumId: track.albumId || '',
         albumTitle: track.albumTitle || '',
         artwork: track.artwork || '',
-        genres: track.genre ? [track.genre] : [],
+        genres: cleanGenres,
         sourceType: track.sourceType,
         listenedMs,
         trackDurationMs: Math.max(0, Math.round((track.duration || 0) * 1000)),
@@ -3871,8 +3965,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         hourOfDay: dt.getHours(),
         roomId: tr.roomId || null,
         isNewPlay,
-      });
+      };
 
+      const uid = user.id;
       void fetch('/api/replay/heartbeat', {
         method: 'POST',
         credentials: 'include',
@@ -3881,12 +3976,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           'Content-Type': 'application/json',
           'X-Requested-With': 'XMLHttpRequest',
         },
-        body,
-      }).catch(() => {
-        // Non-fatal telemetry drop
-      });
+        body: JSON.stringify(payloadObj),
+      })
+        .then((res) => {
+          if (res.ok) {
+            window.dispatchEvent(
+              new CustomEvent('vybe:replay-updated', {
+                detail: { trackId: track.id, listenedMs, endedAt: now },
+              })
+            );
+            if (!forceKeepalive) {
+              void drainPendingReplayHeartbeats(uid);
+            }
+          } else if (res.status >= 500 || res.status === 429) {
+            enqueuePendingReplayHeartbeat(uid, payloadObj);
+          }
+        })
+        .catch(() => {
+          enqueuePendingReplayHeartbeat(uid, payloadObj);
+        });
     },
-    [user]
+    [user, drainPendingReplayHeartbeats, enqueuePendingReplayHeartbeat]
   );
 
   useEffect(() => {
@@ -8228,6 +8338,55 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [hydrateUserAccount, resetClientSessionState]
   );
 
+  const loginWithGoogle = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    try {
+      const cred = await signInWithPopup(auth, googleAuthProvider);
+      const idToken = await cred.user.getIdToken();
+      const res = await fetch('/api/auth/firebase', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Authorization: `Bearer ${idToken}`,
+        },
+        credentials: 'include',
+        body: JSON.stringify({ idToken }),
+      });
+      const data = (await res.json().catch(() => ({}))) as {
+        user?: VybeUserProfile;
+        error?: string;
+        message?: string;
+      };
+      if (!res.ok || !data.user) {
+        return {
+          ok: false,
+          error: mapAuthServerError(data.error, data.message, 'auth.errGoogleGeneric'),
+        };
+      }
+      resetClientSessionState(true);
+      await hydrateUserAccount(data.user);
+      setAuthModalOpen(null);
+      return { ok: true };
+    } catch (err) {
+      const code = (err as { code?: string })?.code || '';
+      if (
+        code === 'auth/popup-closed-by-user' ||
+        code === 'auth/cancelled-popup-request'
+      ) {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errGoogleCancelled'),
+        };
+      }
+      return {
+        ok: false,
+        error: translate(languageRef.current, 'auth.errGoogleGeneric'),
+      };
+    }
+  }, [hydrateUserAccount, resetClientSessionState]);
+
   const register = useCallback(
     async (
       displayName: string,
@@ -8680,14 +8839,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const deleteAccount = useCallback(
-    async (password: string): Promise<{ ok: boolean; error?: string }> => {
+    async (
+      password: string,
+      confirmEmail?: string
+    ): Promise<{ ok: boolean; error?: string }> => {
       const deletingUserId = user?.id;
       try {
         const res = await fetch('/api/account', {
           method: 'DELETE',
           headers: { 'Content-Type': 'application/json' },
           credentials: 'include',
-          body: JSON.stringify({ password }),
+          body: JSON.stringify({
+            password,
+            ...(confirmEmail ? { confirmEmail } : {}),
+          }),
         });
         const data = (await res.json().catch(() => ({}))) as {
           error?: string;
@@ -9065,6 +9230,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     importLocalDataToAccount,
     dismissLocalMigration,
     login,
+    loginWithGoogle,
     register,
     logout,
     forgotPassword,

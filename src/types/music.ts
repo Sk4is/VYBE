@@ -791,6 +791,8 @@ export interface VybeUserProfile {
   createdAt: number;
   updatedAt: number;
   hasRecoveryKey: boolean;
+  authProvider?: string;
+  hasPassword?: boolean;
 }
 
 export interface UserAccountDataPayload {
@@ -885,6 +887,14 @@ export interface MoodPreferencesState {
 
 export type ReplayRange = 'today' | '7d' | '30d' | 'year' | 'all';
 
+export type ReplayMusicArchetype =
+  | 'night_explorer'
+  | 'morning_ritual'
+  | 'deep_loyalist'
+  | 'marathon_listener'
+  | 'genre_nomad'
+  | 'steady_curator';
+
 export interface ReplaySummaryResponse {
   range: ReplayRange;
   activeScope: string;
@@ -905,10 +915,27 @@ export interface ReplaySummaryResponse {
     activeDays: number;
     streakDays: number;
   };
+  previousTotals: {
+    listenedMs: number;
+    plays: number;
+    deltaListenedPct: number | null;
+    deltaPlaysPct: number | null;
+    hasPreviousData: boolean;
+  } | null;
+  identity: {
+    archetype: ReplayMusicArchetype;
+    topArtistName: string | null;
+    topArtistSharePct: number;
+    dominantGenre: string | null;
+    peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
+    avgDailyMinutes: number;
+    repeatRatio: number;
+  } | null;
   patterns: {
     peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
     peakHour: number | null;
     hourlyMs: number[];
+    weekdayMs: number[];
     periodTotals: {
       morning: number;
       afternoon: number;
@@ -916,6 +943,16 @@ export interface ReplaySummaryResponse {
       night: number;
     };
     dailySeries: Array<{
+      dayKey: string;
+      listenedMs: number;
+      plays: number;
+    }>;
+    monthlySeries: Array<{
+      monthKey: string;
+      listenedMs: number;
+      plays: number;
+    }>;
+    heatmapDays: Array<{
       dayKey: string;
       listenedMs: number;
       plays: number;
@@ -942,6 +979,7 @@ export interface ReplaySummaryResponse {
     plays: number;
     uniqueTracks: number;
     genres: string[];
+    sharePct: number;
   }>;
   topAlbums: Array<{
     albumId: string;

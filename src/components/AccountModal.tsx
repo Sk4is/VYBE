@@ -286,7 +286,11 @@ export function AccountModal() {
     }
     setPasswordBusy(true);
     try {
-      const res = await updateProfile({ currentPassword, newPassword });
+      const hasPw = user.hasPassword !== false;
+      const res = await updateProfile({
+        ...(hasPw ? { currentPassword } : {}),
+        newPassword,
+      });
       if (!res.ok) {
         setPasswordNotice({
           type: 'err',
@@ -437,12 +441,23 @@ export function AccountModal() {
     e.preventDefault();
     if (deleteBusy) return;
     setDeleteError(null);
+    const hasPw = user.hasPassword !== false;
+    if (!hasPw && deletePassword.trim().toLowerCase() !== user.email.toLowerCase()) {
+      setDeleteError(
+        isEs
+          ? 'El correo escrito no coincide con tu cuenta.'
+          : 'Entered email does not match your account.'
+      );
+      return;
+    }
     setDeleteBusy(true);
     try {
-      const res = await deleteAccount(deletePassword);
+      const res = hasPw
+        ? await deleteAccount(deletePassword)
+        : await deleteAccount('', deletePassword.trim());
       if (!res.ok) {
         setDeleteError(
-          res.error || (isEs ? 'Contraseña incorrecta.' : 'Unable to verify password.')
+          res.error || (isEs ? 'No se pudo confirmar la eliminación.' : 'Unable to confirm deletion.')
         );
       }
     } finally {
@@ -905,50 +920,63 @@ export function AccountModal() {
                       >
                         <div className="flex items-center justify-between gap-2">
                           <h4 className="font-display text-sm font-semibold text-[#F8F7FF]">
-                            {t('account.passwordSection')}
+                            {user.hasPassword === false
+                              ? t('account.setPasswordSection')
+                              : t('account.passwordSection')}
                           </h4>
                           <span className="text-[11px] text-[#B9AEFF]/60">
                             {t('account.passwordMinHint')}
                           </span>
                         </div>
+                        {user.hasPassword === false && (
+                          <p className="text-xs text-[#B9AEFF]/75">
+                            {t('account.googleLinkedNote')}
+                          </p>
+                        )}
 
-                        <div className="grid grid-cols-1 sm:grid-cols-2 gap-3.5">
-                          <div className="space-y-1.5">
-                            <label
-                              htmlFor="acct-cur-pw"
-                              className="block text-xs font-medium text-[#B9AEFF]/85"
-                            >
-                              {t('auth.currentPassword')}
-                            </label>
-                            <div className="relative">
-                              <Lock className="w-4 h-4 text-[#B9AEFF]/50 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
-                              <input
-                                id="acct-cur-pw"
-                                type={showCurrentPassword ? 'text' : 'password'}
-                                required
-                                autoComplete="current-password"
-                                value={currentPassword}
-                                onChange={(e) => setCurrentPassword(e.target.value)}
-                                className={`${inputClass} pl-10 pr-11`}
-                              />
-                              <button
-                                type="button"
-                                onClick={() => setShowCurrentPassword((v) => !v)}
-                                aria-label={
-                                  showCurrentPassword
-                                    ? t('auth.hidePassword')
-                                    : t('auth.showPassword')
-                                }
-                                className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl flex items-center justify-center text-[#B9AEFF]/65 hover:text-[#F8F7FF] hover:bg-[#21183D]/70 transition-colors"
+                        <div
+                          className={`grid grid-cols-1 ${
+                            user.hasPassword === false ? '' : 'sm:grid-cols-2'
+                          } gap-3.5`}
+                        >
+                          {user.hasPassword !== false && (
+                            <div className="space-y-1.5">
+                              <label
+                                htmlFor="acct-cur-pw"
+                                className="block text-xs font-medium text-[#B9AEFF]/85"
                               >
-                                {showCurrentPassword ? (
-                                  <EyeOff className="w-4 h-4" />
-                                ) : (
-                                  <Eye className="w-4 h-4" />
-                                )}
-                              </button>
+                                {t('auth.currentPassword')}
+                              </label>
+                              <div className="relative">
+                                <Lock className="w-4 h-4 text-[#B9AEFF]/50 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                                <input
+                                  id="acct-cur-pw"
+                                  type={showCurrentPassword ? 'text' : 'password'}
+                                  required
+                                  autoComplete="current-password"
+                                  value={currentPassword}
+                                  onChange={(e) => setCurrentPassword(e.target.value)}
+                                  className={`${inputClass} pl-10 pr-11`}
+                                />
+                                <button
+                                  type="button"
+                                  onClick={() => setShowCurrentPassword((v) => !v)}
+                                  aria-label={
+                                    showCurrentPassword
+                                      ? t('auth.hidePassword')
+                                      : t('auth.showPassword')
+                                  }
+                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-xl flex items-center justify-center text-[#B9AEFF]/65 hover:text-[#F8F7FF] hover:bg-[#21183D]/70 transition-colors"
+                                >
+                                  {showCurrentPassword ? (
+                                    <EyeOff className="w-4 h-4" />
+                                  ) : (
+                                    <Eye className="w-4 h-4" />
+                                  )}
+                                </button>
+                              </div>
                             </div>
-                          </div>
+                          )}
 
                           <div className="space-y-1.5">
                             <label
@@ -1389,33 +1417,46 @@ export function AccountModal() {
                                 htmlFor="acct-delete-pw"
                                 className="block text-xs font-medium text-rose-200"
                               >
-                                {t('account.deleteConfirmLabel')}
+                                {user.hasPassword === false
+                                  ? t('account.deleteConfirmEmailLabel', { email: user.email })
+                                  : t('account.deleteConfirmLabel')}
                               </label>
                               <div className="relative">
                                 <input
                                   id="acct-delete-pw"
-                                  type={showDeletePassword ? 'text' : 'password'}
+                                  type={
+                                    user.hasPassword === false
+                                      ? 'email'
+                                      : showDeletePassword
+                                        ? 'text'
+                                        : 'password'
+                                  }
                                   required
+                                  placeholder={
+                                    user.hasPassword === false ? user.email : undefined
+                                  }
                                   value={deletePassword}
                                   onChange={(e) => setDeletePassword(e.target.value)}
                                   className="w-full min-h-[44px] pl-3.5 pr-11 py-2 rounded-xl bg-[#08070D]/80 border border-rose-400/35 text-base sm:text-sm text-[#F8F7FF] focus:outline-none focus:border-rose-400"
                                 />
-                                <button
-                                  type="button"
-                                  onClick={() => setShowDeletePassword((v) => !v)}
-                                  aria-label={
-                                    showDeletePassword
-                                      ? t('auth.hidePassword')
-                                      : t('auth.showPassword')
-                                  }
-                                  className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-rose-200/70 hover:text-white"
-                                >
-                                  {showDeletePassword ? (
-                                    <EyeOff className="w-4 h-4" />
-                                  ) : (
-                                    <Eye className="w-4 h-4" />
-                                  )}
-                                </button>
+                                {user.hasPassword !== false && (
+                                  <button
+                                    type="button"
+                                    onClick={() => setShowDeletePassword((v) => !v)}
+                                    aria-label={
+                                      showDeletePassword
+                                        ? t('auth.hidePassword')
+                                        : t('auth.showPassword')
+                                    }
+                                    className="absolute right-1.5 top-1/2 -translate-y-1/2 w-9 h-9 rounded-lg flex items-center justify-center text-rose-200/70 hover:text-white"
+                                  >
+                                    {showDeletePassword ? (
+                                      <EyeOff className="w-4 h-4" />
+                                    ) : (
+                                      <Eye className="w-4 h-4" />
+                                    )}
+                                  </button>
+                                )}
                               </div>
                             </div>
                             {deleteError && (

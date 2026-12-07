@@ -1,6 +1,24 @@
-import crypto from 'crypto';
-import express, { type Express, type NextFunction, type Request, type Response } from 'express';
-import { getDb, type DbUserAvatarRow, type DbUserRow } from './db.ts';
+import crypto from 'node:crypto';
+import { and, desc, eq, inArray, lte, ne, or } from 'drizzle-orm';
+import express, {
+  type Express,
+  type NextFunction,
+  type Request,
+  type Response,
+} from 'express';
+import { adminAuth } from '../src/lib/firebase-admin.ts';
+import {
+  db,
+  ensureLegacySqliteImportedOnce,
+  passwordResets,
+  roomMembers,
+  spotifyConnections,
+  userAvatars,
+  users,
+  userSessions,
+  userState,
+  type DbUserRow,
+} from './db.ts';
 import { getMoodPreferences } from './moods.ts';
 import { buildReplaySummaryForUser } from './replay.ts';
 import {
@@ -24,17 +42,17 @@ export interface AuthUser {
   createdAt: number;
   updatedAt: number;
   hasRecoveryKey: boolean;
+  authProvider?: string;
+  hasPassword?: boolean;
 }
 
 export function detectAvatarMimeFromMagicBytes(
   buf: Buffer
 ): 'image/jpeg' | 'image/png' | 'image/webp' | null {
   if (!buf || buf.length < 12 || buf.length > MAX_AVATAR_BYTES) return null;
-  // JPEG: FF D8 FF
   if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
     return 'image/jpeg';
   }
-  // PNG: 89 50 4E 47 0D 0A 1A 0A
   if (
     buf[0] === 0x89 &&
     buf[1] === 0x50 &&
@@ -47,7 +65,6 @@ export function detectAvatarMimeFromMagicBytes(
   ) {
     return 'image/png';
   }
-  // WebP: RIFF....WEBP
   if (
     buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
     buf.subarray(8, 12).toString('ascii') === 'WEBP'
@@ -113,6 +130,7 @@ function hashSecretScrypt(secret: string): string {
 }
 
 function verifySecretScrypt(secret: string, stored: string): boolean {
+  if (!stored) return false;
   const parts = stored.split('$');
   if (parts.length !== 3 || parts[0] !== 'scrypt') return false;
   const [, salt, hexHash] = parts;
@@ -151,17 +169,19 @@ function normalizeRecoveryKeyInput(raw: unknown): string {
 }
 
 function toPublicUser(row: DbUserRow): AuthUser {
-  const avatarUpdatedAt = Number(row.avatar_updated_at || 0);
+  const avatarUpdatedAt = Number(row.avatarUpdatedAt || 0);
   return {
     id: row.id,
     email: row.email,
-    displayName: row.display_name,
-    avatarColor: row.avatar_color,
+    displayName: row.displayName,
+    avatarColor: row.avatarColor,
     hasCustomAvatar: avatarUpdatedAt > 0,
     avatarUpdatedAt,
-    createdAt: row.created_at,
-    updatedAt: row.updated_at,
-    hasRecoveryKey: Boolean(row.recovery_key_hash),
+    createdAt: Number(row.createdAt),
+    updatedAt: Number(row.updatedAt),
+    hasRecoveryKey: Boolean(row.recoveryKeyHash),
+    authProvider: row.authProvider || 'password',
+    hasPassword: Boolean(row.passwordHash),
   };
 }
 
@@ -235,106 +255,237 @@ export function buildAuthCookie(
 }
 
 export function clearAuthCookies(req: Request, res: Response): void {
-  res.append('Set-Cookie', buildAuthCookie('', req, 0, { forcePartitioned: false }));
+  res.append(
+    'Set-Cookie',
+    buildAuthCookie('', req, 0, { forcePartitioned: false })
+  );
   if (isHttpsRequest(req)) {
-    res.append('Set-Cookie', buildAuthCookie('', req, 0, { forcePartitioned: true }));
+    res.append(
+      'Set-Cookie',
+      buildAuthCookie('', req, 0, { forcePartitioned: true })
+    );
   }
 }
 
-function createSessionForUser(userId: string): { token: string; expiresAt: number } {
-  const db = getDb();
+async function createSessionForUser(
+  userId: string
+): Promise<{ token: string; expiresAt: number }> {
   const now = Date.now();
   const token = crypto.randomBytes(32).toString('base64url');
   const tokenHash = sha256Hex(token);
   const sessionId = crypto.randomUUID();
   const expiresAt = now + SESSION_TTL_MS;
 
-  db.prepare('DELETE FROM user_sessions WHERE expires_at <= ?').run(now);
-  db.prepare(
-    `INSERT INTO user_sessions (id, user_id, token_hash, expires_at, created_at, last_seen_at)
-     VALUES (?, ?, ?, ?, ?, ?)`
-  ).run(sessionId, userId, tokenHash, expiresAt, now, now);
+  await db.delete(userSessions).where(lte(userSessions.expiresAt, now));
+  await db.insert(userSessions).values({
+    id: sessionId,
+    userId,
+    tokenHash,
+    expiresAt,
+    createdAt: now,
+    lastSeenAt: now,
+  });
 
   return { token, expiresAt };
 }
 
-function lookupAuthenticatedSession(req: Request): {
+export async function upsertUserFromFirebaseToken(decoded: {
+  uid: string;
+  email?: string;
+  name?: string;
+}): Promise<DbUserRow> {
+  const uid = String(decoded.uid || '').trim();
+  const email = normalizeEmail(decoded.email || `${uid}@firebase.local`);
+  const now = Date.now();
+
+  const existingByUid = await db
+    .select()
+    .from(users)
+    .where(eq(users.uid, uid))
+    .limit(1);
+  if (existingByUid[0]) {
+    const row = existingByUid[0];
+    if (email && email !== row.email && isValidEmail(email)) {
+      const emailOwner = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(and(eq(users.email, email), ne(users.id, row.id)))
+        .limit(1);
+      if (!emailOwner[0]) {
+        const [updated] = await db
+          .update(users)
+          .set({ email, updatedAt: now })
+          .where(eq(users.id, row.id))
+          .returning();
+        if (updated) return updated;
+      }
+    }
+    return row;
+  }
+
+  if (isValidEmail(email)) {
+    const existingByEmail = await db
+      .select()
+      .from(users)
+      .where(eq(users.email, email))
+      .limit(1);
+    if (existingByEmail[0]) {
+      const [linked] = await db
+        .update(users)
+        .set({
+          uid,
+          authProvider: existingByEmail[0].passwordHash ? 'linked' : 'google',
+          updatedAt: now,
+        })
+        .where(eq(users.id, existingByEmail[0].id))
+        .returning();
+      return linked || existingByEmail[0];
+    }
+  }
+
+  const userId = crypto.randomUUID();
+  const displayName = sanitizeDisplayName(decoded.name, email);
+  const avatarColor = pickAvatarColor(email || uid);
+
+  const [created] = await db.transaction(async (tx) => {
+    const inserted = await tx
+      .insert(users)
+      .values({
+        id: userId,
+        uid,
+        authProvider: 'google',
+        email,
+        displayName,
+        passwordHash: '',
+        recoveryKeyHash: '',
+        avatarColor,
+        avatarUpdatedAt: 0,
+        createdAt: now,
+        updatedAt: now,
+      })
+      .returning();
+
+    await tx
+      .insert(userState)
+      .values({ userId, updatedAt: now })
+      .onConflictDoNothing();
+
+    return inserted;
+  });
+
+  return created;
+}
+
+async function lookupAuthenticatedSession(req: Request): Promise<{
   user: AuthUser;
   rawToken: string;
   refreshed: boolean;
-} | null {
+} | null> {
+  await ensureLegacySqliteImportedOnce();
+
   const candidateTokens = parseCookieValuesByName(req, SESSION_COOKIE_NAME).filter(
     (tok) => tok.length >= 16
   );
-  if (candidateTokens.length === 0) {
-    return null;
+
+  if (candidateTokens.length > 0) {
+    const now = Date.now();
+    for (const rawToken of candidateTokens) {
+      const tokenHash = sha256Hex(rawToken);
+      const rows = await db
+        .select({
+          user: users,
+          sessionId: userSessions.id,
+          sessionExpiresAt: userSessions.expiresAt,
+          sessionLastSeenAt: userSessions.lastSeenAt,
+        })
+        .from(userSessions)
+        .innerJoin(users, eq(users.id, userSessions.userId))
+        .where(eq(userSessions.tokenHash, tokenHash))
+        .limit(1);
+
+      const row = rows[0];
+      if (!row) continue;
+      if (Number(row.sessionExpiresAt) <= now) {
+        await db.delete(userSessions).where(eq(userSessions.id, row.sessionId));
+        continue;
+      }
+
+      let refreshed = false;
+      if (now - Number(row.sessionLastSeenAt) > 15 * 60 * 1000) {
+        await db
+          .update(userSessions)
+          .set({
+            lastSeenAt: now,
+            expiresAt: now + SESSION_TTL_MS,
+          })
+          .where(eq(userSessions.id, row.sessionId));
+        refreshed = true;
+      }
+
+      return {
+        user: toPublicUser(row.user),
+        rawToken,
+        refreshed,
+      };
+    }
   }
 
-  const db = getDb();
-  const now = Date.now();
-  for (const rawToken of candidateTokens) {
-    const tokenHash = sha256Hex(rawToken);
-    const row = db
-      .prepare(
-        `SELECT u.*, s.id AS session_id, s.expires_at AS session_expires_at, s.last_seen_at AS session_last_seen_at
-         FROM user_sessions s
-         JOIN users u ON u.id = s.user_id
-         WHERE s.token_hash = ?`
-      )
-      .get(tokenHash) as
-      | (DbUserRow & {
-          session_id: string;
-          session_expires_at: number;
-          session_last_seen_at: number;
-        })
-      | undefined;
-
-    if (!row) continue;
-    if (row.session_expires_at <= now) {
-      db.prepare('DELETE FROM user_sessions WHERE id = ?').run(row.session_id);
-      continue;
+  // Also allow Bearer Firebase ID Token directly on API requests
+  const authHeader = String(req.headers.authorization || '').trim();
+  if (authHeader.startsWith('Bearer ')) {
+    const idToken = authHeader.slice(7).trim();
+    if (idToken.length > 20) {
+      try {
+        const decoded = await adminAuth.verifyIdToken(idToken);
+        const userRow = await upsertUserFromFirebaseToken(decoded);
+        return {
+          user: toPublicUser(userRow),
+          rawToken: '',
+          refreshed: false,
+        };
+      } catch {
+        return null;
+      }
     }
-
-    let refreshed = false;
-    // Sliding refresh every 15 minutes of active usage
-    if (now - row.session_last_seen_at > 15 * 60 * 1000) {
-      db.prepare(
-        'UPDATE user_sessions SET last_seen_at = ?, expires_at = ? WHERE id = ?'
-      ).run(now, now + SESSION_TTL_MS, row.session_id);
-      refreshed = true;
-    }
-
-    return {
-      user: toPublicUser(row),
-      rawToken,
-      refreshed,
-    };
   }
 
   return null;
 }
 
-export function getAuthenticatedUser(req: Request): AuthUser | null {
-  return lookupAuthenticatedSession(req)?.user ?? null;
+export async function getAuthenticatedUser(req: Request): Promise<AuthUser | null> {
+  return (await lookupAuthenticatedSession(req))?.user ?? null;
 }
 
-export function requireAuth(req: Request, res: Response, next: NextFunction): void {
-  const user = getAuthenticatedUser(req);
-  if (!user) {
-    res.status(401).json({
-      error: 'AUTH_REQUIRED',
-      message: 'Please sign in to your VYBE account.',
+export async function requireAuth(
+  req: Request,
+  res: Response,
+  next: NextFunction
+): Promise<void> {
+  try {
+    const user = await getAuthenticatedUser(req);
+    if (!user) {
+      res.status(401).json({
+        error: 'AUTH_REQUIRED',
+        message: 'Please sign in to your VYBE account.',
+      });
+      return;
+    }
+    (req as Request & { authUser?: AuthUser }).authUser = user;
+    next();
+  } catch (err) {
+    console.error(
+      '[VYBE Auth] requireAuth failed:',
+      err instanceof Error ? err.message : String(err)
+    );
+    res.status(500).json({
+      error: 'DATABASE_ERROR',
+      message: 'Authentication service temporarily unavailable.',
     });
-    return;
   }
-  (req as Request & { authUser?: AuthUser }).authUser = user;
-  next();
 }
 
 export function getReqAuthUser(req: Request): AuthUser | null {
-  const cached = (req as Request & { authUser?: AuthUser }).authUser;
-  if (cached) return cached;
-  return getAuthenticatedUser(req);
+  return (req as Request & { authUser?: AuthUser }).authUser ?? null;
 }
 
 // Sliding-window rate limiter for auth endpoints
@@ -351,7 +502,10 @@ function checkAuthRateLimit(
   const valid = existing.filter((ts) => ts > cutoff);
   if (valid.length >= maxRequests) {
     const oldest = valid[0] || now;
-    const retryAfterSec = Math.max(1, Math.ceil((oldest + windowMs - now) / 1000));
+    const retryAfterSec = Math.max(
+      1,
+      Math.ceil((oldest + windowMs - now) / 1000)
+    );
     rateBuckets.set(bucketKey, valid);
     return { allowed: false, retryAfterSec };
   }
@@ -382,7 +536,8 @@ async function sendPasswordResetEmailIfConfigured(params: {
     return { sent: false, configured: false };
   }
   const fromEmail =
-    (process.env.RESEND_FROM_EMAIL || '').trim() || 'VYBE <onboarding@resend.dev>';
+    (process.env.RESEND_FROM_EMAIL || '').trim() ||
+    'VYBE <onboarding@resend.dev>';
 
   try {
     const r = await fetch('https://api.resend.com/emails', {
@@ -413,29 +568,101 @@ export function registerAuthAndAccountRoutes(
     clearLegacySpotifyCookie: (req: Request, res: Response) => void;
   }
 ): void {
-  const { assertAllowedPostOrigin, clearSpotifyCachesForUser, clearLegacySpotifyCookie } =
-    deps;
+  const {
+    assertAllowedPostOrigin,
+    clearSpotifyCachesForUser,
+    clearLegacySpotifyCookie,
+  } = deps;
 
-  app.get('/api/auth/me', (req: Request, res: Response) => {
+  app.get('/api/auth/me', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const sessionInfo = lookupAuthenticatedSession(req);
-    if (!sessionInfo) {
-      res.json({ authenticated: false, user: null });
-      return;
-    }
-    if (sessionInfo.refreshed) {
-      res.setHeader(
-        'Set-Cookie',
-        buildAuthCookie(sessionInfo.rawToken, req, Math.floor(SESSION_TTL_MS / 1000))
+    try {
+      const sessionInfo = await lookupAuthenticatedSession(req);
+      if (!sessionInfo) {
+        res.json({ authenticated: false, user: null });
+        return;
+      }
+      if (sessionInfo.refreshed && sessionInfo.rawToken) {
+        res.setHeader(
+          'Set-Cookie',
+          buildAuthCookie(
+            sessionInfo.rawToken,
+            req,
+            Math.floor(SESSION_TTL_MS / 1000)
+          )
+        );
+      }
+      res.json({ authenticated: true, user: sessionInfo.user });
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] GET /api/auth/me failed:',
+        err instanceof Error ? err.message : String(err)
       );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Unable to check authentication session.',
+      });
     }
-    res.json({ authenticated: true, user: sessionInfo.user });
   });
 
-  app.post('/api/auth/register', (req: Request, res: Response) => {
+  app.post('/api/auth/firebase', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const authHeader = String(req.headers.authorization || '').trim();
+    const bodyToken =
+      typeof (req.body as { idToken?: unknown } | undefined)?.idToken === 'string'
+        ? (req.body as { idToken: string }).idToken.trim()
+        : '';
+    const idToken = authHeader.startsWith('Bearer ')
+      ? authHeader.slice(7).trim()
+      : bodyToken;
+
+    if (!idToken) {
+      res.status(400).json({
+        error: 'MISSING_TOKEN',
+        message: 'Google authentication token is required.',
+      });
+      return;
+    }
+
+    try {
+      await ensureLegacySqliteImportedOnce();
+      const decoded = await adminAuth.verifyIdToken(idToken);
+      const userRow = await upsertUserFromFirebaseToken(decoded);
+      const { token } = await createSessionForUser(userRow.id);
+      res.setHeader(
+        'Set-Cookie',
+        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
+      );
+      clearLegacySpotifyCookie(req, res);
+      res.json({
+        authenticated: true,
+        user: toPublicUser(userRow),
+      });
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] POST /api/auth/firebase failed:',
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(401).json({
+        error: 'INVALID_FIREBASE_TOKEN',
+        message: 'Could not verify Google authentication token.',
+      });
+    }
+  });
+
+  app.post('/api/auth/register', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
 
@@ -470,67 +697,85 @@ export function registerAuthAndAccountRoutes(
       return;
     }
 
-    const displayName = sanitizeDisplayName(body.displayName, email);
-    const db = getDb();
+    try {
+      await ensureLegacySqliteImportedOnce();
+      const displayName = sanitizeDisplayName(body.displayName, email);
 
-    const existing = db
-      .prepare('SELECT id FROM users WHERE email = ?')
-      .get(email) as { id: string } | undefined;
-    if (existing) {
-      res.status(409).json({
-        error: 'EMAIL_EXISTS',
-        message: 'An account with this email already exists.',
+      const existing = await db
+        .select({ id: users.id })
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+      if (existing[0]) {
+        res.status(409).json({
+          error: 'EMAIL_EXISTS',
+          message: 'An account with this email already exists.',
+        });
+        return;
+      }
+
+      const now = Date.now();
+      const userId = crypto.randomUUID();
+      const passwordHash = hashSecretScrypt(String(body.password));
+      const recoveryKey = generateRecoveryKey();
+      const recoveryKeyHash = hashSecretScrypt(recoveryKey);
+      const avatarColor = pickAvatarColor(email);
+
+      const [userRow] = await db.transaction(async (tx) => {
+        const inserted = await tx
+          .insert(users)
+          .values({
+            id: userId,
+            authProvider: 'password',
+            email,
+            displayName,
+            passwordHash,
+            recoveryKeyHash,
+            avatarColor,
+            avatarUpdatedAt: 0,
+            createdAt: now,
+            updatedAt: now,
+          })
+          .returning();
+
+        await tx.insert(userState).values({
+          userId,
+          updatedAt: now,
+        });
+
+        return inserted;
       });
-      return;
+
+      const { token } = await createSessionForUser(userId);
+      res.setHeader(
+        'Set-Cookie',
+        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
+      );
+      clearLegacySpotifyCookie(req, res);
+
+      res.status(201).json({
+        authenticated: true,
+        user: toPublicUser(userRow),
+        recoveryKey,
+      });
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] POST /api/auth/register failed:',
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Could not create account right now.',
+      });
     }
-
-    const now = Date.now();
-    const userId = crypto.randomUUID();
-    const passwordHash = hashSecretScrypt(String(body.password));
-    const recoveryKey = generateRecoveryKey();
-    const recoveryKeyHash = hashSecretScrypt(recoveryKey);
-    const avatarColor = pickAvatarColor(email);
-
-    db.prepare(
-      `INSERT INTO users (id, email, display_name, password_hash, recovery_key_hash, avatar_color, created_at, updated_at)
-       VALUES (?, ?, ?, ?, ?, ?, ?, ?)`
-    ).run(
-      userId,
-      email,
-      displayName,
-      passwordHash,
-      recoveryKeyHash,
-      avatarColor,
-      now,
-      now
-    );
-
-    db.prepare(
-      `INSERT INTO user_state (user_id, updated_at) VALUES (?, ?)`
-    ).run(userId, now);
-
-    const { token } = createSessionForUser(userId);
-    const userRow = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(userId) as unknown as DbUserRow;
-
-    res.setHeader(
-      'Set-Cookie',
-      buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-    );
-    clearLegacySpotifyCookie(req, res);
-
-    res.status(201).json({
-      authenticated: true,
-      user: toPublicUser(userRow),
-      recoveryKey,
-    });
   });
 
-  app.post('/api/auth/login', (req: Request, res: Response) => {
+  app.post('/api/auth/login', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
 
@@ -549,12 +794,17 @@ export function registerAuthAndAccountRoutes(
       return;
     }
     if (email) {
-      const emailLimit = checkAuthRateLimit(`login:em:${email}`, 12, 10 * 60 * 1000);
+      const emailLimit = checkAuthRateLimit(
+        `login:em:${email}`,
+        12,
+        10 * 60 * 1000
+      );
       if (!emailLimit.allowed) {
         res.setHeader('Retry-After', String(emailLimit.retryAfterSec));
         res.status(429).json({
           error: 'RATE_LIMITED',
-          message: 'Too many login attempts for this account. Please wait and try again.',
+          message:
+            'Too many login attempts for this account. Please wait and try again.',
         });
         return;
       }
@@ -568,50 +818,69 @@ export function registerAuthAndAccountRoutes(
       return;
     }
 
-    const db = getDb();
-    const row = db
-      .prepare('SELECT * FROM users WHERE email = ?')
-      .get(email) as DbUserRow | undefined;
+    try {
+      await ensureLegacySqliteImportedOnce();
+      const rows = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+      const row = rows[0];
 
-    if (!row || !verifySecretScrypt(password, row.password_hash)) {
-      res.status(401).json({
-        error: 'INVALID_CREDENTIALS',
-        message: 'Incorrect email or password.',
+      if (!row || !verifySecretScrypt(password, row.passwordHash)) {
+        res.status(401).json({
+          error: 'INVALID_CREDENTIALS',
+          message: 'Incorrect email or password.',
+        });
+        return;
+      }
+
+      const { token } = await createSessionForUser(row.id);
+      res.setHeader(
+        'Set-Cookie',
+        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
+      );
+      clearLegacySpotifyCookie(req, res);
+
+      res.json({
+        authenticated: true,
+        user: toPublicUser(row),
       });
-      return;
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] POST /api/auth/login failed:',
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Unable to complete login right now.',
+      });
     }
-
-    const { token } = createSessionForUser(row.id);
-    res.setHeader(
-      'Set-Cookie',
-      buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-    );
-    clearLegacySpotifyCookie(req, res);
-
-    res.json({
-      authenticated: true,
-      user: toPublicUser(row),
-    });
   });
 
-  app.post('/api/auth/logout', (req: Request, res: Response) => {
+  app.post('/api/auth/logout', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
 
-    const candidateTokens = parseCookieValuesByName(req, SESSION_COOKIE_NAME);
-    const user = getAuthenticatedUser(req);
-    if (user) {
-      clearSpotifyCachesForUser(user.id);
-    }
-    if (candidateTokens.length > 0) {
-      const db = getDb();
-      const stmt = db.prepare('DELETE FROM user_sessions WHERE token_hash = ?');
-      for (const tok of candidateTokens) {
-        stmt.run(sha256Hex(tok));
+    try {
+      const candidateTokens = parseCookieValuesByName(req, SESSION_COOKIE_NAME);
+      const user = await getAuthenticatedUser(req);
+      if (user) {
+        clearSpotifyCachesForUser(user.id);
       }
+      if (candidateTokens.length > 0) {
+        const hashes = candidateTokens.map(sha256Hex);
+        await db
+          .delete(userSessions)
+          .where(inArray(userSessions.tokenHash, hashes));
+      }
+    } catch {
+      // Non-fatal logout cleanup
     }
 
     clearAuthCookies(req, res);
@@ -622,7 +891,9 @@ export function registerAuthAndAccountRoutes(
   app.post('/api/auth/forgot-password', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
 
@@ -648,11 +919,6 @@ export function registerAuthAndAccountRoutes(
     }
 
     const emailConfigured = Boolean((process.env.RESEND_API_KEY || '').trim());
-    const db = getDb();
-    const user = db
-      .prepare('SELECT * FROM users WHERE email = ?')
-      .get(email) as DbUserRow | undefined;
-
     if (!emailConfigured) {
       res.json({
         ok: true,
@@ -664,45 +930,74 @@ export function registerAuthAndAccountRoutes(
       return;
     }
 
-    if (user) {
-      const now = Date.now();
-      const resetToken = crypto.randomBytes(24).toString('base64url');
-      const tokenHash = sha256Hex(resetToken);
-      db.prepare('DELETE FROM password_resets WHERE expires_at <= ? OR user_id = ?').run(
-        now,
-        user.id
+    try {
+      const found = await db
+        .select()
+        .from(users)
+        .where(eq(users.email, email))
+        .limit(1);
+      const user = found[0];
+
+      if (user) {
+        const now = Date.now();
+        const resetToken = crypto.randomBytes(24).toString('base64url');
+        const tokenHash = sha256Hex(resetToken);
+        await db
+          .delete(passwordResets)
+          .where(
+            or(
+              lte(passwordResets.expiresAt, now),
+              eq(passwordResets.userId, user.id)
+            )
+          );
+        await db.insert(passwordResets).values({
+          id: crypto.randomUUID(),
+          userId: user.id,
+          tokenHash,
+          expiresAt: now + RESET_TOKEN_TTL_MS,
+          createdAt: now,
+        });
+
+        const baseUrl =
+          (process.env.APP_URL || '').trim() ||
+          `${isHttpsRequest(req) ? 'https' : 'http'}://${
+            req.get('host') || 'localhost:3000'
+          }`;
+        const resetUrl = `${baseUrl.replace(/\/+$/, '')}/?resetToken=${encodeURIComponent(resetToken)}`;
+
+        await sendPasswordResetEmailIfConfigured({
+          toEmail: user.email,
+          displayName: user.displayName,
+          resetUrl,
+          resetToken,
+        });
+      }
+
+      res.json({
+        ok: true,
+        emailConfigured: true,
+        canResetWithRecoveryKey: true,
+        message:
+          'If an account exists for that email, a password reset link and code have been sent. You can also reset directly using your Backup Recovery Key.',
+      });
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] POST /api/auth/forgot-password failed:',
+        err instanceof Error ? err.message : String(err)
       );
-      db.prepare(
-        `INSERT INTO password_resets (id, user_id, token_hash, expires_at, created_at)
-         VALUES (?, ?, ?, ?, ?)`
-      ).run(crypto.randomUUID(), user.id, tokenHash, now + RESET_TOKEN_TTL_MS, now);
-
-      const baseUrl =
-        (process.env.APP_URL || '').trim() ||
-        `${isHttpsRequest(req) ? 'https' : 'http'}://${req.get('host') || 'localhost:3000'}`;
-      const resetUrl = `${baseUrl.replace(/\/+$/, '')}/?resetToken=${encodeURIComponent(resetToken)}`;
-
-      await sendPasswordResetEmailIfConfigured({
-        toEmail: user.email,
-        displayName: user.display_name,
-        resetUrl,
-        resetToken,
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Unable to initiate password recovery right now.',
       });
     }
-
-    res.json({
-      ok: true,
-      emailConfigured: true,
-      canResetWithRecoveryKey: true,
-      message:
-        'If an account exists for that email, a password reset link and code have been sent. You can also reset directly using your Backup Recovery Key.',
-    });
   });
 
-  app.post('/api/auth/reset-password', (req: Request, res: Response) => {
+  app.post('/api/auth/reset-password', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
 
@@ -730,203 +1025,255 @@ export function registerAuthAndAccountRoutes(
       return;
     }
 
-    const db = getDb();
-    const now = Date.now();
-    const resetTokenRaw = typeof body.resetToken === 'string' ? body.resetToken.trim() : '';
-    const recoveryKeyInput = normalizeRecoveryKeyInput(body.recoveryKey);
-    const email = normalizeEmail(body.email);
+    try {
+      const now = Date.now();
+      const resetTokenRaw =
+        typeof body.resetToken === 'string' ? body.resetToken.trim() : '';
+      const recoveryKeyInput = normalizeRecoveryKeyInput(body.recoveryKey);
+      const email = normalizeEmail(body.email);
 
-    let targetUser: DbUserRow | undefined;
+      let targetUser: DbUserRow | undefined;
 
-    if (resetTokenRaw) {
-      const resetRow = db
-        .prepare(
-          `SELECT r.id AS reset_id, r.expires_at, r.used_at, u.*
-           FROM password_resets r
-           JOIN users u ON u.id = r.user_id
-           WHERE r.token_hash = ?`
-        )
-        .get(sha256Hex(resetTokenRaw)) as
-        | (DbUserRow & { reset_id: string; expires_at: number; used_at: number | null })
-        | undefined;
-
-      if (!resetRow || resetRow.used_at !== null || resetRow.expires_at <= now) {
+      if (resetTokenRaw) {
+        const rows = await db
+          .select({
+            resetId: passwordResets.id,
+            expiresAt: passwordResets.expiresAt,
+            usedAt: passwordResets.usedAt,
+            user: users,
+          })
+          .from(passwordResets)
+          .innerJoin(users, eq(users.id, passwordResets.userId))
+          .where(eq(passwordResets.tokenHash, sha256Hex(resetTokenRaw)))
+          .limit(1);
+        const resetRow = rows[0];
+        if (
+          !resetRow ||
+          resetRow.usedAt !== null ||
+          Number(resetRow.expiresAt) <= now
+        ) {
+          res.status(400).json({
+            error: 'INVALID_RESET_TOKEN',
+            message: 'Password reset code is invalid or expired.',
+          });
+          return;
+        }
+        await db
+          .update(passwordResets)
+          .set({ usedAt: now })
+          .where(eq(passwordResets.id, resetRow.resetId));
+        targetUser = resetRow.user;
+      } else if (recoveryKeyInput && isValidEmail(email)) {
+        const candidates = await db
+          .select()
+          .from(users)
+          .where(eq(users.email, email))
+          .limit(1);
+        const candidate = candidates[0];
+        if (
+          !candidate ||
+          !verifySecretScrypt(recoveryKeyInput, candidate.recoveryKeyHash)
+        ) {
+          res.status(401).json({
+            error: 'INVALID_RECOVERY_KEY',
+            message: 'Email or Backup Recovery Key is incorrect.',
+          });
+          return;
+        }
+        targetUser = candidate;
+      } else {
         res.status(400).json({
-          error: 'INVALID_RESET_TOKEN',
-          message: 'Password reset code is invalid or expired.',
+          error: 'MISSING_RECOVERY_PROOF',
+          message:
+            'Provide your email and Backup Recovery Key (or email reset code).',
         });
         return;
       }
-      db.prepare('UPDATE password_resets SET used_at = ? WHERE id = ?').run(
-        now,
-        resetRow.reset_id
-      );
-      targetUser = resetRow;
-    } else if (recoveryKeyInput && isValidEmail(email)) {
-      const candidate = db
-        .prepare('SELECT * FROM users WHERE email = ?')
-        .get(email) as DbUserRow | undefined;
-      if (
-        !candidate ||
-        !verifySecretScrypt(recoveryKeyInput, candidate.recovery_key_hash)
-      ) {
-        res.status(401).json({
-          error: 'INVALID_RECOVERY_KEY',
-          message: 'Email or Backup Recovery Key is incorrect.',
-        });
-        return;
-      }
-      targetUser = candidate;
-    } else {
-      res.status(400).json({
-        error: 'MISSING_RECOVERY_PROOF',
-        message: 'Provide your email and Backup Recovery Key (or email reset code).',
+
+      const newPasswordHash = hashSecretScrypt(String(body.newPassword));
+      const newRecoveryKey = generateRecoveryKey();
+      const newRecoveryKeyHash = hashSecretScrypt(newRecoveryKey);
+
+      const [updatedRow] = await db.transaction(async (tx) => {
+        const updated = await tx
+          .update(users)
+          .set({
+            passwordHash: newPasswordHash,
+            recoveryKeyHash: newRecoveryKeyHash,
+            authProvider: targetUser!.uid ? 'linked' : 'password',
+            updatedAt: now,
+          })
+          .where(eq(users.id, targetUser!.id))
+          .returning();
+
+        await tx
+          .delete(userSessions)
+          .where(eq(userSessions.userId, targetUser!.id));
+        return updated;
       });
-      return;
+
+      const { token } = await createSessionForUser(targetUser.id);
+      res.setHeader(
+        'Set-Cookie',
+        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
+      );
+
+      res.json({
+        ok: true,
+        authenticated: true,
+        user: toPublicUser(updatedRow),
+        recoveryKey: newRecoveryKey,
+      });
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] POST /api/auth/reset-password failed:',
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Could not reset password right now.',
+      });
     }
-
-    const newPasswordHash = hashSecretScrypt(String(body.newPassword));
-    const newRecoveryKey = generateRecoveryKey();
-    const newRecoveryKeyHash = hashSecretScrypt(newRecoveryKey);
-
-    db.prepare(
-      `UPDATE users SET password_hash = ?, recovery_key_hash = ?, updated_at = ? WHERE id = ?`
-    ).run(newPasswordHash, newRecoveryKeyHash, now, targetUser.id);
-
-    // Revoke older sessions for security, then issue fresh session
-    db.prepare('DELETE FROM user_sessions WHERE user_id = ?').run(targetUser.id);
-    const { token } = createSessionForUser(targetUser.id);
-    const updatedRow = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(targetUser.id) as unknown as DbUserRow;
-
-    res.setHeader(
-      'Set-Cookie',
-      buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-    );
-
-    res.json({
-      ok: true,
-      authenticated: true,
-      user: toPublicUser(updatedRow),
-      recoveryKey: newRecoveryKey,
-    });
   });
 
-  app.patch('/api/account/profile', requireAuth, (req: Request, res: Response) => {
+  app.patch('/api/account/profile', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
 
     const authUser = getReqAuthUser(req)!;
-    const db = getDb();
-    const currentRow = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(authUser.id) as DbUserRow | undefined;
-    if (!currentRow) {
-      res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Account not found.' });
-      return;
-    }
-
-    const body = (req.body || {}) as {
-      displayName?: unknown;
-      email?: unknown;
-      avatarColor?: unknown;
-      currentPassword?: unknown;
-      newPassword?: unknown;
-      regenerateRecoveryKey?: unknown;
-    };
-
-    const nextDisplayName =
-      body.displayName !== undefined
-        ? sanitizeDisplayName(body.displayName, currentRow.email)
-        : currentRow.display_name;
-
-    let nextAvatarColor = currentRow.avatar_color;
-    if (typeof body.avatarColor === 'string') {
-      const candidateColor = body.avatarColor.trim().toUpperCase();
-      const matched = AVATAR_COLORS.find((c) => c.toUpperCase() === candidateColor);
-      if (matched) {
-        nextAvatarColor = matched;
-      }
-    }
-
-    let nextEmail = currentRow.email;
-    if (body.email !== undefined) {
-      const candidateEmail = normalizeEmail(body.email);
-      if (!isValidEmail(candidateEmail)) {
-        res.status(400).json({
-          error: 'INVALID_EMAIL',
-          message: 'Please enter a valid email address.',
-        });
+    try {
+      const found = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, authUser.id))
+        .limit(1);
+      const currentRow = found[0];
+      if (!currentRow) {
+        res
+          .status(404)
+          .json({ error: 'USER_NOT_FOUND', message: 'Account not found.' });
         return;
       }
-      if (candidateEmail !== currentRow.email.toLowerCase()) {
-        const conflict = db
-          .prepare('SELECT id FROM users WHERE email = ? AND id != ?')
-          .get(candidateEmail, currentRow.id) as { id: string } | undefined;
-        if (conflict) {
-          res.status(409).json({
-            error: 'EMAIL_EXISTS',
-            message: 'Another account already uses this email.',
+
+      const body = (req.body || {}) as {
+        displayName?: unknown;
+        email?: unknown;
+        avatarColor?: unknown;
+        currentPassword?: unknown;
+        newPassword?: unknown;
+        regenerateRecoveryKey?: unknown;
+      };
+
+      const nextDisplayName =
+        body.displayName !== undefined
+          ? sanitizeDisplayName(body.displayName, currentRow.email)
+          : currentRow.displayName;
+
+      let nextAvatarColor = currentRow.avatarColor;
+      if (typeof body.avatarColor === 'string') {
+        const candidateColor = body.avatarColor.trim().toUpperCase();
+        const matched = AVATAR_COLORS.find(
+          (c) => c.toUpperCase() === candidateColor
+        );
+        if (matched) {
+          nextAvatarColor = matched;
+        }
+      }
+
+      let nextEmail = currentRow.email;
+      if (body.email !== undefined) {
+        const candidateEmail = normalizeEmail(body.email);
+        if (!isValidEmail(candidateEmail)) {
+          res.status(400).json({
+            error: 'INVALID_EMAIL',
+            message: 'Please enter a valid email address.',
           });
           return;
         }
-        nextEmail = candidateEmail;
+        if (candidateEmail !== currentRow.email.toLowerCase()) {
+          const conflict = await db
+            .select({ id: users.id })
+            .from(users)
+            .where(
+              and(eq(users.email, candidateEmail), ne(users.id, currentRow.id))
+            )
+            .limit(1);
+          if (conflict[0]) {
+            res.status(409).json({
+              error: 'EMAIL_EXISTS',
+              message: 'Another account already uses this email.',
+            });
+            return;
+          }
+          nextEmail = candidateEmail;
+        }
       }
-    }
 
-    let nextPasswordHash = currentRow.password_hash;
-    if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
-      const curPw = typeof body.currentPassword === 'string' ? body.currentPassword : '';
-      if (!verifySecretScrypt(curPw, currentRow.password_hash)) {
-        res.status(401).json({
-          error: 'INVALID_PASSWORD',
-          message: 'Current password is incorrect.',
-        });
-        return;
+      let nextPasswordHash = currentRow.passwordHash;
+      let nextAuthProvider = currentRow.authProvider;
+      if (typeof body.newPassword === 'string' && body.newPassword.length > 0) {
+        if (currentRow.passwordHash) {
+          const curPw =
+            typeof body.currentPassword === 'string' ? body.currentPassword : '';
+          if (!verifySecretScrypt(curPw, currentRow.passwordHash)) {
+            res.status(401).json({
+              error: 'INVALID_PASSWORD',
+              message: 'Current password is incorrect.',
+            });
+            return;
+          }
+        }
+        const pwErr = validatePassword(body.newPassword);
+        if (pwErr) {
+          res.status(400).json({ error: 'INVALID_PASSWORD', message: pwErr });
+          return;
+        }
+        nextPasswordHash = hashSecretScrypt(body.newPassword);
+        nextAuthProvider = currentRow.uid ? 'linked' : 'password';
       }
-      const pwErr = validatePassword(body.newPassword);
-      if (pwErr) {
-        res.status(400).json({ error: 'INVALID_PASSWORD', message: pwErr });
-        return;
+
+      let issuedRecoveryKey: string | undefined;
+      let nextRecoveryKeyHash = currentRow.recoveryKeyHash;
+      if (body.regenerateRecoveryKey === true) {
+        issuedRecoveryKey = generateRecoveryKey();
+        nextRecoveryKeyHash = hashSecretScrypt(issuedRecoveryKey);
       }
-      nextPasswordHash = hashSecretScrypt(body.newPassword);
+
+      const now = Date.now();
+      const [updatedRow] = await db
+        .update(users)
+        .set({
+          displayName: nextDisplayName,
+          email: nextEmail,
+          avatarColor: nextAvatarColor,
+          passwordHash: nextPasswordHash,
+          recoveryKeyHash: nextRecoveryKeyHash,
+          authProvider: nextAuthProvider,
+          updatedAt: now,
+        })
+        .where(eq(users.id, currentRow.id))
+        .returning();
+
+      res.json({
+        ok: true,
+        user: toPublicUser(updatedRow),
+        ...(issuedRecoveryKey ? { recoveryKey: issuedRecoveryKey } : {}),
+      });
+    } catch (err) {
+      console.error(
+        `[VYBE Auth] PATCH /api/account/profile failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Could not update profile right now.',
+      });
     }
-
-    let issuedRecoveryKey: string | undefined;
-    let nextRecoveryKeyHash = currentRow.recovery_key_hash;
-    if (body.regenerateRecoveryKey === true) {
-      issuedRecoveryKey = generateRecoveryKey();
-      nextRecoveryKeyHash = hashSecretScrypt(issuedRecoveryKey);
-    }
-
-    const now = Date.now();
-    db.prepare(
-      `UPDATE users
-       SET display_name = ?, email = ?, avatar_color = ?, password_hash = ?, recovery_key_hash = ?, updated_at = ?
-       WHERE id = ?`
-    ).run(
-      nextDisplayName,
-      nextEmail,
-      nextAvatarColor,
-      nextPasswordHash,
-      nextRecoveryKeyHash,
-      now,
-      currentRow.id
-    );
-
-    const updatedRow = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(currentRow.id) as unknown as DbUserRow;
-
-    res.json({
-      ok: true,
-      user: toPublicUser(updatedRow),
-      ...(issuedRecoveryKey ? { recoveryKey: issuedRecoveryKey } : {}),
-    });
   });
 
   const rawAvatarParser = express.raw({
@@ -938,10 +1285,12 @@ export function registerAuthAndAccountRoutes(
     '/api/account/avatar',
     requireAuth,
     rawAvatarParser,
-    (req: Request, res: Response) => {
+    async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
       if (!assertAllowedPostOrigin(req)) {
-        res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
         return;
       }
 
@@ -971,35 +1320,41 @@ export function registerAuthAndAccountRoutes(
         return;
       }
 
-      const db = getDb();
       const now = Date.now();
-      let txOpen = false;
       try {
-        db.exec('BEGIN IMMEDIATE');
-        txOpen = true;
-        db.prepare(
-          `INSERT INTO user_avatars (user_id, mime_type, image_data, byte_size, updated_at)
-           VALUES (?, ?, ?, ?, ?)
-           ON CONFLICT(user_id) DO UPDATE SET
-             mime_type = excluded.mime_type,
-             image_data = excluded.image_data,
-             byte_size = excluded.byte_size,
-             updated_at = excluded.updated_at`
-        ).run(authUser.id, detectedMime, req.body, req.body.length, now);
+        const updatedRow = await db.transaction(async (tx) => {
+          await tx
+            .insert(userAvatars)
+            .values({
+              userId: authUser.id,
+              mimeType: detectedMime,
+              imageData: req.body as Buffer,
+              byteSize: (req.body as Buffer).length,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: userAvatars.userId,
+              set: {
+                mimeType: detectedMime,
+                imageData: req.body as Buffer,
+                byteSize: (req.body as Buffer).length,
+                updatedAt: now,
+              },
+            });
 
-        db.prepare(
-          'UPDATE users SET avatar_updated_at = ?, updated_at = ? WHERE id = ?'
-        ).run(now, now, authUser.id);
-        db.exec('COMMIT');
-        txOpen = false;
+          const [u] = await tx
+            .update(users)
+            .set({ avatarUpdatedAt: now, updatedAt: now })
+            .where(eq(users.id, authUser.id))
+            .returning();
+          return u;
+        });
+
+        res.json({
+          ok: true,
+          user: toPublicUser(updatedRow),
+        });
       } catch (err) {
-        if (txOpen) {
-          try {
-            db.exec('ROLLBACK');
-          } catch {
-            // Ignore rollback error
-          }
-        }
         console.error(
           `[VYBE Avatar] PUT /api/account/avatar failed for user=${authUser.id}:`,
           err instanceof Error ? err.message : String(err)
@@ -1008,43 +1363,37 @@ export function registerAuthAndAccountRoutes(
           error: 'DATABASE_ERROR',
           message: 'Failed to save profile photo right now.',
         });
-        return;
       }
+    }
+  );
 
-      const updatedRow = db
-        .prepare('SELECT * FROM users WHERE id = ?')
-        .get(authUser.id) as unknown as DbUserRow;
+  app.delete('/api/account/avatar', requireAuth, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const authUser = getReqAuthUser(req)!;
+    const now = Date.now();
+    try {
+      const updatedRow = await db.transaction(async (tx) => {
+        await tx.delete(userAvatars).where(eq(userAvatars.userId, authUser.id));
+        const [u] = await tx
+          .update(users)
+          .set({ avatarUpdatedAt: 0, updatedAt: now })
+          .where(eq(users.id, authUser.id))
+          .returning();
+        return u;
+      });
 
       res.json({
         ok: true,
         user: toPublicUser(updatedRow),
       });
-    }
-  );
-
-  app.delete('/api/account/avatar', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-
-    const authUser = getReqAuthUser(req)!;
-    const db = getDb();
-    const now = Date.now();
-    db.exec('BEGIN IMMEDIATE');
-    try {
-      db.prepare('DELETE FROM user_avatars WHERE user_id = ?').run(authUser.id);
-      db.prepare(
-        'UPDATE users SET avatar_updated_at = 0, updated_at = ? WHERE id = ?'
-      ).run(now, authUser.id);
-      db.exec('COMMIT');
     } catch (err) {
-      try {
-        db.exec('ROLLBACK');
-      } catch {
-        // Ignore rollback error
-      }
       console.error(
         `[VYBE Avatar] DELETE /api/account/avatar failed for user=${authUser.id}:`,
         err instanceof Error ? err.message : String(err)
@@ -1053,135 +1402,221 @@ export function registerAuthAndAccountRoutes(
         error: 'DATABASE_ERROR',
         message: 'Failed to remove profile photo right now.',
       });
+    }
+  });
+
+  const serveAvatar = async (
+    req: Request,
+    res: Response,
+    allowRoomCoMembers: boolean
+  ) => {
+    const authUser = getReqAuthUser(req)!;
+    const requestedId = String(req.params.userId || '').trim();
+    if (!requestedId) {
+      res.status(400).end();
       return;
     }
 
-    const updatedRow = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(authUser.id) as unknown as DbUserRow;
-
-    res.json({
-      ok: true,
-      user: toPublicUser(updatedRow),
-    });
-  });
-
-  app.get(
-    '/api/account/avatar/:userId',
-    requireAuth,
-    (req: Request, res: Response) => {
-      const authUser = getReqAuthUser(req)!;
-      const requestedId = String(req.params.userId || '').trim();
-      if (!requestedId || requestedId !== authUser.id) {
-        res.status(403).json({
-          error: 'FORBIDDEN',
-          message: 'You can only access your own profile photo.',
-        });
-        return;
+    let allowed = requestedId === authUser.id;
+    if (!allowed && allowRoomCoMembers) {
+      const viewerRooms = await db
+        .select({ roomId: roomMembers.roomId })
+        .from(roomMembers)
+        .where(eq(roomMembers.userId, authUser.id));
+      const viewerRoomIds = viewerRooms.map((r) => r.roomId);
+      if (viewerRoomIds.length > 0) {
+        const shared = await db
+          .select({ userId: roomMembers.userId })
+          .from(roomMembers)
+          .where(
+            and(
+              eq(roomMembers.userId, requestedId),
+              inArray(roomMembers.roomId, viewerRoomIds)
+            )
+          )
+          .limit(1);
+        allowed = Boolean(shared[0]);
       }
-
-      const db = getDb();
-      const row = db
-        .prepare(
-          'SELECT mime_type, image_data, updated_at FROM user_avatars WHERE user_id = ?'
-        )
-        .get(authUser.id) as
-        | Pick<DbUserAvatarRow, 'mime_type' | 'image_data' | 'updated_at'>
-        | undefined;
-
-      if (!row || !row.image_data) {
-        res.status(404).end();
-        return;
-      }
-
-      res.setHeader('Content-Type', row.mime_type);
-      res.setHeader('X-Content-Type-Options', 'nosniff');
-      res.setHeader(
-        'Cache-Control',
-        req.query.v ? 'private, max-age=3600' : 'no-store'
-      );
-      res.send(Buffer.from(row.image_data));
-    }
-  );
-
-  app.get('/api/account/export', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    const authUser = getReqAuthUser(req)!;
-    const db = getDb();
-    const stateRow = db
-      .prepare('SELECT * FROM user_state WHERE user_id = ?')
-      .get(authUser.id) as Record<string, unknown> | undefined;
-    const spRow = db
-      .prepare(
-        'SELECT spotify_user_id, display_name, product, country, scope, updated_at FROM spotify_connections WHERE user_id = ?'
-      )
-      .get(authUser.id) as Record<string, unknown> | undefined;
-
-    const dataSummary = getUserStateSummary(authUser.id);
-    void stateRow;
-
-    res.json({
-      exportedAt: new Date().toISOString(),
-      account: {
-        id: authUser.id,
-        email: authUser.email,
-        displayName: authUser.displayName,
-        createdAt: authUser.createdAt,
-        updatedAt: authUser.updatedAt,
-      },
-      spotifyConnection: spRow
-        ? {
-            connected: true,
-            spotifyUserId: spRow.spotify_user_id,
-            displayName: spRow.display_name,
-            product: spRow.product,
-            country: spRow.country,
-            scope: spRow.scope,
-            updatedAt: spRow.updated_at,
-          }
-        : { connected: false },
-      libraryAndPreferences: {
-        settings: parseJsonSafe(dataSummary.rawSettings, null),
-        favorites: parseJsonSafe(dataSummary.rawFavorites, []),
-        savedAlbums: parseJsonSafe(dataSummary.rawSavedAlbums, []),
-        playlists: parseJsonSafe(dataSummary.rawPlaylists, []),
-        lyricsOverrides: parseJsonSafe(dataSummary.rawLyricsOverrides, {}),
-        metadataOverrides: parseJsonSafe(dataSummary.rawMetadataOverrides, {}),
-        playlistUsage: getPlaylistUsageMapForUser(authUser.id),
-        moodPreferences: getMoodPreferences(authUser.id),
-      },
-      replaySummary: buildReplaySummaryForUser(authUser.id, { range: 'all' }),
-    });
-  });
-
-  app.delete('/api/account', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
     }
 
-    const authUser = getReqAuthUser(req)!;
-    const body = (req.body || {}) as { password?: unknown };
-    const password = typeof body.password === 'string' ? body.password : '';
-    const db = getDb();
-    const row = db
-      .prepare('SELECT * FROM users WHERE id = ?')
-      .get(authUser.id) as DbUserRow | undefined;
-
-    if (!row || !verifySecretScrypt(password, row.password_hash)) {
-      res.status(401).json({
-        error: 'INVALID_PASSWORD',
-        message: 'Confirm your current password to permanently delete your account.',
+    if (!allowed) {
+      res.status(403).json({
+        error: 'FORBIDDEN',
+        message: 'You can only access authorized profile photos.',
       });
       return;
     }
 
-    clearSpotifyCachesForUser(authUser.id);
-    db.prepare('DELETE FROM users WHERE id = ?').run(authUser.id);
+    const rows = await db
+      .select({
+        mimeType: userAvatars.mimeType,
+        imageData: userAvatars.imageData,
+        updatedAt: userAvatars.updatedAt,
+      })
+      .from(userAvatars)
+      .where(eq(userAvatars.userId, requestedId))
+      .limit(1);
+    const row = rows[0];
 
-    clearAuthCookies(req, res);
-    clearLegacySpotifyCookie(req, res);
-    res.json({ ok: true });
+    if (!row || !row.imageData) {
+      res.status(404).end();
+      return;
+    }
+
+    res.setHeader('Content-Type', row.mimeType);
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.setHeader(
+      'Cache-Control',
+      req.query.v ? 'private, max-age=3600' : 'no-store'
+    );
+    res.send(Buffer.from(row.imageData));
+  };
+
+  app.get('/api/account/avatar/:userId', requireAuth, async (req: Request, res: Response) => {
+    try {
+      await serveAvatar(req, res, false);
+    } catch {
+      res.status(500).end();
+    }
+  });
+
+  app.get('/api/auth/avatar/:userId', requireAuth, async (req: Request, res: Response) => {
+    try {
+      await serveAvatar(req, res, true);
+    } catch {
+      res.status(500).end();
+    }
+  });
+
+  app.get('/api/account/export', requireAuth, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = getReqAuthUser(req)!;
+    try {
+      const [spRows, dataSummary, playlistUsageMap, moodPrefs, replaySummary] =
+        await Promise.all([
+          db
+            .select({
+              spotifyUserId: spotifyConnections.spotifyUserId,
+              displayName: spotifyConnections.displayName,
+              product: spotifyConnections.product,
+              country: spotifyConnections.country,
+              scope: spotifyConnections.scope,
+              updatedAt: spotifyConnections.updatedAt,
+            })
+            .from(spotifyConnections)
+            .where(eq(spotifyConnections.userId, authUser.id))
+            .limit(1),
+          getUserStateSummary(authUser.id),
+          getPlaylistUsageMapForUser(authUser.id),
+          getMoodPreferences(authUser.id),
+          buildReplaySummaryForUser(authUser.id, { range: 'all' }),
+        ]);
+      const spRow = spRows[0];
+
+      res.json({
+        exportedAt: new Date().toISOString(),
+        account: {
+          id: authUser.id,
+          email: authUser.email,
+          displayName: authUser.displayName,
+          createdAt: authUser.createdAt,
+          updatedAt: authUser.updatedAt,
+        },
+        spotifyConnection: spRow
+          ? {
+              connected: true,
+              spotifyUserId: spRow.spotifyUserId,
+              displayName: spRow.displayName,
+              product: spRow.product,
+              country: spRow.country,
+              scope: spRow.scope,
+              updatedAt: spRow.updatedAt,
+            }
+          : { connected: false },
+        libraryAndPreferences: {
+          settings: parseJsonSafe(dataSummary.rawSettings, null),
+          favorites: parseJsonSafe(dataSummary.rawFavorites, []),
+          savedAlbums: parseJsonSafe(dataSummary.rawSavedAlbums, []),
+          playlists: parseJsonSafe(dataSummary.rawPlaylists, []),
+          lyricsOverrides: parseJsonSafe(dataSummary.rawLyricsOverrides, {}),
+          metadataOverrides: parseJsonSafe(dataSummary.rawMetadataOverrides, {}),
+          playlistUsage: playlistUsageMap,
+          moodPreferences: moodPrefs,
+        },
+        replaySummary,
+      });
+    } catch (err) {
+      console.error(
+        `[VYBE Auth] GET /api/account/export failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to export account data.',
+      });
+    }
+  });
+
+  app.delete('/api/account', requireAuth, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const authUser = getReqAuthUser(req)!;
+    const body = (req.body || {}) as { password?: unknown; confirmEmail?: unknown };
+    const password = typeof body.password === 'string' ? body.password : '';
+    try {
+      const found = await db
+        .select()
+        .from(users)
+        .where(eq(users.id, authUser.id))
+        .limit(1);
+      const row = found[0];
+
+      if (!row) {
+        res.status(404).json({ error: 'USER_NOT_FOUND', message: 'Account not found.' });
+        return;
+      }
+
+      if (row.passwordHash) {
+        if (!verifySecretScrypt(password, row.passwordHash)) {
+          res.status(401).json({
+            error: 'INVALID_PASSWORD',
+            message:
+              'Confirm your current password to permanently delete your account.',
+          });
+          return;
+        }
+      } else {
+        const confirmEmail = normalizeEmail(body.confirmEmail);
+        if (confirmEmail && confirmEmail !== row.email.toLowerCase()) {
+          res.status(401).json({
+            error: 'INVALID_CREDENTIALS',
+            message: 'Confirmation email does not match your account.',
+          });
+          return;
+        }
+      }
+
+      clearSpotifyCachesForUser(authUser.id);
+      await db.delete(users).where(eq(users.id, authUser.id));
+
+      clearAuthCookies(req, res);
+      clearLegacySpotifyCookie(req, res);
+      res.json({ ok: true });
+    } catch (err) {
+      console.error(
+        `[VYBE Auth] DELETE /api/account failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to delete account right now.',
+      });
+    }
   });
 }

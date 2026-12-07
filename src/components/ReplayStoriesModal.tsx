@@ -1,4 +1,5 @@
 import {
+  Award,
   ChevronLeft,
   ChevronRight,
   Disc3,
@@ -8,7 +9,7 @@ import {
   Sparkles,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
@@ -37,6 +38,13 @@ interface StorySlide {
   statLabel?: string;
   gradient: string;
   trackToPlay?: Track | null;
+  listItems?: Array<{
+    rank: number;
+    label: string;
+    meta: string;
+    artwork?: string;
+  }>;
+  badgeText?: string;
 }
 
 export function ReplayStoriesModal({
@@ -56,6 +64,7 @@ export function ReplayStoriesModal({
   const { t, language } = useTranslation();
   const [index, setIndex] = useState(0);
   const [paused, setPaused] = useState(false);
+  const touchStartXRef = useRef<number | null>(null);
 
   const rangeLabel = useMemo(() => {
     switch (range) {
@@ -84,6 +93,14 @@ export function ReplayStoriesModal({
         })
       : '';
 
+    const deltaLabel =
+      summary.previousTotals?.hasPreviousData &&
+      summary.previousTotals.deltaListenedPct !== null
+        ? `${
+            summary.previousTotals.deltaListenedPct >= 0 ? '+' : ''
+          }${summary.previousTotals.deltaListenedPct}% ${t('replay.vsPrevious')}`
+        : undefined;
+
     list.push({
       id: 'intro',
       kicker: `${rangeLabel} · VYBE Replay`,
@@ -92,18 +109,8 @@ export function ReplayStoriesModal({
         ? t('replay.trackingSince', { date: sinceDate })
         : user?.displayName || 'VYBE',
       statBig: formatListenedDuration(summary.totals.listenedMs, t),
-      statLabel: `${t('replay.statPlays')}: ${summary.totals.plays}`,
+      statLabel: deltaLabel || `${t('replay.statPlays')}: ${summary.totals.plays}`,
       gradient: 'from-[#1a1336] via-[#0d0b1a] to-[#06060b]',
-    });
-
-    list.push({
-      id: 'time',
-      kicker: t('replay.statListeningTime'),
-      headline: formatListenedDuration(summary.totals.listenedMs, t),
-      subline: `${summary.totals.uniqueTracks} ${t('replay.statTracks').toLowerCase()} · ${summary.totals.uniqueArtists} ${t('replay.statArtists').toLowerCase()}`,
-      statBig: t('replay.daysUnit', { count: summary.totals.streakDays }),
-      statLabel: `${t('replay.statStreak')} · ${summary.totals.activeDays} ${t('replay.statActiveDays').toLowerCase()}`,
-      gradient: 'from-[#281b59] via-[#131026] to-[#08070d]',
     });
 
     const topArtist = summary.topArtists[0];
@@ -116,8 +123,25 @@ export function ReplayStoriesModal({
           'replay.playsCount',
           { count: topArtist.plays }
         )}`,
+        badgeText: t('replay.artistShare', { pct: topArtist.sharePct }),
         artwork: topArtist.artwork,
         gradient: 'from-[#2d1c48] via-[#120f1e] to-[#08070d]',
+      });
+    }
+
+    if (summary.topArtists.length > 1) {
+      list.push({
+        id: 'podium',
+        kicker: t('replay.storySlidePodium'),
+        headline: t('replay.topArtistsTitle'),
+        subline: `${summary.totals.uniqueArtists} ${t('replay.statArtists').toLowerCase()}`,
+        listItems: summary.topArtists.slice(0, 5).map((art, idx) => ({
+          rank: idx + 1,
+          label: art.artistName,
+          meta: `${formatListenedDuration(art.listenedMs, t)} · ${art.sharePct}%`,
+          artwork: art.artwork,
+        })),
+        gradient: 'from-[#241645] via-[#100d20] to-[#07070c]',
       });
     }
 
@@ -157,6 +181,20 @@ export function ReplayStoriesModal({
         artwork: topTrack.artwork,
         gradient: 'from-[#18294d] via-[#101426] to-[#08070d]',
         trackToPlay: playable,
+      });
+    }
+
+    if (summary.identity) {
+      list.push({
+        id: 'identity',
+        kicker: t('replay.storySlideIdentity'),
+        headline: t(`replay.archetype.${summary.identity.archetype}`),
+        subline: t(`replay.archetypeDesc.${summary.identity.archetype}`),
+        statBig: t('replay.daysUnit', { count: summary.totals.streakDays }),
+        statLabel: `${t('replay.statStreak')} · ${t('replay.identityAvgDaily', {
+          min: summary.identity.avgDailyMinutes,
+        })}`,
+        gradient: 'from-[#321b5c] via-[#141028] to-[#07070c]',
       });
     }
 
@@ -203,7 +241,7 @@ export function ReplayStoriesModal({
     if (!open || paused || settings.reducedMotion || slides.length <= 1) return;
     const timer = window.setTimeout(() => {
       setIndex((cur) => (cur + 1 < slides.length ? cur + 1 : cur));
-    }, 6000);
+    }, 6500);
     return () => window.clearTimeout(timer);
   }, [open, paused, index, slides.length, settings.reducedMotion]);
 
@@ -238,11 +276,29 @@ export function ReplayStoriesModal({
       className="fixed inset-0 z-[170] bg-black/88 backdrop-blur-2xl flex items-center justify-center p-3 sm:p-6"
     >
       <div
+        onTouchStart={(e) => {
+          touchStartXRef.current = e.touches[0]?.clientX ?? null;
+        }}
+        onTouchEnd={(e) => {
+          const start = touchStartXRef.current;
+          const end = e.changedTouches[0]?.clientX ?? null;
+          touchStartXRef.current = null;
+          if (start === null || end === null) return;
+          const delta = end - start;
+          if (delta < -48) {
+            setIndex((i) => Math.min(slides.length - 1, i + 1));
+          } else if (delta > 48) {
+            setIndex((i) => Math.max(0, i - 1));
+          }
+        }}
         className={`relative w-full max-w-[430px] h-[min(760px,92dvh)] rounded-3xl overflow-hidden border border-white/15 shadow-2xl bg-gradient-to-b ${activeSlide.gradient} flex flex-col justify-between p-5 sm:p-6 select-none`}
       >
         {/* Top Progress Bars + Controls */}
         <div className="relative z-20 space-y-3">
-          <div className="grid gap-1.5" style={{ gridTemplateColumns: `repeat(${slides.length}, minmax(0, 1fr))` }}>
+          <div
+            className="grid gap-1.5"
+            style={{ gridTemplateColumns: `repeat(${slides.length}, minmax(0, 1fr))` }}
+          >
             {slides.map((s, idx) => (
               <button
                 key={s.id}
@@ -291,13 +347,19 @@ export function ReplayStoriesModal({
         </div>
 
         {/* Center Story Content */}
-        <div className="relative z-20 flex-1 flex flex-col items-center justify-center text-center px-2 space-y-5">
+        <div className="relative z-20 flex-1 flex flex-col items-center justify-center text-center px-2 space-y-4 overflow-y-auto vybe-scroll">
           <p className="text-xs font-semibold uppercase tracking-[0.18em] text-[#B9AEFF]">
             {activeSlide.kicker}
           </p>
 
+          {activeSlide.id === 'identity' && (
+            <div className="w-14 h-14 rounded-2xl bg-[#4A3BD1]/35 border border-[#7969F5]/50 flex items-center justify-center text-[#B9AEFF]">
+              <Award className="w-7 h-7" />
+            </div>
+          )}
+
           {activeSlide.artwork && (
-            <div className="w-44 h-44 sm:w-52 sm:h-52 rounded-3xl overflow-hidden ring-1 ring-white/25 shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
+            <div className="w-40 h-40 sm:w-48 sm:h-48 rounded-3xl overflow-hidden ring-1 ring-white/25 shadow-[0_24px_60px_rgba(0,0,0,0.65)]">
               <ArtworkImage
                 src={activeSlide.artwork}
                 alt={activeSlide.headline}
@@ -313,11 +375,48 @@ export function ReplayStoriesModal({
             <p className="text-sm text-zinc-300 leading-relaxed">
               {activeSlide.subline}
             </p>
+            {activeSlide.badgeText && (
+              <p className="text-xs font-semibold text-[#B9AEFF] font-mono-tabular">
+                {activeSlide.badgeText}
+              </p>
+            )}
           </div>
+
+          {activeSlide.listItems && (
+            <div className="w-full space-y-2 text-left pt-1">
+              {activeSlide.listItems.map((item) => (
+                <div
+                  key={`${item.rank}-${item.label}`}
+                  className="rounded-xl bg-white/[0.07] border border-white/10 px-3 py-2 flex items-center gap-3"
+                >
+                  <span className="w-5 text-xs font-bold font-mono-tabular text-[#B9AEFF]">
+                    #{item.rank}
+                  </span>
+                  <div className="w-9 h-9 rounded-full overflow-hidden bg-white/10 shrink-0">
+                    {item.artwork && (
+                      <ArtworkImage
+                        src={item.artwork}
+                        alt={item.label}
+                        className="w-full h-full object-cover"
+                      />
+                    )}
+                  </div>
+                  <div className="min-w-0 flex-1">
+                    <p className="text-xs font-semibold text-white truncate">
+                      {item.label}
+                    </p>
+                    <p className="text-[11px] text-zinc-300 font-mono-tabular truncate">
+                      {item.meta}
+                    </p>
+                  </div>
+                </div>
+              ))}
+            </div>
+          )}
 
           {activeSlide.statBig && (
             <div className="rounded-2xl bg-white/[0.08] border border-white/12 px-5 py-3.5 space-y-0.5">
-              <p className="font-display text-2xl font-bold text-white font-mono-tabular">
+              <p className="font-display text-2xl font-bold text-white font-mono-tabular capitalize">
                 {activeSlide.statBig}
               </p>
               {activeSlide.statLabel && (

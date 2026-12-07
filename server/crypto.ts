@@ -1,10 +1,13 @@
 import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
-import { VYBE_DB_PATH } from './db.ts';
+import { eq } from 'drizzle-orm';
+import { appConfig, db } from '../src/db/index.ts';
 
 const TOKEN_PREFIX = 'enc:v1:';
+const CONFIG_KEY = 'token_encryption_fallback_key';
 let cachedFallbackSecret: string | null = null;
+let inflightFallbackPromise: Promise<string> | null = null;
 
 function resolveConfiguredEnvSecret(): string | null {
   const candidates = [
@@ -14,46 +17,84 @@ function resolveConfiguredEnvSecret(): string | null {
   for (const raw of candidates) {
     if (!raw) continue;
     const trimmed = raw.trim().replace(/^["']|["']$/g, '');
-    if (trimmed.length >= 16) return trimmed;
     if (trimmed.length > 0) return trimmed;
   }
   return null;
 }
 
-function getPersistentKeyFilePath(): string {
-  return path.join(path.dirname(VYBE_DB_PATH), '.vybe-token-secret');
-}
-
-function resolveOrCreatePersistentFallbackSecret(): string {
-  if (cachedFallbackSecret) return cachedFallbackSecret;
-  const keyFile = getPersistentKeyFilePath();
+function readLegacyFileSecretIfPresent(): string | null {
+  const configuredPath = (process.env.VYBE_DB_PATH || '').trim();
+  const baseDir = configuredPath
+    ? path.dirname(
+        path.isAbsolute(configuredPath)
+          ? configuredPath
+          : path.resolve(process.cwd(), configuredPath)
+      )
+    : path.resolve(process.cwd(), '.vybe-cache');
+  const keyFile = path.join(baseDir, '.vybe-token-secret');
   try {
     const existing = fs.readFileSync(keyFile, 'utf8').trim();
-    if (existing.length >= 16) {
-      cachedFallbackSecret = existing;
-      return existing;
-    }
+    if (existing.length >= 16) return existing;
   } catch {
-    // Key file not created yet
+    // Optional legacy secret file
+  }
+  return null;
+}
+
+export async function ensureTokenEncryptionReady(): Promise<void> {
+  if (resolveConfiguredEnvSecret() || cachedFallbackSecret) return;
+  if (inflightFallbackPromise) {
+    await inflightFallbackPromise;
+    return;
   }
 
-  fs.mkdirSync(path.dirname(keyFile), { recursive: true });
-  const generated = crypto.randomBytes(32).toString('base64url');
-  try {
-    fs.writeFileSync(keyFile, `${generated}\n`, { encoding: 'utf8', mode: 0o600, flag: 'wx' });
-    cachedFallbackSecret = generated;
-    return generated;
-  } catch (err) {
-    if ((err as NodeJS.ErrnoException)?.code === 'EEXIST') {
-      const raced = fs.readFileSync(keyFile, 'utf8').trim();
-      if (raced.length >= 16) {
-        cachedFallbackSecret = raced;
-        return raced;
+  inflightFallbackPromise = (async () => {
+    try {
+      const rows = await db
+        .select()
+        .from(appConfig)
+        .where(eq(appConfig.key, CONFIG_KEY))
+        .limit(1);
+      if (rows[0]?.value && rows[0].value.length >= 16) {
+        cachedFallbackSecret = rows[0].value;
+        return rows[0].value;
       }
+
+      const candidate =
+        readLegacyFileSecretIfPresent() ||
+        crypto.randomBytes(32).toString('base64url');
+      await db
+        .insert(appConfig)
+        .values({
+          key: CONFIG_KEY,
+          value: candidate,
+          updatedAt: Date.now(),
+        })
+        .onConflictDoNothing();
+
+      const reloaded = await db
+        .select()
+        .from(appConfig)
+        .where(eq(appConfig.key, CONFIG_KEY))
+        .limit(1);
+      const finalSecret = reloaded[0]?.value || candidate;
+      cachedFallbackSecret = finalSecret;
+      return finalSecret;
+    } catch {
+      const legacy = readLegacyFileSecretIfPresent();
+      if (legacy) {
+        cachedFallbackSecret = legacy;
+        return legacy;
+      }
+      const ephemeral = crypto.randomBytes(32).toString('base64url');
+      cachedFallbackSecret = ephemeral;
+      return ephemeral;
+    } finally {
+      inflightFallbackPromise = null;
     }
-    cachedFallbackSecret = generated;
-    return generated;
-  }
+  })();
+
+  await inflightFallbackPromise;
 }
 
 export function hasConfiguredTokenEncryptionSecret(): boolean {
@@ -62,7 +103,10 @@ export function hasConfiguredTokenEncryptionSecret(): boolean {
 
 function getEncryptionKey(): Buffer {
   const secret =
-    resolveConfiguredEnvSecret() || resolveOrCreatePersistentFallbackSecret();
+    resolveConfiguredEnvSecret() ||
+    cachedFallbackSecret ||
+    readLegacyFileSecretIfPresent() ||
+    'vybe-uninitialized-fallback';
   return crypto
     .createHash('sha256')
     .update(`vybe-oauth-token-encryption-v1:${secret}`)

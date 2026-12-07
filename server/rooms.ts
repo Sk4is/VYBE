@@ -1,10 +1,18 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
+import { and, asc, desc, eq, isNull, sql } from 'drizzle-orm';
 import type { Express, Request, Response } from 'express';
 import type { IncomingMessage } from 'http';
 import type { Duplex } from 'stream';
 import { WebSocketServer, type WebSocket } from 'ws';
 import { getAuthenticatedUser, getReqAuthUser, requireAuth } from './auth.ts';
-import { getDb, type DbRoomRow } from './db.ts';
+import {
+  db,
+  roomMembers,
+  roomQueue,
+  rooms,
+  roomVotes,
+  users,
+} from './db.ts';
 import { parseJsonSafe } from './userData.ts';
 
 export type RoomPresenceStatus =
@@ -70,7 +78,9 @@ function checkRoomRateLimit(
   windowMs: number
 ): boolean {
   const now = Date.now();
-  const items = (roomRateBuckets.get(key) || []).filter((ts) => ts > now - windowMs);
+  const items = (roomRateBuckets.get(key) || []).filter(
+    (ts) => ts > now - windowMs
+  );
   if (items.length >= maxRequests) {
     roomRateBuckets.set(key, items);
     return false;
@@ -121,111 +131,114 @@ function getLiveStatusForMember(
   return 'disconnected';
 }
 
-export function isRoomMember(roomId: string, userId: string): boolean {
-  const db = getDb();
-  const row = db
-    .prepare('SELECT 1 AS ok FROM room_members WHERE room_id = ? AND user_id = ?')
-    .get(roomId, userId) as { ok?: number } | undefined;
-  return Boolean(row?.ok);
+export async function isRoomMember(
+  roomId: string,
+  userId: string
+): Promise<boolean> {
+  const rows = await db
+    .select({ userId: roomMembers.userId })
+    .from(roomMembers)
+    .where(and(eq(roomMembers.roomId, roomId), eq(roomMembers.userId, userId)))
+    .limit(1);
+  return Boolean(rows[0]);
 }
 
-export function buildRoomStateForUser(
+export async function buildRoomStateForUser(
   roomId: string,
   viewerUserId: string
-): RoomStatePayload | null {
-  const db = getDb();
-  const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-    | DbRoomRow
-    | undefined;
+): Promise<RoomStatePayload | null> {
+  const roomRows = await db
+    .select()
+    .from(rooms)
+    .where(eq(rooms.id, roomId))
+    .limit(1);
+  const room = roomRows[0];
   if (!room) return null;
 
-  const memberRows = db
-    .prepare(
-      `SELECT m.user_id, m.last_seen_at, u.display_name, u.avatar_color, u.avatar_updated_at
-       FROM room_members m
-       JOIN users u ON u.id = m.user_id
-       WHERE m.room_id = ?
-       ORDER BY m.joined_at ASC`
-    )
-    .all(roomId) as Array<{
-    user_id: string;
-    last_seen_at: number;
-    display_name: string;
-    avatar_color: string;
-    avatar_updated_at: number;
-  }>;
+  const [memberRows, queueRows, voteRows] = await Promise.all([
+    db
+      .select({
+        userId: roomMembers.userId,
+        lastSeenAt: roomMembers.lastSeenAt,
+        displayName: users.displayName,
+        avatarColor: users.avatarColor,
+        avatarUpdatedAt: users.avatarUpdatedAt,
+      })
+      .from(roomMembers)
+      .innerJoin(users, eq(users.id, roomMembers.userId))
+      .where(eq(roomMembers.roomId, roomId))
+      .orderBy(asc(roomMembers.joinedAt)),
+    db
+      .select()
+      .from(roomQueue)
+      .where(and(eq(roomQueue.roomId, roomId), eq(roomQueue.status, 'queued')))
+      .orderBy(asc(roomQueue.position), asc(roomQueue.createdAt)),
+    db
+      .select({
+        queueItemId: roomVotes.queueItemId,
+        userId: roomVotes.userId,
+      })
+      .from(roomVotes)
+      .innerJoin(roomQueue, eq(roomQueue.id, roomVotes.queueItemId))
+      .where(and(eq(roomQueue.roomId, roomId), eq(roomQueue.status, 'queued'))),
+  ]);
 
-  // Deliberately NEVER include user email in participant objects
   const participants: PublicRoomParticipant[] = memberRows.map((m) => ({
-    userId: m.user_id,
-    displayName: m.display_name,
-    avatarColor: m.avatar_color,
-    avatarUpdatedAt: Number(m.avatar_updated_at || 0),
-    isHost: m.user_id === room.host_user_id,
-    status: getLiveStatusForMember(roomId, m.user_id),
-    lastSeenAt: Number(m.last_seen_at || 0),
+    userId: m.userId,
+    displayName: m.displayName,
+    avatarColor: m.avatarColor,
+    avatarUpdatedAt: Number(m.avatarUpdatedAt || 0),
+    isHost: m.userId === room.hostUserId,
+    status: getLiveStatusForMember(roomId, m.userId),
+    lastSeenAt: Number(m.lastSeenAt || 0),
   }));
 
-  const queueRows = db
-    .prepare(
-      `SELECT q.id, q.track_id, q.track_json, q.added_by_user_id, q.added_by_name,
-              q.mood_id, q.position, q.created_at,
-              COUNT(v.user_id) AS vote_count,
-              MAX(CASE WHEN v.user_id = ? THEN 1 ELSE 0 END) AS voted_by_me
-       FROM room_queue q
-       LEFT JOIN room_votes v ON v.queue_item_id = q.id
-       WHERE q.room_id = ? AND q.status = 'queued'
-       GROUP BY q.id
-       ORDER BY q.position ASC, q.created_at ASC`
-    )
-    .all(viewerUserId, roomId) as Array<{
-    id: string;
-    track_id: string;
-    track_json: string;
-    added_by_user_id: string;
-    added_by_name: string;
-    mood_id: string | null;
-    position: number;
-    created_at: number;
-    vote_count: number;
-    voted_by_me: number;
-  }>;
+  const voteStats = new Map<string, { count: number; byMe: boolean }>();
+  for (const v of voteRows) {
+    const cur = voteStats.get(v.queueItemId) || { count: 0, byMe: false };
+    cur.count += 1;
+    if (v.userId === viewerUserId) cur.byMe = true;
+    voteStats.set(v.queueItemId, cur);
+  }
 
-  const queue: RoomQueueItemPayload[] = queueRows.map((q) => ({
-    id: q.id,
-    trackId: q.track_id,
-    track: parseJsonSafe<Record<string, unknown>>(q.track_json, {}),
-    addedByUserId: q.added_by_user_id,
-    addedByName: q.added_by_name,
-    moodId: q.mood_id,
-    position: Number(q.position || 0),
-    votes: Number(q.vote_count || 0),
-    votedByMe: Number(q.voted_by_me || 0) > 0,
-    createdAt: Number(q.created_at || 0),
-  }));
+  const queue: RoomQueueItemPayload[] = queueRows.map((q) => {
+    const vs = voteStats.get(q.id);
+    return {
+      id: q.id,
+      trackId: q.trackId,
+      track: parseJsonSafe<Record<string, unknown>>(q.trackJson, {}),
+      addedByUserId: q.addedByUserId,
+      addedByName: q.addedByName,
+      moodId: q.moodId,
+      position: Number(q.position || 0),
+      votes: vs?.count ?? 0,
+      votedByMe: Boolean(vs?.byMe),
+      createdAt: Number(q.createdAt || 0),
+    };
+  });
 
   return {
     id: room.id,
-    inviteCode: room.invite_code,
+    inviteCode: room.inviteCode,
     title: room.title,
-    hostUserId: room.host_user_id,
-    isHost: room.host_user_id === viewerUserId,
-    endedAt: room.ended_at ? Number(room.ended_at) : null,
-    createdAt: Number(room.created_at),
+    hostUserId: room.hostUserId,
+    isHost: room.hostUserId === viewerUserId,
+    endedAt: room.endedAt ? Number(room.endedAt) : null,
+    createdAt: Number(room.createdAt),
     permissions: {
-      hostControlsPlayback: Boolean(room.host_controls_playback),
-      allowEveryoneSuggest: Boolean(room.allow_everyone_suggest),
-      allowEveryoneReorder: Boolean(room.allow_everyone_reorder),
-      votingEnabled: Boolean(room.voting_enabled),
+      hostControlsPlayback: Boolean(room.hostControlsPlayback),
+      allowEveryoneSuggest: Boolean(room.allowEveryoneSuggest),
+      allowEveryoneReorder: Boolean(room.allowEveryoneReorder),
+      votingEnabled: Boolean(room.votingEnabled),
     },
     playback: {
-      currentTrack: room.current_track_json
-        ? parseJsonSafe<Record<string, unknown> | null>(room.current_track_json, null)
+      currentTrack: room.currentTrackJson
+        ? parseJsonSafe<Record<string, unknown> | null>(room.currentTrackJson, null)
         : null,
-      positionMs: Number(room.playback_position_ms || 0),
-      isPlaying: Boolean(room.is_playing),
-      updatedAtServerMs: Number(room.playback_updated_at || 0),
-      sequence: Number(room.playback_seq || 0),
+      positionMs: Number(room.playbackPositionMs || 0),
+      isPlaying: Boolean(room.isPlaying),
+      updatedAtServerMs: Number(room.playbackUpdatedAt || 0),
+      sequence: Number(room.playbackSeq || 0),
     },
     participants,
     queue,
@@ -249,14 +262,25 @@ function broadcastToRoom(
   }
 }
 
-function broadcastRoomSnapshot(roomId: string): void {
-  broadcastToRoom(roomId, (viewerUserId) => ({
-    type: 'room:state',
-    room: buildRoomStateForUser(roomId, viewerUserId),
-  }));
+async function broadcastRoomSnapshot(roomId: string): Promise<void> {
+  const clients = roomClients.get(roomId);
+  if (!clients || clients.size === 0) return;
+  await Promise.all(
+    Array.from(clients).map(async (client) => {
+      if (client.ws.readyState !== 1) return;
+      try {
+        const roomState = await buildRoomStateForUser(roomId, client.userId);
+        if (client.ws.readyState === 1) {
+          client.ws.send(JSON.stringify({ type: 'room:state', room: roomState }));
+        }
+      } catch {
+        // Ignore individual broken socket sends
+      }
+    })
+  );
 }
 
-export function createRoomForUser(
+export async function createRoomForUser(
   hostUserId: string,
   titleRaw: unknown,
   options?: {
@@ -266,16 +290,17 @@ export function createRoomForUser(
     votingEnabled?: boolean;
     initialTrack?: Record<string, unknown> | null;
   }
-): RoomStatePayload {
-  const db = getDb();
+): Promise<RoomStatePayload> {
   const now = Date.now();
   const roomId = crypto.randomUUID();
   let inviteCode = generateInviteCode();
   for (let i = 0; i < 6; i++) {
-    const exists = db
-      .prepare('SELECT id FROM rooms WHERE invite_code = ?')
-      .get(inviteCode);
-    if (!exists) break;
+    const exists = await db
+      .select({ id: rooms.id })
+      .from(rooms)
+      .where(eq(rooms.inviteCode, inviteCode))
+      .limit(1);
+    if (!exists[0]) break;
     inviteCode = generateInviteCode();
   }
 
@@ -285,52 +310,42 @@ export function createRoomForUser(
       ? JSON.stringify(options.initialTrack).slice(0, 12_000)
       : null;
 
-  db.exec('BEGIN IMMEDIATE');
-  try {
-    db.prepare(
-      `INSERT INTO rooms (
-         id, invite_code, title, host_user_id,
-         host_controls_playback, allow_everyone_suggest, allow_everyone_reorder, voting_enabled,
-         current_track_json, playback_position_ms, is_playing, playback_updated_at, playback_seq,
-         created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, 0, 0, ?, 1, ?)`
-    ).run(
-      roomId,
+  await db.transaction(async (tx) => {
+    await tx.insert(rooms).values({
+      id: roomId,
       inviteCode,
       title,
       hostUserId,
-      options?.hostControlsPlayback === false ? 0 : 1,
-      options?.allowEveryoneSuggest === false ? 0 : 1,
-      options?.allowEveryoneReorder === true ? 1 : 0,
-      options?.votingEnabled === false ? 0 : 1,
-      trackJson,
-      now,
-      now
-    );
+      hostControlsPlayback: options?.hostControlsPlayback === false ? 0 : 1,
+      allowEveryoneSuggest: options?.allowEveryoneSuggest === false ? 0 : 1,
+      allowEveryoneReorder: options?.allowEveryoneReorder === true ? 1 : 0,
+      votingEnabled: options?.votingEnabled === false ? 0 : 1,
+      currentTrackJson: trackJson,
+      playbackPositionMs: 0,
+      isPlaying: 0,
+      playbackUpdatedAt: now,
+      playbackSeq: 1,
+      createdAt: now,
+    });
 
-    db.prepare(
-      `INSERT INTO room_members (room_id, user_id, joined_at, last_seen_at)
-       VALUES (?, ?, ?, ?)`
-    ).run(roomId, hostUserId, now, now);
-    db.exec('COMMIT');
-  } catch (err) {
-    try {
-      db.exec('ROLLBACK');
-    } catch {
-      // Ignore rollback error
-    }
-    throw err;
-  }
+    await tx.insert(roomMembers).values({
+      roomId,
+      userId: hostUserId,
+      joinedAt: now,
+      lastSeenAt: now,
+    });
+  });
 
-  return buildRoomStateForUser(roomId, hostUserId)!;
+  return (await buildRoomStateForUser(roomId, hostUserId))!;
 }
 
-export function joinRoomByInvite(
+export async function joinRoomByInvite(
   userId: string,
   inviteCodeRaw: string
-):
+): Promise<
   | { ok: true; room: RoomStatePayload }
-  | { ok: false; status: number; code: string; message: string } {
+  | { ok: false; status: number; code: string; message: string }
+> {
   const code = inviteCodeRaw.trim().toUpperCase().replace(/[^A-Z0-9-]/g, '');
   if (!code || code.length < 4) {
     return {
@@ -341,10 +356,12 @@ export function joinRoomByInvite(
     };
   }
 
-  const db = getDb();
-  const room = db
-    .prepare('SELECT * FROM rooms WHERE invite_code = ?')
-    .get(code) as DbRoomRow | undefined;
+  const found = await db
+    .select()
+    .from(rooms)
+    .where(eq(rooms.inviteCode, code))
+    .limit(1);
+  const room = found[0];
 
   if (!room) {
     return {
@@ -354,7 +371,7 @@ export function joinRoomByInvite(
       message: 'No listening room matches that invite code.',
     };
   }
-  if (room.ended_at) {
+  if (room.endedAt) {
     return {
       ok: false,
       status: 410,
@@ -364,44 +381,62 @@ export function joinRoomByInvite(
   }
 
   const now = Date.now();
-  db.prepare(
-    `INSERT INTO room_members (room_id, user_id, joined_at, last_seen_at)
-     VALUES (?, ?, ?, ?)
-     ON CONFLICT(room_id, user_id) DO UPDATE SET last_seen_at = excluded.last_seen_at`
-  ).run(room.id, userId, now, now);
+  await db
+    .insert(roomMembers)
+    .values({
+      roomId: room.id,
+      userId,
+      joinedAt: now,
+      lastSeenAt: now,
+    })
+    .onConflictDoUpdate({
+      target: [roomMembers.roomId, roomMembers.userId],
+      set: { lastSeenAt: now },
+    });
 
-  broadcastRoomSnapshot(room.id);
-  return { ok: true, room: buildRoomStateForUser(room.id, userId)! };
+  await broadcastRoomSnapshot(room.id);
+  return { ok: true, room: (await buildRoomStateForUser(room.id, userId))! };
 }
 
 export function registerRoomRoutes(
   app: Express,
   assertAllowedPostOrigin: (req: Request) => boolean
 ): void {
-  app.get('/api/rooms', requireAuth, (req: Request, res: Response) => {
+  app.get('/api/rooms', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = getReqAuthUser(req)!;
-    const db = getDb();
-    const rows = db
-      .prepare(
-        `SELECT r.id
-         FROM rooms r
-         JOIN room_members m ON m.room_id = r.id
-         WHERE m.user_id = ? AND r.ended_at IS NULL
-         ORDER BY m.last_seen_at DESC
-         LIMIT 20`
-      )
-      .all(authUser.id) as Array<{ id: string }>;
-    const rooms = rows
-      .map((r) => buildRoomStateForUser(r.id, authUser.id))
-      .filter((r): r is RoomStatePayload => Boolean(r));
-    res.json({ rooms });
+    try {
+      const rows = await db
+        .select({ id: rooms.id })
+        .from(rooms)
+        .innerJoin(roomMembers, eq(roomMembers.roomId, rooms.id))
+        .where(
+          and(eq(roomMembers.userId, authUser.id), isNull(rooms.endedAt))
+        )
+        .orderBy(desc(roomMembers.lastSeenAt))
+        .limit(20);
+
+      const states = await Promise.all(
+        rows.map((r) => buildRoomStateForUser(r.id, authUser.id))
+      );
+      res.json({
+        rooms: states.filter((r): r is RoomStatePayload => Boolean(r)),
+      });
+    } catch (err) {
+      console.error(
+        `[VYBE Rooms] GET /api/rooms failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to load rooms.' });
+    }
   });
 
-  app.post('/api/rooms', requireAuth, (req: Request, res: Response) => {
+  app.post('/api/rooms', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
     const authUser = getReqAuthUser(req)!;
@@ -422,494 +457,773 @@ export function registerRoomRoutes(
       initialTrack?: unknown;
     };
 
-    const room = createRoomForUser(authUser.id, body.title, {
-      hostControlsPlayback: body.hostControlsPlayback !== false,
-      allowEveryoneSuggest: body.allowEveryoneSuggest !== false,
-      allowEveryoneReorder: body.allowEveryoneReorder === true,
-      votingEnabled: body.votingEnabled !== false,
-      initialTrack:
-        body.initialTrack && typeof body.initialTrack === 'object' && !Array.isArray(body.initialTrack)
-          ? (body.initialTrack as Record<string, unknown>)
-          : null,
-    });
-    res.status(201).json({ room });
+    try {
+      const room = await createRoomForUser(authUser.id, body.title, {
+        hostControlsPlayback: body.hostControlsPlayback !== false,
+        allowEveryoneSuggest: body.allowEveryoneSuggest !== false,
+        allowEveryoneReorder: body.allowEveryoneReorder === true,
+        votingEnabled: body.votingEnabled !== false,
+        initialTrack:
+          body.initialTrack &&
+          typeof body.initialTrack === 'object' &&
+          !Array.isArray(body.initialTrack)
+            ? (body.initialTrack as Record<string, unknown>)
+            : null,
+      });
+      res.status(201).json({ room });
+    } catch (err) {
+      console.error(
+        `[VYBE Rooms] POST /api/rooms failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to create room.' });
+    }
   });
 
-  app.post('/api/rooms/join', requireAuth, (req: Request, res: Response) => {
+  app.post('/api/rooms/join', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
     const authUser = getReqAuthUser(req)!;
     const body = (req.body || {}) as { inviteCode?: unknown };
     const code = typeof body.inviteCode === 'string' ? body.inviteCode : '';
-    const joined = joinRoomByInvite(authUser.id, code);
-    if (!joined.ok) {
-      res.status(joined.status).json({ error: joined.code, message: joined.message });
-      return;
+    try {
+      const joined = await joinRoomByInvite(authUser.id, code);
+      if (!joined.ok) {
+        res
+          .status(joined.status)
+          .json({ error: joined.code, message: joined.message });
+        return;
+      }
+      res.json({ room: joined.room });
+    } catch (err) {
+      console.error(
+        `[VYBE Rooms] POST /api/rooms/join failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to join room.' });
     }
-    res.json({ room: joined.room });
   });
 
-  app.get('/api/rooms/:id', requireAuth, (req: Request, res: Response) => {
+  app.get('/api/rooms/:id', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = getReqAuthUser(req)!;
     const roomId = String(req.params.id || '').trim();
-    if (!roomId || !isRoomMember(roomId, authUser.id)) {
-      res.status(403).json({
-        error: 'ROOM_ACCESS_DENIED',
-        message: 'Join this private room via invite before viewing it.',
-      });
-      return;
+    try {
+      if (!roomId || !(await isRoomMember(roomId, authUser.id))) {
+        res.status(403).json({
+          error: 'ROOM_ACCESS_DENIED',
+          message: 'Join this private room via invite before viewing it.',
+        });
+        return;
+      }
+      const room = await buildRoomStateForUser(roomId, authUser.id);
+      if (!room) {
+        res
+          .status(404)
+          .json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+        return;
+      }
+      res.json({ room });
+    } catch (err) {
+      console.error(
+        `[VYBE Rooms] GET /api/rooms/${roomId} failed:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to load room.' });
     }
-    const room = buildRoomStateForUser(roomId, authUser.id);
-    if (!room) {
-      res.status(404).json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
-      return;
-    }
-    res.json({ room });
   });
 
-  app.patch('/api/rooms/:id/settings', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    const db = getDb();
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-      | DbRoomRow
-      | undefined;
-    if (!room) {
-      res.status(404).json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
-      return;
-    }
-    if (room.host_user_id !== authUser.id) {
-      res.status(403).json({
-        error: 'HOST_ONLY',
-        message: 'Only the room host can update room permissions.',
-      });
-      return;
-    }
-
-    const body = (req.body || {}) as {
-      title?: unknown;
-      hostControlsPlayback?: unknown;
-      allowEveryoneSuggest?: unknown;
-      allowEveryoneReorder?: unknown;
-      votingEnabled?: unknown;
-    };
-
-    const nextTitle = body.title !== undefined ? sanitizeRoomTitle(body.title) : room.title;
-    const hostControlsPlayback =
-      typeof body.hostControlsPlayback === 'boolean'
-        ? body.hostControlsPlayback
-          ? 1
-          : 0
-        : room.host_controls_playback;
-    const allowEveryoneSuggest =
-      typeof body.allowEveryoneSuggest === 'boolean'
-        ? body.allowEveryoneSuggest
-          ? 1
-          : 0
-        : room.allow_everyone_suggest;
-    const allowEveryoneReorder =
-      typeof body.allowEveryoneReorder === 'boolean'
-        ? body.allowEveryoneReorder
-          ? 1
-          : 0
-        : room.allow_everyone_reorder;
-    const votingEnabled =
-      typeof body.votingEnabled === 'boolean'
-        ? body.votingEnabled
-          ? 1
-          : 0
-        : room.voting_enabled;
-
-    db.prepare(
-      `UPDATE rooms
-       SET title = ?, host_controls_playback = ?, allow_everyone_suggest = ?,
-           allow_everyone_reorder = ?, voting_enabled = ?
-       WHERE id = ?`
-    ).run(
-      nextTitle,
-      hostControlsPlayback,
-      allowEveryoneSuggest,
-      allowEveryoneReorder,
-      votingEnabled,
-      roomId
-    );
-
-    broadcastRoomSnapshot(roomId);
-    res.json({ room: buildRoomStateForUser(roomId, authUser.id) });
-  });
-
-  app.post('/api/rooms/:id/leave', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    const db = getDb();
-    db.prepare('DELETE FROM room_members WHERE room_id = ? AND user_id = ?').run(
-      roomId,
-      authUser.id
-    );
-    const set = roomClients.get(roomId);
-    if (set) {
-      for (const client of Array.from(set)) {
-        if (client.userId === authUser.id) {
-          set.delete(client);
-          try {
-            client.ws.close(1000, 'Left room');
-          } catch {
-            // Ignore close failure
-          }
+  app.patch(
+    '/api/rooms/:id/settings',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      try {
+        const found = await db
+          .select()
+          .from(rooms)
+          .where(eq(rooms.id, roomId))
+          .limit(1);
+        const room = found[0];
+        if (!room) {
+          res
+            .status(404)
+            .json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+          return;
         }
+        if (room.hostUserId !== authUser.id) {
+          res.status(403).json({
+            error: 'HOST_ONLY',
+            message: 'Only the room host can update room permissions.',
+          });
+          return;
+        }
+
+        const body = (req.body || {}) as {
+          title?: unknown;
+          hostControlsPlayback?: unknown;
+          allowEveryoneSuggest?: unknown;
+          allowEveryoneReorder?: unknown;
+          votingEnabled?: unknown;
+        };
+
+        const nextTitle =
+          body.title !== undefined ? sanitizeRoomTitle(body.title) : room.title;
+        const hostControlsPlayback =
+          typeof body.hostControlsPlayback === 'boolean'
+            ? body.hostControlsPlayback
+              ? 1
+              : 0
+            : room.hostControlsPlayback;
+        const allowEveryoneSuggest =
+          typeof body.allowEveryoneSuggest === 'boolean'
+            ? body.allowEveryoneSuggest
+              ? 1
+              : 0
+            : room.allowEveryoneSuggest;
+        const allowEveryoneReorder =
+          typeof body.allowEveryoneReorder === 'boolean'
+            ? body.allowEveryoneReorder
+              ? 1
+              : 0
+            : room.allowEveryoneReorder;
+        const votingEnabled =
+          typeof body.votingEnabled === 'boolean'
+            ? body.votingEnabled
+              ? 1
+              : 0
+            : room.votingEnabled;
+
+        await db
+          .update(rooms)
+          .set({
+            title: nextTitle,
+            hostControlsPlayback,
+            allowEveryoneSuggest,
+            allowEveryoneReorder,
+            votingEnabled,
+          })
+          .where(eq(rooms.id, roomId));
+
+        await broadcastRoomSnapshot(roomId);
+        res.json({ room: await buildRoomStateForUser(roomId, authUser.id) });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] PATCH /api/rooms/${roomId}/settings failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res
+          .status(500)
+          .json({ error: 'DATABASE_ERROR', message: 'Failed to update settings.' });
       }
     }
-    broadcastRoomSnapshot(roomId);
-    res.json({ ok: true });
-  });
+  );
 
-  app.post('/api/rooms/:id/end', requireAuth, (req: Request, res: Response) => {
+  app.post(
+    '/api/rooms/:id/leave',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      try {
+        await db
+          .delete(roomMembers)
+          .where(
+            and(
+              eq(roomMembers.roomId, roomId),
+              eq(roomMembers.userId, authUser.id)
+            )
+          );
+        const set = roomClients.get(roomId);
+        if (set) {
+          for (const client of Array.from(set)) {
+            if (client.userId === authUser.id) {
+              set.delete(client);
+              try {
+                client.ws.close(1000, 'Left room');
+              } catch {
+                // Ignore close failure
+              }
+            }
+          }
+        }
+        await broadcastRoomSnapshot(roomId);
+        res.json({ ok: true });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] POST /api/rooms/${roomId}/leave failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to leave room.' });
+      }
+    }
+  );
+
+  app.post('/api/rooms/:id/end', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
     const authUser = getReqAuthUser(req)!;
     const roomId = String(req.params.id || '').trim();
-    const db = getDb();
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-      | DbRoomRow
-      | undefined;
-    if (!room) {
-      res.status(404).json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
-      return;
-    }
-    if (room.host_user_id !== authUser.id) {
-      res.status(403).json({
-        error: 'HOST_ONLY',
-        message: 'Only the room host can end this room.',
-      });
-      return;
-    }
+    try {
+      const found = await db
+        .select()
+        .from(rooms)
+        .where(eq(rooms.id, roomId))
+        .limit(1);
+      const room = found[0];
+      if (!room) {
+        res
+          .status(404)
+          .json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+        return;
+      }
+      if (room.hostUserId !== authUser.id) {
+        res.status(403).json({
+          error: 'HOST_ONLY',
+          message: 'Only the room host can end this room.',
+        });
+        return;
+      }
 
-    const now = Date.now();
-    db.prepare('UPDATE rooms SET ended_at = ?, is_playing = 0 WHERE id = ?').run(now, roomId);
-    broadcastToRoom(roomId, () => ({ type: 'room:ended', roomId, endedAt: now }));
-    res.json({ ok: true, endedAt: now });
-  });
-
-  app.post('/api/rooms/:id/queue', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    if (!isRoomMember(roomId, authUser.id)) {
-      res.status(403).json({ error: 'ROOM_ACCESS_DENIED', message: 'Not a member of this room.' });
-      return;
-    }
-    if (!checkRoomRateLimit(`room-q:${authUser.id}`, 30, 60_000)) {
-      res.status(429).json({
-        error: 'RATE_LIMITED',
-        message: 'Too many queue additions. Please wait a moment.',
-      });
-      return;
-    }
-
-    const db = getDb();
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-      | DbRoomRow
-      | undefined;
-    if (!room || room.ended_at) {
-      res.status(404).json({ error: 'ROOM_NOT_FOUND', message: 'Room unavailable.' });
-      return;
-    }
-    if (!room.allow_everyone_suggest && room.host_user_id !== authUser.id) {
-      res.status(403).json({
-        error: 'QUEUE_PERMISSION_DENIED',
-        message: 'Only the host can add tracks in this room.',
-      });
-      return;
-    }
-
-    const body = (req.body || {}) as {
-      track?: Record<string, unknown>;
-      moodId?: unknown;
-    };
-    const track = body.track;
-    const trackId = typeof track?.id === 'string' ? track.id.trim() : '';
-    const title = typeof track?.title === 'string' ? track.title.trim() : '';
-    if (!track || !trackId || !title) {
-      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'Valid track object is required.' });
-      return;
-    }
-
-    const maxPosRow = db
-      .prepare("SELECT COALESCE(MAX(position), -1) AS max_pos FROM room_queue WHERE room_id = ? AND status = 'queued'")
-      .get(roomId) as { max_pos?: number } | undefined;
-    const nextPos = Number(maxPosRow?.max_pos ?? -1) + 1;
-    const moodId =
-      typeof body.moodId === 'string' && body.moodId.trim()
-        ? body.moodId.trim().slice(0, 32)
-        : null;
-
-    db.prepare(
-      `INSERT INTO room_queue (
-         id, room_id, track_id, track_json, added_by_user_id, added_by_name,
-         mood_id, position, status, created_at
-       ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, 'queued', ?)`
-    ).run(
-      crypto.randomUUID(),
-      roomId,
-      trackId.slice(0, 160),
-      JSON.stringify(track).slice(0, 12_000),
-      authUser.id,
-      authUser.displayName,
-      moodId,
-      nextPos,
-      Date.now()
-    );
-
-    broadcastRoomSnapshot(roomId);
-    res.status(201).json({ room: buildRoomStateForUser(roomId, authUser.id) });
-  });
-
-  app.delete('/api/rooms/:id/queue/:itemId', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    const itemId = String(req.params.itemId || '').trim();
-    const db = getDb();
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-      | DbRoomRow
-      | undefined;
-    if (!room) {
-      res.status(404).json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
-      return;
-    }
-    const item = db
-      .prepare('SELECT * FROM room_queue WHERE id = ? AND room_id = ?')
-      .get(itemId, roomId) as { added_by_user_id: string } | undefined;
-    if (!item) {
-      res.status(404).json({ error: 'ITEM_NOT_FOUND', message: 'Queue item not found.' });
-      return;
-    }
-
-    const canRemove =
-      room.host_user_id === authUser.id ||
-      item.added_by_user_id === authUser.id ||
-      Boolean(room.allow_everyone_reorder);
-    if (!canRemove) {
-      res.status(403).json({
-        error: 'PERMISSION_DENIED',
-        message: 'Only the host or the member who suggested this track can remove it.',
-      });
-      return;
-    }
-
-    db.prepare("UPDATE room_queue SET status = 'removed' WHERE id = ?").run(itemId);
-    broadcastRoomSnapshot(roomId);
-    res.json({ room: buildRoomStateForUser(roomId, authUser.id) });
-  });
-
-  app.post('/api/rooms/:id/queue/:itemId/vote', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    const itemId = String(req.params.itemId || '').trim();
-    if (!isRoomMember(roomId, authUser.id)) {
-      res.status(403).json({ error: 'ROOM_ACCESS_DENIED', message: 'Not a room member.' });
-      return;
-    }
-    const db = getDb();
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-      | DbRoomRow
-      | undefined;
-    if (!room || room.ended_at || !room.voting_enabled) {
-      res.status(400).json({ error: 'VOTING_DISABLED', message: 'Voting is disabled in this room.' });
-      return;
-    }
-
-    const existing = db
-      .prepare('SELECT 1 AS ok FROM room_votes WHERE queue_item_id = ? AND user_id = ?')
-      .get(itemId, authUser.id) as { ok?: number } | undefined;
-    if (existing?.ok) {
-      db.prepare('DELETE FROM room_votes WHERE queue_item_id = ? AND user_id = ?').run(
-        itemId,
-        authUser.id
+      const now = Date.now();
+      await db
+        .update(rooms)
+        .set({ endedAt: now, isPlaying: 0 })
+        .where(eq(rooms.id, roomId));
+      broadcastToRoom(roomId, () => ({
+        type: 'room:ended',
+        roomId,
+        endedAt: now,
+      }));
+      res.json({ ok: true, endedAt: now });
+    } catch (err) {
+      console.error(
+        `[VYBE Rooms] POST /api/rooms/${roomId}/end failed:`,
+        err instanceof Error ? err.message : String(err)
       );
-    } else {
-      db.prepare(
-        'INSERT INTO room_votes (queue_item_id, user_id, created_at) VALUES (?, ?, ?)'
-      ).run(itemId, authUser.id, Date.now());
+      res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to end room.' });
     }
-
-    broadcastRoomSnapshot(roomId);
-    res.json({ room: buildRoomStateForUser(roomId, authUser.id) });
   });
 
-  app.post('/api/rooms/:id/queue/reorder', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    if (!isRoomMember(roomId, authUser.id)) {
-      res.status(403).json({ error: 'ROOM_ACCESS_DENIED', message: 'Not a room member.' });
-      return;
-    }
-    const db = getDb();
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-      | DbRoomRow
-      | undefined;
-    if (!room || (!room.allow_everyone_reorder && room.host_user_id !== authUser.id)) {
-      res.status(403).json({
-        error: 'PERMISSION_DENIED',
-        message: 'Queue reordering is limited to the host.',
-      });
-      return;
-    }
-    const body = (req.body || {}) as { orderedIds?: unknown };
-    if (!Array.isArray(body.orderedIds)) {
-      res.status(400).json({ error: 'VALIDATION_ERROR', message: 'orderedIds array required.' });
-      return;
-    }
-    const stmt = db.prepare(
-      "UPDATE room_queue SET position = ? WHERE id = ? AND room_id = ? AND status = 'queued'"
-    );
-    body.orderedIds.forEach((id, idx) => {
-      if (typeof id === 'string') stmt.run(idx, id, roomId);
-    });
+  app.post(
+    '/api/rooms/:id/queue',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      try {
+        if (!(await isRoomMember(roomId, authUser.id))) {
+          res.status(403).json({
+            error: 'ROOM_ACCESS_DENIED',
+            message: 'Not a member of this room.',
+          });
+          return;
+        }
+        if (!checkRoomRateLimit(`room-q:${authUser.id}`, 30, 60_000)) {
+          res.status(429).json({
+            error: 'RATE_LIMITED',
+            message: 'Too many queue additions. Please wait a moment.',
+          });
+          return;
+        }
 
-    broadcastRoomSnapshot(roomId);
-    res.json({ room: buildRoomStateForUser(roomId, authUser.id) });
-  });
+        const found = await db
+          .select()
+          .from(rooms)
+          .where(eq(rooms.id, roomId))
+          .limit(1);
+        const room = found[0];
+        if (!room || room.endedAt) {
+          res
+            .status(404)
+            .json({ error: 'ROOM_NOT_FOUND', message: 'Room unavailable.' });
+          return;
+        }
+        if (!room.allowEveryoneSuggest && room.hostUserId !== authUser.id) {
+          res.status(403).json({
+            error: 'QUEUE_PERMISSION_DENIED',
+            message: 'Only the host can add tracks in this room.',
+          });
+          return;
+        }
 
-  app.post('/api/rooms/:id/playback', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    if (!isRoomMember(roomId, authUser.id)) {
-      res.status(403).json({ error: 'ROOM_ACCESS_DENIED', message: 'Not a room member.' });
-      return;
-    }
-    const db = getDb();
-    const room = db.prepare('SELECT * FROM rooms WHERE id = ?').get(roomId) as
-      | DbRoomRow
-      | undefined;
-    if (!room || room.ended_at) {
-      res.status(404).json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
-      return;
-    }
-    if (room.host_controls_playback && room.host_user_id !== authUser.id) {
-      res.status(403).json({
-        error: 'HOST_ONLY',
-        message: 'Playback is controlled by the room host.',
-      });
-      return;
-    }
+        const body = (req.body || {}) as {
+          track?: Record<string, unknown>;
+          moodId?: unknown;
+        };
+        const track = body.track;
+        const trackId = typeof track?.id === 'string' ? track.id.trim() : '';
+        const title =
+          typeof track?.title === 'string' ? track.title.trim() : '';
+        if (!track || !trackId || !title) {
+          res.status(400).json({
+            error: 'VALIDATION_ERROR',
+            message: 'Valid track object is required.',
+          });
+          return;
+        }
 
-    const body = (req.body || {}) as {
-      track?: Record<string, unknown> | null;
-      positionMs?: unknown;
-      isPlaying?: unknown;
-      consumeQueueItemId?: unknown;
-    };
+        const maxPosRows = await db
+          .select({
+            maxPos: sql<number>`COALESCE(MAX(${roomQueue.position}), -1)::int`,
+          })
+          .from(roomQueue)
+          .where(
+            and(eq(roomQueue.roomId, roomId), eq(roomQueue.status, 'queued'))
+          );
+        const nextPos = Number(maxPosRows[0]?.maxPos ?? -1) + 1;
+        const moodId =
+          typeof body.moodId === 'string' && body.moodId.trim()
+            ? body.moodId.trim().slice(0, 32)
+            : null;
 
-    const nextTrackJson =
-      body.track === null
-        ? null
-        : body.track && typeof body.track === 'object' && !Array.isArray(body.track)
-          ? JSON.stringify(body.track).slice(0, 12_000)
-          : room.current_track_json;
-    const positionMs =
-      typeof body.positionMs === 'number' && Number.isFinite(body.positionMs) && body.positionMs >= 0
-        ? Math.min(86_400_000, Math.round(body.positionMs))
-        : room.playback_position_ms;
-    const isPlaying =
-      typeof body.isPlaying === 'boolean' ? (body.isPlaying ? 1 : 0) : room.is_playing;
-    const now = Date.now();
-    const nextSeq = Number(room.playback_seq || 0) + 1;
+        await db.insert(roomQueue).values({
+          id: crypto.randomUUID(),
+          roomId,
+          trackId: trackId.slice(0, 160),
+          trackJson: JSON.stringify(track).slice(0, 12_000),
+          addedByUserId: authUser.id,
+          addedByName: authUser.displayName,
+          moodId,
+          position: nextPos,
+          status: 'queued',
+          createdAt: Date.now(),
+        });
 
-    db.prepare(
-      `UPDATE rooms
-       SET current_track_json = ?, playback_position_ms = ?, is_playing = ?,
-           playback_updated_at = ?, playback_seq = ?
-       WHERE id = ?`
-    ).run(nextTrackJson, positionMs, isPlaying, now, nextSeq, roomId);
-
-    if (typeof body.consumeQueueItemId === 'string' && body.consumeQueueItemId.trim()) {
-      db.prepare("UPDATE room_queue SET status = 'played' WHERE id = ? AND room_id = ?").run(
-        body.consumeQueueItemId.trim(),
-        roomId
-      );
+        await broadcastRoomSnapshot(roomId);
+        res
+          .status(201)
+          .json({ room: await buildRoomStateForUser(roomId, authUser.id) });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] POST /api/rooms/${roomId}/queue failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to queue track.' });
+      }
     }
+  );
 
-    broadcastRoomSnapshot(roomId);
-    res.json({ room: buildRoomStateForUser(roomId, authUser.id) });
-  });
+  app.delete(
+    '/api/rooms/:id/queue/:itemId',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      const itemId = String(req.params.itemId || '').trim();
+      try {
+        const [roomRows, itemRows] = await Promise.all([
+          db.select().from(rooms).where(eq(rooms.id, roomId)).limit(1),
+          db
+            .select({ addedByUserId: roomQueue.addedByUserId })
+            .from(roomQueue)
+            .where(
+              and(eq(roomQueue.id, itemId), eq(roomQueue.roomId, roomId))
+            )
+            .limit(1),
+        ]);
+        const room = roomRows[0];
+        if (!room) {
+          res
+            .status(404)
+            .json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+          return;
+        }
+        const item = itemRows[0];
+        if (!item) {
+          res
+            .status(404)
+            .json({ error: 'ITEM_NOT_FOUND', message: 'Queue item not found.' });
+          return;
+        }
 
-  app.post('/api/rooms/:id/reaction', requireAuth, (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-    const authUser = getReqAuthUser(req)!;
-    const roomId = String(req.params.id || '').trim();
-    if (!isRoomMember(roomId, authUser.id)) {
-      res.status(403).json({ error: 'ROOM_ACCESS_DENIED', message: 'Not a room member.' });
-      return;
-    }
-    if (!checkRoomRateLimit(`room-react:${roomId}:${authUser.id}`, 8, 5000)) {
-      res.status(429).json({
-        error: 'RATE_LIMITED',
-        message: 'Slow down reactions slightly.',
-      });
-      return;
-    }
-    const body = (req.body || {}) as { kind?: unknown };
-    const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
-    if (!ALLOWED_REACTIONS.has(kind)) {
-      res.status(400).json({ error: 'INVALID_REACTION', message: 'Unknown reaction.' });
-      return;
-    }
+        const canRemove =
+          room.hostUserId === authUser.id ||
+          item.addedByUserId === authUser.id ||
+          Boolean(room.allowEveryoneReorder);
+        if (!canRemove) {
+          res.status(403).json({
+            error: 'PERMISSION_DENIED',
+            message:
+              'Only the host or the member who suggested this track can remove it.',
+          });
+          return;
+        }
 
-    const reaction = {
-      id: crypto.randomUUID(),
-      kind,
-      userId: authUser.id,
-      displayName: authUser.displayName,
-      createdAt: Date.now(),
-    };
-    broadcastToRoom(roomId, () => ({ type: 'room:reaction', reaction }));
-    res.json({ ok: true, reaction });
-  });
+        await db
+          .update(roomQueue)
+          .set({ status: 'removed' })
+          .where(eq(roomQueue.id, itemId));
+        await broadcastRoomSnapshot(roomId);
+        res.json({ room: await buildRoomStateForUser(roomId, authUser.id) });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] DELETE /api/rooms/${roomId}/queue/${itemId} failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to remove item.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/rooms/:id/queue/:itemId/vote',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      const itemId = String(req.params.itemId || '').trim();
+      try {
+        if (!(await isRoomMember(roomId, authUser.id))) {
+          res.status(403).json({
+            error: 'ROOM_ACCESS_DENIED',
+            message: 'Not a room member.',
+          });
+          return;
+        }
+        const roomRows = await db
+          .select()
+          .from(rooms)
+          .where(eq(rooms.id, roomId))
+          .limit(1);
+        const room = roomRows[0];
+        if (!room || room.endedAt || !room.votingEnabled) {
+          res.status(400).json({
+            error: 'VOTING_DISABLED',
+            message: 'Voting is disabled in this room.',
+          });
+          return;
+        }
+
+        const existing = await db
+          .select({ queueItemId: roomVotes.queueItemId })
+          .from(roomVotes)
+          .where(
+            and(
+              eq(roomVotes.queueItemId, itemId),
+              eq(roomVotes.userId, authUser.id)
+            )
+          )
+          .limit(1);
+
+        if (existing[0]) {
+          await db
+            .delete(roomVotes)
+            .where(
+              and(
+                eq(roomVotes.queueItemId, itemId),
+                eq(roomVotes.userId, authUser.id)
+              )
+            );
+        } else {
+          await db
+            .insert(roomVotes)
+            .values({
+              queueItemId: itemId,
+              userId: authUser.id,
+              createdAt: Date.now(),
+            })
+            .onConflictDoNothing();
+        }
+
+        await broadcastRoomSnapshot(roomId);
+        res.json({ room: await buildRoomStateForUser(roomId, authUser.id) });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] POST /api/rooms/${roomId}/queue/${itemId}/vote failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to vote.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/rooms/:id/queue/reorder',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      try {
+        if (!(await isRoomMember(roomId, authUser.id))) {
+          res.status(403).json({
+            error: 'ROOM_ACCESS_DENIED',
+            message: 'Not a room member.',
+          });
+          return;
+        }
+        const roomRows = await db
+          .select()
+          .from(rooms)
+          .where(eq(rooms.id, roomId))
+          .limit(1);
+        const room = roomRows[0];
+        if (
+          !room ||
+          (!room.allowEveryoneReorder && room.hostUserId !== authUser.id)
+        ) {
+          res.status(403).json({
+            error: 'PERMISSION_DENIED',
+            message: 'Queue reordering is limited to the host.',
+          });
+          return;
+        }
+        const body = (req.body || {}) as { orderedIds?: unknown };
+        if (!Array.isArray(body.orderedIds)) {
+          res.status(400).json({
+            error: 'VALIDATION_ERROR',
+            message: 'orderedIds array required.',
+          });
+          return;
+        }
+        const orderedIds: unknown[] = body.orderedIds;
+        await db.transaction(async (tx) => {
+          for (let idx = 0; idx < orderedIds.length; idx++) {
+            const id = orderedIds[idx];
+            if (typeof id === 'string') {
+              await tx
+                .update(roomQueue)
+                .set({ position: idx })
+                .where(
+                  and(
+                    eq(roomQueue.id, id),
+                    eq(roomQueue.roomId, roomId),
+                    eq(roomQueue.status, 'queued')
+                  )
+                );
+            }
+          }
+        });
+
+        await broadcastRoomSnapshot(roomId);
+        res.json({ room: await buildRoomStateForUser(roomId, authUser.id) });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] POST /api/rooms/${roomId}/queue/reorder failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to reorder queue.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/rooms/:id/playback',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      try {
+        if (!(await isRoomMember(roomId, authUser.id))) {
+          res.status(403).json({
+            error: 'ROOM_ACCESS_DENIED',
+            message: 'Not a room member.',
+          });
+          return;
+        }
+        const roomRows = await db
+          .select()
+          .from(rooms)
+          .where(eq(rooms.id, roomId))
+          .limit(1);
+        const room = roomRows[0];
+        if (!room || room.endedAt) {
+          res
+            .status(404)
+            .json({ error: 'ROOM_NOT_FOUND', message: 'Room not found.' });
+          return;
+        }
+        if (room.hostControlsPlayback && room.hostUserId !== authUser.id) {
+          res.status(403).json({
+            error: 'HOST_ONLY',
+            message: 'Playback is controlled by the room host.',
+          });
+          return;
+        }
+
+        const body = (req.body || {}) as {
+          track?: Record<string, unknown> | null;
+          positionMs?: unknown;
+          isPlaying?: unknown;
+          consumeQueueItemId?: unknown;
+        };
+
+        const nextTrackJson =
+          body.track === null
+            ? null
+            : body.track &&
+                typeof body.track === 'object' &&
+                !Array.isArray(body.track)
+              ? JSON.stringify(body.track).slice(0, 12_000)
+              : room.currentTrackJson;
+        const positionMs =
+          typeof body.positionMs === 'number' &&
+          Number.isFinite(body.positionMs) &&
+          body.positionMs >= 0
+            ? Math.min(86_400_000, Math.round(body.positionMs))
+            : room.playbackPositionMs;
+        const isPlaying =
+          typeof body.isPlaying === 'boolean'
+            ? body.isPlaying
+              ? 1
+              : 0
+            : room.isPlaying;
+        const now = Date.now();
+        const nextSeq = Number(room.playbackSeq || 0) + 1;
+
+        await db
+          .update(rooms)
+          .set({
+            currentTrackJson: nextTrackJson,
+            playbackPositionMs: positionMs,
+            isPlaying,
+            playbackUpdatedAt: now,
+            playbackSeq: nextSeq,
+          })
+          .where(eq(rooms.id, roomId));
+
+        if (
+          typeof body.consumeQueueItemId === 'string' &&
+          body.consumeQueueItemId.trim()
+        ) {
+          await db
+            .update(roomQueue)
+            .set({ status: 'played' })
+            .where(
+              and(
+                eq(roomQueue.id, body.consumeQueueItemId.trim()),
+                eq(roomQueue.roomId, roomId)
+              )
+            );
+        }
+
+        await broadcastRoomSnapshot(roomId);
+        res.json({ room: await buildRoomStateForUser(roomId, authUser.id) });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] POST /api/rooms/${roomId}/playback failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to sync playback.' });
+      }
+    }
+  );
+
+  app.post(
+    '/api/rooms/:id/reaction',
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res
+          .status(403)
+          .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
+      const authUser = getReqAuthUser(req)!;
+      const roomId = String(req.params.id || '').trim();
+      try {
+        if (!(await isRoomMember(roomId, authUser.id))) {
+          res.status(403).json({
+            error: 'ROOM_ACCESS_DENIED',
+            message: 'Not a room member.',
+          });
+          return;
+        }
+        if (!checkRoomRateLimit(`room-react:${roomId}:${authUser.id}`, 8, 5000)) {
+          res.status(429).json({
+            error: 'RATE_LIMITED',
+            message: 'Slow down reactions slightly.',
+          });
+          return;
+        }
+        const body = (req.body || {}) as { kind?: unknown };
+        const kind = typeof body.kind === 'string' ? body.kind.trim() : '';
+        if (!ALLOWED_REACTIONS.has(kind)) {
+          res
+            .status(400)
+            .json({ error: 'INVALID_REACTION', message: 'Unknown reaction.' });
+          return;
+        }
+
+        const reaction = {
+          id: crypto.randomUUID(),
+          kind,
+          userId: authUser.id,
+          displayName: authUser.displayName,
+          createdAt: Date.now(),
+        };
+        broadcastToRoom(roomId, () => ({ type: 'room:reaction', reaction }));
+        res.json({ ok: true, reaction });
+      } catch (err) {
+        console.error(
+          `[VYBE Rooms] POST /api/rooms/${roomId}/reaction failed:`,
+          err instanceof Error ? err.message : String(err)
+        );
+        res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to send reaction.' });
+      }
+    }
+  );
 }
 
 export function attachRoomWebSocketServer(
@@ -923,108 +1237,142 @@ export function attachRoomWebSocketServer(
 ): WebSocketServer {
   const wss = new WebSocketServer({ noServer: true, maxPayload: 32 * 1024 });
 
-  httpServer.on('upgrade', (req: IncomingMessage, socket: Duplex, head: Buffer) => {
-    const rawUrl = req.url || '/';
-    let parsed: URL;
-    try {
-      parsed = new URL(rawUrl, 'http://localhost');
-    } catch {
-      socket.destroy();
-      return;
-    }
-
-    if (parsed.pathname !== '/ws/rooms') {
-      return;
-    }
-
-    const expressLikeReq = req as unknown as Request;
-    const origin = String(req.headers.origin || '').trim();
-    if (origin && !isAllowedOriginFn(origin, expressLikeReq)) {
-      socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    const authUser = getAuthenticatedUser(expressLikeReq);
-    const roomId = (parsed.searchParams.get('roomId') || '').trim();
-    if (!authUser || !roomId || !isRoomMember(roomId, authUser.id)) {
-      socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    const db = getDb();
-    const roomRow = db.prepare('SELECT ended_at FROM rooms WHERE id = ?').get(roomId) as
-      | { ended_at?: number | null }
-      | undefined;
-    if (!roomRow || roomRow.ended_at) {
-      socket.write('HTTP/1.1 410 Gone\r\n\r\n');
-      socket.destroy();
-      return;
-    }
-
-    wss.handleUpgrade(req, socket, head, (ws) => {
-      const meta: WsClientMeta = {
-        ws,
-        roomId,
-        userId: authUser.id,
-        displayName: authUser.displayName,
-        avatarColor: authUser.avatarColor,
-        avatarUpdatedAt: authUser.avatarUpdatedAt,
-        status: 'connected',
-      };
-
-      let set = roomClients.get(roomId);
-      if (!set) {
-        set = new Set();
-        roomClients.set(roomId, set);
+  httpServer.on(
+    'upgrade',
+    async (req: IncomingMessage, socket: Duplex, head: Buffer) => {
+      const rawUrl = req.url || '/';
+      let parsed: URL;
+      try {
+        parsed = new URL(rawUrl, 'http://localhost');
+      } catch {
+        socket.destroy();
+        return;
       }
-      set.add(meta);
-      db.prepare('UPDATE room_members SET last_seen_at = ? WHERE room_id = ? AND user_id = ?').run(
-        Date.now(),
-        roomId,
-        authUser.id
-      );
 
-      broadcastRoomSnapshot(roomId);
+      if (parsed.pathname !== '/ws/rooms') {
+        return;
+      }
 
-      ws.on('message', (rawData) => {
-        try {
-          const msg = JSON.parse(rawData.toString('utf8')) as {
-            type?: unknown;
-            status?: unknown;
-          };
-          if (msg.type === 'presence') {
-            const st = msg.status;
-            if (
-              st === 'connected' ||
-              st === 'waiting_playback' ||
-              st === 'playback_unavailable'
-            ) {
-              meta.status = st;
-              db.prepare(
-                'UPDATE room_members SET last_seen_at = ? WHERE room_id = ? AND user_id = ?'
-              ).run(Date.now(), roomId, authUser.id);
-              broadcastRoomSnapshot(roomId);
-            }
-          } else if (msg.type === 'ping') {
-            ws.send(JSON.stringify({ type: 'pong', serverMs: Date.now() }));
+      const expressLikeReq = req as unknown as Request;
+      const origin = String(req.headers.origin || '').trim();
+      if (origin && !isAllowedOriginFn(origin, expressLikeReq)) {
+        socket.write('HTTP/1.1 403 Forbidden\r\n\r\n');
+        socket.destroy();
+        return;
+      }
+
+      try {
+        const authUser = await getAuthenticatedUser(expressLikeReq);
+        const roomId = (parsed.searchParams.get('roomId') || '').trim();
+        if (
+          !authUser ||
+          !roomId ||
+          !(await isRoomMember(roomId, authUser.id))
+        ) {
+          if (!socket.destroyed) {
+            socket.write('HTTP/1.1 401 Unauthorized\r\n\r\n');
+            socket.destroy();
           }
-        } catch {
-          // Ignore malformed client WS messages
+          return;
         }
-      });
 
-      ws.on('close', () => {
-        const curSet = roomClients.get(roomId);
-        if (curSet) {
-          curSet.delete(meta);
-          if (curSet.size === 0) roomClients.delete(roomId);
+        const roomRows = await db
+          .select({ endedAt: rooms.endedAt })
+          .from(rooms)
+          .where(eq(rooms.id, roomId))
+          .limit(1);
+        const roomRow = roomRows[0];
+        if (!roomRow || roomRow.endedAt) {
+          if (!socket.destroyed) {
+            socket.write('HTTP/1.1 410 Gone\r\n\r\n');
+            socket.destroy();
+          }
+          return;
         }
-        broadcastRoomSnapshot(roomId);
-      });
-    });
-  });
+
+        if (socket.destroyed) return;
+
+        wss.handleUpgrade(req, socket, head, (ws) => {
+          const meta: WsClientMeta = {
+            ws,
+            roomId,
+            userId: authUser.id,
+            displayName: authUser.displayName,
+            avatarColor: authUser.avatarColor,
+            avatarUpdatedAt: authUser.avatarUpdatedAt,
+            status: 'connected',
+          };
+
+          let set = roomClients.get(roomId);
+          if (!set) {
+            set = new Set();
+            roomClients.set(roomId, set);
+          }
+          set.add(meta);
+
+          void db
+            .update(roomMembers)
+            .set({ lastSeenAt: Date.now() })
+            .where(
+              and(
+                eq(roomMembers.roomId, roomId),
+                eq(roomMembers.userId, authUser.id)
+              )
+            )
+            .then(() => broadcastRoomSnapshot(roomId))
+            .catch(() => {});
+
+          ws.on('message', (rawData) => {
+            try {
+              const msg = JSON.parse(rawData.toString('utf8')) as {
+                type?: unknown;
+                status?: unknown;
+              };
+              if (msg.type === 'presence') {
+                const st = msg.status;
+                if (
+                  st === 'connected' ||
+                  st === 'waiting_playback' ||
+                  st === 'playback_unavailable'
+                ) {
+                  meta.status = st;
+                  void db
+                    .update(roomMembers)
+                    .set({ lastSeenAt: Date.now() })
+                    .where(
+                      and(
+                        eq(roomMembers.roomId, roomId),
+                        eq(roomMembers.userId, authUser.id)
+                      )
+                    )
+                    .then(() => broadcastRoomSnapshot(roomId))
+                    .catch(() => {});
+                }
+              } else if (msg.type === 'ping') {
+                ws.send(JSON.stringify({ type: 'pong', serverMs: Date.now() }));
+              }
+            } catch {
+              // Ignore malformed client WS messages
+            }
+          });
+
+          ws.on('close', () => {
+            const curSet = roomClients.get(roomId);
+            if (curSet) {
+              curSet.delete(meta);
+              if (curSet.size === 0) roomClients.delete(roomId);
+            }
+            void broadcastRoomSnapshot(roomId);
+          });
+        });
+      } catch {
+        if (!socket.destroyed) {
+          socket.write('HTTP/1.1 500 Internal Server Error\r\n\r\n');
+          socket.destroy();
+        }
+      }
+    }
+  );
 
   return wss;
 }

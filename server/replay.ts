@@ -1,13 +1,44 @@
-import crypto from 'crypto';
+import crypto from 'node:crypto';
+import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Express, Request, Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
-import { getDb, type DbListeningEventRow } from './db.ts';
+import { db, listeningEvents, type DbListeningEventRow } from './db.ts';
 import { getUserSpotifyConnection, parseJsonSafe } from './userData.ts';
 
 export type ReplayRange = 'today' | '7d' | '30d' | 'year' | 'all';
 
 const MAX_HEARTBEAT_LISTEND_MS = 65_000;
 const MIN_HEARTBEAT_LISTEND_MS = 1_000;
+
+const EXCLUDED_GENRES = new Set([
+  'spotify',
+  'local',
+  'vybe',
+  'unknown',
+  'music',
+  'none',
+  'n/a',
+  'other',
+]);
+
+// Lightweight per-user SSE subscribers for live Replay 2.0 updates
+const replaySubscribers = new Map<string, Set<Response>>();
+
+function notifyReplayListeners(
+  userId: string,
+  payload: { listenedMs: number; trackId: string; endedAt: number }
+): void {
+  const subs = replaySubscribers.get(userId);
+  if (!subs || subs.size === 0) return;
+  const dataStr = JSON.stringify(payload);
+  for (const res of Array.from(subs)) {
+    try {
+      res.write(`event: replay-update\ndata: ${dataStr}\n\n`);
+    } catch {
+      subs.delete(res);
+    }
+  }
+}
 
 function sanitizeText(raw: unknown, maxLen: number): string {
   if (typeof raw !== 'string') return '';
@@ -33,13 +64,14 @@ function sanitizeHour(raw: unknown, fallbackTs: number): number {
   return new Date(fallbackTs).getHours();
 }
 
-function sanitizeGenres(raw: unknown): string[] {
+export function sanitizeGenres(raw: unknown): string[] {
   if (!Array.isArray(raw)) return [];
   const out: string[] = [];
   const seen = new Set<string>();
   for (const g of raw) {
     if (typeof g === 'string' && g.trim()) {
       const clean = g.trim().toLowerCase().slice(0, 48);
+      if (EXCLUDED_GENRES.has(clean)) continue;
       if (!seen.has(clean)) {
         seen.add(clean);
         out.push(clean);
@@ -50,21 +82,45 @@ function sanitizeGenres(raw: unknown): string[] {
   return out;
 }
 
-function computeRangeStartMs(range: ReplayRange, now: number): number {
+function computeRangeBounds(
+  range: ReplayRange,
+  now: number
+): { startMs: number; prevStartMs: number | null; prevEndMs: number | null } {
   const d = new Date(now);
   if (range === 'today') {
-    return new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    const startMs = new Date(d.getFullYear(), d.getMonth(), d.getDate()).getTime();
+    return {
+      startMs,
+      prevStartMs: startMs - 24 * 60 * 60 * 1000,
+      prevEndMs: startMs,
+    };
   }
   if (range === '7d') {
-    return now - 7 * 24 * 60 * 60 * 1000;
+    const span = 7 * 24 * 60 * 60 * 1000;
+    return {
+      startMs: now - span,
+      prevStartMs: now - span * 2,
+      prevEndMs: now - span,
+    };
   }
   if (range === '30d') {
-    return now - 30 * 24 * 60 * 60 * 1000;
+    const span = 30 * 24 * 60 * 60 * 1000;
+    return {
+      startMs: now - span,
+      prevStartMs: now - span * 2,
+      prevEndMs: now - span,
+    };
   }
   if (range === 'year') {
-    return new Date(d.getFullYear(), 0, 1).getTime();
+    const startMs = new Date(d.getFullYear(), 0, 1).getTime();
+    const prevStartMs = new Date(d.getFullYear() - 1, 0, 1).getTime();
+    return {
+      startMs,
+      prevStartMs,
+      prevEndMs: startMs,
+    };
   }
-  return 0;
+  return { startMs: 0, prevStartMs: null, prevEndMs: null };
 }
 
 function computeStreakDays(dayKeysDesc: string[], todayKey: string): number {
@@ -96,13 +152,21 @@ function computeStreakDays(dayKeysDesc: string[], todayKey: string): number {
   return streak;
 }
 
+// Mon=0 .. Sun=6 from YYYY-MM-DD
+function dayKeyToWeekdayIndex(dayKey: string): number {
+  const parts = dayKey.split('-').map(Number);
+  if (parts.length !== 3 || parts.some((n) => !Number.isFinite(n))) return 0;
+  const utcDay = new Date(Date.UTC(parts[0], parts[1] - 1, parts[2])).getUTCDay();
+  return (utcDay + 6) % 7;
+}
+
 export interface ReplayHeartbeatResult {
   recorded: boolean;
   deduplicated?: boolean;
   listenedMs: number;
 }
 
-export function recordListeningHeartbeat(
+export async function recordListeningHeartbeat(
   userId: string,
   payload: {
     sessionNonce?: unknown;
@@ -125,7 +189,9 @@ export function recordListeningHeartbeat(
     roomId?: unknown;
     isNewPlay?: unknown;
   }
-): { ok: true; result: ReplayHeartbeatResult } | { ok: false; message: string } {
+): Promise<
+  { ok: true; result: ReplayHeartbeatResult } | { ok: false; message: string }
+> {
   const sessionNonce = sanitizeText(payload.sessionNonce, 128);
   const trackId = sanitizeText(payload.trackId, 160);
   const trackTitle = sanitizeText(payload.trackTitle, 200);
@@ -167,7 +233,7 @@ export function recordListeningHeartbeat(
       : endedAt - listenedMs;
 
   const sourceType = payload.sourceType === 'local' ? 'local' : 'spotify';
-  const spConn = getUserSpotifyConnection(userId);
+  const spConn = await getUserSpotifyConnection(userId);
   const requestedSpId = sanitizeText(payload.spotifyUserId, 120);
   const spotifyUserId =
     sourceType === 'local'
@@ -190,47 +256,44 @@ export function recordListeningHeartbeat(
   const roomId = sanitizeText(payload.roomId, 120) || null;
   const isNewPlay = payload.isNewPlay === false ? 0 : 1;
 
-  const db = getDb();
-  const existing = db
-    .prepare('SELECT id FROM listening_events WHERE user_id = ? AND session_nonce = ?')
-    .get(userId, sessionNonce) as { id: string } | undefined;
-  if (existing) {
+  const inserted = await db
+    .insert(listeningEvents)
+    .values({
+      id: crypto.randomUUID(),
+      userId,
+      spotifyUserId,
+      trackId,
+      trackTitle,
+      artistId,
+      artistName,
+      albumId,
+      albumTitle,
+      artwork,
+      genresJson,
+      sourceType,
+      listenedMs,
+      trackDurationMs,
+      startedAt,
+      endedAt,
+      dayKey,
+      hourOfDay,
+      roomId,
+      sessionNonce,
+      isNewPlay,
+    })
+    .onConflictDoNothing({
+      target: [listeningEvents.userId, listeningEvents.sessionNonce],
+    })
+    .returning({ id: listeningEvents.id });
+
+  if (!inserted[0]) {
     return {
       ok: true,
       result: { recorded: false, deduplicated: true, listenedMs: 0 },
     };
   }
 
-  db.prepare(
-    `INSERT INTO listening_events (
-       id, user_id, spotify_user_id, track_id, track_title, artist_id, artist_name,
-       album_id, album_title, artwork, genres_json, source_type,
-       listened_ms, track_duration_ms, started_at, ended_at,
-       day_key, hour_of_day, room_id, session_nonce, is_new_play
-     ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)`
-  ).run(
-    crypto.randomUUID(),
-    userId,
-    spotifyUserId,
-    trackId,
-    trackTitle,
-    artistId,
-    artistName,
-    albumId,
-    albumTitle,
-    artwork,
-    genresJson,
-    sourceType,
-    listenedMs,
-    trackDurationMs,
-    startedAt,
-    endedAt,
-    dayKey,
-    hourOfDay,
-    roomId,
-    sessionNonce,
-    isNewPlay
-  );
+  notifyReplayListeners(userId, { listenedMs, trackId, endedAt });
 
   return {
     ok: true,
@@ -238,7 +301,15 @@ export function recordListeningHeartbeat(
   };
 }
 
-export function buildReplaySummaryForUser(
+export type ReplayMusicArchetype =
+  | 'night_explorer'
+  | 'morning_ritual'
+  | 'deep_loyalist'
+  | 'genre_nomad'
+  | 'marathon_listener'
+  | 'steady_curator';
+
+export async function buildReplaySummaryForUser(
   userId: string,
   options: {
     range?: ReplayRange;
@@ -254,25 +325,28 @@ export function buildReplaySummaryForUser(
       ? options.range
       : 'all';
 
-  const db = getDb();
   const now = Date.now();
-  const rangeStartMs = computeRangeStartMs(range, now);
+  const { startMs: rangeStartMs, prevStartMs, prevEndMs } = computeRangeBounds(
+    range,
+    now
+  );
   const todayKey = sanitizeDayKey(options.todayKey, now);
 
-  const spConn = getUserSpotifyConnection(userId);
-  const accountScopesRows = db
-    .prepare(
-      `SELECT spotify_user_id, COUNT(*) AS events_count, SUM(listened_ms) AS total_ms
-       FROM listening_events
-       WHERE user_id = ?
-       GROUP BY spotify_user_id
-       ORDER BY total_ms DESC`
-    )
-    .all(userId) as Array<{
-    spotify_user_id: string;
-    events_count: number;
-    total_ms: number;
-  }>;
+  const [spConn, accountScopesRows] = await Promise.all([
+    getUserSpotifyConnection(userId),
+    db
+      .select({
+        spotifyUserId: listeningEvents.spotifyUserId,
+        eventsCount: sql<number>`count(*)::int`,
+        totalMs: sql<number>`coalesce(sum(${listeningEvents.listenedMs}), 0)::bigint`,
+      })
+      .from(listeningEvents)
+      .where(eq(listeningEvents.userId, userId))
+      .groupBy(listeningEvents.spotifyUserId)
+      .orderBy(
+        sql`coalesce(sum(${listeningEvents.listenedMs}), 0) DESC`
+      ),
+  ]);
 
   const requestedScope = sanitizeText(options.accountScope, 120);
   const activeScope =
@@ -282,35 +356,64 @@ export function buildReplaySummaryForUser(
         ? spConn.userId
         : 'all';
 
-  const allTimeRows = (
+  const allTimeRows: DbListeningEventRow[] =
     activeScope === 'all'
-      ? db
-          .prepare(
-            `SELECT * FROM listening_events WHERE user_id = ? ORDER BY ended_at ASC`
+      ? await db
+          .select()
+          .from(listeningEvents)
+          .where(eq(listeningEvents.userId, userId))
+          .orderBy(asc(listeningEvents.endedAt))
+      : await db
+          .select()
+          .from(listeningEvents)
+          .where(
+            and(
+              eq(listeningEvents.userId, userId),
+              eq(listeningEvents.spotifyUserId, activeScope)
+            )
           )
-          .all(userId)
-      : db
-          .prepare(
-            `SELECT * FROM listening_events
-             WHERE user_id = ? AND spotify_user_id = ?
-             ORDER BY ended_at ASC`
-          )
-          .all(userId, activeScope)
-  ) as unknown as DbListeningEventRow[];
+          .orderBy(asc(listeningEvents.endedAt));
 
-  const trackingStartedAt = allTimeRows.length > 0 ? allTimeRows[0].started_at : null;
+  const trackingStartedAt =
+    allTimeRows.length > 0 ? Number(allTimeRows[0].startedAt) : null;
 
-  // Determine first-ever artist observation timestamp across user's scoped history
   const artistFirstSeen = new Map<string, number>();
+  const allTimeDailyMap = new Map<
+    string,
+    { dayKey: string; listenedMs: number; plays: number }
+  >();
   for (const row of allTimeRows) {
-    const artistKey = row.artist_id || row.artist_name.toLowerCase();
+    const artistKey = row.artistId || row.artistName.toLowerCase();
     const prev = artistFirstSeen.get(artistKey);
-    if (prev === undefined || row.started_at < prev) {
-      artistFirstSeen.set(artistKey, row.started_at);
+    const st = Number(row.startedAt);
+    if (prev === undefined || st < prev) {
+      artistFirstSeen.set(artistKey, st);
     }
+    const ms = Math.max(0, Number(row.listenedMs || 0));
+    const playInc = Number(row.isNewPlay || 0) > 0 ? 1 : 0;
+    const dEntry = allTimeDailyMap.get(row.dayKey) || {
+      dayKey: row.dayKey,
+      listenedMs: 0,
+      plays: 0,
+    };
+    dEntry.listenedMs += ms;
+    dEntry.plays += playInc;
+    allTimeDailyMap.set(row.dayKey, dEntry);
   }
 
-  const rows = allTimeRows.filter((r) => r.ended_at >= rangeStartMs);
+  const rows = allTimeRows.filter((r) => Number(r.endedAt) >= rangeStartMs);
+
+  let prevListenedMs = 0;
+  let prevPlays = 0;
+  if (prevStartMs !== null && prevEndMs !== null) {
+    for (const r of allTimeRows) {
+      const e = Number(r.endedAt);
+      if (e >= prevStartMs && e < prevEndMs) {
+        prevListenedMs += Math.max(0, Number(r.listenedMs || 0));
+        prevPlays += Number(r.isNewPlay || 0) > 0 ? 1 : 0;
+      }
+    }
+  }
 
   let totalListenedMs = 0;
   let totalPlays = 0;
@@ -362,58 +465,81 @@ export function buildReplaySummaryForUser(
   >();
 
   const hourlyMs = new Array<number>(24).fill(0);
-  const dailyMap = new Map<string, { dayKey: string; listenedMs: number; plays: number }>();
+  const weekdayMs = new Array<number>(7).fill(0);
+  const dailyMap = new Map<
+    string,
+    { dayKey: string; listenedMs: number; plays: number }
+  >();
+  const monthlyMap = new Map<
+    string,
+    { monthKey: string; listenedMs: number; plays: number }
+  >();
   const genreMs = new Map<string, number>();
   const discoveredArtistsInRange = new Set<string>();
 
   for (const row of rows) {
-    const ms = Math.max(0, Number(row.listened_ms || 0));
-    const playInc = Number(row.is_new_play || 0) > 0 ? 1 : 0;
+    const ms = Math.max(0, Number(row.listenedMs || 0));
+    const playInc = Number(row.isNewPlay || 0) > 0 ? 1 : 0;
+    const endedAt = Number(row.endedAt);
+    const startedAt = Number(row.startedAt);
     totalListenedMs += ms;
     totalPlays += playInc;
 
-    const hour = Math.max(0, Math.min(23, Number(row.hour_of_day || 0)));
+    const hour = Math.max(0, Math.min(23, Number(row.hourOfDay || 0)));
     hourlyMs[hour] += ms;
+    weekdayMs[dayKeyToWeekdayIndex(row.dayKey)] += ms;
 
-    const dEntry = dailyMap.get(row.day_key) || {
-      dayKey: row.day_key,
+    const dEntry = dailyMap.get(row.dayKey) || {
+      dayKey: row.dayKey,
       listenedMs: 0,
       plays: 0,
     };
     dEntry.listenedMs += ms;
     dEntry.plays += playInc;
-    dailyMap.set(row.day_key, dEntry);
+    dailyMap.set(row.dayKey, dEntry);
 
-    const tEntry = trackAgg.get(row.track_id) || {
-      trackId: row.track_id,
-      title: row.track_title,
-      artistId: row.artist_id,
-      artistName: row.artist_name,
-      albumId: row.album_id,
-      albumTitle: row.album_title,
+    const monthKey = row.dayKey.slice(0, 7);
+    if (/^\d{4}-\d{2}$/.test(monthKey)) {
+      const mEntry = monthlyMap.get(monthKey) || {
+        monthKey,
+        listenedMs: 0,
+        plays: 0,
+      };
+      mEntry.listenedMs += ms;
+      mEntry.plays += playInc;
+      monthlyMap.set(monthKey, mEntry);
+    }
+
+    const tEntry = trackAgg.get(row.trackId) || {
+      trackId: row.trackId,
+      title: row.trackTitle,
+      artistId: row.artistId,
+      artistName: row.artistName,
+      albumId: row.albumId,
+      albumTitle: row.albumTitle,
       artwork: row.artwork,
-      sourceType: row.source_type,
+      sourceType: row.sourceType,
       listenedMs: 0,
       plays: 0,
       lastPlayedAt: 0,
     };
     tEntry.listenedMs += ms;
     tEntry.plays += playInc;
-    if (row.ended_at > tEntry.lastPlayedAt) {
-      tEntry.lastPlayedAt = row.ended_at;
+    if (endedAt > tEntry.lastPlayedAt) {
+      tEntry.lastPlayedAt = endedAt;
       if (row.artwork) tEntry.artwork = row.artwork;
     }
-    trackAgg.set(row.track_id, tEntry);
+    trackAgg.set(row.trackId, tEntry);
 
-    const artistKey = row.artist_id || row.artist_name.toLowerCase();
-    const firstSeenAt = artistFirstSeen.get(artistKey) ?? row.started_at;
+    const artistKey = row.artistId || row.artistName.toLowerCase();
+    const firstSeenAt = artistFirstSeen.get(artistKey) ?? startedAt;
     if (firstSeenAt >= rangeStartMs) {
       discoveredArtistsInRange.add(artistKey);
     }
     const aEntry = artistAgg.get(artistKey) || {
       artistKey,
-      artistId: row.artist_id,
-      artistName: row.artist_name,
+      artistId: row.artistId,
+      artistName: row.artistName,
       artwork: row.artwork,
       listenedMs: 0,
       plays: 0,
@@ -423,23 +549,27 @@ export function buildReplaySummaryForUser(
     };
     aEntry.listenedMs += ms;
     aEntry.plays += playInc;
-    aEntry.trackIds.add(row.track_id);
+    aEntry.trackIds.add(row.trackId);
     if (!aEntry.artwork && row.artwork) aEntry.artwork = row.artwork;
-    const genres = parseJsonSafe<string[]>(row.genres_json, []);
-    for (const g of genres) {
-      aEntry.genres.add(g);
-      genreMs.set(g, (genreMs.get(g) || 0) + ms);
+
+    const rawGenres = parseJsonSafe<string[]>(row.genresJson, []);
+    for (const g of rawGenres) {
+      const clean = String(g || '').trim().toLowerCase();
+      if (!clean || EXCLUDED_GENRES.has(clean)) continue;
+      aEntry.genres.add(clean);
+      genreMs.set(clean, (genreMs.get(clean) || 0) + ms);
     }
     artistAgg.set(artistKey, aEntry);
 
-    if (row.album_title) {
+    if (row.albumTitle) {
       const albumKey =
-        row.album_id || `${row.album_title.toLowerCase()}::${row.artist_name.toLowerCase()}`;
+        row.albumId ||
+        `${row.albumTitle.toLowerCase()}::${row.artistName.toLowerCase()}`;
       const albEntry = albumAgg.get(albumKey) || {
         albumKey,
-        albumId: row.album_id,
-        albumTitle: row.album_title,
-        artistName: row.artist_name,
+        albumId: row.albumId,
+        albumTitle: row.albumTitle,
+        artistName: row.artistName,
         artwork: row.artwork,
         listenedMs: 0,
         plays: 0,
@@ -447,7 +577,7 @@ export function buildReplaySummaryForUser(
       };
       albEntry.listenedMs += ms;
       albEntry.plays += playInc;
-      albEntry.trackIds.add(row.track_id);
+      albEntry.trackIds.add(row.trackId);
       if (!albEntry.artwork && row.artwork) albEntry.artwork = row.artwork;
       albumAgg.set(albumKey, albEntry);
     }
@@ -468,6 +598,10 @@ export function buildReplaySummaryForUser(
       plays: a.plays,
       uniqueTracks: a.trackIds.size,
       genres: Array.from(a.genres).slice(0, 3),
+      sharePct:
+        totalListenedMs > 0
+          ? Math.max(1, Math.round((a.listenedMs / totalListenedMs) * 100))
+          : 0,
     }));
 
   const topAlbums = Array.from(albumAgg.values())
@@ -486,8 +620,13 @@ export function buildReplaySummaryForUser(
   const dailySeries = Array.from(dailyMap.values()).sort((a, b) =>
     a.dayKey.localeCompare(b.dayKey)
   );
+  const monthlySeries = Array.from(monthlyMap.values())
+    .sort((a, b) => a.monthKey.localeCompare(b.monthKey))
+    .slice(-12);
+  const heatmapDays = Array.from(allTimeDailyMap.values())
+    .sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+    .slice(-182);
 
-  // Favorite listening window: morning (6-11), afternoon (12-17), evening (18-22), night (23-5)
   const periodTotals = {
     morning: hourlyMs.slice(6, 12).reduce((s, n) => s + n, 0),
     afternoon: hourlyMs.slice(12, 18).reduce((s, n) => s + n, 0),
@@ -514,41 +653,106 @@ export function buildReplaySummaryForUser(
     }
   });
 
-  const allDayKeysDesc = Array.from(new Set(allTimeRows.map((r) => r.day_key))).sort(
+  const allDayKeysDesc = Array.from(new Set(allTimeRows.map((r) => r.dayKey))).sort(
     (a, b) => b.localeCompare(a)
   );
   const streakDays = computeStreakDays(allDayKeysDesc, todayKey);
 
   const topGenres = Array.from(genreMs.entries())
+    .filter(([g]) => !EXCLUDED_GENRES.has(g))
     .sort((a, b) => b[1] - a[1])
     .slice(0, 8)
     .map(([genre, listenedMs]) => ({ genre, listenedMs }));
 
   const recentEvents = [...rows]
-    .sort((a, b) => b.ended_at - a.ended_at)
+    .sort((a, b) => Number(b.endedAt) - Number(a.endedAt))
     .slice(0, 20)
     .map((r) => ({
       id: r.id,
-      trackId: r.track_id,
-      title: r.track_title,
-      artistName: r.artist_name,
-      albumTitle: r.album_title,
+      trackId: r.trackId,
+      title: r.trackTitle,
+      artistName: r.artistName,
+      albumTitle: r.albumTitle,
       artwork: r.artwork,
-      listenedMs: r.listened_ms,
-      endedAt: r.ended_at,
-      sourceType: r.source_type,
-      roomId: r.room_id,
+      listenedMs: Number(r.listenedMs),
+      endedAt: Number(r.endedAt),
+      sourceType: r.sourceType,
+      roomId: r.roomId,
     }));
+
+  const hasPreviousData =
+    prevStartMs !== null && (prevListenedMs > 0 || prevPlays > 0);
+  const deltaListenedPct =
+    hasPreviousData && prevListenedMs > 0
+      ? Math.round(((totalListenedMs - prevListenedMs) / prevListenedMs) * 100)
+      : null;
+  const deltaPlaysPct =
+    hasPreviousData && prevPlays > 0
+      ? Math.round(((totalPlays - prevPlays) / prevPlays) * 100)
+      : null;
+
+  // Deterministic "Tu identidad musical" derived strictly from real persisted listening patterns
+  let identity: {
+    archetype: ReplayMusicArchetype;
+    topArtistName: string | null;
+    topArtistSharePct: number;
+    dominantGenre: string | null;
+    peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
+    avgDailyMinutes: number;
+    repeatRatio: number;
+  } | null = null;
+
+  if (totalListenedMs >= 180_000 || totalPlays >= 3) {
+    const topArt = topArtists[0];
+    const topArtistSharePct = topArt?.sharePct ?? 0;
+    const avgDailyMinutes = Math.max(
+      1,
+      Math.round(totalListenedMs / Math.max(1, dailyMap.size) / 60_000)
+    );
+    const repeatRatio =
+      trackAgg.size > 0
+        ? Number((totalPlays / trackAgg.size).toFixed(2))
+        : 1;
+    const nightShare =
+      totalListenedMs > 0 ? periodTotals.night / totalListenedMs : 0;
+    const morningShare =
+      totalListenedMs > 0 ? periodTotals.morning / totalListenedMs : 0;
+
+    let archetype: ReplayMusicArchetype = 'steady_curator';
+    if (nightShare >= 0.42) {
+      archetype = 'night_explorer';
+    } else if (morningShare >= 0.42) {
+      archetype = 'morning_ritual';
+    } else if (topArtistSharePct >= 38 && artistAgg.size >= 2) {
+      archetype = 'deep_loyalist';
+    } else if (avgDailyMinutes >= 60 || streakDays >= 5) {
+      archetype = 'marathon_listener';
+    } else if (artistAgg.size >= 8 && topArtistSharePct <= 24) {
+      archetype = 'genre_nomad';
+    }
+
+    identity = {
+      archetype,
+      topArtistName: topArt?.artistName ?? null,
+      topArtistSharePct,
+      dominantGenre: topGenres[0]?.genre ?? null,
+      peakPeriod,
+      avgDailyMinutes,
+      repeatRatio,
+    };
+  }
 
   return {
     range,
     activeScope,
     trackingStartedAt,
     availableScopes: accountScopesRows.map((r) => ({
-      scopeId: r.spotify_user_id,
-      eventsCount: Number(r.events_count || 0),
-      totalMs: Number(r.total_ms || 0),
-      isCurrentSpotify: Boolean(spConn?.userId && spConn.userId === r.spotify_user_id),
+      scopeId: r.spotifyUserId,
+      eventsCount: Number(r.eventsCount || 0),
+      totalMs: Number(r.totalMs || 0),
+      isCurrentSpotify: Boolean(
+        spConn?.userId && spConn.userId === r.spotifyUserId
+      ),
     })),
     totals: {
       listenedMs: totalListenedMs,
@@ -560,12 +764,26 @@ export function buildReplaySummaryForUser(
       activeDays: dailyMap.size,
       streakDays,
     },
+    previousTotals:
+      prevStartMs !== null
+        ? {
+            listenedMs: prevListenedMs,
+            plays: prevPlays,
+            deltaListenedPct,
+            deltaPlaysPct,
+            hasPreviousData,
+          }
+        : null,
+    identity,
     patterns: {
       peakPeriod,
       peakHour,
       hourlyMs,
+      weekdayMs,
       periodTotals,
       dailySeries,
+      monthlySeries,
+      heatmapDays,
     },
     topTracks,
     topArtists,
@@ -579,33 +797,97 @@ export function registerReplayRoutes(
   app: Express,
   assertAllowedPostOrigin: (req: Request) => boolean
 ): void {
-  app.post('/api/replay/heartbeat', requireAuth, (req: Request, res: Response) => {
+  app.post('/api/replay/heartbeat', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
       return;
     }
     const authUser = getReqAuthUser(req)!;
-    const outcome = recordListeningHeartbeat(authUser.id, (req.body || {}) as Record<string, unknown>);
-    if (!outcome.ok) {
-      res.status(400).json({ error: 'VALIDATION_ERROR', message: outcome.message });
-      return;
+    try {
+      const outcome = await recordListeningHeartbeat(
+        authUser.id,
+        (req.body || {}) as Record<string, unknown>
+      );
+      if (!outcome.ok) {
+        res
+          .status(400)
+          .json({ error: 'VALIDATION_ERROR', message: outcome.message });
+        return;
+      }
+      res.json({ ok: true, ...outcome.result });
+    } catch (err) {
+      console.error(
+        `[VYBE Replay] POST /api/replay/heartbeat failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to persist listening heartbeat.',
+      });
     }
-    res.json({ ok: true, ...outcome.result });
   });
 
-  app.get('/api/replay/summary', requireAuth, (req: Request, res: Response) => {
+  app.get('/api/replay/summary', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = getReqAuthUser(req)!;
-    const rangeParam = String(req.query.range || 'all') as ReplayRange;
-    const scopeParam = typeof req.query.scope === 'string' ? req.query.scope : undefined;
-    const todayParam = typeof req.query.todayKey === 'string' ? req.query.todayKey : undefined;
+    try {
+      const rangeParam = String(req.query.range || 'all') as ReplayRange;
+      const scopeParam =
+        typeof req.query.scope === 'string' ? req.query.scope : undefined;
+      const todayParam =
+        typeof req.query.todayKey === 'string' ? req.query.todayKey : undefined;
 
-    const summary = buildReplaySummaryForUser(authUser.id, {
-      range: rangeParam,
-      accountScope: scopeParam,
-      todayKey: todayParam,
+      const summary = await buildReplaySummaryForUser(authUser.id, {
+        range: rangeParam,
+        accountScope: scopeParam,
+        todayKey: todayParam,
+      });
+      res.json(summary);
+    } catch (err) {
+      console.error(
+        `[VYBE Replay] GET /api/replay/summary failed for user=${authUser.id}:`,
+        err instanceof Error ? err.message : String(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to build listening summary.',
+      });
+    }
+  });
+
+  app.get('/api/replay/stream', requireAuth, (req: Request, res: Response) => {
+    const authUser = getReqAuthUser(req)!;
+    res.setHeader('Content-Type', 'text/event-stream');
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('Connection', 'keep-alive');
+    res.flushHeaders?.();
+
+    let subs = replaySubscribers.get(authUser.id);
+    if (!subs) {
+      subs = new Set();
+      replaySubscribers.set(authUser.id, subs);
+    }
+    subs.add(res);
+    res.write(`event: connected\ndata: {"ok":true}\n\n`);
+
+    const keepAlive = setInterval(() => {
+      try {
+        res.write(`event: ping\ndata: ${Date.now()}\n\n`);
+      } catch {
+        clearInterval(keepAlive);
+      }
+    }, 25_000);
+
+    req.on('close', () => {
+      clearInterval(keepAlive);
+      const cur = replaySubscribers.get(authUser.id);
+      if (cur) {
+        cur.delete(res);
+        if (cur.size === 0) replaySubscribers.delete(authUser.id);
+      }
     });
-    res.json(summary);
   });
 }
