@@ -9,7 +9,9 @@ import express, {
 import { adminAuth } from '../src/lib/firebase-admin.ts';
 import {
   db,
+  ensureDatabaseReady,
   ensureLegacySqliteImportedOnce,
+  formatSafeDbError,
   passwordResets,
   roomMembers,
   spotifyConnections,
@@ -245,7 +247,8 @@ export function buildAuthCookie(
 ): string {
   const encoded = encodeURIComponent(token);
   if (isHttpsRequest(req)) {
-    const usePartitioned = options?.forcePartitioned ?? true;
+    const usePartitioned =
+      options?.forcePartitioned ?? isCrossSiteIframeRequest(req);
     if (usePartitioned) {
       return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
     }
@@ -294,6 +297,7 @@ export async function upsertUserFromFirebaseToken(decoded: {
   email?: string;
   name?: string;
 }): Promise<DbUserRow> {
+  await ensureDatabaseReady();
   const uid = String(decoded.uid || '').trim();
   const email = normalizeEmail(decoded.email || `${uid}@firebase.local`);
   const now = Date.now();
@@ -380,12 +384,15 @@ async function lookupAuthenticatedSession(req: Request): Promise<{
   user: AuthUser;
   rawToken: string;
   refreshed: boolean;
+  hadExpiredOrStaleCookie: boolean;
 } | null> {
+  await ensureDatabaseReady();
   await ensureLegacySqliteImportedOnce();
 
   const candidateTokens = parseCookieValuesByName(req, SESSION_COOKIE_NAME).filter(
     (tok) => tok.length >= 16
   );
+  let sawExpiredOrUnknownCookie = candidateTokens.length > 0;
 
   if (candidateTokens.length > 0) {
     const now = Date.now();
@@ -426,6 +433,7 @@ async function lookupAuthenticatedSession(req: Request): Promise<{
         user: toPublicUser(row.user),
         rawToken,
         refreshed,
+        hadExpiredOrStaleCookie: false,
       };
     }
   }
@@ -438,10 +446,12 @@ async function lookupAuthenticatedSession(req: Request): Promise<{
       try {
         const decoded = await adminAuth.verifyIdToken(idToken);
         const userRow = await upsertUserFromFirebaseToken(decoded);
+        sawExpiredOrUnknownCookie = false;
         return {
           user: toPublicUser(userRow),
           rawToken: '',
           refreshed: false,
+          hadExpiredOrStaleCookie: false,
         };
       } catch {
         return null;
@@ -449,11 +459,19 @@ async function lookupAuthenticatedSession(req: Request): Promise<{
     }
   }
 
-  return null;
+  return sawExpiredOrUnknownCookie
+    ? {
+        user: null as unknown as AuthUser,
+        rawToken: '',
+        refreshed: false,
+        hadExpiredOrStaleCookie: true,
+      }
+    : null;
 }
 
 export async function getAuthenticatedUser(req: Request): Promise<AuthUser | null> {
-  return (await lookupAuthenticatedSession(req))?.user ?? null;
+  const res = await lookupAuthenticatedSession(req);
+  return res?.user ?? null;
 }
 
 export async function requireAuth(
@@ -475,7 +493,7 @@ export async function requireAuth(
   } catch (err) {
     console.error(
       '[VYBE Auth] requireAuth failed:',
-      err instanceof Error ? err.message : String(err)
+      formatSafeDbError(err)
     );
     res.status(500).json({
       error: 'DATABASE_ERROR',
@@ -578,7 +596,10 @@ export function registerAuthAndAccountRoutes(
     res.setHeader('Cache-Control', 'no-store');
     try {
       const sessionInfo = await lookupAuthenticatedSession(req);
-      if (!sessionInfo) {
+      if (!sessionInfo || !sessionInfo.user) {
+        if (sessionInfo?.hadExpiredOrStaleCookie) {
+          clearAuthCookies(req, res);
+        }
         res.json({ authenticated: false, user: null });
         return;
       }
@@ -596,7 +617,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         '[VYBE Auth] GET /api/auth/me failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -632,6 +653,7 @@ export function registerAuthAndAccountRoutes(
     }
 
     try {
+      await ensureDatabaseReady();
       await ensureLegacySqliteImportedOnce();
       const decoded = await adminAuth.verifyIdToken(idToken);
       const userRow = await upsertUserFromFirebaseToken(decoded);
@@ -648,11 +670,16 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         '[VYBE Auth] POST /api/auth/firebase failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
-      res.status(401).json({
-        error: 'INVALID_FIREBASE_TOKEN',
-        message: 'Could not verify Google authentication token.',
+      const code = (err as { code?: unknown })?.code;
+      const isTokenErr =
+        typeof code === 'string' && code.startsWith('auth/');
+      res.status(isTokenErr ? 401 : 500).json({
+        error: isTokenErr ? 'INVALID_FIREBASE_TOKEN' : 'DATABASE_ERROR',
+        message: isTokenErr
+          ? 'Could not verify Google authentication token.'
+          : 'Authentication service temporarily unavailable.',
       });
     }
   });
@@ -698,6 +725,7 @@ export function registerAuthAndAccountRoutes(
     }
 
     try {
+      await ensureDatabaseReady();
       await ensureLegacySqliteImportedOnce();
       const displayName = sanitizeDisplayName(body.displayName, email);
 
@@ -761,7 +789,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         '[VYBE Auth] POST /api/auth/register failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -819,6 +847,7 @@ export function registerAuthAndAccountRoutes(
     }
 
     try {
+      await ensureDatabaseReady();
       await ensureLegacySqliteImportedOnce();
       const rows = await db
         .select()
@@ -849,7 +878,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         '[VYBE Auth] POST /api/auth/login failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -931,6 +960,7 @@ export function registerAuthAndAccountRoutes(
     }
 
     try {
+      await ensureDatabaseReady();
       const found = await db
         .select()
         .from(users)
@@ -983,7 +1013,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         '[VYBE Auth] POST /api/auth/forgot-password failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -1026,6 +1056,7 @@ export function registerAuthAndAccountRoutes(
     }
 
     try {
+      await ensureDatabaseReady();
       const now = Date.now();
       const resetTokenRaw =
         typeof body.resetToken === 'string' ? body.resetToken.trim() : '';
@@ -1127,7 +1158,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         '[VYBE Auth] POST /api/auth/reset-password failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -1267,7 +1298,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         `[VYBE Auth] PATCH /api/account/profile failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -1357,7 +1388,7 @@ export function registerAuthAndAccountRoutes(
       } catch (err) {
         console.error(
           `[VYBE Avatar] PUT /api/account/avatar failed for user=${authUser.id}:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({
           error: 'DATABASE_ERROR',
@@ -1396,7 +1427,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         `[VYBE Avatar] DELETE /api/account/avatar failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -1548,7 +1579,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         `[VYBE Auth] GET /api/account/export failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -1611,7 +1642,7 @@ export function registerAuthAndAccountRoutes(
     } catch (err) {
       console.error(
         `[VYBE Auth] DELETE /api/account failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',

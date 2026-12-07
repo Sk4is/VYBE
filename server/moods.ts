@@ -1,7 +1,12 @@
 import { and, desc, eq } from 'drizzle-orm';
 import type { Express, Request, Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
-import { db, moodFeedback, moodPreferences } from './db.ts';
+import {
+  db,
+  formatSafeDbError,
+  moodFeedback,
+  moodPreferences,
+} from './db.ts';
 import { parseJsonSafe } from './userData.ts';
 
 export type MoodId =
@@ -434,7 +439,7 @@ export function registerMoodPreferenceRoutes(
     } catch (err) {
       console.error(
         `[VYBE Moods] GET /api/moods/preferences failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -483,7 +488,7 @@ export function registerMoodPreferenceRoutes(
     } catch (err) {
       console.error(
         `[VYBE Moods] PUT /api/moods/preferences failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -597,7 +602,7 @@ export function registerMoodPreferenceRoutes(
     } catch (err) {
       console.error(
         `[VYBE Moods] POST /api/moods/feedback failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',

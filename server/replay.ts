@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import { and, asc, eq, sql } from 'drizzle-orm';
 import type { Express, Request, Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
-import { db, listeningEvents, type DbListeningEventRow } from './db.ts';
+import {
+  db,
+  formatSafeDbError,
+  listeningEvents,
+  type DbListeningEventRow,
+} from './db.ts';
 import { getUserSpotifyConnection, parseJsonSafe } from './userData.ts';
 
 export type ReplayRange = 'today' | '7d' | '30d' | 'year' | 'all';
@@ -337,8 +342,8 @@ export async function buildReplaySummaryForUser(
     db
       .select({
         spotifyUserId: listeningEvents.spotifyUserId,
-        eventsCount: sql<number>`count(*)::int`,
-        totalMs: sql<number>`coalesce(sum(${listeningEvents.listenedMs}), 0)::bigint`,
+        eventsCount: sql<number>`CAST(count(*) AS INTEGER)`,
+        totalMs: sql<number>`CAST(coalesce(sum(${listeningEvents.listenedMs}), 0) AS BIGINT)`,
       })
       .from(listeningEvents)
       .where(eq(listeningEvents.userId, userId))
@@ -821,7 +826,7 @@ export function registerReplayRoutes(
     } catch (err) {
       console.error(
         `[VYBE Replay] POST /api/replay/heartbeat failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -849,7 +854,7 @@ export function registerReplayRoutes(
     } catch (err) {
       console.error(
         `[VYBE Replay] GET /api/replay/summary failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',

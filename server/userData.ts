@@ -8,6 +8,8 @@ import {
 } from './crypto.ts';
 import {
   db,
+  ensureDatabaseReady,
+  formatSafeDbError,
   playlistUsage,
   spotifyConnections,
   spotifyPendingAuth,
@@ -260,7 +262,7 @@ export function registerUserDataRoutes(
     } catch (err) {
       console.error(
         '[VYBE UserData] GET /api/user/data failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -410,7 +412,7 @@ export function registerUserDataRoutes(
       } catch (err) {
         console.error(
           `[VYBE UserData] PUT /api/user/data failed for user=${authUser.id}:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({
           error: 'DATABASE_ERROR',
@@ -579,7 +581,7 @@ export function registerUserDataRoutes(
       } catch (err) {
         console.error(
           `[VYBE UserData] POST /api/user/data/import failed for user=${authUser.id}:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({
           error: 'DATABASE_ERROR',
@@ -598,7 +600,7 @@ export function registerUserDataRoutes(
     } catch (err) {
       console.error(
         '[VYBE UserData] GET /api/user/playlist-usage failed:',
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -639,7 +641,7 @@ export function registerUserDataRoutes(
     } catch (err) {
       console.error(
         `[VYBE UserData] POST /api/user/playlist-usage failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({
         error: 'DATABASE_ERROR',
@@ -730,6 +732,7 @@ export async function upsertUserSpotifyConnection(
   session: StoredSpotifySession,
   options?: { replaceProfile?: boolean }
 ): Promise<void> {
+  await ensureDatabaseReady();
   await ensureTokenEncryptionReady();
   const now = Date.now();
   const encryptedAccess = encryptSecretToken(session.accessToken) || '';
@@ -762,8 +765,8 @@ export async function upsertUserSpotifyConnection(
             ${encryptedRefresh},
             CASE
               WHEN ${spotifyConnections.spotifyUserId} IS NOT NULL
-               AND ${session.userId ?? null}::text IS NOT NULL
-               AND ${spotifyConnections.spotifyUserId} = ${session.userId ?? null}::text
+               AND CAST(${session.userId ?? null} AS TEXT) IS NOT NULL
+               AND ${spotifyConnections.spotifyUserId} = CAST(${session.userId ?? null} AS TEXT)
               THEN ${spotifyConnections.refreshToken}
               ELSE NULL
             END
@@ -814,6 +817,7 @@ export async function upsertUserSpotifyConnection(
 }
 
 export async function deleteUserSpotifyConnection(vybeUserId: string): Promise<void> {
+  await ensureDatabaseReady();
   await db
     .delete(spotifyConnections)
     .where(eq(spotifyConnections.userId, vybeUserId));
@@ -827,6 +831,7 @@ export async function savePendingSpotifyAuth(params: {
   openerOrigin: string;
   createdAt: number;
 }): Promise<void> {
+  await ensureDatabaseReady();
   await db
     .delete(spotifyPendingAuth)
     .where(lte(spotifyPendingAuth.createdAt, params.createdAt - 10 * 60 * 1000));
@@ -844,6 +849,7 @@ export async function consumePendingSpotifyAuth(
   state: string
 ): Promise<(DbSpotifyPendingRow & { vybeUserId: string }) | null> {
   if (!state) return null;
+  await ensureDatabaseReady();
   const rows = await db
     .select()
     .from(spotifyPendingAuth)

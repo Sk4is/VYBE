@@ -4,6 +4,10 @@ import { DatabaseSync } from 'node:sqlite';
 import {
   appConfig,
   db,
+  ensureDatabaseReady,
+  formatSafeDbError,
+  getDatabaseMode,
+  isPostgresConfigured,
   listeningEvents,
   moodFeedback,
   moodPreferences,
@@ -25,6 +29,10 @@ import {
 export {
   appConfig,
   db,
+  ensureDatabaseReady,
+  formatSafeDbError,
+  getDatabaseMode,
+  isPostgresConfigured,
   listeningEvents,
   moodFeedback,
   moodPreferences,
@@ -57,10 +65,14 @@ let legacyMigrationPromise: Promise<void> | null = null;
 
 /**
  * Safely imports pre-existing SQLite data into Cloud SQL PostgreSQL once
- * if VYBE_SQLITE_MIGRATE_PATH (or legacy .vybe-cache/vybe.db) has rows.
+ * if VYBE_SQLITE_MIGRATE_PATH / VYBE_DB_PATH / data/vybe.db / .vybe-cache/vybe.db has rows.
  * Never drops, truncates, or overwrites existing PostgreSQL accounts.
  */
 export async function ensureLegacySqliteImportedOnce(): Promise<void> {
+  if (!isPostgresConfigured()) {
+    legacyMigrationChecked = true;
+    return;
+  }
   if (legacyMigrationChecked) return;
   if (legacyMigrationPromise) {
     await legacyMigrationPromise;
@@ -69,24 +81,46 @@ export async function ensureLegacySqliteImportedOnce(): Promise<void> {
 
   legacyMigrationPromise = (async () => {
     try {
-      const configured = (process.env.VYBE_SQLITE_MIGRATE_PATH || process.env.VYBE_DB_PATH || '').trim();
-      const candidatePath = configured
-        ? path.isAbsolute(configured)
-          ? configured
-          : path.resolve(process.cwd(), configured)
-        : path.resolve(process.cwd(), '.vybe-cache/vybe.db');
+      await ensureDatabaseReady();
 
-      if (!fs.existsSync(candidatePath)) {
+      const configured = (
+        process.env.VYBE_SQLITE_MIGRATE_PATH ||
+        process.env.VYBE_DB_PATH ||
+        ''
+      ).trim();
+      const candidates = [
+        configured
+          ? path.isAbsolute(configured)
+            ? configured
+            : path.resolve(process.cwd(), configured)
+          : null,
+        path.resolve(process.cwd(), 'data/vybe.db'),
+        path.resolve(process.cwd(), '.vybe-cache/vybe.db'),
+      ].filter((p): p is string => Boolean(p));
+
+      const candidatePath = candidates.find((p) => fs.existsSync(p));
+      if (!candidatePath) {
         legacyMigrationChecked = true;
         return;
       }
 
       const sqlite = new DatabaseSync(candidatePath, { readOnly: true });
       try {
+        const tableRows = sqlite
+          .prepare("SELECT name FROM sqlite_master WHERE type='table'")
+          .all() as Array<{ name: string }>;
+        const existingTables = new Set(tableRows.map((t) => t.name));
+        if (!existingTables.has('users')) {
+          legacyMigrationChecked = true;
+          return;
+        }
+
         const userRows = sqlite
           .prepare('SELECT * FROM users')
           .all() as Array<{
           id: string;
+          uid?: string | null;
+          auth_provider?: string | null;
           email: string;
           display_name: string;
           password_hash: string;
@@ -106,7 +140,8 @@ export async function ensureLegacySqliteImportedOnce(): Promise<void> {
             .insert(users)
             .values({
               id: u.id,
-              authProvider: 'password',
+              uid: u.uid ?? null,
+              authProvider: u.auth_provider || 'password',
               email: String(u.email).trim().toLowerCase(),
               displayName: u.display_name,
               passwordHash: u.password_hash || '',
@@ -119,61 +154,76 @@ export async function ensureLegacySqliteImportedOnce(): Promise<void> {
             .onConflictDoNothing();
         }
 
-        const states = sqlite.prepare('SELECT * FROM user_state').all() as Array<Record<string, unknown>>;
-        for (const s of states) {
-          await db
-            .insert(userState)
-            .values({
-              userId: String(s.user_id),
-              settingsJson: (s.settings_json as string) ?? null,
-              favoritesJson: (s.favorites_json as string) ?? null,
-              savedAlbumsJson: (s.saved_albums_json as string) ?? null,
-              playlistsJson: (s.playlists_json as string) ?? null,
-              lyricsOverridesJson: (s.lyrics_overrides_json as string) ?? null,
-              metadataOverridesJson: (s.metadata_overrides_json as string) ?? null,
-              trackCacheJson: (s.track_cache_json as string) ?? null,
-              updatedAt: Number(s.updated_at || Date.now()),
-            })
-            .onConflictDoNothing();
+        if (existingTables.has('user_state')) {
+          const states = sqlite
+            .prepare('SELECT * FROM user_state')
+            .all() as Array<Record<string, unknown>>;
+          for (const s of states) {
+            await db
+              .insert(userState)
+              .values({
+                userId: String(s.user_id),
+                settingsJson: (s.settings_json as string) ?? null,
+                favoritesJson: (s.favorites_json as string) ?? null,
+                savedAlbumsJson: (s.saved_albums_json as string) ?? null,
+                playlistsJson: (s.playlists_json as string) ?? null,
+                lyricsOverridesJson: (s.lyrics_overrides_json as string) ?? null,
+                metadataOverridesJson:
+                  (s.metadata_overrides_json as string) ?? null,
+                trackCacheJson: (s.track_cache_json as string) ?? null,
+                updatedAt: Number(s.updated_at || Date.now()),
+              })
+              .onConflictDoNothing();
+          }
         }
 
-        const events = sqlite.prepare('SELECT * FROM listening_events').all() as Array<Record<string, unknown>>;
-        for (const ev of events) {
-          await db
-            .insert(listeningEvents)
-            .values({
-              id: String(ev.id),
-              userId: String(ev.user_id),
-              spotifyUserId: String(ev.spotify_user_id || 'local'),
-              trackId: String(ev.track_id),
-              trackTitle: String(ev.track_title),
-              artistId: String(ev.artist_id || ''),
-              artistName: String(ev.artist_name),
-              albumId: String(ev.album_id || ''),
-              albumTitle: String(ev.album_title || ''),
-              artwork: String(ev.artwork || ''),
-              genresJson: String(ev.genres_json || '[]'),
-              sourceType: String(ev.source_type || 'spotify'),
-              listenedMs: Number(ev.listened_ms || 0),
-              trackDurationMs: Number(ev.track_duration_ms || 0),
-              startedAt: Number(ev.started_at || Date.now()),
-              endedAt: Number(ev.ended_at || Date.now()),
-              dayKey: String(ev.day_key),
-              hourOfDay: Number(ev.hour_of_day || 0),
-              roomId: (ev.room_id as string) ?? null,
-              sessionNonce: String(ev.session_nonce),
-              isNewPlay: Number(ev.is_new_play ?? 1),
-            })
-            .onConflictDoNothing();
+        if (existingTables.has('listening_events')) {
+          const events = sqlite
+            .prepare('SELECT * FROM listening_events')
+            .all() as Array<Record<string, unknown>>;
+          for (const ev of events) {
+            await db
+              .insert(listeningEvents)
+              .values({
+                id: String(ev.id),
+                userId: String(ev.user_id),
+                spotifyUserId: String(ev.spotify_user_id || 'local'),
+                trackId: String(ev.track_id),
+                trackTitle: String(ev.track_title),
+                artistId: String(ev.artist_id || ''),
+                artistName: String(ev.artist_name),
+                albumId: String(ev.album_id || ''),
+                albumTitle: String(ev.album_title || ''),
+                artwork: String(ev.artwork || ''),
+                genresJson: String(ev.genres_json || '[]'),
+                sourceType: String(ev.source_type || 'spotify'),
+                listenedMs: Number(ev.listened_ms || 0),
+                trackDurationMs: Number(ev.track_duration_ms || 0),
+                startedAt: Number(ev.started_at || Date.now()),
+                endedAt: Number(ev.ended_at || Date.now()),
+                dayKey: String(ev.day_key),
+                hourOfDay: Number(ev.hour_of_day || 0),
+                roomId: (ev.room_id as string) ?? null,
+                sessionNonce: String(ev.session_nonce),
+                isNewPlay: Number(ev.is_new_play ?? 1),
+              })
+              .onConflictDoNothing();
+          }
         }
 
-        console.log(`[VYBE Migration] Checked legacy SQLite at ${candidatePath} (${userRows.length} users synced).`);
+        console.log(
+          `[VYBE Migration] Checked legacy SQLite (${userRows.length} users synced).`
+        );
       } finally {
         sqlite.close();
       }
       legacyMigrationChecked = true;
-    } catch {
-      legacyMigrationChecked = true;
+    } catch (err) {
+      console.error(
+        '[VYBE Migration] Legacy SQLite check failed:',
+        formatSafeDbError(err)
+      );
+      legacyMigrationChecked = false;
     } finally {
       legacyMigrationPromise = null;
     }

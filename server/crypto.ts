@@ -2,7 +2,12 @@ import crypto from 'node:crypto';
 import fs from 'node:fs';
 import path from 'node:path';
 import { eq } from 'drizzle-orm';
-import { appConfig, db } from '../src/db/index.ts';
+import {
+  appConfig,
+  db,
+  ensureDatabaseReady,
+  formatSafeDbError,
+} from '../src/db/index.ts';
 
 const TOKEN_PREFIX = 'enc:v1:';
 const CONFIG_KEY = 'token_encryption_fallback_key';
@@ -50,6 +55,7 @@ export async function ensureTokenEncryptionReady(): Promise<void> {
 
   inflightFallbackPromise = (async () => {
     try {
+      await ensureDatabaseReady();
       const rows = await db
         .select()
         .from(appConfig)
@@ -80,7 +86,11 @@ export async function ensureTokenEncryptionReady(): Promise<void> {
       const finalSecret = reloaded[0]?.value || candidate;
       cachedFallbackSecret = finalSecret;
       return finalSecret;
-    } catch {
+    } catch (err) {
+      console.error(
+        '[VYBE Crypto] Failed to read/persist token encryption config:',
+        formatSafeDbError(err)
+      );
       const legacy = readLegacyFileSecretIfPresent();
       if (legacy) {
         cachedFallbackSecret = legacy;

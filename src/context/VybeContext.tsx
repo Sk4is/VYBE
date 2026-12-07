@@ -7,7 +7,7 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { signInWithPopup } from 'firebase/auth';
+import { signInWithPopup, signOut } from 'firebase/auth';
 import { auth, googleAuthProvider } from '../lib/firebase';
 import {
   applyPaletteToCssVars,
@@ -8380,6 +8380,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           error: translate(languageRef.current, 'auth.errGoogleCancelled'),
         };
       }
+      if (code === 'auth/unauthorized-domain') {
+        return {
+          ok: false,
+          error: translate(
+            languageRef.current,
+            'auth.errGoogleUnauthorizedDomain'
+          ),
+        };
+      }
+      if (code === 'auth/popup-blocked') {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errGooglePopupBlocked'),
+        };
+      }
       return {
         ok: false,
         error: translate(languageRef.current, 'auth.errGoogleGeneric'),
@@ -8464,6 +8479,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         credentials: 'include',
       });
+      await signOut(auth).catch(() => {});
     } catch {
       // Ignore network errors during logout cleanup
     }

@@ -7,6 +7,7 @@ import { WebSocketServer, type WebSocket } from 'ws';
 import { getAuthenticatedUser, getReqAuthUser, requireAuth } from './auth.ts';
 import {
   db,
+  formatSafeDbError,
   roomMembers,
   roomQueue,
   rooms,
@@ -425,7 +426,7 @@ export function registerRoomRoutes(
     } catch (err) {
       console.error(
         `[VYBE Rooms] GET /api/rooms failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to load rooms.' });
     }
@@ -474,7 +475,7 @@ export function registerRoomRoutes(
     } catch (err) {
       console.error(
         `[VYBE Rooms] POST /api/rooms failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to create room.' });
     }
@@ -503,7 +504,7 @@ export function registerRoomRoutes(
     } catch (err) {
       console.error(
         `[VYBE Rooms] POST /api/rooms/join failed for user=${authUser.id}:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to join room.' });
     }
@@ -532,7 +533,7 @@ export function registerRoomRoutes(
     } catch (err) {
       console.error(
         `[VYBE Rooms] GET /api/rooms/${roomId} failed:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to load room.' });
     }
@@ -623,7 +624,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] PATCH /api/rooms/${roomId}/settings failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res
           .status(500)
@@ -672,7 +673,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] POST /api/rooms/${roomId}/leave failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to leave room.' });
       }
@@ -724,7 +725,7 @@ export function registerRoomRoutes(
     } catch (err) {
       console.error(
         `[VYBE Rooms] POST /api/rooms/${roomId}/end failed:`,
-        err instanceof Error ? err.message : String(err)
+        formatSafeDbError(err)
       );
       res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to end room.' });
     }
@@ -797,7 +798,7 @@ export function registerRoomRoutes(
 
         const maxPosRows = await db
           .select({
-            maxPos: sql<number>`COALESCE(MAX(${roomQueue.position}), -1)::int`,
+            maxPos: sql<number>`CAST(COALESCE(MAX(${roomQueue.position}), -1) AS INTEGER)`,
           })
           .from(roomQueue)
           .where(
@@ -829,7 +830,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] POST /api/rooms/${roomId}/queue failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to queue track.' });
       }
@@ -898,7 +899,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] DELETE /api/rooms/${roomId}/queue/${itemId} failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to remove item.' });
       }
@@ -977,7 +978,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] POST /api/rooms/${roomId}/queue/${itemId}/vote failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to vote.' });
       }
@@ -1053,7 +1054,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] POST /api/rooms/${roomId}/queue/reorder failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to reorder queue.' });
       }
@@ -1162,7 +1163,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] POST /api/rooms/${roomId}/playback failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to sync playback.' });
       }
@@ -1218,7 +1219,7 @@ export function registerRoomRoutes(
       } catch (err) {
         console.error(
           `[VYBE Rooms] POST /api/rooms/${roomId}/reaction failed:`,
-          err instanceof Error ? err.message : String(err)
+          formatSafeDbError(err)
         );
         res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to send reaction.' });
       }
