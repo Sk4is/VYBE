@@ -8,8 +8,8 @@ This document explains how VYBE persists user accounts, profiles, encrypted Spot
 
 - **Primary Managed Database**: **Google Cloud SQL for PostgreSQL** (instance `ai-studio-f1aaf28d` in region `europe-west2`), accessed through **Drizzle ORM** (`drizzle-orm/node-postgres` + `pg` connection pool).
 - **Authentication**:
-  - **VYBE Native Accounts**: Email + scrypt-hashed password + 256-bit backup recovery key + signed HTTP-only session cookies (`vybe_session`) stored in the `user_sessions` table.
-  - **Firebase Authentication (Google Sign-In)**: Client-side Google sign-in via `firebase/auth` verified server-side with `firebase-admin` and mapped deterministically to a PostgreSQL `users` record (`uid` unique column + `auth_provider = 'google'`).
+  - **VYBE Native Accounts**: Email + scrypt-hashed password + 256-bit backup recovery key + signed HTTP-only session cookies (`vybe_sid`) stored in the `user_sessions` table.
+  - **Direct Google OAuth 2.0 (PKCE)**: Server-side Authorization Code Flow with PKCE, `state`/`nonce` validation, cryptographic Google ID token verification via Google JWKS, and secure linking to existing `users` records (`uid` unique column + `auth_provider`).
   - **Per-User Spotify OAuth**: Encrypted Spotify access/refresh tokens (`spotify_connections`) scoped strictly to each authenticated VYBE `user_id` via AES-256-GCM.
 
 ---
@@ -32,6 +32,9 @@ These variables are injected into the Node.js runtime environment and **must not
 | Variable | Purpose |
 | --- | --- |
 | `APP_URL` | Canonical public app origin |
+| `GOOGLE_CLIENT_ID` | Google OAuth 2.0 Web Client ID |
+| `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 Web Client Secret (server-only) |
+| `GOOGLE_REDIRECT_URI` | Optional explicit Google OAuth callback URL (`https://vybe-music-player.ai.studio/api/auth/google/callback`) |
 | `SPOTIFY_CLIENT_ID` | Spotify OAuth application Client ID |
 | `SPOTIFY_CLIENT_SECRET` | Spotify OAuth Client Secret (server-only) |
 | `SPOTIFY_REDIRECT_URI` | Spotify OAuth callback URL |
@@ -43,12 +46,11 @@ These variables are injected into the Node.js runtime environment and **must not
 
 ## 3. Configuration Files
 
-- `/src/db/schema.ts` — Authoritative PostgreSQL Drizzle schema (16 relational tables with foreign keys, cascade deletes, and query indexes).
-- `/src/db/index.ts` — Singleton lazy `pg.Pool` + Drizzle client bound to `process.env.SQL_*`. Does not open eager blocking connections at module load.
+- `/src/db/schema.ts` — Authoritative PostgreSQL Drizzle schema (17 relational tables with foreign keys, cascade deletes, and query indexes).
+- `/src/db/index.ts` — Singleton lazy `pg.Pool` + Drizzle client bound to `process.env.SQL_*`, with local SQLite fallback when Cloud SQL variables are not attached.
 - `/src/db/drizzle.config.ts` — Drizzle Kit schema configuration targeting PostgreSQL (`public` schema).
 - `/server/db.ts` — Re-exports Drizzle client/tables and provides `ensureLegacySqliteImportedOnce()`.
-- `/src/lib/firebase.ts` & `/src/lib/firebase-admin.ts` — Client Firebase Auth SDK & server Firebase Admin ID-token verifier.
-- `/firebase-applet-config.json` — Firebase Web project configuration provisioned for Google Sign-In.
+- `/server/googleOAuth.ts` — Direct Google OAuth 2.0 PKCE URL builder, token exchanger, and JWKS cryptographic ID token verifier.
 
 ---
 
@@ -56,7 +58,7 @@ These variables are injected into the Node.js runtime environment and **must not
 
 All persistent user data lives in PostgreSQL tables under `public`:
 
-- **Identity & Auth**: `users`, `user_avatars`, `user_sessions`, `password_resets`, `app_config`
+- **Identity & Auth**: `users`, `user_avatars`, `user_sessions`, `password_resets`, `google_pending_auth`, `app_config`
 - **Spotify OAuth**: `spotify_connections`, `spotify_pending_auth`
 - **Library & Customization**: `user_state` (settings, favorites, saved albums, playlists, lyric & metadata overrides, track metadata cache), `playlist_usage`
 - **VYBE Replay 2.0**: `listening_events` (deduplicated per-user playback events with `session_nonce`, timestamps, `day_key`, `hour_of_day`, `listened_ms`, and sanitized genres)

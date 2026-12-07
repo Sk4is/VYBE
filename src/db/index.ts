@@ -610,6 +610,26 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS "idx_spotify_pending_created" ON "spotify_pending_auth" ("created_at")`,
 
+  `CREATE TABLE IF NOT EXISTS "google_pending_auth" (
+    "state" text PRIMARY KEY NOT NULL,
+    "code_verifier" text NOT NULL,
+    "nonce" text NOT NULL,
+    "poll_secret_hash" text NOT NULL,
+    "redirect_uri" text NOT NULL,
+    "opener_origin" text NOT NULL,
+    "status" text DEFAULT 'pending' NOT NULL,
+    "claim_code_hash" text,
+    "user_id" text,
+    "google_sub" text,
+    "google_email" text,
+    "google_name" text,
+    "error_message" text,
+    "expires_at" bigint NOT NULL,
+    "created_at" bigint NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_google_pending_expires" ON "google_pending_auth" ("expires_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_google_pending_claim" ON "google_pending_auth" ("claim_code_hash")`,
+
   `CREATE TABLE IF NOT EXISTS "playlist_usage" (
     "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
     "playlist_id" text NOT NULL,
@@ -797,6 +817,25 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
     "created_at" INTEGER NOT NULL
   )`,
   `CREATE INDEX IF NOT EXISTS "idx_spotify_pending_created" ON "spotify_pending_auth" ("created_at")`,
+  `CREATE TABLE IF NOT EXISTS "google_pending_auth" (
+    "state" TEXT PRIMARY KEY NOT NULL,
+    "code_verifier" TEXT NOT NULL,
+    "nonce" TEXT NOT NULL,
+    "poll_secret_hash" TEXT NOT NULL,
+    "redirect_uri" TEXT NOT NULL,
+    "opener_origin" TEXT NOT NULL,
+    "status" TEXT NOT NULL DEFAULT 'pending',
+    "claim_code_hash" TEXT,
+    "user_id" TEXT,
+    "google_sub" TEXT,
+    "google_email" TEXT,
+    "google_name" TEXT,
+    "error_message" TEXT,
+    "expires_at" INTEGER NOT NULL,
+    "created_at" INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_google_pending_expires" ON "google_pending_auth" ("expires_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_google_pending_claim" ON "google_pending_auth" ("claim_code_hash")`,
   `CREATE TABLE IF NOT EXISTS "playlist_usage" (
     "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
     "playlist_id" TEXT NOT NULL,
@@ -933,6 +972,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
        AND table_name IN (
          'users', 'user_sessions', 'user_state', 'user_avatars',
          'password_resets', 'spotify_connections', 'spotify_pending_auth',
+         'google_pending_auth',
          'playlist_usage', 'listening_events', 'mood_preferences',
          'mood_feedback', 'rooms', 'room_members', 'room_queue',
          'room_votes', 'app_config'
@@ -957,6 +997,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'password_resets',
     'spotify_connections',
     'spotify_pending_auth',
+    'google_pending_auth',
     'playlist_usage',
     'listening_events',
     'mood_preferences',

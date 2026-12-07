@@ -6,12 +6,12 @@ import express, {
   type Request,
   type Response,
 } from 'express';
-import { adminAuth } from '../src/lib/firebase-admin.ts';
 import {
   db,
   ensureDatabaseReady,
   ensureLegacySqliteImportedOnce,
   formatSafeDbError,
+  googlePendingAuth,
   passwordResets,
   roomMembers,
   spotifyConnections,
@@ -21,6 +21,18 @@ import {
   userState,
   type DbUserRow,
 } from './db.ts';
+import {
+  buildGoogleAuthorizationUrl,
+  exchangeGoogleAuthorizationCode,
+  getGoogleOAuthConfig,
+  GOOGLE_CALLBACK_PATH,
+  isAllowedGoogleAuthOrigin,
+  PRODUCTION_APP_ORIGIN,
+  renderGoogleOAuthPopupHtml,
+  resolveGoogleOpenerAndRedirectUri,
+  verifyGoogleIdToken,
+  type VerifiedGoogleIdentity,
+} from './googleOAuth.ts';
 import { getMoodPreferences } from './moods.ts';
 import { buildReplaySummaryForUser } from './replay.ts';
 import {
@@ -292,24 +304,31 @@ async function createSessionForUser(
   return { token, expiresAt };
 }
 
-export async function upsertUserFromFirebaseToken(decoded: {
-  uid: string;
-  email?: string;
-  name?: string;
-}): Promise<DbUserRow> {
+type GoogleAccountResolution =
+  | { outcome: 'ready'; userRow: DbUserRow }
+  | { outcome: 'link_required'; userRow: DbUserRow };
+
+async function resolveGoogleAccountForVerifiedIdentity(
+  identity: VerifiedGoogleIdentity
+): Promise<GoogleAccountResolution> {
   await ensureDatabaseReady();
-  const uid = String(decoded.uid || '').trim();
-  const email = normalizeEmail(decoded.email || `${uid}@firebase.local`);
+  const sub = identity.sub.trim();
+  const email = normalizeEmail(identity.email);
   const now = Date.now();
 
+  if (!sub || !isValidEmail(email) || identity.emailVerified !== true) {
+    throw new Error('Verified Google identity and email are required.');
+  }
+
+  // 1. Match by verified immutable Google subject identifier (uid)
   const existingByUid = await db
     .select()
     .from(users)
-    .where(eq(users.uid, uid))
+    .where(eq(users.uid, sub))
     .limit(1);
   if (existingByUid[0]) {
     const row = existingByUid[0];
-    if (email && email !== row.email && isValidEmail(email)) {
+    if (email !== row.email) {
       const emailOwner = await db
         .select({ id: users.id })
         .from(users)
@@ -321,42 +340,48 @@ export async function upsertUserFromFirebaseToken(decoded: {
           .set({ email, updatedAt: now })
           .where(eq(users.id, row.id))
           .returning();
-        if (updated) return updated;
+        if (updated) return { outcome: 'ready', userRow: updated };
       }
     }
-    return row;
+    return { outcome: 'ready', userRow: row };
   }
 
-  if (isValidEmail(email)) {
-    const existingByEmail = await db
-      .select()
-      .from(users)
-      .where(eq(users.email, email))
-      .limit(1);
-    if (existingByEmail[0]) {
+  // 2. Match by verified email only; protect password-bearing accounts against pre-hijacking
+  const existingByEmail = await db
+    .select()
+    .from(users)
+    .where(eq(users.email, email))
+    .limit(1);
+  if (existingByEmail[0]) {
+    const existingRow = existingByEmail[0];
+    if (!existingRow.passwordHash) {
       const [linked] = await db
         .update(users)
         .set({
-          uid,
-          authProvider: existingByEmail[0].passwordHash ? 'linked' : 'google',
+          uid: sub,
+          authProvider: 'google',
           updatedAt: now,
         })
-        .where(eq(users.id, existingByEmail[0].id))
+        .where(eq(users.id, existingRow.id))
         .returning();
-      return linked || existingByEmail[0];
+      return { outcome: 'ready', userRow: linked || existingRow };
     }
+    // Password-protected account: require password confirmation (or active session)
+    // before attaching Google OAuth subject ID so pre-registered password accounts cannot be hijacked.
+    return { outcome: 'link_required', userRow: existingRow };
   }
 
+  // 3. Create brand-new Google-authenticated VYBE account
   const userId = crypto.randomUUID();
-  const displayName = sanitizeDisplayName(decoded.name, email);
-  const avatarColor = pickAvatarColor(email || uid);
+  const displayName = sanitizeDisplayName(identity.name, email);
+  const avatarColor = pickAvatarColor(email || sub);
 
   const [created] = await db.transaction(async (tx) => {
     const inserted = await tx
       .insert(users)
       .values({
         id: userId,
-        uid,
+        uid: sub,
         authProvider: 'google',
         email,
         displayName,
@@ -377,7 +402,7 @@ export async function upsertUserFromFirebaseToken(decoded: {
     return inserted;
   });
 
-  return created;
+  return { outcome: 'ready', userRow: created };
 }
 
 async function lookupAuthenticatedSession(req: Request): Promise<{
@@ -435,27 +460,6 @@ async function lookupAuthenticatedSession(req: Request): Promise<{
         refreshed,
         hadExpiredOrStaleCookie: false,
       };
-    }
-  }
-
-  // Also allow Bearer Firebase ID Token directly on API requests
-  const authHeader = String(req.headers.authorization || '').trim();
-  if (authHeader.startsWith('Bearer ')) {
-    const idToken = authHeader.slice(7).trim();
-    if (idToken.length > 20) {
-      try {
-        const decoded = await adminAuth.verifyIdToken(idToken);
-        const userRow = await upsertUserFromFirebaseToken(decoded);
-        sawExpiredOrUnknownCookie = false;
-        return {
-          user: toPublicUser(userRow),
-          rawToken: '',
-          refreshed: false,
-          hadExpiredOrStaleCookie: false,
-        };
-      } catch {
-        return null;
-      }
     }
   }
 
@@ -626,7 +630,312 @@ export function registerAuthAndAccountRoutes(
     }
   });
 
-  app.post('/api/auth/firebase', async (req: Request, res: Response) => {
+  const handleGoogleStart = async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const ip = getClientIp(req);
+    const ipLimit = checkAuthRateLimit(`gstart:ip:${ip}`, 25, 10 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      res.setHeader('Retry-After', String(ipLimit.retryAfterSec));
+      res.status(429).json({
+        error: 'RATE_LIMITED',
+        message: 'Too many Google sign-in attempts. Please wait a moment.',
+      });
+      return;
+    }
+
+    const cfg = getGoogleOAuthConfig();
+    if (!cfg.configured) {
+      res.status(503).json({
+        error: 'GOOGLE_OAUTH_NOT_CONFIGURED',
+        missingEnvVars: cfg.missingEnvVars,
+        message:
+          cfg.reason ||
+          'Google Sign-In is not configured on this server yet.',
+      });
+      return;
+    }
+
+    try {
+      await ensureDatabaseReady();
+      await ensureLegacySqliteImportedOnce();
+
+      const now = Date.now();
+      const requestedOpenerOrigin = String(
+        req.query.openerOrigin || req.get('origin') || ''
+      ).trim();
+      const { openerOrigin, redirectUri } = resolveGoogleOpenerAndRedirectUri(
+        req,
+        requestedOpenerOrigin
+      );
+
+      const state = crypto.randomBytes(24).toString('base64url');
+      const nonce = crypto.randomBytes(24).toString('base64url');
+      const codeVerifier = crypto.randomBytes(48).toString('base64url');
+      const codeChallenge = crypto
+        .createHash('sha256')
+        .update(codeVerifier)
+        .digest('base64url');
+      const pollSecret = crypto.randomBytes(32).toString('base64url');
+      const pollSecretHash = sha256Hex(pollSecret);
+
+      await db
+        .delete(googlePendingAuth)
+        .where(lte(googlePendingAuth.expiresAt, now));
+
+      await db.insert(googlePendingAuth).values({
+        state,
+        codeVerifier,
+        nonce,
+        pollSecretHash,
+        redirectUri,
+        openerOrigin,
+        status: 'pending',
+        expiresAt: now + 10 * 60 * 1000,
+        createdAt: now,
+      });
+
+      const url = buildGoogleAuthorizationUrl({
+        clientId: cfg.clientId,
+        redirectUri,
+        state,
+        nonce,
+        codeChallenge,
+      });
+
+      res.json({
+        url,
+        state,
+        pollSecret,
+        callbackOrigin: new URL(redirectUri).origin,
+        openerOrigin,
+      });
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] GET /api/auth/google/start failed:',
+        formatSafeDbError(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Could not start Google Sign-In right now.',
+      });
+    }
+  };
+
+  app.get('/api/auth/google/start', handleGoogleStart);
+  app.get('/api/auth/google/url', handleGoogleStart);
+
+  const handleGoogleCallback = async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    res.setHeader('X-Frame-Options', 'DENY');
+    res.setHeader('Referrer-Policy', 'no-referrer');
+
+    const ip = getClientIp(req);
+    const ipLimit = checkAuthRateLimit(`gcb:ip:${ip}`, 35, 10 * 60 * 1000);
+    const cfg = getGoogleOAuthConfig();
+    const fallbackTargetOrigin =
+      cfg.explicitRedirectOrigin || PRODUCTION_APP_ORIGIN;
+
+    if (!ipLimit.allowed) {
+      res.status(429).send(
+        renderGoogleOAuthPopupHtml({
+          ok: false,
+          message: 'Too many sign-in attempts. Please wait a few minutes.',
+          targetOrigin: fallbackTargetOrigin,
+        })
+      );
+      return;
+    }
+
+    const errParam = String(req.query.error || '').trim();
+    const code = String(req.query.code || '').trim();
+    const state = String(req.query.state || '').trim();
+
+    if (!state) {
+      res.status(400).send(
+        renderGoogleOAuthPopupHtml({
+          ok: false,
+          message: 'Missing Google sign-in state parameter. Please try again.',
+          targetOrigin: fallbackTargetOrigin,
+        })
+      );
+      return;
+    }
+
+    try {
+      await ensureDatabaseReady();
+      await ensureLegacySqliteImportedOnce();
+
+      const now = Date.now();
+      const lockedRows = await db
+        .update(googlePendingAuth)
+        .set({ status: 'processing' })
+        .where(
+          and(
+            eq(googlePendingAuth.state, state),
+            eq(googlePendingAuth.status, 'pending')
+          )
+        )
+        .returning();
+
+      const pending = lockedRows[0];
+      const targetOrigin =
+        pending?.openerOrigin &&
+        isAllowedGoogleAuthOrigin(pending.openerOrigin, req)
+          ? pending.openerOrigin
+          : fallbackTargetOrigin;
+
+      if (!pending || Number(pending.expiresAt) <= now) {
+        if (pending) {
+          await db
+            .delete(googlePendingAuth)
+            .where(eq(googlePendingAuth.state, state));
+        }
+        res.status(400).send(
+          renderGoogleOAuthPopupHtml({
+            ok: false,
+            message: 'Google sign-in session expired or is invalid. Please try again.',
+            targetOrigin,
+            state,
+          })
+        );
+        return;
+      }
+
+      const markError = async (msg: string, statusCode = 400) => {
+        await db
+          .update(googlePendingAuth)
+          .set({
+            status: 'error',
+            errorMessage: msg,
+            expiresAt: Date.now() + 2 * 60 * 1000,
+          })
+          .where(eq(googlePendingAuth.state, state));
+        res.status(statusCode).send(
+          renderGoogleOAuthPopupHtml({
+            ok: false,
+            message: msg,
+            targetOrigin,
+            state,
+          })
+        );
+      };
+
+      if (errParam) {
+        const msg =
+          errParam === 'access_denied'
+            ? 'Google sign-in was cancelled.'
+            : `Google authorization failed (${errParam}).`;
+        await markError(msg, 400);
+        return;
+      }
+
+      if (!cfg.configured || !code) {
+        await markError(
+          cfg.reason || 'Google OAuth authorization code missing.',
+          400
+        );
+        return;
+      }
+
+      const tokens = await exchangeGoogleAuthorizationCode({
+        code,
+        codeVerifier: pending.codeVerifier,
+        redirectUri: pending.redirectUri,
+        clientId: cfg.clientId,
+        clientSecret: cfg.clientSecret,
+      });
+
+      const identity = await verifyGoogleIdToken({
+        idToken: tokens.idToken,
+        expectedClientId: cfg.clientId,
+        expectedNonce: pending.nonce,
+      });
+
+      const resolution = await resolveGoogleAccountForVerifiedIdentity(identity);
+      const claimCode = crypto.randomBytes(32).toString('base64url');
+      const claimCodeHash = sha256Hex(claimCode);
+
+      if (resolution.outcome === 'link_required') {
+        await db
+          .update(googlePendingAuth)
+          .set({
+            status: 'link_required',
+            claimCodeHash,
+            userId: resolution.userRow.id,
+            googleSub: identity.sub,
+            googleEmail: identity.email,
+            googleName: identity.name || null,
+            expiresAt: Date.now() + 5 * 60 * 1000,
+          })
+          .where(eq(googlePendingAuth.state, state));
+      } else {
+        await db
+          .update(googlePendingAuth)
+          .set({
+            status: 'ready',
+            claimCodeHash,
+            userId: resolution.userRow.id,
+            googleSub: identity.sub,
+            googleEmail: identity.email,
+            googleName: identity.name || null,
+            expiresAt: Date.now() + 2 * 60 * 1000,
+          })
+          .where(eq(googlePendingAuth.state, state));
+      }
+
+      res.send(
+        renderGoogleOAuthPopupHtml({
+          ok: true,
+          message: 'Google account verified. Returning to VYBE...',
+          targetOrigin,
+          state,
+          claimCode,
+        })
+      );
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] GET /api/auth/google/callback failed:',
+        formatSafeDbError(err)
+      );
+      const errMsg = err instanceof Error ? err.message : '';
+      const safeUserMessage = errMsg.startsWith('UNVERIFIED_GOOGLE_EMAIL:')
+        ? 'Your Google email must be verified before signing in.'
+        : errMsg.startsWith('INVALID_ID_TOKEN:')
+          ? 'Could not verify Google identity token.'
+          : errMsg.startsWith('GOOGLE_TOKEN_EXCHANGE_FAILED:')
+            ? 'Google authorization could not be completed. Verify Client Secret and Redirect URI.'
+            : 'Google authentication failed. Please try again.';
+
+      try {
+        await db
+          .update(googlePendingAuth)
+          .set({
+            status: 'error',
+            errorMessage: safeUserMessage,
+            expiresAt: Date.now() + 2 * 60 * 1000,
+          })
+          .where(eq(googlePendingAuth.state, state));
+      } catch {
+        // Non-fatal cleanup
+      }
+
+      res.status(400).send(
+        renderGoogleOAuthPopupHtml({
+          ok: false,
+          message: safeUserMessage,
+          targetOrigin: fallbackTargetOrigin,
+          state,
+        })
+      );
+    }
+  };
+
+  app.get(
+    [GOOGLE_CALLBACK_PATH, `${GOOGLE_CALLBACK_PATH}/`],
+    handleGoogleCallback
+  );
+
+  app.post('/api/auth/google/poll', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     if (!assertAllowedPostOrigin(req)) {
       res
@@ -635,19 +944,140 @@ export function registerAuthAndAccountRoutes(
       return;
     }
 
-    const authHeader = String(req.headers.authorization || '').trim();
-    const bodyToken =
-      typeof (req.body as { idToken?: unknown } | undefined)?.idToken === 'string'
-        ? (req.body as { idToken: string }).idToken.trim()
-        : '';
-    const idToken = authHeader.startsWith('Bearer ')
-      ? authHeader.slice(7).trim()
-      : bodyToken;
+    const ip = getClientIp(req);
+    const ipLimit = checkAuthRateLimit(`gpoll:ip:${ip}`, 90, 5 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      res.setHeader('Retry-After', String(ipLimit.retryAfterSec));
+      res.status(429).json({
+        error: 'RATE_LIMITED',
+        message: 'Too many status checks. Please try again.',
+      });
+      return;
+    }
 
-    if (!idToken) {
+    const body = (req.body || {}) as { state?: unknown; pollSecret?: unknown };
+    const state = typeof body.state === 'string' ? body.state.trim() : '';
+    const pollSecret =
+      typeof body.pollSecret === 'string' ? body.pollSecret.trim() : '';
+
+    if (!state || !pollSecret || pollSecret.length < 24) {
       res.status(400).json({
-        error: 'MISSING_TOKEN',
-        message: 'Google authentication token is required.',
+        error: 'INVALID_REQUEST',
+        message: 'Missing Google sign-in poll parameters.',
+      });
+      return;
+    }
+
+    try {
+      await ensureDatabaseReady();
+      const rows = await db
+        .select()
+        .from(googlePendingAuth)
+        .where(eq(googlePendingAuth.state, state))
+        .limit(1);
+      const row = rows[0];
+      if (!row || Number(row.expiresAt) <= Date.now()) {
+        if (row) {
+          await db
+            .delete(googlePendingAuth)
+            .where(eq(googlePendingAuth.state, state));
+        }
+        res.status(404).json({
+          error: 'OAUTH_STATE_EXPIRED',
+          message: 'Google sign-in session expired.',
+        });
+        return;
+      }
+
+      const providedHash = Buffer.from(sha256Hex(pollSecret), 'utf8');
+      const storedHash = Buffer.from(row.pollSecretHash, 'utf8');
+      if (
+        providedHash.length !== storedHash.length ||
+        !crypto.timingSafeEqual(providedHash, storedHash)
+      ) {
+        res.status(403).json({
+          error: 'INVALID_POLL_SECRET',
+          message: 'Unauthorized poll request.',
+        });
+        return;
+      }
+
+      if (row.status === 'pending' || row.status === 'processing') {
+        res.json({ status: 'pending' });
+        return;
+      }
+
+      if (row.status === 'error') {
+        await db
+          .delete(googlePendingAuth)
+          .where(eq(googlePendingAuth.state, state));
+        res.json({
+          status: 'error',
+          message: row.errorMessage || 'Google authentication failed.',
+        });
+        return;
+      }
+
+      if (row.status === 'ready' || row.status === 'link_required') {
+        const freshClaimCode = crypto.randomBytes(32).toString('base64url');
+        await db
+          .update(googlePendingAuth)
+          .set({ claimCodeHash: sha256Hex(freshClaimCode) })
+          .where(eq(googlePendingAuth.state, state));
+        res.json({
+          status: row.status,
+          claimCode: freshClaimCode,
+          email: row.googleEmail || undefined,
+        });
+        return;
+      }
+
+      res.json({ status: 'pending' });
+    } catch (err) {
+      console.error(
+        '[VYBE Auth] POST /api/auth/google/poll failed:',
+        formatSafeDbError(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Unable to check Google sign-in progress.',
+      });
+    }
+  });
+
+  app.post('/api/auth/google/complete', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res
+        .status(403)
+        .json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const ip = getClientIp(req);
+    const ipLimit = checkAuthRateLimit(`gcomp:ip:${ip}`, 30, 10 * 60 * 1000);
+    if (!ipLimit.allowed) {
+      res.setHeader('Retry-After', String(ipLimit.retryAfterSec));
+      res.status(429).json({
+        error: 'RATE_LIMITED',
+        message: 'Too many sign-in completion attempts. Please wait a moment.',
+      });
+      return;
+    }
+
+    const body = (req.body || {}) as {
+      claimCode?: unknown;
+      linkPassword?: unknown;
+    };
+    const claimCode =
+      typeof body.claimCode === 'string' ? body.claimCode.trim() : '';
+    const linkPassword =
+      typeof body.linkPassword === 'string' ? body.linkPassword : '';
+
+    if (!claimCode || claimCode.length < 24) {
+      res.status(400).json({
+        error: 'INVALID_OAUTH_CLAIM',
+        message: 'Invalid Google authentication handoff code.',
       });
       return;
     }
@@ -655,31 +1085,188 @@ export function registerAuthAndAccountRoutes(
     try {
       await ensureDatabaseReady();
       await ensureLegacySqliteImportedOnce();
-      const decoded = await adminAuth.verifyIdToken(idToken);
-      const userRow = await upsertUserFromFirebaseToken(decoded);
-      const { token } = await createSessionForUser(userRow.id);
-      res.setHeader(
-        'Set-Cookie',
-        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-      );
-      clearLegacySpotifyCookie(req, res);
-      res.json({
-        authenticated: true,
-        user: toPublicUser(userRow),
+
+      const claimHash = sha256Hex(claimCode);
+      const pendingRows = await db
+        .select()
+        .from(googlePendingAuth)
+        .where(eq(googlePendingAuth.claimCodeHash, claimHash))
+        .limit(1);
+      const pending = pendingRows[0];
+
+      if (!pending || Number(pending.expiresAt) <= Date.now() || !pending.userId) {
+        if (pending) {
+          await db
+            .delete(googlePendingAuth)
+            .where(eq(googlePendingAuth.state, pending.state));
+        }
+        res.status(401).json({
+          error: 'INVALID_OAUTH_CLAIM',
+          message: 'Google sign-in code expired or already used. Please try again.',
+        });
+        return;
+      }
+
+      if (pending.status === 'ready') {
+        const consumed = await db
+          .delete(googlePendingAuth)
+          .where(
+            and(
+              eq(googlePendingAuth.state, pending.state),
+              eq(googlePendingAuth.status, 'ready'),
+              eq(googlePendingAuth.claimCodeHash, claimHash)
+            )
+          )
+          .returning();
+
+        if (!consumed[0]) {
+          res.status(401).json({
+            error: 'INVALID_OAUTH_CLAIM',
+            message: 'Google sign-in code already used.',
+          });
+          return;
+        }
+
+        const userRows = await db
+          .select()
+          .from(users)
+          .where(eq(users.id, pending.userId))
+          .limit(1);
+        const userRow = userRows[0];
+        if (!userRow) {
+          res.status(404).json({
+            error: 'USER_NOT_FOUND',
+            message: 'Account not found.',
+          });
+          return;
+        }
+
+        const { token } = await createSessionForUser(userRow.id);
+        res.setHeader(
+          'Set-Cookie',
+          buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
+        );
+        clearLegacySpotifyCookie(req, res);
+        res.json({
+          authenticated: true,
+          user: toPublicUser(userRow),
+        });
+        return;
+      }
+
+      if (pending.status === 'link_required' && pending.googleSub) {
+        const userRows = await db
+          .select()
+          .from(users)
+          .where(eq(users.id, pending.userId))
+          .limit(1);
+        const userRow = userRows[0];
+        if (!userRow) {
+          await db
+            .delete(googlePendingAuth)
+            .where(eq(googlePendingAuth.state, pending.state));
+          res.status(404).json({
+            error: 'USER_NOT_FOUND',
+            message: 'Account not found.',
+          });
+          return;
+        }
+
+        const existingSessionUser = await getAuthenticatedUser(req).catch(
+          () => null
+        );
+        const alreadyOwnsSession = existingSessionUser?.id === userRow.id;
+
+        if (!alreadyOwnsSession) {
+          if (!linkPassword) {
+            res.json({
+              authenticated: false,
+              needsPasswordLink: true,
+              email: pending.googleEmail || userRow.email,
+              claimCode,
+            });
+            return;
+          }
+
+          const userLimit = checkAuthRateLimit(
+            `glink:u:${userRow.id}`,
+            8,
+            10 * 60 * 1000
+          );
+          if (!userLimit.allowed) {
+            res.setHeader('Retry-After', String(userLimit.retryAfterSec));
+            res.status(429).json({
+              error: 'RATE_LIMITED',
+              message: 'Too many password verification attempts. Please wait a few minutes.',
+            });
+            return;
+          }
+
+          if (!verifySecretScrypt(linkPassword, userRow.passwordHash)) {
+            res.status(401).json({
+              error: 'INVALID_CREDENTIALS',
+              message: 'Incorrect password for this account.',
+            });
+            return;
+          }
+        }
+
+        const consumed = await db
+          .delete(googlePendingAuth)
+          .where(
+            and(
+              eq(googlePendingAuth.state, pending.state),
+              eq(googlePendingAuth.status, 'link_required'),
+              eq(googlePendingAuth.claimCodeHash, claimHash)
+            )
+          )
+          .returning();
+
+        if (!consumed[0]) {
+          res.status(401).json({
+            error: 'INVALID_OAUTH_CLAIM',
+            message: 'Google link request expired. Please try again.',
+          });
+          return;
+        }
+
+        const [linkedUser] = await db
+          .update(users)
+          .set({
+            uid: pending.googleSub,
+            authProvider: userRow.passwordHash ? 'linked' : 'google',
+            updatedAt: Date.now(),
+          })
+          .where(eq(users.id, userRow.id))
+          .returning();
+
+        const finalUser = linkedUser || userRow;
+        const { token } = await createSessionForUser(finalUser.id);
+        res.setHeader(
+          'Set-Cookie',
+          buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
+        );
+        clearLegacySpotifyCookie(req, res);
+        res.json({
+          authenticated: true,
+          linked: true,
+          user: toPublicUser(finalUser),
+        });
+        return;
+      }
+
+      res.status(401).json({
+        error: 'INVALID_OAUTH_CLAIM',
+        message: 'Google sign-in handoff state is invalid.',
       });
     } catch (err) {
       console.error(
-        '[VYBE Auth] POST /api/auth/firebase failed:',
+        '[VYBE Auth] POST /api/auth/google/complete failed:',
         formatSafeDbError(err)
       );
-      const code = (err as { code?: unknown })?.code;
-      const isTokenErr =
-        typeof code === 'string' && code.startsWith('auth/');
-      res.status(isTokenErr ? 401 : 500).json({
-        error: isTokenErr ? 'INVALID_FIREBASE_TOKEN' : 'DATABASE_ERROR',
-        message: isTokenErr
-          ? 'Could not verify Google authentication token.'
-          : 'Authentication service temporarily unavailable.',
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Could not complete Google Sign-In right now.',
       });
     }
   });

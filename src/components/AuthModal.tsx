@@ -27,8 +27,11 @@ export function AuthModal() {
     setAuthModalOpen,
     pendingRecoveryKey,
     dismissPendingRecoveryKey,
+    pendingGoogleLink,
+    dismissPendingGoogleLink,
     login,
     loginWithGoogle,
+    completeGoogleAccountLink,
     register,
     forgotPassword,
     resetPassword,
@@ -106,13 +109,17 @@ export function AuthModal() {
   }, [authModalOpen, legalDoc, pendingRecoveryKey, setAuthModalOpen]);
 
   const showRecoveryScreen = Boolean(pendingRecoveryKey);
-  if (!authModalOpen && !showRecoveryScreen) {
+  const showGoogleLinkScreen = Boolean(pendingGoogleLink) && !showRecoveryScreen;
+  if (!authModalOpen && !showRecoveryScreen && !showGoogleLinkScreen) {
     return null;
   }
 
   const handleClose = () => {
     if (pendingRecoveryKey) {
       dismissPendingRecoveryKey();
+    }
+    if (pendingGoogleLink) {
+      dismissPendingGoogleLink();
     }
     setAuthModalOpen(null);
   };
@@ -164,8 +171,33 @@ export function AuthModal() {
     setBusy(true);
     try {
       const res = await loginWithGoogle();
-      if (!res.ok) {
+      if (!res.ok && !res.needsPasswordLink) {
         setErrorMsg(res.error || t('auth.errGoogleGeneric'));
+      }
+    } finally {
+      setBusy(false);
+    }
+  };
+
+  const handleGoogleLinkSubmit = async (e: React.FormEvent) => {
+    e.preventDefault();
+    if (busy || !pendingGoogleLink) return;
+    setErrorMsg(null);
+    setBusy(true);
+    try {
+      const res = await completeGoogleAccountLink(
+        pendingGoogleLink.claimCode,
+        password
+      );
+      if (!res.ok) {
+        setErrorMsg(
+          res.error ||
+            (isEs
+              ? 'No se pudo verificar la contraseña.'
+              : 'Unable to verify password.')
+        );
+      } else {
+        setPassword('');
       }
     } finally {
       setBusy(false);
@@ -326,11 +358,13 @@ export function AuthModal() {
         aria-label={
           showRecoveryScreen
             ? t('auth.recoverySavedTitle')
-            : authModalOpen === 'signup'
-              ? t('auth.createAccountTitle')
-              : authModalOpen === 'forgot'
-                ? t('auth.forgotTitle')
-                : t('auth.loginTitle')
+            : showGoogleLinkScreen
+              ? t('auth.googleLinkTitle')
+              : authModalOpen === 'signup'
+                ? t('auth.createAccountTitle')
+                : authModalOpen === 'forgot'
+                  ? t('auth.forgotTitle')
+                  : t('auth.loginTitle')
         }
         className="fixed inset-0 z-[200] flex items-center justify-center p-3 sm:p-4 pt-[max(12px,env(safe-area-inset-top,0px))] pb-[max(12px,env(safe-area-inset-bottom,0px))] bg-black/75 backdrop-blur-md"
         onClick={() => {
@@ -414,6 +448,117 @@ export function AuthModal() {
                 >
                   {t('auth.recoveryContinue')}
                 </button>
+              </div>
+            ) : showGoogleLinkScreen && pendingGoogleLink ? (
+              <div className="space-y-5">
+                <div className="flex items-start justify-between gap-3">
+                  <div className="min-w-0">
+                    <VybeLogo size="sm" withWordmark />
+                    <h2 className="font-display text-xl font-semibold text-white mt-2.5">
+                      {t('auth.googleLinkTitle')}
+                    </h2>
+                    <p className="text-xs text-zinc-400 mt-1.5 leading-relaxed">
+                      {t('auth.googleLinkDesc', {
+                        email: pendingGoogleLink.email || '',
+                      })}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={handleClose}
+                    aria-label={t('common.close')}
+                    className="p-2 rounded-xl text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                  >
+                    <X className="w-4 h-4" />
+                  </button>
+                </div>
+
+                {errorMsg && (
+                  <div
+                    role="alert"
+                    className="flex items-start gap-2.5 rounded-xl bg-rose-500/12 border border-rose-400/30 px-3.5 py-2.5 text-xs text-rose-100"
+                  >
+                    <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0 mt-0.5" />
+                    <span className="leading-snug">{errorMsg}</span>
+                  </div>
+                )}
+
+                <form onSubmit={handleGoogleLinkSubmit} className="space-y-4">
+                  <div className="space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <label
+                        htmlFor="vybe-google-link-password"
+                        className="block text-xs font-medium text-zinc-300"
+                      >
+                        {t('auth.password')}
+                      </label>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          if (pendingGoogleLink.email) {
+                            setEmail(pendingGoogleLink.email);
+                          }
+                          dismissPendingGoogleLink();
+                          setAuthModalOpen('forgot');
+                        }}
+                        className="text-xs text-[#B9AEFF] hover:text-white transition-colors"
+                      >
+                        {t('auth.forgotLink')}
+                      </button>
+                    </div>
+                    <div className="relative">
+                      <Lock className="w-4 h-4 text-zinc-500 absolute left-3.5 top-1/2 -translate-y-1/2 pointer-events-none" />
+                      <input
+                        id="vybe-google-link-password"
+                        type={showPassword ? 'text' : 'password'}
+                        required
+                        autoComplete="current-password"
+                        value={password}
+                        onChange={(e) => setPassword(e.target.value)}
+                        placeholder="••••••••"
+                        className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                      />
+                      <button
+                        type="button"
+                        onClick={() => setShowPassword((s) => !s)}
+                        aria-label={
+                          showPassword
+                            ? t('auth.hidePassword')
+                            : t('auth.showPassword')
+                        }
+                        className="p-2 rounded-lg text-zinc-400 hover:text-white absolute right-1.5 top-1/2 -translate-y-1/2"
+                      >
+                        {showPassword ? (
+                          <EyeOff className="w-4 h-4" />
+                        ) : (
+                          <Eye className="w-4 h-4" />
+                        )}
+                      </button>
+                    </div>
+                  </div>
+
+                  <button
+                    type="submit"
+                    disabled={busy}
+                    data-testid="auth-google-link-submit"
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
+                  >
+                    {busy ? t('common.loading') : t('auth.googleLinkBtn')}
+                  </button>
+
+                  <p className="text-center text-xs text-zinc-400">
+                    <button
+                      type="button"
+                      onClick={() => {
+                        dismissPendingGoogleLink();
+                        setErrorMsg(null);
+                      }}
+                      className="text-zinc-300 hover:text-white underline underline-offset-4 transition-colors"
+                    >
+                      {t('auth.googleLinkCancel')}
+                    </button>
+                  </p>
+                </form>
               </div>
             ) : (
               <>

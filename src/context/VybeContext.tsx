@@ -7,8 +7,6 @@ import React, {
   useRef,
   useState,
 } from 'react';
-import { signInWithPopup, signOut } from 'firebase/auth';
-import { auth, googleAuthProvider } from '../lib/firebase';
 import {
   applyPaletteToCssVars,
   DEFAULT_OBSIDIAN_PALETTE,
@@ -1478,11 +1476,23 @@ interface VybeContextValue {
   setAccountModalOpen: (open: boolean) => void;
   pendingRecoveryKey: string | null;
   dismissPendingRecoveryKey: () => void;
+  pendingGoogleLink: { email: string; claimCode: string } | null;
+  dismissPendingGoogleLink: () => void;
   pendingLocalMigration: LocalMigrationSummary | null;
   importLocalDataToAccount: () => Promise<boolean>;
   dismissLocalMigration: () => void;
   login: (email: string, password: string) => Promise<{ ok: boolean; error?: string }>;
-  loginWithGoogle: () => Promise<{ ok: boolean; error?: string }>;
+  loginWithGoogle: () => Promise<{
+    ok: boolean;
+    error?: string;
+    needsPasswordLink?: boolean;
+    linkEmail?: string;
+    claimCode?: string;
+  }>;
+  completeGoogleAccountLink: (
+    claimCode: string,
+    password: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   register: (
     displayName: string,
     email: string,
@@ -1534,6 +1544,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   >(null);
   const [accountModalOpen, setAccountModalOpen] = useState<boolean>(false);
   const [pendingRecoveryKey, setPendingRecoveryKey] = useState<string | null>(null);
+  const [pendingGoogleLink, setPendingGoogleLink] = useState<{
+    email: string;
+    claimCode: string;
+  } | null>(null);
   const [pendingLocalMigration, setPendingLocalMigration] =
     useState<LocalMigrationSummary | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
@@ -2666,6 +2680,47 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             }
             if (oauthRedirectOutcome === 'success' || hadRedirectFlag) {
               await clearAllPersistentCache();
+            }
+
+            // Redeem one-time Google OAuth hash claim from full-page redirect fallback (e.g. iOS PWA)
+            const rawHash = window.location.hash || '';
+            if (rawHash.includes('google_claim=')) {
+              const hashParams = new URLSearchParams(
+                rawHash.startsWith('#') ? rawHash.slice(1) : rawHash
+              );
+              const googleClaim = hashParams.get('google_claim') || '';
+              hashParams.delete('google_claim');
+              hashParams.delete('state');
+              const nextHash = hashParams.toString();
+              const cleanUrl = `${url.pathname}${url.search}${nextHash ? `#${nextHash}` : ''}`;
+              window.history.replaceState({}, '', cleanUrl);
+
+              if (googleClaim) {
+                const completeRes = await fetch('/api/auth/google/complete', {
+                  method: 'POST',
+                  headers: {
+                    'Content-Type': 'application/json',
+                    'X-Requested-With': 'XMLHttpRequest',
+                  },
+                  credentials: 'include',
+                  body: JSON.stringify({ claimCode: googleClaim }),
+                  signal: controller.signal,
+                });
+                const completeBody = (await completeRes.json().catch(() => ({}))) as {
+                  authenticated?: boolean;
+                  user?: VybeUserProfile | null;
+                  needsPasswordLink?: boolean;
+                  email?: string;
+                  claimCode?: string;
+                };
+                if (completeRes.ok && completeBody.needsPasswordLink && completeBody.claimCode) {
+                  setPendingGoogleLink({
+                    email: completeBody.email || '',
+                    claimCode: completeBody.claimCode,
+                  });
+                  setAuthModalOpen('login');
+                }
+              }
             }
           } catch {
             // Ignore URL/storage parsing issues
@@ -8338,69 +8393,343 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [hydrateUserAccount, resetClientSessionState]
   );
 
+  const dismissPendingGoogleLink = useCallback(() => {
+    setPendingGoogleLink(null);
+  }, []);
+
+  const redeemGoogleClaimCode = useCallback(
+    async (
+      claimCode: string,
+      linkPassword?: string
+    ): Promise<{
+      ok: boolean;
+      error?: string;
+      needsPasswordLink?: boolean;
+      linkEmail?: string;
+      claimCode?: string;
+    }> => {
+      try {
+        const res = await fetch('/api/auth/google/complete', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          credentials: 'include',
+          body: JSON.stringify({
+            claimCode,
+            ...(linkPassword ? { linkPassword } : {}),
+          }),
+        });
+        const data = (await res.json().catch(() => ({}))) as {
+          authenticated?: boolean;
+          user?: VybeUserProfile;
+          needsPasswordLink?: boolean;
+          email?: string;
+          claimCode?: string;
+          error?: string;
+          message?: string;
+        };
+
+        if (res.ok && data.needsPasswordLink && data.claimCode) {
+          setPendingGoogleLink({
+            email: data.email || '',
+            claimCode: data.claimCode,
+          });
+          return {
+            ok: false,
+            needsPasswordLink: true,
+            linkEmail: data.email || '',
+            claimCode: data.claimCode,
+          };
+        }
+
+        if (!res.ok || !data.authenticated || !data.user) {
+          return {
+            ok: false,
+            error: mapAuthServerError(
+              data.error,
+              data.message,
+              'auth.errGoogleGeneric'
+            ),
+          };
+        }
+
+        setPendingGoogleLink(null);
+        resetClientSessionState(true);
+        await hydrateUserAccount(data.user);
+        setAuthModalOpen(null);
+        return { ok: true };
+      } catch {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errGoogleGeneric'),
+        };
+      }
+    },
+    [hydrateUserAccount, resetClientSessionState]
+  );
+
+  const completeGoogleAccountLink = useCallback(
+    async (
+      claimCode: string,
+      password: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const res = await redeemGoogleClaimCode(claimCode, password);
+      return { ok: res.ok, error: res.error };
+    },
+    [redeemGoogleClaimCode]
+  );
+
   const loginWithGoogle = useCallback(async (): Promise<{
     ok: boolean;
     error?: string;
+    needsPasswordLink?: boolean;
+    linkEmail?: string;
+    claimCode?: string;
   }> => {
     try {
-      const cred = await signInWithPopup(auth, googleAuthProvider);
-      const idToken = await cred.user.getIdToken();
-      const res = await fetch('/api/auth/firebase', {
-        method: 'POST',
-        headers: {
-          'Content-Type': 'application/json',
-          Authorization: `Bearer ${idToken}`,
-        },
-        credentials: 'include',
-        body: JSON.stringify({ idToken }),
-      });
-      const data = (await res.json().catch(() => ({}))) as {
-        user?: VybeUserProfile;
+      const openerOrigin = window.location.origin;
+      const startRes = await fetch(
+        `/api/auth/google/start?openerOrigin=${encodeURIComponent(openerOrigin)}`,
+        {
+          credentials: 'include',
+          cache: 'no-store',
+        }
+      );
+      const startData = (await startRes.json().catch(() => ({}))) as {
+        url?: string;
+        state?: string;
+        pollSecret?: string;
+        callbackOrigin?: string | null;
+        openerOrigin?: string;
         error?: string;
         message?: string;
       };
-      if (!res.ok || !data.user) {
+
+      if (!startRes.ok || !startData.url || !startData.state || !startData.pollSecret) {
+        if (startData.error === 'GOOGLE_OAUTH_NOT_CONFIGURED') {
+          return {
+            ok: false,
+            error: translate(languageRef.current, 'auth.errGoogleNotConfigured'),
+          };
+        }
         return {
           ok: false,
-          error: mapAuthServerError(data.error, data.message, 'auth.errGoogleGeneric'),
-        };
-      }
-      resetClientSessionState(true);
-      await hydrateUserAccount(data.user);
-      setAuthModalOpen(null);
-      return { ok: true };
-    } catch (err) {
-      const code = (err as { code?: string })?.code || '';
-      if (
-        code === 'auth/popup-closed-by-user' ||
-        code === 'auth/cancelled-popup-request'
-      ) {
-        return {
-          ok: false,
-          error: translate(languageRef.current, 'auth.errGoogleCancelled'),
-        };
-      }
-      if (code === 'auth/unauthorized-domain') {
-        return {
-          ok: false,
-          error: translate(
-            languageRef.current,
-            'auth.errGoogleUnauthorizedDomain'
+          error: mapAuthServerError(
+            startData.error,
+            startData.message,
+            'auth.errGoogleGeneric'
           ),
         };
       }
-      if (code === 'auth/popup-blocked') {
+
+      const uaLower = window.navigator.userAgent.toLowerCase();
+      const isIosDevice =
+        /iphone|ipad|ipod/.test(uaLower) ||
+        (window.navigator.platform === 'MacIntel' &&
+          window.navigator.maxTouchPoints > 1);
+      const isStandalonePwa =
+        window.matchMedia('(display-mode: standalone)').matches ||
+        window.matchMedia('(display-mode: fullscreen)').matches ||
+        (window.navigator as { standalone?: boolean }).standalone === true;
+
+      if (isStandalonePwa && isIosDevice) {
+        window.location.assign(startData.url);
+        return { ok: true };
+      }
+
+      const width = 500;
+      const height = 660;
+      const left = Math.max(
+        0,
+        Math.round((window.screenX || 0) + (window.outerWidth - width) / 2)
+      );
+      const top = Math.max(
+        0,
+        Math.round((window.screenY || 0) + (window.outerHeight - height) / 2)
+      );
+      const popup = window.open(
+        startData.url,
+        'vybe_google_oauth',
+        `width=${width},height=${height},left=${left},top=${top},menubar=no,toolbar=no,status=no`
+      );
+
+      if (!popup) {
         return {
           ok: false,
           error: translate(languageRef.current, 'auth.errGooglePopupBlocked'),
         };
       }
+
+      const allowedOrigins = new Set<string>([
+        window.location.origin,
+        'https://vybe-music-player.ai.studio',
+      ]);
+      if (startData.callbackOrigin) {
+        allowedOrigins.add(startData.callbackOrigin);
+      }
+      if (startData.openerOrigin) {
+        allowedOrigins.add(startData.openerOrigin);
+      }
+
+      const authOutcome = await new Promise<
+        | { kind: 'claim'; claimCode: string }
+        | { kind: 'error'; message: string }
+        | { kind: 'cancelled' }
+      >((resolve) => {
+        let settled = false;
+        let pollInFlight = false;
+
+        const finish = (
+          result:
+            | { kind: 'claim'; claimCode: string }
+            | { kind: 'error'; message: string }
+            | { kind: 'cancelled' }
+        ) => {
+          if (settled) return;
+          settled = true;
+          window.clearTimeout(timeout);
+          window.clearInterval(closedPoll);
+          window.removeEventListener('message', onMsg);
+          document.removeEventListener('visibilitychange', onVisible);
+          resolve(result);
+        };
+
+        const checkPoll = async (isPostClose: boolean): Promise<void> => {
+          if (settled || pollInFlight) return;
+          pollInFlight = true;
+          try {
+            const pollRes = await fetch('/api/auth/google/poll', {
+              method: 'POST',
+              headers: {
+                'Content-Type': 'application/json',
+                'X-Requested-With': 'XMLHttpRequest',
+              },
+              credentials: 'include',
+              body: JSON.stringify({
+                state: startData.state,
+                pollSecret: startData.pollSecret,
+              }),
+            });
+            if (!pollRes.ok) {
+              if (isPostClose) finish({ kind: 'cancelled' });
+              return;
+            }
+            const pollBody = (await pollRes.json().catch(() => ({}))) as {
+              status?: string;
+              claimCode?: string;
+              message?: string;
+            };
+            if (
+              (pollBody.status === 'ready' ||
+                pollBody.status === 'link_required') &&
+              pollBody.claimCode
+            ) {
+              finish({ kind: 'claim', claimCode: pollBody.claimCode });
+              return;
+            }
+            if (pollBody.status === 'error') {
+              finish({
+                kind: 'error',
+                message:
+                  pollBody.message ||
+                  translate(languageRef.current, 'auth.errGoogleGeneric'),
+              });
+              return;
+            }
+            if (isPostClose) {
+              finish({ kind: 'cancelled' });
+            }
+          } catch {
+            if (isPostClose) {
+              finish({ kind: 'cancelled' });
+            }
+          } finally {
+            pollInFlight = false;
+          }
+        };
+
+        const onMsg = (event: MessageEvent) => {
+          if (settled) return;
+          if (!allowedOrigins.has(event.origin)) return;
+          const msg = event.data as
+            | {
+                type?: string;
+                state?: string;
+                claimCode?: string;
+                message?: string;
+              }
+            | undefined;
+          if (!msg || typeof msg !== 'object') return;
+          if (msg.state && msg.state !== startData.state) return;
+
+          if (msg.type === 'VYBE_GOOGLE_AUTH_SUCCESS' && msg.claimCode) {
+            finish({ kind: 'claim', claimCode: msg.claimCode });
+          } else if (msg.type === 'VYBE_GOOGLE_AUTH_ERROR') {
+            finish({
+              kind: 'error',
+              message:
+                msg.message ||
+                translate(languageRef.current, 'auth.errGoogleGeneric'),
+            });
+          }
+        };
+
+        const onVisible = () => {
+          if (document.visibilityState === 'visible' && !settled) {
+            void checkPoll(false);
+          }
+        };
+
+        window.addEventListener('message', onMsg);
+        document.addEventListener('visibilitychange', onVisible);
+
+        const timeout = window.setTimeout(() => {
+          finish({
+            kind: 'error',
+            message: translate(languageRef.current, 'auth.errGoogleGeneric'),
+          });
+        }, 180_000);
+
+        const closedPoll = window.setInterval(() => {
+          if (settled) return;
+          try {
+            if (popup.closed) {
+              window.clearInterval(closedPoll);
+              window.setTimeout(() => {
+                if (!settled) {
+                  void checkPoll(true);
+                }
+              }, 350);
+            }
+          } catch {
+            // Ignore cross-origin COOP closed check failures
+          }
+        }, 450);
+      });
+
+      if (authOutcome.kind === 'cancelled') {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errGoogleCancelled'),
+        };
+      }
+      if (authOutcome.kind === 'error') {
+        return {
+          ok: false,
+          error: authOutcome.message,
+        };
+      }
+
+      return await redeemGoogleClaimCode(authOutcome.claimCode);
+    } catch {
       return {
         ok: false,
         error: translate(languageRef.current, 'auth.errGoogleGeneric'),
       };
     }
-  }, [hydrateUserAccount, resetClientSessionState]);
+  }, [redeemGoogleClaimCode]);
 
   const register = useCallback(
     async (
@@ -8479,7 +8808,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         method: 'POST',
         credentials: 'include',
       });
-      await signOut(auth).catch(() => {});
     } catch {
       // Ignore network errors during logout cleanup
     }
@@ -8490,6 +8818,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     resetClientSessionState(true);
     setAccountModalOpen(false);
     setPendingRecoveryKey(null);
+    setPendingGoogleLink(null);
     setUser(null);
   }, [resetClientSessionState]);
 
@@ -9242,11 +9571,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setAccountModalOpen,
     pendingRecoveryKey,
     dismissPendingRecoveryKey,
+    pendingGoogleLink,
+    dismissPendingGoogleLink,
     pendingLocalMigration,
     importLocalDataToAccount,
     dismissLocalMigration,
     login,
     loginWithGoogle,
+    completeGoogleAccountLink,
     register,
     logout,
     forgotPassword,

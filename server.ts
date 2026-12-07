@@ -13,7 +13,13 @@ import {
   requireAuth,
 } from './server/auth.ts';
 import { desc, eq, sql } from 'drizzle-orm';
-import { db, listeningEvents } from './server/db.ts';
+import {
+  db,
+  getDatabaseMode,
+  isPostgresConfigured,
+  listeningEvents,
+} from './server/db.ts';
+import { getGoogleOAuthConfig } from './server/googleOAuth.ts';
 import {
   MOOD_CATALOG,
   VALID_MOOD_IDS,
@@ -1068,8 +1074,17 @@ async function createServer() {
 
   app.get('/api/diagnostics', async (req: Request, res: Response) => {
     try {
+      const googleCfg = getGoogleOAuthConfig();
       res.json({
         spotify: await getSpotifyPublicStatus(req),
+        googleOAuth: {
+          configured: googleCfg.configured,
+          missingEnvVars: googleCfg.missingEnvVars,
+        },
+        database: {
+          mode: getDatabaseMode(),
+          persistentAcrossRedeploys: isPostgresConfigured(),
+        },
         cache: {
           memoryEntries: apiCache.size,
           inflightRequests: inflightRequests.size,

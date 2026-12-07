@@ -127,6 +127,31 @@ export const spotifyPendingAuth = pgTable(
   (table) => [index('idx_spotify_pending_created').on(table.createdAt)]
 );
 
+export const googlePendingAuth = pgTable(
+  'google_pending_auth',
+  {
+    state: text('state').primaryKey(),
+    codeVerifier: text('code_verifier').notNull(),
+    nonce: text('nonce').notNull(),
+    pollSecretHash: text('poll_secret_hash').notNull(),
+    redirectUri: text('redirect_uri').notNull(),
+    openerOrigin: text('opener_origin').notNull(),
+    status: text('status').notNull().default('pending'),
+    claimCodeHash: text('claim_code_hash'),
+    userId: text('user_id'),
+    googleSub: text('google_sub'),
+    googleEmail: text('google_email'),
+    googleName: text('google_name'),
+    errorMessage: text('error_message'),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_google_pending_expires').on(table.expiresAt),
+    index('idx_google_pending_claim').on(table.claimCodeHash),
+  ]
+);
+
 export const playlistUsage = pgTable(
   'playlist_usage',
   {

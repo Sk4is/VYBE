@@ -7,6 +7,7 @@ import {
   ensureDatabaseReady,
   formatSafeDbError,
   getDatabaseMode,
+  googlePendingAuth,
   isPostgresConfigured,
   listeningEvents,
   moodFeedback,
@@ -32,6 +33,7 @@ export {
   ensureDatabaseReady,
   formatSafeDbError,
   getDatabaseMode,
+  googlePendingAuth,
   isPostgresConfigured,
   listeningEvents,
   moodFeedback,
@@ -55,6 +57,7 @@ export type DbUserRow = typeof users.$inferSelect;
 export type DbUserAvatarRow = typeof userAvatars.$inferSelect;
 export type DbSpotifyConnectionRow = typeof spotifyConnections.$inferSelect;
 export type DbSpotifyPendingRow = typeof spotifyPendingAuth.$inferSelect;
+export type DbGooglePendingRow = typeof googlePendingAuth.$inferSelect;
 export type DbUserStateRow = typeof userState.$inferSelect;
 export type DbPlaylistUsageRow = typeof playlistUsage.$inferSelect;
 export type DbListeningEventRow = typeof listeningEvents.$inferSelect;
