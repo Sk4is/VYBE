@@ -23,7 +23,7 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePlaybackTime, useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
@@ -32,6 +32,11 @@ import { formatTime } from '../services/musicProvider';
 import { PlaybackBarConfig, RGBTuple, ThemePalette, VisualMode } from '../types/music';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
+import {
+  useMenuCoordination,
+  usePortalDismissal,
+  useViewportPortalPosition,
+} from './PortalMenu';
 
 const VISUAL_MODES: { id: VisualMode; labelKey: TranslationKey }[] = [
   { id: 'normal', labelKey: 'player.modeNormalShort' },
@@ -507,6 +512,9 @@ export function PlaybackControlsCapsule({
     settings,
     isQueueOpen,
     setIsQueueOpen,
+    shouldOverlayQueuePanel,
+    isCompactQueueOpen,
+    setIsCompactQueueOpen,
     togglePlay,
     nextTrack,
     prevTrack,
@@ -541,6 +549,63 @@ export function PlaybackControlsCapsule({
   const [connectOpen, setConnectOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
   const localMediaInputRef = useRef<HTMLInputElement | null>(null);
+  const capsuleRef = useRef<HTMLDivElement | null>(null);
+  const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const overflowPopoverRef = useRef<HTMLDivElement | null>(null);
+  const overflowMenuId = `playback-overflow-${useId()}`;
+
+  const cfg = configOverride ?? activePlaybackBarConfig;
+
+  const [capsuleTier, setCapsuleTier] = useState<'compact' | 'condensed' | 'wide'>(() => {
+    if (typeof window === 'undefined') return 'wide';
+    const estWidth = embedded && !previewMode
+      ? window.innerWidth * 0.72
+      : window.innerWidth * (cfg.widthPct / 100);
+    if (estWidth >= 860) return 'wide';
+    if (estWidth >= 660) return 'condensed';
+    return 'compact';
+  });
+
+  useEffect(() => {
+    const el = capsuleRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const evaluateWidth = (w: number) => {
+      if (w <= 0) return;
+      const next: 'compact' | 'condensed' | 'wide' =
+        w >= 860 ? 'wide' : w >= 660 ? 'condensed' : 'compact';
+      setCapsuleTier((prev) => (prev === next ? prev : next));
+    };
+    evaluateWidth(el.getBoundingClientRect().width);
+    const observer = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        evaluateWidth(entry.contentRect.width);
+      }
+    });
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [isMobileViewport, previewMode, cfg.widthPct]);
+
+  const closeOverflowMenu = useCallback(() => {
+    setMobileMoreOpen(false);
+  }, []);
+
+  useMenuCoordination(overflowMenuId, mobileMoreOpen, closeOverflowMenu);
+  usePortalDismissal({
+    open: mobileMoreOpen && !isMobileViewport,
+    anchorEl: moreBtnRef.current,
+    menuRef: overflowPopoverRef,
+    onDismiss: closeOverflowMenu,
+  });
+
+  const overflowCoords = useViewportPortalPosition({
+    open: mobileMoreOpen && !isMobileViewport,
+    anchorEl: moreBtnRef.current,
+    menuRef: overflowPopoverRef,
+    preferredWidth: 344,
+    estimatedHeight: 420,
+    align: 'right',
+    recalcKey: `${capsuleTier}-${spotifyDevices.length}-${settings.visualMode}-${currentTrack?.id ?? ''}`,
+  });
 
   useEffect(() => {
     setMenuInteracting(mobileMoreOpen || connectOpen);
@@ -558,8 +623,6 @@ export function PlaybackControlsCapsule({
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
   }, [mobileMoreOpen, connectOpen]);
-
-  const cfg = configOverride ?? activePlaybackBarConfig;
   const rgb = resolveBarRgb(cfg, activePalette);
   const currentCanvasBg = settings.canvasBackgroundMode ?? 'spotify-canvas';
 
@@ -763,12 +826,27 @@ export function PlaybackControlsCapsule({
     return <MobileExpandableMiniPlayer />;
   }
 
+  const isWideCapsule = capsuleTier === 'wide';
+  const isCondensedCapsule = capsuleTier === 'condensed';
+  const isCompactCapsule = capsuleTier === 'compact';
+  const queueToggleActive = shouldOverlayQueuePanel
+    ? isCompactQueueOpen
+    : isQueueOpen && (isMobileViewport || settings.visualMode !== 'lyrics-only');
+
   return (
     <div
+      ref={capsuleRef}
       data-testid="playback-controls-capsule"
       data-bar-preset={cfg.preset}
+      data-capsule-tier={capsuleTier}
       style={containerStyle}
-      className={`relative flex lg:grid lg:grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
+      className={`relative ${
+        isWideCapsule
+          ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'
+          : 'flex'
+      } flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
+        isCompactCapsule ? '!px-2.5 !gap-2' : isCondensedCapsule ? '!px-3.5 !gap-2.5' : ''
+      } ${
         isTransparentFloat ? 'hover:bg-white/[0.03]' : ''
       } ${cfg.density === 'expanded' ? 'py-1 sm:py-2' : 'py-0.5 sm:py-1'}`}
     >
@@ -786,7 +864,13 @@ export function PlaybackControlsCapsule({
       )}
 
       {/* Left: Artwork, Track Info, Favorite & Playlist */}
-      <div className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 flex-1 lg:flex-initial lg:w-full lg:max-w-[300px] lg:justify-self-start">
+      <div
+        className={`flex items-center gap-1.5 sm:gap-2.5 min-w-0 ${
+          isWideCapsule
+            ? 'w-full max-w-[300px] justify-self-start'
+            : 'flex-1 max-w-[300px]'
+        }`}
+      >
         {currentTrack || previewMode ? (
           <>
             <button
@@ -835,32 +919,36 @@ export function PlaybackControlsCapsule({
 
             {currentTrack && (
               <>
-                <button
-                  type="button"
-                  onClick={() =>
-                    toggleFavoriteTrack(currentTrack.id, currentTrack)
-                  }
-                  aria-label={
-                    liked ? t('common.removeFavorite') : t('common.favorite')
-                  }
-                  className={`hidden min-[400px]:inline-flex items-center justify-center p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
-                    liked
-                      ? 'text-rose-400 hover:bg-white/10'
-                      : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-                  }`}
-                >
-                  <Heart
-                    className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
-                  />
-                </button>
+                {!isCompactCapsule && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      toggleFavoriteTrack(currentTrack.id, currentTrack)
+                    }
+                    aria-label={
+                      liked ? t('common.removeFavorite') : t('common.favorite')
+                    }
+                    className={`inline-flex items-center justify-center p-1.5 rounded-full transition-all shrink-0 hover:-translate-y-0.5 ${
+                      liked
+                        ? 'text-rose-400 hover:bg-white/10'
+                        : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+                    }`}
+                  >
+                    <Heart
+                      className={`w-3.5 h-3.5 ${liked ? 'fill-rose-400' : ''}`}
+                    />
+                  </button>
+                )}
 
-                <div className="hidden sm:inline-flex shrink-0">
-                  <AddToPlaylistButton
-                    trackId={currentTrack.id}
-                    trackObj={currentTrack}
-                    compact
-                  />
-                </div>
+                {isWideCapsule && (
+                  <div className="inline-flex shrink-0">
+                    <AddToPlaylistButton
+                      trackId={currentTrack.id}
+                      trackObj={currentTrack}
+                      compact
+                    />
+                  </div>
+                )}
               </>
             )}
           </>
@@ -906,7 +994,7 @@ export function PlaybackControlsCapsule({
           aria-label={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
           title={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
           aria-pressed={shuffle}
-          className={`hidden sm:inline-flex p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
+          className={`${isCompactCapsule ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
             shuffle
               ? 'bg-white/14'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -972,7 +1060,7 @@ export function PlaybackControlsCapsule({
                 ? t('player.repeatAll')
                 : t('player.repeatOff')
           }
-          className={`hidden sm:inline-flex p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
+          className={`${isCompactCapsule ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
             repeat !== 'off'
               ? 'bg-white/14'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -989,61 +1077,65 @@ export function PlaybackControlsCapsule({
 
       {/* Right: Mode Selector, Lyrics, Devices, Queue, Volume */}
       <div
-        className={`flex items-center justify-end shrink-0 lg:justify-self-end ${
-          cfg.spacing === 'spacious' ? 'gap-1.5 sm:gap-2.5' : 'gap-1 sm:gap-2'
-        }`}
+        className={`flex items-center justify-end shrink-0 ${
+          isWideCapsule ? 'justify-self-end' : ''
+        } ${cfg.spacing === 'spacious' ? 'gap-1.5 sm:gap-2.5' : 'gap-1 sm:gap-2'}`}
       >
-        <div
-          role="group"
-          aria-label={t('player.visualModeHeading')}
-          className={`hidden sm:flex items-center p-0.5 rounded-full ${
-            isTransparentFloat
-              ? 'bg-transparent border border-transparent'
-              : 'bg-white/[0.07] border border-white/[0.08]'
-          }`}
-        >
-          {VISUAL_MODES.map((mode) => {
-            const active = settings.visualMode === mode.id;
-            return (
-              <button
-                key={mode.id}
-                type="button"
-                onClick={() => setVisualMode(mode.id)}
-                aria-pressed={active}
-                className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
-                  active
-                    ? isTransparentFloat
-                      ? 'bg-white/15 text-white border border-white/20'
-                      : 'bg-white/20 text-white shadow-sm'
-                    : 'text-zinc-300/75 hover:text-white'
-                }`}
-              >
-                {t(mode.labelKey)}
-              </button>
-            );
-          })}
-        </div>
+        {isWideCapsule && (
+          <div
+            role="group"
+            aria-label={t('player.visualModeHeading')}
+            className={`flex items-center p-0.5 rounded-full ${
+              isTransparentFloat
+                ? 'bg-transparent border border-transparent'
+                : 'bg-white/[0.07] border border-white/[0.08]'
+            }`}
+          >
+            {VISUAL_MODES.map((mode) => {
+              const active = settings.visualMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  onClick={() => setVisualMode(mode.id)}
+                  aria-pressed={active}
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                    active
+                      ? isTransparentFloat
+                        ? 'bg-white/15 text-white border border-white/20'
+                        : 'bg-white/20 text-white shadow-sm'
+                      : 'text-zinc-300/75 hover:text-white'
+                  }`}
+                >
+                  {t(mode.labelKey)}
+                </button>
+              );
+            })}
+          </div>
+        )}
 
-        <button
-          type="button"
-          onClick={() =>
-            setVisualMode(
-              settings.visualMode === 'normal' ? 'canvas-lyrics' : 'normal'
-            )
-          }
-          aria-label={t('player.toggleLyrics')}
-          title={t('player.toggleLyrics')}
-          className={`hidden sm:inline-flex p-1.5 rounded-full transition-colors shrink-0 ${
-            settings.visualMode !== 'normal'
-              ? 'bg-white/20 text-white'
-              : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
-          }`}
-        >
-          <Mic2 className="w-3.5 h-3.5" />
-        </button>
+        {!isCompactCapsule && (
+          <button
+            type="button"
+            onClick={() =>
+              setVisualMode(
+                settings.visualMode === 'normal' ? 'canvas-lyrics' : 'normal'
+              )
+            }
+            aria-label={t('player.toggleLyrics')}
+            title={t('player.toggleLyrics')}
+            className={`inline-flex p-1.5 rounded-full transition-colors shrink-0 ${
+              settings.visualMode !== 'normal'
+                ? 'bg-white/20 text-white'
+                : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <Mic2 className="w-3.5 h-3.5" />
+          </button>
+        )}
 
-        {spotifyStatus?.authenticated && !previewMode && (
-          <div className="relative hidden sm:block">
+        {spotifyStatus?.authenticated && !previewMode && isWideCapsule && (
+          <div className="relative block">
             <button
               type="button"
               onClick={() => {
@@ -1172,13 +1264,17 @@ export function PlaybackControlsCapsule({
           data-testid="player-queue-btn"
           onClick={() => {
             setMobileMoreOpen(false);
-            setIsQueueOpen(!isQueueOpen);
+            if (shouldOverlayQueuePanel) {
+              setIsCompactQueueOpen(!isCompactQueueOpen);
+            } else {
+              setIsQueueOpen(!isQueueOpen);
+            }
           }}
           aria-label={t('player.toggleQueue')}
-          aria-pressed={isQueueOpen}
+          aria-pressed={queueToggleActive}
           title={t('player.toggleQueue')}
           className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden flex items-center justify-center w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 rounded-full transition-colors shrink-0 ${
-            isQueueOpen && (isMobileViewport || settings.visualMode !== 'lyrics-only')
+            queueToggleActive
               ? 'bg-white/20 text-white'
               : 'text-zinc-300/80 hover:text-white hover:bg-white/10'
           }`}
@@ -1186,9 +1282,10 @@ export function PlaybackControlsCapsule({
           <ListMusic className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
         </button>
 
-        {/* Mobile More Player Controls Sheet Trigger (< sm) */}
-        {!previewMode && (
+        {/* Overflow Player Controls Trigger (Compact & Condensed capsule tiers) */}
+        {!previewMode && !isWideCapsule && (
           <button
+            ref={moreBtnRef}
             type="button"
             data-testid="mobile-player-options-btn"
             onClick={() => {
@@ -1201,53 +1298,55 @@ export function PlaybackControlsCapsule({
             }}
             aria-label={t('player.moreControls')}
             aria-expanded={mobileMoreOpen}
-            className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:hidden flex items-center justify-center w-8 h-9 rounded-full transition-colors shrink-0 ${
+            className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden flex items-center justify-center w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 rounded-full transition-colors shrink-0 ${
               mobileMoreOpen
                 ? 'bg-white/20 text-white'
                 : 'text-zinc-200/85 hover:text-white hover:bg-white/10'
             }`}
           >
-            <MoreHorizontal className="w-4 h-4" />
+            <MoreHorizontal className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
           </button>
         )}
 
-        {/* Desktop Inline Mute + Volume Slider (>= sm) */}
-        <div className="hidden sm:flex items-center gap-1.5 pl-0.5">
-          <button
-            type="button"
-            onClick={toggleMute}
-            aria-label={isMuted ? t('player.unmute') : t('player.mute')}
-            className="p-1.5 rounded-full text-zinc-200/85 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-          >
-            {isMuted || activeVol === 0 ? (
-              <VolumeX className="w-3.5 h-3.5" />
-            ) : (
-              <Volume2 className="w-3.5 h-3.5" />
-            )}
-          </button>
+        {/* Inline Mute + Volume Slider (Wide & Condensed capsule tiers) */}
+        {!isCompactCapsule && (
+          <div className="flex items-center gap-1.5 pl-0.5">
+            <button
+              type="button"
+              onClick={toggleMute}
+              aria-label={isMuted ? t('player.unmute') : t('player.mute')}
+              className="p-1.5 rounded-full text-zinc-200/85 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+            >
+              {isMuted || activeVol === 0 ? (
+                <VolumeX className="w-3.5 h-3.5" />
+              ) : (
+                <Volume2 className="w-3.5 h-3.5" />
+              )}
+            </button>
 
-          <div className="relative w-16 h-4 flex items-center">
-            <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden">
-              <div
-                className="h-full rounded-full bg-white/90"
-                style={{ width: `${Math.round(activeVol * 100)}%` }}
+            <div className={`relative ${isCondensedCapsule ? 'w-14' : 'w-16'} h-4 flex items-center`}>
+              <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden">
+                <div
+                  className="h-full rounded-full bg-white/90"
+                  style={{ width: `${Math.round(activeVol * 100)}%` }}
+                />
+              </div>
+              <input
+                type="range"
+                min={0}
+                max={1}
+                step={0.01}
+                value={activeVol}
+                onChange={(e) => setVolume(Number(e.target.value))}
+                aria-label={t('player.volume')}
+                className="vybe-slider absolute inset-0 w-full h-full opacity-0 hover:opacity-100 focus:opacity-100"
               />
             </div>
-            <input
-              type="range"
-              min={0}
-              max={1}
-              step={0.01}
-              value={activeVol}
-              onChange={(e) => setVolume(Number(e.target.value))}
-              aria-label={t('player.volume')}
-              className="vybe-slider absolute inset-0 w-full h-full opacity-0 hover:opacity-100 focus:opacity-100"
-            />
           </div>
-        </div>
+        )}
       </div>
 
-      {/* Hidden local audio/video picker for Mobile More Options */}
+      {/* Hidden local audio/video picker for Overflow Options */}
       <input
         ref={localMediaInputRef}
         type="file"
@@ -1263,22 +1362,55 @@ export function PlaybackControlsCapsule({
         }}
       />
 
-      {/* Mobile Player Options Bottom Sheet Portal (< sm) */}
+      {/* Responsive Player Options Portal (Desktop Floating Popover OR Mobile Bottom Sheet) */}
       {mobileMoreOpen &&
         !previewMode &&
         typeof document !== 'undefined' &&
         createPortal(
-          <div className="fixed inset-0 z-[125] sm:hidden flex flex-col justify-end">
+          <div
+            className={
+              isMobileViewport
+                ? 'fixed inset-0 z-[125] flex flex-col justify-end'
+                : 'fixed inset-0 z-[125] pointer-events-none'
+            }
+          >
+            {isMobileViewport && (
+              <div
+                onClick={() => setMobileMoreOpen(false)}
+                className="absolute inset-0 bg-black/75"
+              />
+            )}
             <div
-              onClick={() => setMobileMoreOpen(false)}
-              className="absolute inset-0 bg-black/75"
-            />
-            <div
+              ref={overflowPopoverRef}
               role="dialog"
               aria-label={t('player.moreControls')}
               data-testid="mobile-player-options-sheet"
+              data-portal-menu="true"
               onClick={(e) => e.stopPropagation()}
-              className="relative w-full rounded-t-3xl bg-[#0b0d16]/96 backdrop-blur-md border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto vybe-scroll space-y-4 shadow-2xl"
+              style={
+                isMobileViewport
+                  ? undefined
+                  : overflowCoords
+                    ? {
+                        position: 'fixed',
+                        top: overflowCoords.top,
+                        left: overflowCoords.left,
+                        width: overflowCoords.width,
+                        maxHeight: overflowCoords.maxHeight,
+                      }
+                    : {
+                        position: 'fixed',
+                        bottom: '92px',
+                        right: '16px',
+                        width: 'min(344px, calc(100vw - 24px))',
+                        maxHeight: '72dvh',
+                      }
+              }
+              className={
+                isMobileViewport
+                  ? 'relative w-full rounded-t-3xl bg-[#0b0d16]/96 backdrop-blur-md border-t border-white/15 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] max-h-[82dvh] overflow-y-auto vybe-scroll space-y-4 shadow-2xl pointer-events-auto'
+                  : 'rounded-2xl vybe-glass-strong border border-white/16 p-3.5 overflow-y-auto vybe-scroll space-y-3.5 shadow-2xl pointer-events-auto'
+              }
             >
               {/* Sheet Header */}
               <div className="flex items-center justify-between gap-3">
@@ -1379,6 +1511,33 @@ export function PlaybackControlsCapsule({
                         : t('player.repeatOff')}
                   </span>
                 </button>
+              </div>
+
+              {/* Visual Mode Switch */}
+              <div className="space-y-1.5">
+                <p className="text-[11px] font-semibold uppercase tracking-wider text-zinc-400">
+                  {t('player.visualModeHeading')}
+                </p>
+                <div className="grid grid-cols-3 gap-1.5">
+                  {VISUAL_MODES.map((mode) => {
+                    const active = settings.visualMode === mode.id;
+                    return (
+                      <button
+                        key={mode.id}
+                        type="button"
+                        onClick={() => setVisualMode(mode.id)}
+                        aria-pressed={active}
+                        className={`min-h-[38px] flex items-center justify-center px-2 py-1.5 rounded-xl text-[11px] font-medium transition-colors truncate ${
+                          active
+                            ? 'bg-white text-zinc-950 font-semibold'
+                            : 'bg-white/[0.07] text-zinc-200 border border-white/10 hover:bg-white/[0.12]'
+                        }`}
+                      >
+                        <span className="truncate">{t(mode.labelKey)}</span>
+                      </button>
+                    );
+                  })}
+                </div>
               </div>
 
               {/* Canvas Background Switch */}

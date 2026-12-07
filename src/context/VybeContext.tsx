@@ -74,6 +74,11 @@ import {
   toPerceptualGain,
   toSpotifyConnectVolumePercent,
 } from '../utils/volumeCurve';
+import {
+  ResponsiveViewportProfile,
+  shouldOverlayQueue,
+  useResponsiveViewport,
+} from '../utils/responsiveLayout';
 import { translate } from '../i18n/translations';
 import {
   createDefaultClockConfig,
@@ -313,6 +318,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   carouselContentType: 'albums',
   carouselAutoRotate: true,
   libraryPlaylistSort: 'recently-played',
+  repeatQueue: false,
   mobileLyricsOverlay: true,
   mobileNowPlayingMode: 'canvas',
   mobileCanvasLyrics: { ...DEFAULT_MOBILE_CANVAS_LYRICS },
@@ -924,6 +930,10 @@ function normalizeVybeSettings(
           ? parsed.carouselAutoRotate
           : DEFAULT_SETTINGS.carouselAutoRotate,
       libraryPlaylistSort: validLibraryPlaylistSort,
+      repeatQueue:
+        typeof parsed.repeatQueue === 'boolean'
+          ? parsed.repeatQueue
+          : Boolean(DEFAULT_SETTINGS.repeatQueue),
       mobileLyricsOverlay:
         typeof parsed.mobileLyricsOverlay === 'boolean'
           ? parsed.mobileLyricsOverlay
@@ -1166,9 +1176,14 @@ interface VybeContextValue {
   duration: number;
   shuffle: boolean;
   repeat: RepeatMode;
+  repeatQueue: boolean;
   isMuted: boolean;
   isQueueOpen: boolean;
   setIsQueueOpen: (open: boolean) => void;
+  shouldOverlayQueuePanel: boolean;
+  isCompactQueueOpen: boolean;
+  setIsCompactQueueOpen: (open: boolean) => void;
+  responsiveProfile: ResponsiveViewportProfile;
   playbackError: string | null;
   clearPlaybackError: () => void;
 
@@ -1195,6 +1210,7 @@ interface VybeContextValue {
   seek: (seconds: number) => void;
   toggleShuffle: () => void;
   cycleRepeat: () => void;
+  toggleRepeatQueue: () => void;
   setVolume: (vol: number) => void;
   toggleMute: () => void;
   playNext: (trackId: string, trackObj?: Track) => Promise<QueueActionResult>;
@@ -1592,28 +1608,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [isCanvasVideoCoveringStage, setIsCanvasVideoCoveringStage] =
     useState<boolean>(false);
   const [shuffle, setShuffle] = useState<boolean>(false);
-  const [repeat, setRepeat] = useState<RepeatMode>('all');
+  const [repeat, setRepeat] = useState<RepeatMode>('off');
+  const repeatQueue = Boolean(effectiveSettings.repeatQueue);
+  useEffect(() => {
+    setRepeat((prev) => {
+      if (prev === 'one') return prev;
+      return repeatQueue ? 'all' : 'off';
+    });
+  }, [repeatQueue]);
   const [isMuted, setIsMuted] = useState<boolean>(false);
-  const [isQueueOpen, setIsQueueOpen] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth >= 768 : true
+  const responsiveProfile = useResponsiveViewport();
+  const isMobileViewport = responsiveProfile.isMobileViewport;
+  const [isQueueOpen, setIsQueueOpen] = useState<boolean>(
+    () => !responsiveProfile.isMobileViewport
   );
-  const [isMobileViewport, setIsMobileViewport] = useState<boolean>(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
-  );
+  const [isCompactQueueOpen, setIsCompactQueueOpen] = useState<boolean>(false);
   const [isMobileNowPlayingOpen, setIsMobileNowPlayingOpen] =
     useState<boolean>(false);
   useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResize = () => {
-      const mobile = window.innerWidth < 768;
-      setIsMobileViewport(mobile);
-      if (!mobile) {
-        setIsMobileNowPlayingOpen(false);
-      }
-    };
-    window.addEventListener('resize', onResize, { passive: true });
-    return () => window.removeEventListener('resize', onResize);
-  }, []);
+    if (!isMobileViewport) {
+      setIsMobileNowPlayingOpen(false);
+    }
+  }, [isMobileViewport]);
   const openMobileNowPlaying = useCallback(() => {
     if (!currentTrackId && queueRef.current.length === 0) return;
     setIsQueueOpen(false);
@@ -5101,6 +5117,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       currentTrackId: active?.id ?? null,
       shuffle,
       repeat,
+      repeatQueue: Boolean(effectiveSettings.repeatQueue),
       isTrackPlayable,
     });
 
@@ -5153,6 +5170,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     clearSdkNearEndTimer,
     shuffle,
     repeat,
+    effectiveSettings.repeatQueue,
     getTrackById,
     startResolvedTrack,
   ]);
@@ -5884,11 +5902,36 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
-  const cycleRepeat = useCallback(
-    () =>
-      setRepeat((r) => (r === 'off' ? 'all' : r === 'all' ? 'one' : 'off')),
-    []
-  );
+  const cycleRepeat = useCallback(() => {
+    setRepeat((r) => {
+      const next: RepeatMode = r === 'off' ? 'all' : r === 'all' ? 'one' : 'off';
+      if (next === 'all') {
+        setSettings((prev) =>
+          prev.repeatQueue ? prev : { ...prev, repeatQueue: true }
+        );
+      } else if (next === 'off') {
+        setSettings((prev) =>
+          prev.repeatQueue ? { ...prev, repeatQueue: false } : prev
+        );
+      }
+      return next;
+    });
+  }, []);
+  const toggleRepeatQueue = useCallback(() => {
+    const nextEnabled = !repeatQueue;
+    setSettings((prev) => ({ ...prev, repeatQueue: nextEnabled }));
+    setRepeat((prev) => {
+      if (prev === 'one') return prev;
+      return nextEnabled ? 'all' : 'off';
+    });
+    showQueueNotice(
+      'info',
+      translate(
+        languageRef.current,
+        nextEnabled ? 'queue.repeatQueueOn' : 'queue.repeatQueueOff'
+      )
+    );
+  }, [repeatQueue, showQueueNotice]);
 
   const setVolume = useCallback((vol: number) => {
     const clamped = Math.max(0, Math.min(1, vol));
@@ -7002,6 +7045,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const effectiveLayoutPreset: LayoutPresetId =
     previewLayoutPreset ?? effectiveSettings.layoutPreset;
+
+  const shouldOverlayQueuePanel = useMemo(
+    () => shouldOverlayQueue(effectiveLayoutPreset, responsiveProfile),
+    [effectiveLayoutPreset, responsiveProfile]
+  );
+
+  useEffect(() => {
+    if (!shouldOverlayQueuePanel) {
+      setIsCompactQueueOpen(false);
+    }
+  }, [shouldOverlayQueuePanel]);
 
   const setLayoutPreset = useCallback((preset: LayoutPresetId) => {
     setSelectedLayoutModule(null);
@@ -8448,9 +8502,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     duration,
     shuffle,
     repeat,
+    repeatQueue,
     isMuted,
     isQueueOpen,
     setIsQueueOpen,
+    shouldOverlayQueuePanel,
+    isCompactQueueOpen,
+    setIsCompactQueueOpen,
+    responsiveProfile,
     playbackError,
     clearPlaybackError,
     togglePlay,
@@ -8464,6 +8523,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     seek,
     toggleShuffle,
     cycleRepeat,
+    toggleRepeatQueue,
     setVolume,
     toggleMute,
     playNext,

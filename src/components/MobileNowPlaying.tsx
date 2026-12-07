@@ -149,12 +149,10 @@ export function MobileNowPlaying() {
     refreshSpotifyDevices,
     transferToConnectDevice,
     playOnConnectDevice,
-    isUiHidden,
-    revealControls,
-    hideControlsManually,
   } = useVybe();
   const { t } = useTranslation();
 
+  const [controlsHidden, setControlsHidden] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
   const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
@@ -205,22 +203,28 @@ export function MobileNowPlaying() {
         extractSpotifyTrackId(currentTrack.id)
       : null;
 
-  // Reset transient overlays and scroll top when opening
+  // Reset transient overlays, hidden controls state, and scroll top when opening/closing
   useEffect(() => {
+    setControlsHidden(false);
     if (!isVisible) {
       setScrolledDown(false);
       setShareSheetOpen(false);
       setOverflowOpen(false);
       setDragY(0);
       setIsDraggingSheet(false);
-      revealControls();
       return;
     }
-    revealControls();
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
-  }, [isVisible, revealControls]);
+  }, [isVisible]);
+
+  // Ensure scrolled-down artist view or modals always restore controls cleanly
+  useEffect(() => {
+    if (scrolledDown || overflowOpen || shareSheetOpen || isQueueOpen) {
+      setControlsHidden(false);
+    }
+  }, [scrolledDown, overflowOpen, shareSheetOpen, isQueueOpen]);
 
   const effectiveHidden = Boolean(
     isVisible &&
@@ -228,7 +232,7 @@ export function MobileNowPlaying() {
       !shareSheetOpen &&
       !isQueueOpen &&
       !scrolledDown &&
-      isUiHidden
+      controlsHidden
   );
 
   // Escape key closes share/overflow or the full-screen player
@@ -533,9 +537,9 @@ export function MobileNowPlaying() {
                     return;
                   }
                   if (start.wasHidden || effectiveHidden) {
-                    revealControls();
+                    setControlsHidden(false);
                   } else {
-                    hideControlsManually();
+                    setControlsHidden(true);
                   }
                 }}
                 className="relative w-full min-h-[100dvh] h-full flex flex-col justify-between overflow-hidden shrink-0"
@@ -594,7 +598,7 @@ export function MobileNowPlaying() {
                 {/* Contrast Vignettes (top & bottom readability over Canvas video) */}
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none absolute inset-0 transition-opacity duration-[380ms] ${
+                  className={`pointer-events-none absolute inset-0 transition-opacity duration-[280ms] ${
                     effectiveHidden ? 'opacity-35' : 'opacity-100'
                   }`}
                   style={{
@@ -605,7 +609,7 @@ export function MobileNowPlaying() {
 
                 {/* DEDICATED TOP DRAG HEADER ZONE (Collapses smoothly when hidden so center stage truly recenters) */}
                 <div
-                  className={`relative z-20 shrink-0 grid transition-[grid-template-rows,opacity] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative z-20 shrink-0 grid transition-[grid-template-rows,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     effectiveHidden
                       ? 'grid-rows-[0fr] opacity-0 pointer-events-none'
                       : 'grid-rows-[1fr] opacity-100 pointer-events-auto'
@@ -710,7 +714,7 @@ export function MobileNowPlaying() {
 
                 {/* CENTER STAGE: Canvas + Centered Lyrics OR Full Lyrics-Only Mode */}
                 <div
-                  className={`relative z-10 flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden transition-[padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative z-10 flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     effectiveHidden
                       ? 'pt-[max(16px,env(safe-area-inset-top,0px))] pb-[max(16px,env(safe-area-inset-bottom,0px))]'
                       : ''
@@ -733,14 +737,18 @@ export function MobileNowPlaying() {
                       data-testid="mobile-np-lyrics-only-stage"
                       className="w-full h-full px-3 pt-1 pb-2 overflow-hidden"
                     >
-                      <LyricsEngine variant="scrolling" compactStage />
+                      <LyricsEngine
+                        variant="scrolling"
+                        compactStage
+                        forceHideChrome={effectiveHidden}
+                      />
                     </div>
                   )}
                 </div>
 
                 {/* LOWER PLAYBACK CONTROLS AREA (Collapses smoothly when hidden so lyrics/canvas expand to 100dvh) */}
                 <div
-                  className={`relative z-20 shrink-0 grid transition-[grid-template-rows,opacity] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  className={`relative z-20 shrink-0 grid transition-[grid-template-rows,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     effectiveHidden
                       ? 'grid-rows-[0fr] opacity-0 pointer-events-none'
                       : 'grid-rows-[1fr] opacity-100 pointer-events-auto'

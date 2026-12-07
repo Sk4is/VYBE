@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Disc3, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { ArtworkImage } from './ArtworkImage';
@@ -19,6 +19,28 @@ export function AetherStage() {
   } = useVybe();
   const { t } = useTranslation();
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [sectionHeight, setSectionHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const h = Math.round(entry.contentRect.height);
+        if (h > 0) {
+          setSectionHeight((prev) => (prev !== null && Math.abs(prev - h) <= 2 ? prev : h));
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const constrainedArtworkCap =
+    sectionHeight !== null && sectionHeight < 390
+      ? Math.max(148, sectionHeight - 108)
+      : null;
 
   const total = carouselEntries.length;
   const safeIndex =
@@ -50,6 +72,7 @@ export function AetherStage() {
 
   return (
     <section
+      ref={sectionRef}
       aria-label={t('panel.aetherStage')}
       className="w-full h-full flex flex-col items-center justify-center relative select-none px-4"
     >
@@ -113,6 +136,12 @@ export function AetherStage() {
           }
           className="group relative w-[min(264px,58vw,34vh)] h-[min(264px,58vw,34vh)] sm:w-[min(308px,32vw,37vh)] sm:h-[min(308px,32vw,37vh)] rounded-2xl overflow-hidden ring-1 ring-white/20 bg-white/[0.03] shadow-2xl transition-transform duration-500 hover:scale-[1.015]"
           style={{
+            ...(constrainedArtworkCap !== null
+              ? {
+                  maxWidth: `${constrainedArtworkCap}px`,
+                  maxHeight: `${constrainedArtworkCap}px`,
+                }
+              : {}),
             boxShadow: `0 30px 70px -18px rgba(0,0,0,0.78), 0 0 54px -16px rgba(${r}, ${g}, ${b}, 0.36)`,
           }}
         >

@@ -321,8 +321,8 @@ void main() {
   float waveYBase = mix(-0.32, -0.46, portraitFactor);
   float waveYStep = mix(0.22, 0.31, portraitFactor);
   float waveAmp = mix(1.0, 1.15, portraitFactor);
-  float waveMainAmp = 0.225 * (1.0 + bass * 0.115 + e * 0.04);
-  float waveSecAmp = 0.14 * (1.0 + mid * 0.14 + e * 0.03);
+  float waveMainAmp = 0.238 * (1.0 + bass * 0.125 + e * 0.045);
+  float waveSecAmp = 0.148 * (1.0 + mid * 0.15 + e * 0.035);
 
   for (int i = 0; i < 4; i++) {
     float fi = float(i);
@@ -726,7 +726,7 @@ export function ImmersiveMusicCanvas({
           expSmoothFactor(targetEnergy2d > energy2d ? 4.0 : 1.9, dt);
 
         if (st.motionEnabled) {
-          t += dt * st.speedNorm * 0.175 * (1 + energy2d * 0.13 + mid2d * 0.04);
+          t += dt * st.speedNorm * 0.194 * (1 + energy2d * 0.15 + mid2d * 0.045);
         }
 
         const palAlpha = expSmoothFactor(2.8, dt);
@@ -1036,9 +1036,9 @@ export function ImmersiveMusicCanvas({
       smoothEnergy += (targetEnergy - smoothEnergy) * energyAlpha;
 
       if (st.motionEnabled) {
-        // Calm liquid flow speed (~5-15% lift from music energy/mids, zero erratic jumps)
-        const flowLift = 1 + smoothEnergy * 0.13 + smoothMid * 0.04;
-        simTime += dt * st.speedNorm * 0.215 * flowLift;
+        // Calm liquid flow speed (~6-16% lift from music energy/mids, zero erratic jumps)
+        const flowLift = 1 + smoothEnergy * 0.145 + smoothMid * 0.045;
+        simTime += dt * st.speedNorm * 0.238 * flowLift;
       }
 
       smoothMode += (st.mode - smoothMode) * paramAlpha;

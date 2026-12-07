@@ -22,6 +22,7 @@ import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
 interface LyricsEngineProps {
   variant?: 'scrolling' | 'dimensional-3d';
   compactStage?: boolean;
+  forceHideChrome?: boolean;
 }
 
 function computeActiveLyricIndex(
@@ -125,6 +126,7 @@ function OffsetConfirmLabel({
 export function LyricsEngine({
   variant = 'scrolling',
   compactStage = false,
+  forceHideChrome = false,
 }: LyricsEngineProps) {
   const {
     currentTrack,
@@ -541,7 +543,10 @@ export function LyricsEngine({
   };
 
   const renderUtilityControls = () => (
-    <div className="flex flex-wrap items-center justify-center gap-1.5 z-30 max-w-full">
+    <div
+      data-no-immersive="true"
+      className="flex flex-wrap items-center justify-center gap-1.5 z-30 max-w-full"
+    >
       {lyricsState.synced && (
         <button
           type="button"
@@ -856,7 +861,7 @@ export function LyricsEngine({
 
   const isCanvasVariant = variant === 'dimensional-3d';
   const hideLyricsChrome =
-    isUiHidden && !offsetOpen && !pickerOpen && !syncPickMode;
+    (isUiHidden || forceHideChrome) && !offsetOpen && !pickerOpen && !syncPickMode;
 
   if (!currentTrack) {
     return (
@@ -1016,6 +1021,9 @@ export function LyricsEngine({
   }
 
   if (!lines || lines.length === 0) {
+    if (compactStage && hideLyricsChrome) {
+      return null;
+    }
     if (isCanvasVariant && isMobileViewport) {
       return (
         <div className="relative flex flex-col items-center justify-end h-full pb-2 px-4 text-center">
@@ -1735,6 +1743,7 @@ export function LyricsEngine({
                 lineRefs.current[index] = el;
               }}
               type="button"
+              data-no-immersive="true"
               onClick={() => {
                 if (syncPickMode) {
                   setSelectedSyncLineIdx(index);

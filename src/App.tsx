@@ -26,7 +26,7 @@ import {
   PlaybackProgressBar,
 } from './components/PlaybackBar';
 import { OfflineConnectivityBanner } from './components/PWAInstallControl';
-import { QueuePanel } from './components/QueuePanel';
+import { QueueOverlayLauncher, QueuePanel } from './components/QueuePanel';
 import { TopBar } from './components/TopBar';
 import { UnsavedSettingsDialog } from './components/UnsavedSettingsDialog';
 import { VisualModesStage } from './components/VisualModesStage';
@@ -49,6 +49,7 @@ function ModularHomeStage() {
     effectiveLayoutPreset,
     isUiHidden,
     isQueueOpen,
+    shouldOverlayQueuePanel,
     isEditingLayout,
     isMobileViewport,
   } = useVybe();
@@ -78,7 +79,9 @@ function ModularHomeStage() {
           </DraggablePanel>
         );
       case 'queue':
-        if (isMobileViewport && !isEditingLayout) return null;
+        if ((isMobileViewport || shouldOverlayQueuePanel) && !isEditingLayout) {
+          return null;
+        }
         if (!isQueueOpen && !isEditingLayout) return null;
         return (
           <DraggablePanel
@@ -238,6 +241,8 @@ function VybeShell() {
     currentTrack,
     spotifyCompatibility,
     isQueueOpen,
+    shouldOverlayQueuePanel,
+    isCompactQueueOpen,
     isMobileViewport,
     isMobileNowPlayingOpen,
   } = useVybe();
@@ -335,10 +340,20 @@ function VybeShell() {
 
   const showDesktopOuterQueueLayer =
     !isMobileViewport &&
+    !shouldOverlayQueuePanel &&
     !isModularHome &&
     isCanvasLyrics &&
     activeView === 'home' &&
     isQueueOpen;
+  const showCompactQueueOverlay =
+    !isMobileViewport &&
+    shouldOverlayQueuePanel &&
+    !isEditingLayout &&
+    activeView !== 'settings';
+  const showCompactQueueLauncher =
+    showCompactQueueOverlay &&
+    !isCompactQueueOpen &&
+    (isModularHome || (isCanvasLyrics && activeView === 'home'));
   const showMobileQueueDrawer =
     isMobileViewport && !isEditingLayout && isQueueOpen && activeView !== 'settings';
 
@@ -539,6 +554,29 @@ function VybeShell() {
               </ErrorBoundary>
             </div>
           </DraggablePanel>
+        )}
+
+        {/* Compact Desktop / Portrait Floating Queue Launcher + Glass Overlay Drawer */}
+        {showCompactQueueLauncher && (
+          <div
+            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+58px))] left-3 sm:left-5 z-[34] transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              isUiHidden
+                ? 'opacity-0 -translate-y-2 pointer-events-none'
+                : 'opacity-100 translate-y-0'
+            }`}
+          >
+            <QueueOverlayLauncher />
+          </div>
+        )}
+
+        {showCompactQueueOverlay && (
+          <ErrorBoundary
+            sectionName="Playback Queue"
+            compact
+            resetKey={`${activeView}-${settings.visualMode}-c`}
+          >
+            <QueuePanel compactOverlay />
+          </ErrorBoundary>
         )}
 
         {/* Mobile Queue Drawer (portals cleanly to document.body at z-[115]/z-[185]) */}

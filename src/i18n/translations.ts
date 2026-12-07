@@ -299,6 +299,9 @@ export const EN_TRANSLATIONS = {
   'queue.openAlbum': 'Open album',
   'queue.openArtist': 'Open artist',
   'queue.openPlaylist': 'Open playlist',
+  'queue.repeatQueue': 'Repeat queue',
+  'queue.repeatQueueOn': 'Repeat queue enabled',
+  'queue.repeatQueueOff': 'Repeat queue disabled',
 
   // Lyrics Engine
   'lyrics.synced': 'Synced Lyrics',
@@ -1850,6 +1853,9 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'queue.openAlbum': 'Abrir álbum',
   'queue.openArtist': 'Abrir artista',
   'queue.openPlaylist': 'Abrir playlist',
+  'queue.repeatQueue': 'Repetir cola',
+  'queue.repeatQueueOn': 'Repetición de cola activada',
+  'queue.repeatQueueOff': 'Repetición de cola desactivada',
 
   // Lyrics Engine
   'lyrics.synced': 'Letras sincronizadas',

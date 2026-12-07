@@ -1,6 +1,7 @@
 import {
   ChevronDown,
   ChevronRight,
+  Compass,
   Disc3,
   EyeOff,
   Heart,
@@ -221,6 +222,18 @@ export function TopBar() {
       },
     },
     {
+      id: 'discover',
+      label: t('nav.discover'),
+      icon: Compass,
+      active: activeView === 'discover',
+      onClick: () => {
+        if (isEditingLayout) setIsEditingLayout(false);
+        cancelPreviewLayoutPreset();
+        navigateTo('discover');
+        closeMobileMenu();
+      },
+    },
+    {
       id: 'search',
       label: t('nav.search'),
       icon: Search,
@@ -277,7 +290,7 @@ export function TopBar() {
           <AnimatePresence>
             {mobileMenuOpen && (
               <div
-                className="fixed inset-0 z-[160] md:hidden"
+                className="fixed inset-0 z-[160] min-[800px]:hidden"
                 role="dialog"
                 aria-modal="true"
                 aria-label={t('nav.primaryNav')}
@@ -639,8 +652,8 @@ export function TopBar() {
             : undefined
         }
       >
-        {/* Left: Mobile Hamburger + Wordmark + Desktop Primary Navigation */}
-        <div className="flex items-center gap-1 sm:gap-4 lg:gap-6 min-w-0">
+        {/* Left: Mobile / Narrow Hamburger + Wordmark + Desktop Primary Navigation */}
+        <div className="flex items-center gap-1 sm:gap-3.5 lg:gap-6 min-w-0">
           <button
             ref={mobileHamburgerBtnRef}
             type="button"
@@ -648,7 +661,7 @@ export function TopBar() {
             onClick={() => setMobileMenuOpen(true)}
             aria-label={t('nav.openMenu')}
             aria-expanded={mobileMenuOpen}
-            className="md:hidden min-w-[44px] min-h-[44px] -ml-1 rounded-xl flex items-center justify-center text-zinc-100 hover:bg-white/12 active:scale-95 transition-all shrink-0"
+            className="min-[800px]:hidden min-w-[44px] min-h-[44px] -ml-1 rounded-xl flex items-center justify-center text-zinc-100 hover:bg-white/12 active:scale-95 transition-all shrink-0"
           >
             <Menu className="w-5 h-5" />
           </button>
@@ -667,7 +680,7 @@ export function TopBar() {
 
           <nav
             aria-label={t('nav.primaryNav')}
-            className={`hidden md:flex items-center gap-3.5 lg:gap-5 text-xs lg:text-sm font-medium transition-opacity duration-300 ${
+            className={`hidden min-[800px]:flex items-center gap-2.5 min-[960px]:gap-3.5 min-[1100px]:gap-5 text-xs min-[1100px]:text-sm font-medium transition-opacity duration-300 ${
               isUltraMinimal ? 'opacity-70 hover:opacity-100 focus-within:opacity-100' : ''
             }`}
           >
@@ -771,7 +784,7 @@ export function TopBar() {
             </time>
           )}
 
-          {/* Mobile quick Search trigger */}
+          {/* Narrow / Mobile quick Search trigger */}
           {!isEditingLayout && (
             <button
               type="button"
@@ -780,7 +793,7 @@ export function TopBar() {
                 navigateTo('search');
               }}
               aria-label={t('nav.search')}
-              className={`md:hidden min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
+              className={`min-[800px]:hidden min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center transition-colors shrink-0 ${
                 activeView === 'search'
                   ? 'bg-white/20 text-white'
                   : isUltraMinimal
@@ -800,8 +813,8 @@ export function TopBar() {
               title={t('layout.editorSubtitle')}
               aria-label={isEditingLayout ? t('nav.done') : t('nav.editLayout')}
               className={`${
-                isEditingLayout ? 'flex' : 'hidden md:flex'
-              } items-center gap-1.5 px-3 md:px-2.5 min-h-[44px] md:min-h-0 md:py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
+                isEditingLayout ? 'flex' : 'hidden min-[800px]:flex'
+              } items-center gap-1.5 px-3 min-[800px]:px-2.5 min-h-[44px] min-[800px]:min-h-0 min-[800px]:py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${
                 isEditingLayout
                   ? 'bg-white text-zinc-950 font-semibold shadow'
                   : ghostBtnClass
@@ -809,7 +822,7 @@ export function TopBar() {
             >
               <Move className="w-3.5 h-3.5" />
               {!isUltraMinimal && (
-                <span className={isEditingLayout ? 'inline' : 'hidden lg:inline'}>
+                <span className={isEditingLayout ? 'inline' : 'hidden min-[1100px]:inline'}>
                   {isEditingLayout ? t('nav.done') : t('nav.editLayout')}
                 </span>
               )}
@@ -822,11 +835,11 @@ export function TopBar() {
               onClick={hideControlsManually}
               title={t('nav.hideControls')}
               aria-label={t('nav.hideControls')}
-              className={`hidden md:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
+              className={`hidden min-[800px]:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
             >
               <EyeOff className="w-3.5 h-3.5" />
               {!isUltraMinimal && (
-                <span className="hidden lg:inline">{t('nav.hideUi')}</span>
+                <span className="hidden min-[1100px]:inline">{t('nav.hideUi')}</span>
               )}
             </button>
           )}
@@ -840,7 +853,7 @@ export function TopBar() {
             }}
             aria-label={t('nav.settings')}
             title={t('nav.settings')}
-            className={`hidden md:flex p-2 rounded-xl transition-colors shrink-0 ${
+            className={`hidden min-[800px]:flex p-2 rounded-xl transition-colors shrink-0 ${
               activeView === 'settings'
                 ? 'bg-white/20 text-white'
                 : isUltraMinimal
@@ -861,7 +874,7 @@ export function TopBar() {
                 aria-label={user.displayName}
                 title={user.displayName}
                 onClick={() => setProfileOpen((o) => !o)}
-                className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] md:min-w-0 md:min-h-0 p-1.5 md:pl-1 md:pr-2 md:py-1 rounded-xl transition-colors whitespace-nowrap shrink-0 ${
+                className={`flex items-center justify-center gap-1.5 min-w-[44px] min-h-[44px] min-[800px]:min-w-0 min-[800px]:min-h-0 p-1.5 min-[800px]:pl-1 min-[800px]:pr-2 min-[800px]:py-1 rounded-xl transition-colors whitespace-nowrap shrink-0 ${
                   profileOpen
                     ? 'bg-white/20 text-white'
                     : isUltraMinimal
@@ -871,15 +884,15 @@ export function TopBar() {
               >
                 <UserAvatar
                   user={user}
-                  sizeClass="w-7 h-7 md:w-6 md:h-6"
+                  sizeClass="w-7 h-7 min-[800px]:w-6 min-[800px]:h-6"
                   roundedClass="rounded-lg"
                   textClass="text-[11px]"
                   className="border border-white/20"
                 />
-                <span className="hidden lg:inline max-w-[100px] truncate text-xs font-medium">
+                <span className="hidden min-[1100px]:inline max-w-[100px] truncate text-xs font-medium">
                   {user.displayName}
                 </span>
-                <ChevronDown className="hidden md:inline w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                <ChevronDown className="hidden min-[800px]:inline w-3.5 h-3.5 text-zinc-400 shrink-0" />
               </button>
 
               {profileOpen && (

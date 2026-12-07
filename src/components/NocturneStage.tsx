@@ -1,6 +1,6 @@
 import { ChevronLeft, ChevronRight, Disc3, Pause, Play } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useRef } from 'react';
+import { useEffect, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { ArtworkImage } from './ArtworkImage';
@@ -19,6 +19,28 @@ export function NocturneStage() {
   } = useVybe();
   const { t } = useTranslation();
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
+  const [sectionHeight, setSectionHeight] = useState<number | null>(null);
+
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!el || typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const h = Math.round(entry.contentRect.height);
+        if (h > 0) {
+          setSectionHeight((prev) => (prev !== null && Math.abs(prev - h) <= 2 ? prev : h));
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, []);
+
+  const constrainedArtworkCap =
+    sectionHeight !== null && sectionHeight < 410
+      ? Math.max(148, sectionHeight - 126)
+      : null;
 
   const total = carouselEntries.length;
   const safeIndex =
@@ -64,6 +86,7 @@ export function NocturneStage() {
 
   return (
     <section
+      ref={sectionRef}
       aria-label={t('panel.nocturneStage')}
       className="w-full h-full flex flex-col items-center justify-center relative select-none px-4"
     >
@@ -134,6 +157,12 @@ export function NocturneStage() {
           }
           className="group relative w-[min(276px,60vw,36vh)] h-[min(276px,60vw,36vh)] sm:w-[min(324px,33vw,39vh)] sm:h-[min(324px,33vw,39vh)] rounded-md overflow-hidden border border-white/15 bg-[#07080d] shadow-2xl block"
           style={{
+            ...(constrainedArtworkCap !== null
+              ? {
+                  maxWidth: `${constrainedArtworkCap}px`,
+                  maxHeight: `${constrainedArtworkCap}px`,
+                }
+              : {}),
             boxShadow: `0 32px 80px -16px rgba(0,0,0,0.92), 0 0 38px -18px rgba(${ar}, ${ag}, ${ab}, 0.28)`,
           }}
         >

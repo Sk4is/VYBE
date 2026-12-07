@@ -62,9 +62,11 @@ export function AlbumCarousel3D({
   const safeIndex = total > 0 ? carouselIndex % total : 0;
   const wheelLockRef = useRef<number>(0);
   const touchStartRef = useRef<{ x: number; y: number } | null>(null);
+  const sectionRef = useRef<HTMLElement | null>(null);
   const stageRef = useRef<HTMLDivElement | null>(null);
   const preloadedArtworkRef = useRef<Set<string>>(new Set());
   const [stageWidth, setStageWidth] = useState<number>(860);
+  const [sectionHeight, setSectionHeight] = useState<number | null>(null);
 
   const isCheckingSpotifyAuth =
     authLoading || (Boolean(user) && spotifyStatus === null);
@@ -88,6 +90,24 @@ export function AlbumCarousel3D({
     return () => ro.disconnect();
   }, [total, isLoadingCarouselData]);
 
+  useEffect(() => {
+    const el = sectionRef.current;
+    if (!embedded || !el || typeof ResizeObserver === 'undefined') {
+      setSectionHeight(null);
+      return;
+    }
+    const ro = new ResizeObserver((entries) => {
+      for (const entry of entries) {
+        const h = Math.round(entry.contentRect.height);
+        if (h > 0) {
+          setSectionHeight((prev) => (prev !== null && Math.abs(prev - h) <= 2 ? prev : h));
+        }
+      }
+    });
+    ro.observe(el);
+    return () => ro.disconnect();
+  }, [embedded, total]);
+
   // Preload nearby cover artwork (offset <= 4) so swiping/stepping feels instantaneous
   useEffect(() => {
     if (total === 0 || typeof Image === 'undefined') return;
@@ -105,6 +125,15 @@ export function AlbumCarousel3D({
       preloadedArtworkRef.current.clear();
     }
   }, [carouselEntries, safeIndex, total]);
+
+  const isConstrainedHeight =
+    embedded && sectionHeight !== null && sectionHeight < 304;
+  const maxStageHeightPx = isConstrainedHeight
+    ? Math.max(124, sectionHeight! - (sectionHeight! < 250 ? 58 : 66))
+    : null;
+  const maxCoverSizePx = maxStageHeightPx !== null
+    ? Math.max(108, Math.floor(maxStageHeightPx - 18))
+    : null;
 
   const spacingScale =
     stageWidth > 0 ? Math.min(1, Math.max(0.58, stageWidth / 860)) : 1;
@@ -294,6 +323,7 @@ export function AlbumCarousel3D({
 
   return (
     <section
+      ref={sectionRef}
       data-testid="album-carousel-3d"
       aria-label={t('panel.carousel')}
       onWheel={handleWheel}
@@ -314,6 +344,7 @@ export function AlbumCarousel3D({
         }}
         className="relative w-full max-w-4xl h-[196px] sm:h-[214px] xl:h-[232px] flex items-center justify-center"
         style={{
+          ...(maxStageHeightPx !== null ? { height: `${maxStageHeightPx}px` } : {}),
           perspective: '1320px',
           transformStyle: 'preserve-3d',
           touchAction: 'pan-y',
@@ -448,6 +479,14 @@ export function AlbumCarousel3D({
                       : 'ring-1 ring-white/15'
                 }`}
                 style={{
+                  ...(maxCoverSizePx !== null
+                    ? {
+                        width: `min(100%, ${maxCoverSizePx}px)`,
+                        height: `min(100%, ${maxCoverSizePx}px)`,
+                        maxWidth: `${maxCoverSizePx}px`,
+                        maxHeight: `${maxCoverSizePx}px`,
+                      }
+                    : {}),
                   boxShadow: isCenter
                     ? '0 22px 48px -12px rgba(0, 0, 0, 0.8), 0 0 40px -10px rgba(var(--vybe-glow), 0.4), inset 0 1px 0 rgba(255, 255, 255, 0.35)'
                     : '0 16px 34px -10px rgba(0, 0, 0, 0.72)',
@@ -539,7 +578,11 @@ export function AlbumCarousel3D({
       </div>
 
       {/* Centered Two-Line Neutral Metadata (Title + Artist Name) & Pagination Indicators */}
-      <div className="mt-2.5 flex flex-col items-center gap-1.5 z-20 w-full max-w-[min(88vw,28rem)] px-4 text-center">
+      <div
+        className={`${
+          isConstrainedHeight ? 'mt-1.5 gap-1' : 'mt-2.5 gap-1.5'
+        } flex flex-col items-center z-20 w-full max-w-[min(88vw,28rem)] px-4 text-center`}
+      >
         <button
           type="button"
           data-testid="carousel-centered-title"

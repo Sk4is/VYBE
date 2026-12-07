@@ -391,9 +391,35 @@ export function OrbitPlayer() {
     }
   }, [focusedRingIndex, surroundingNodes.length]);
 
-  // Measure orbital field container cleanly for responsive ring radius
+  // Measure orbital field container and outer section cleanly for responsive ring radius & zero overflow
+  const sectionRef = useRef<HTMLElement | null>(null);
   const fieldRef = useRef<HTMLDivElement | null>(null);
   const [fieldSizePx, setFieldSizePx] = useState<number>(380);
+  const [sectionBounds, setSectionBounds] = useState<{
+    width: number;
+    height: number;
+  } | null>(null);
+
+  useEffect(() => {
+    const sec = sectionRef.current;
+    if (!sec || typeof ResizeObserver === 'undefined') return;
+    const updateSec = () => {
+      const rect = sec.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        const w = Math.round(rect.width);
+        const h = Math.round(rect.height);
+        setSectionBounds((prev) =>
+          prev && Math.abs(prev.width - w) <= 2 && Math.abs(prev.height - h) <= 2
+            ? prev
+            : { width: w, height: h }
+        );
+      }
+    };
+    updateSec();
+    const ro = new ResizeObserver(updateSec);
+    ro.observe(sec);
+    return () => ro.disconnect();
+  }, []);
 
   useEffect(() => {
     const el = fieldRef.current;
@@ -401,7 +427,7 @@ export function OrbitPlayer() {
     const updateSize = () => {
       const rect = el.getBoundingClientRect();
       const minSide = Math.min(rect.width, rect.height);
-      if (minSide > 160) {
+      if (minSide > 140) {
         setFieldSizePx(minSide);
       }
     };
@@ -474,10 +500,23 @@ export function OrbitPlayer() {
     ? surroundingNodes.find((n) => n.track.id === hoveredTrackId) ?? null
     : null;
 
+  const showRadialLabels =
+    !sectionBounds || (sectionBounds.width >= 520 && sectionBounds.height >= 360);
+  const maxFieldBySection = sectionBounds
+    ? Math.max(
+        196,
+        Math.min(
+          sectionBounds.width - 28,
+          sectionBounds.height - (sectionBounds.height < 410 ? 78 : 92)
+        )
+      )
+    : null;
+
   void queueIndex;
 
   return (
     <section
+      ref={sectionRef}
       aria-label={t('orbit.emptyTitle')}
       tabIndex={0}
       onKeyDown={handleWheelKeyDown}
@@ -485,7 +524,9 @@ export function OrbitPlayer() {
     >
       {/* Context Micro-Label (dedicated vertical clearance above orbital labels) */}
       <p
-        className="text-[10px] uppercase tracking-[0.2em] text-zinc-300/80 mb-3 sm:mb-3.5 truncate max-w-[min(86vw,380px)] text-center shrink-0"
+        className={`text-[10px] uppercase tracking-[0.2em] text-zinc-300/80 ${
+          sectionBounds && sectionBounds.height < 380 ? 'mb-1.5' : 'mb-3 sm:mb-3.5'
+        } truncate max-w-[min(86vw,380px)] text-center shrink-0`}
         style={{ textShadow: '0 2px 8px rgba(0,0,0,0.85)' }}
       >
         {hoveredNode
@@ -497,6 +538,14 @@ export function OrbitPlayer() {
       <div
         ref={fieldRef}
         className="relative w-[min(320px,78vw,44vh)] h-[min(320px,78vw,44vh)] sm:w-[min(430px,46vw,52vh)] sm:h-[min(430px,46vw,52vh)] flex items-center justify-center shrink-0 overflow-visible"
+        style={
+          maxFieldBySection !== null
+            ? {
+                maxWidth: `${maxFieldBySection}px`,
+                maxHeight: `${maxFieldBySection}px`,
+              }
+            : undefined
+        }
       >
         {/* Subtle orbital halo rings */}
         <div
@@ -603,22 +652,23 @@ export function OrbitPlayer() {
               </button>
 
               {/* Non-overlapping outward track label */}
-              <button
-                type="button"
-                onClick={() => handleSelectOrbitTrack(node)}
-                onMouseEnter={() => {
-                  setHoveredTrackId(node.track.id);
-                  setFocusedRingIndex(i);
-                }}
-                onMouseLeave={() => setHoveredTrackId(null)}
-                className={`hidden sm:flex flex-col absolute pointer-events-auto w-max min-w-0 px-1.5 py-0.5 rounded-lg transition-colors duration-200 cursor-pointer ${
-                  isHovered ? 'bg-black/45 backdrop-blur-sm' : 'bg-transparent'
-                } ${labelPlacementClass}`}
-                style={{
-                  textShadow:
-                    '0 2px 10px rgba(0, 0, 0, 0.92), 0 1px 3px rgba(0, 0, 0, 0.95)',
-                }}
-              >
+              {showRadialLabels && (
+                <button
+                  type="button"
+                  onClick={() => handleSelectOrbitTrack(node)}
+                  onMouseEnter={() => {
+                    setHoveredTrackId(node.track.id);
+                    setFocusedRingIndex(i);
+                  }}
+                  onMouseLeave={() => setHoveredTrackId(null)}
+                  className={`hidden sm:flex flex-col absolute pointer-events-auto w-max min-w-0 px-1.5 py-0.5 rounded-lg transition-colors duration-200 cursor-pointer ${
+                    isHovered ? 'bg-black/45 backdrop-blur-sm' : 'bg-transparent'
+                  } ${labelPlacementClass}`}
+                  style={{
+                    textShadow:
+                      '0 2px 10px rgba(0, 0, 0, 0.92), 0 1px 3px rgba(0, 0, 0, 0.95)',
+                  }}
+                >
                 <span
                   className={`block w-full text-[11px] font-semibold leading-tight truncate ${
                     isHovered ? 'text-white' : 'text-zinc-100/90'
@@ -626,10 +676,11 @@ export function OrbitPlayer() {
                 >
                   {node.track.title}
                 </span>
-                <span className="block w-full text-[9.5px] text-zinc-300/75 leading-tight truncate">
-                  {node.track.artistName}
-                </span>
-              </button>
+                  <span className="block w-full text-[9.5px] text-zinc-300/75 leading-tight truncate">
+                    {node.track.artistName}
+                  </span>
+                </button>
+              )}
             </motion.div>
           );
         })}

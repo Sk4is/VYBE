@@ -390,7 +390,7 @@ export function SpotifyCanvasBackground() {
               aria-label={t('canvasBg.title')}
               data-testid="canvas-controls-popover"
               onClick={(e) => e.stopPropagation()}
-              className="relative sm:fixed sm:top-[110px] sm:right-6 w-full sm:w-[328px] rounded-t-3xl sm:rounded-2xl vybe-glass-strong border-t sm:border border-white/16 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:pb-4 space-y-3.5"
+              className="relative sm:fixed sm:top-[110px] sm:right-6 w-full sm:w-[328px] max-h-[calc(100dvh-130px)] overflow-y-auto vybe-scroll rounded-t-3xl sm:rounded-2xl vybe-glass-strong border-t sm:border border-white/16 p-4 pb-[max(1.25rem,env(safe-area-inset-bottom,0px))] sm:pb-4 space-y-3.5"
             >
               <div className="flex items-center justify-between gap-2">
                 <div className="flex items-center gap-2 min-w-0">

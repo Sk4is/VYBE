@@ -1,9 +1,10 @@
 import { GripHorizontal } from 'lucide-react';
-import React, { useEffect, useRef, useState } from 'react';
+import React, { useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { MODULE_CONSTRAINTS } from '../data/layoutPresets';
 import { useTranslation } from '../i18n/useTranslation';
 import { LayoutModuleId } from '../types/music';
+import { computeResponsivePanelPlacement } from '../utils/responsiveLayout';
 import { useLayoutEditorContext } from './LayoutEditor';
 
 type ResizeDir = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e';
@@ -32,38 +33,18 @@ export function DraggablePanel({
     getModuleGeometry,
     updateModuleGeometry,
     activeClockConfig,
+    activePlaybackBarConfig,
     updateClockConfig,
     isUiHidden,
+    responsiveProfile,
+    isMobileViewport,
   } = useVybe();
 
   const editorCtx = useLayoutEditorContext();
   const { t, moduleLabel } = useTranslation();
   const [dragging, setDragging] = useState(false);
   const [resizing, setResizing] = useState(false);
-  const [isMobileViewport, setIsMobileViewport] = useState(() =>
-    typeof window !== 'undefined' ? window.innerWidth < 768 : false
-  );
-  const [isShortLandscape, setIsShortLandscape] = useState(() =>
-    typeof window !== 'undefined'
-      ? window.innerHeight <= 480 && window.innerWidth < 1024
-      : false
-  );
-
-  useEffect(() => {
-    if (typeof window === 'undefined') return;
-    const onResize = () => {
-      setIsMobileViewport(window.innerWidth < 768);
-      setIsShortLandscape(
-        window.innerHeight <= 480 && window.innerWidth < 1024
-      );
-    };
-    window.addEventListener('resize', onResize, { passive: true });
-    window.addEventListener('orientationchange', onResize, { passive: true });
-    return () => {
-      window.removeEventListener('resize', onResize);
-      window.removeEventListener('orientationchange', onResize);
-    };
-  }, []);
+  const isShortLandscape = responsiveProfile.isShortLandscape;
 
   const geom = getModuleGeometry(moduleId);
   const constraint = MODULE_CONSTRAINTS[moduleId];
@@ -81,7 +62,27 @@ export function DraggablePanel({
     origHPct: number;
   } | null>(null);
 
-  if (geom.visible === false) {
+  const hasCustomDesktopGeom = Boolean(
+    settings.layoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
+  );
+  const hasCustomMobileGeom = Boolean(
+    settings.mobileLayoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
+  );
+  const hasCustomGeom = isMobileViewport
+    ? hasCustomMobileGeom
+    : hasCustomDesktopGeom;
+
+  const responsivePlacement = computeResponsivePanelPlacement({
+    moduleId,
+    preset: effectiveLayoutPreset,
+    geom,
+    hasCustomGeom,
+    isEditingLayout,
+    profile: responsiveProfile,
+    controlsHeightPx: activePlaybackBarConfig.heightPx,
+  });
+
+  if (geom.visible === false || responsivePlacement?.hidden) {
     return null;
   }
 
@@ -258,15 +259,6 @@ export function DraggablePanel({
     });
   };
 
-  const hasCustomDesktopGeom = Boolean(
-    settings.layoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
-  );
-  const hasCustomMobileGeom = Boolean(
-    settings.mobileLayoutsByPreset?.[effectiveLayoutPreset]?.[moduleId]
-  );
-  const hasCustomGeom = isMobileViewport
-    ? hasCustomMobileGeom
-    : hasCustomDesktopGeom;
   const useMobileBottomDock =
     (isMobileViewport || isShortLandscape) &&
     !isEditingLayout &&
@@ -274,46 +266,68 @@ export function DraggablePanel({
     (moduleId === 'controls' || moduleId === 'progress');
 
   const effectiveLeftPct =
-    isMobileViewport && !isEditingLayout && moduleId === 'clock' && (geom.xPct < 30 || geom.xPct > 70)
-      ? 50
-      : geom.xPct;
-
-  const effectiveTopCss = useMobileBottomDock
-    ? 'auto'
-    : (isMobileViewport || isShortLandscape) &&
-        !isEditingLayout &&
-        !hasCustomMobileGeom &&
-        moduleId === 'clock'
-      ? isShortLandscape
-        ? `max(${geom.yPct}%, calc(env(safe-area-inset-top, 0px) + 88px))`
-        : `max(${geom.yPct}%, calc(env(safe-area-inset-top, 0px) + 108px))`
+    responsivePlacement?.leftPct !== undefined
+      ? responsivePlacement.leftPct
       : isMobileViewport &&
           !isEditingLayout &&
-          (moduleId === 'controls' || moduleId === 'progress')
-        ? `calc(${geom.yPct}% - env(safe-area-inset-bottom, 0px) * 0.65)`
-        : `${geom.yPct}%`;
+          moduleId === 'clock' &&
+          (geom.xPct < 30 || geom.xPct > 70)
+        ? 50
+        : geom.xPct;
 
-  const effectiveBottomCss = useMobileBottomDock
-    ? moduleId === 'controls'
-      ? 'calc(env(safe-area-inset-bottom, 0px) + 6px)'
-      : 'calc(env(safe-area-inset-bottom, 0px) + 64px)'
-    : undefined;
+  const effectiveTopCss = responsivePlacement?.topCss
+    ? responsivePlacement.topCss
+    : useMobileBottomDock
+      ? 'auto'
+      : (isMobileViewport || isShortLandscape) &&
+          !isEditingLayout &&
+          !hasCustomMobileGeom &&
+          moduleId === 'clock'
+        ? isShortLandscape
+          ? `max(${geom.yPct}%, calc(env(safe-area-inset-top, 0px) + 88px))`
+          : `max(${geom.yPct}%, calc(env(safe-area-inset-top, 0px) + 108px))`
+        : isMobileViewport &&
+            !isEditingLayout &&
+            (moduleId === 'controls' || moduleId === 'progress')
+          ? `calc(${geom.yPct}% - env(safe-area-inset-bottom, 0px) * 0.65)`
+          : `${geom.yPct}%`;
 
-  const responsiveWidthStyle = useMobileBottomDock
-    ? moduleId === 'controls'
-      ? 'min(96vw, 560px)'
-      : 'min(94vw, 520px)'
-    : moduleId === 'controls'
-      ? `min(96vw, max(${wPct}%, 580px))`
-      : moduleId === 'progress'
-        ? `min(92vw, max(${wPct}%, 360px))`
-        : moduleId === 'clock'
-          ? `min(92vw, max(${wPct}%, 280px))`
-          : moduleId === 'carousel'
-            ? `min(94vw, max(${wPct}%, 460px))`
-            : moduleId === 'aetherStage' || moduleId === 'nocturneStage' || moduleId === 'orbit'
-              ? `min(92vw, max(${wPct}%, 340px))`
-              : `${wPct}%`;
+  const effectiveBottomCss = responsivePlacement?.bottomCss
+    ? responsivePlacement.bottomCss
+    : useMobileBottomDock
+      ? moduleId === 'controls'
+        ? 'calc(env(safe-area-inset-bottom, 0px) + 6px)'
+        : 'calc(env(safe-area-inset-bottom, 0px) + 64px)'
+      : undefined;
+
+  const responsiveWidthStyle = responsivePlacement?.widthCss
+    ? responsivePlacement.widthCss
+    : useMobileBottomDock
+      ? moduleId === 'controls'
+        ? 'min(96vw, 560px)'
+        : 'min(94vw, 520px)'
+      : moduleId === 'controls'
+        ? `min(96vw, max(${wPct}%, 580px))`
+        : moduleId === 'progress'
+          ? `min(92vw, max(${wPct}%, 360px))`
+          : moduleId === 'clock'
+            ? `min(92vw, max(${wPct}%, 280px))`
+            : moduleId === 'carousel'
+              ? `min(94vw, max(${wPct}%, 460px))`
+              : moduleId === 'aetherStage' ||
+                  moduleId === 'nocturneStage' ||
+                  moduleId === 'orbit'
+                ? `min(92vw, max(${wPct}%, 340px))`
+                : `${wPct}%`;
+
+  const responsiveHeightStyle =
+    moduleId === 'controls'
+      ? undefined
+      : responsivePlacement?.heightCss
+        ? responsivePlacement.heightCss
+        : useMobileBottomDock && moduleId === 'progress'
+          ? '22px'
+          : `${hPct}%`;
 
   const responsiveMinHeightStyle =
     moduleId === 'controls' ? 'max-content' : undefined;
@@ -332,7 +346,9 @@ export function DraggablePanel({
       moduleId === 'nocturneStage' ||
       moduleId === 'orbit';
     const isSideClockDesktop =
-      !isMobileViewport && (clockGeom.xPct < 35 || clockGeom.xPct > 65);
+      !isMobileViewport &&
+      !responsivePlacement?.leftPct &&
+      (clockGeom.xPct < 35 || clockGeom.xPct > 65);
 
     if (isCenterpiece) {
       if (isSideClockDesktop) {
@@ -348,9 +364,10 @@ export function DraggablePanel({
     }
   }
 
-  const baseTransform = useMobileBottomDock
-    ? 'translate(-50%, 0)'
-    : 'translate(-50%, -50%)';
+  const baseTransform =
+    useMobileBottomDock || responsivePlacement?.useBottomAnchor
+      ? 'translate(-50%, 0)'
+      : 'translate(-50%, -50%)';
 
   return (
     <div
@@ -365,12 +382,8 @@ export function DraggablePanel({
         top: effectiveTopCss,
         bottom: effectiveBottomCss,
         width: responsiveWidthStyle,
-        height:
-          moduleId === 'controls'
-            ? undefined
-            : useMobileBottomDock && moduleId === 'progress'
-              ? '22px'
-              : `${hPct}%`,
+        height: responsiveHeightStyle,
+        maxHeight: responsivePlacement?.maxHeightCss,
         minHeight:
           moduleId === 'controls' ? responsiveMinHeightStyle : undefined,
         transform: `${baseTransform}${immersiveShiftY}`,

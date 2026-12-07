@@ -39,7 +39,7 @@ export function VisualModesStage() {
               : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))]'
           }`}
         >
-          <div className="shrink-0 mb-3 sm:mb-4 max-w-[calc(100vw-112px)] sm:max-w-none">
+          <div className="shrink-0 mb-3 sm:mb-4 max-w-[min(100%,calc(100vw-136px))] sm:max-w-[calc(100vw-240px)] lg:max-w-none">
             <LargeClock />
           </div>
           <div
@@ -137,7 +137,7 @@ export function VisualModesStage() {
             : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(58px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)]'
         }`}
       >
-        <div className="w-full max-w-[calc(100vw-112px)] sm:max-w-none flex items-center justify-center shrink-0 [@media(max-height:460px)]:scale-[0.75] [@media(max-height:460px)]:-my-2">
+        <div className="w-full max-w-[min(100%,calc(100vw-136px))] sm:max-w-[calc(100vw-240px)] lg:max-w-none flex items-center justify-center shrink-0 [@media(max-height:460px)]:scale-[0.75] [@media(max-height:460px)]:-my-2">
           <LargeClock />
         </div>
 

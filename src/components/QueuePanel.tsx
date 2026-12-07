@@ -16,6 +16,7 @@ import {
   Pause,
   Play,
   Radio,
+  Repeat,
   Search,
   Sparkles,
   Trash2,
@@ -26,6 +27,7 @@ import React, {
   useCallback,
   useEffect,
   useId,
+  useLayoutEffect,
   useMemo,
   useRef,
   useState,
@@ -60,6 +62,58 @@ import {
 
 interface QueuePanelProps {
   embedded?: boolean;
+  compactOverlay?: boolean;
+}
+
+const savedScrollTopByMode = new Map<LeftPanelMode, number>();
+
+export function QueueOverlayLauncher({
+  className = '',
+}: {
+  className?: string;
+}) {
+  const {
+    manualQueue,
+    queue,
+    queueIndex,
+    settings,
+    setIsCompactQueueOpen,
+  } = useVybe();
+  const { t } = useTranslation();
+
+  const upcomingContextCount = Math.max(
+    0,
+    queue.length - (queueIndex >= 0 ? queueIndex + 1 : 0)
+  );
+  const totalCount = manualQueue.length + upcomingContextCount;
+
+  const activeLabel =
+    settings.leftPanelMode === 'album'
+      ? t('common.album')
+      : settings.leftPanelMode === 'artist'
+        ? t('common.artist')
+        : settings.leftPanelMode === 'playlist'
+          ? t('queue.tabPlaylists')
+          : t('nav.queue');
+
+  return (
+    <button
+      type="button"
+      data-testid="queue-overlay-launcher"
+      onClick={() => setIsCompactQueueOpen(true)}
+      aria-label={t('queue.expand')}
+      title={t('queue.expand')}
+      className={`vybe-liquid-glass-pill h-9 px-3 rounded-2xl flex items-center gap-2 text-xs font-medium text-white/90 hover:text-white hover:bg-white/[0.12] active:scale-[0.97] transition-all shadow-lg pointer-events-auto ${className}`}
+    >
+      <ListMusic className="w-3.5 h-3.5 text-white/80 shrink-0" />
+      <span className="truncate max-w-[120px]">{activeLabel}</span>
+      {settings.leftPanelMode === 'queue' && totalCount > 0 && (
+        <span className="px-1.5 py-0.5 rounded-full bg-white/15 text-[10px] font-mono-tabular text-white/90 leading-none">
+          {totalCount}
+        </span>
+      )}
+    </button>
+  );
 }
 
 const MODE_TABS: { id: LeftPanelMode; labelKey: TranslationKey }[] = [
@@ -96,7 +150,10 @@ function formatArtistNames(track: Track): string {
   return track.artistName;
 }
 
-export function QueuePanel({ embedded = false }: QueuePanelProps) {
+export function QueuePanel({
+  embedded = false,
+  compactOverlay = false,
+}: QueuePanelProps) {
   const {
     manualQueue,
     queue,
@@ -134,6 +191,11 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     spotifyStatus,
     isQueueOpen,
     setIsQueueOpen,
+    isCompactQueueOpen,
+    setIsCompactQueueOpen,
+    responsiveProfile,
+    repeatQueue,
+    toggleRepeatQueue,
     navigateTo,
     settings,
     updateSettings,
@@ -146,6 +208,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
   const { t } = useTranslation();
 
   const stageRef = useRef<HTMLDivElement | null>(null);
+  const scrollBodyRef = useRef<HTMLDivElement | null>(null);
   const pointerInsideRef = useRef(false);
 
   // Manual queue drag & drop state
@@ -182,7 +245,8 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
   );
 
   const activeMode: LeftPanelMode = settings.leftPanelMode;
-  const collapsed = embedded && settings.leftPanelCollapsed;
+  const collapsed = embedded && !compactOverlay && settings.leftPanelCollapsed;
+  const queuePanelVisible = compactOverlay ? isCompactQueueOpen : isQueueOpen;
 
   const closeContextMenu = useCallback(() => {
     setMenuTarget(null);
@@ -224,10 +288,21 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   // Close menu cleanly if panel collapses or closes
   useEffect(() => {
-    if (!isQueueOpen || collapsed) {
+    if (!queuePanelVisible || collapsed) {
       closeContextMenu();
     }
-  }, [isQueueOpen, collapsed, closeContextMenu]);
+  }, [queuePanelVisible, collapsed, closeContextMenu]);
+
+  // Restore scroll position seamlessly across resize transitions (embedded <-> overlay)
+  useLayoutEffect(() => {
+    if (!queuePanelVisible || collapsed) return;
+    const el = scrollBodyRef.current;
+    if (!el) return;
+    const saved = savedScrollTopByMode.get(activeMode) ?? 0;
+    if (saved > 0) {
+      el.scrollTop = saved;
+    }
+  }, [queuePanelVisible, collapsed, activeMode, compactOverlay]);
 
   const activeCarouselEntry = carouselEntries[carouselIndex] || null;
 
@@ -268,7 +343,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
   // Fetch Album Tracks when Album tab is visible
   useEffect(() => {
     if (
-      !isQueueOpen ||
+      !queuePanelVisible ||
       collapsed ||
       activeMode !== 'album' ||
       !targetAlbumId ||
@@ -293,7 +368,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
       });
     return () => ctrl.abort();
   }, [
-    isQueueOpen,
+    queuePanelVisible,
     collapsed,
     activeMode,
     targetAlbumId,
@@ -305,7 +380,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
   // Fetch Artist Top Tracks when Artist tab is visible
   useEffect(() => {
     if (
-      !isQueueOpen ||
+      !queuePanelVisible ||
       collapsed ||
       activeMode !== 'artist' ||
       !targetArtistKey ||
@@ -338,7 +413,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
       });
     return () => ctrl.abort();
   }, [
-    isQueueOpen,
+    queuePanelVisible,
     collapsed,
     activeMode,
     targetArtistKey,
@@ -379,7 +454,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
   // Fetch Spotify Playlist Tracks when Playlist tab is active on a Spotify playlist
   useEffect(() => {
     if (
-      !isQueueOpen ||
+      !queuePanelVisible ||
       collapsed ||
       activeMode !== 'playlist' ||
       resolvedPlaylistCtx?.kind !== 'spotify' ||
@@ -405,7 +480,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
       });
     return () => ctrl.abort();
   }, [
-    isQueueOpen,
+    queuePanelVisible,
     collapsed,
     activeMode,
     resolvedPlaylistCtx,
@@ -413,6 +488,19 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
     spPlaylistCache,
     registerTracks,
   ]);
+
+  useEffect(() => {
+    if (!compactOverlay || !isCompactQueueOpen || typeof window === 'undefined') {
+      return;
+    }
+    const onKeyDown = (e: KeyboardEvent) => {
+      if (e.key === 'Escape' && !menuTarget) {
+        setIsCompactQueueOpen(false);
+      }
+    };
+    window.addEventListener('keydown', onKeyDown);
+    return () => window.removeEventListener('keydown', onKeyDown);
+  }, [compactOverlay, isCompactQueueOpen, menuTarget, setIsCompactQueueOpen]);
 
   // Resolve deterministic current slot inside playback context queue
   const activeQueueIdx = useMemo(() => {
@@ -510,7 +598,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
       ? spPlaylistCache[resolvedPlaylistCtx.id]
       : undefined;
 
-  if (!isQueueOpen) {
+  if (!queuePanelVisible) {
     return null;
   }
 
@@ -629,10 +717,14 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
 
   const minMovableContextIdx = activeQueueIdx >= 0 ? activeQueueIdx + 1 : 0;
 
-  const queueGeom = embedded ? getModuleGeometry('queue') : null;
+  const queueGeom = embedded && !compactOverlay ? getModuleGeometry('queue') : null;
   const dockSide: 'left' | 'right' =
     queueGeom && queueGeom.xPct > 55 ? 'right' : 'left';
-  const useDesktop3DStage = !isMobileViewport;
+  const useDesktop3DStage =
+    !isMobileViewport &&
+    !compactOverlay &&
+    embedded &&
+    responsiveProfile.width >= 1200;
 
   const panelCard = (
     <div
@@ -659,7 +751,11 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
       <aside
         data-testid="queue-panel"
         aria-label={t('queue.title')}
-        className={`@container relative w-full h-full flex flex-col rounded-3xl overflow-hidden vybe-glass-curved-panel pointer-events-auto min-w-0 [text-shadow:0_1px_6px_rgba(0,0,0,0.82),0_1px_2px_rgba(0,0,0,0.9)] ${
+        className={`@container relative w-full h-full flex flex-col rounded-3xl overflow-hidden pointer-events-auto min-w-0 [text-shadow:0_1px_6px_rgba(0,0,0,0.82),0_1px_2px_rgba(0,0,0,0.9)] ${
+          compactOverlay
+            ? 'vybe-liquid-glass shadow-2xl border border-white/16'
+            : 'vybe-glass-curved-panel'
+        } ${
           useDesktop3DStage
             ? `vybe-queue-3d-card ${
                 dockSide === 'right'
@@ -668,14 +764,16 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
               }`
             : ''
         } ${
-          embedded
+          embedded && !compactOverlay
             ? ''
             : isMobileViewport
-              ? 'max-h-full shadow-2xl border border-white/15 bg-[#0c0b16]/55'
-              : 'max-h-[68vh] sm:max-h-[60vh]'
+              ? 'max-h-full shadow-2xl border border-white/15 bg-[#090b10]/58'
+              : compactOverlay
+                ? 'max-h-full'
+                : 'max-h-[68vh] sm:max-h-[60vh]'
         }`}
       >
-        {/* Subtle Glass Reflection & Purple Edge Rim (pointer-events-none, compositor-only opacity/transform) */}
+        {/* Subtle Glass Reflection & Adaptive Edge Rim (pointer-events-none, compositor-only opacity/transform) */}
         <div
           aria-hidden="true"
           className="vybe-queue-glass-sheen absolute inset-0 rounded-[inherit] pointer-events-none z-[1]"
@@ -705,9 +803,40 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
           <div className="flex items-center gap-1 shrink-0">
             <button
               type="button"
+              onClick={toggleRepeatQueue}
+              aria-pressed={repeatQueue}
+              aria-label={t('queue.repeatQueue')}
+              title={
+                repeatQueue
+                  ? `${t('queue.repeatQueue')} · ${t('common.active')}`
+                  : t('queue.repeatQueue')
+              }
+              data-testid="queue-repeat-toggle"
+              className={`w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg transition-[background-color,color,box-shadow,transform] duration-300 active:scale-95 ${
+                repeatQueue
+                  ? 'shadow-sm'
+                  : 'text-zinc-200/80 hover:text-white hover:bg-white/12'
+              }`}
+              style={
+                repeatQueue
+                  ? {
+                      background:
+                        'linear-gradient(135deg, rgba(var(--vybe-primary), 0.36) 0%, rgba(var(--music-accent-rgb), 0.24) 100%)',
+                      boxShadow:
+                        'inset 0 1px 0 rgba(255,255,255,0.22), 0 0 0 1px rgba(var(--music-accent-rgb), 0.44)',
+                      color: 'var(--music-accent)',
+                    }
+                  : undefined
+              }
+            >
+              <Repeat className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            </button>
+            <button
+              type="button"
               onClick={() => {
                 closeContextMenu();
                 if (isMobileViewport) setIsQueueOpen(false);
+                if (compactOverlay) setIsCompactQueueOpen(false);
                 navigateTo('search');
               }}
               title={t('player.searchSpotifyCta')}
@@ -716,7 +845,7 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
             >
               <Search className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
             </button>
-            {embedded ? (
+            {embedded && !compactOverlay ? (
               <button
                 type="button"
                 onClick={handleToggleCollapse}
@@ -731,10 +860,15 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                 type="button"
                 onClick={() => {
                   closeContextMenu();
-                  setIsQueueOpen(false);
+                  if (compactOverlay) {
+                    setIsCompactQueueOpen(false);
+                  } else {
+                    setIsQueueOpen(false);
+                  }
                 }}
                 title={t('common.close')}
                 aria-label={t('common.close')}
+                data-testid="queue-overlay-close-btn"
                 className="text-zinc-200/85 hover:text-white w-10 h-10 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-xl sm:rounded-lg hover:bg-white/12 transition-colors"
               >
                 <X className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
@@ -759,11 +893,23 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
                   role="tab"
                   aria-selected={selected}
                   onClick={() => handleSetMode(tab.id)}
-                  className={`min-h-[38px] sm:min-h-0 py-1.5 px-1 rounded-lg text-[11px] sm:text-[10px] font-medium transition-all truncate min-w-0 ${
+                  className={`min-h-[38px] sm:min-h-0 py-1.5 px-1 rounded-lg text-[11px] sm:text-[10px] font-medium transition-[background-color,color,box-shadow,border-color,opacity] duration-300 truncate min-w-0 ${
                     selected
-                      ? 'bg-[#4A3BD1]/35 text-white shadow-sm ring-1 ring-[#B9AEFF]/30'
+                      ? 'text-white shadow-sm'
                       : 'text-zinc-200/85 hover:text-white hover:bg-white/[0.06]'
                   }`}
+                  style={
+                    selected
+                      ? {
+                          background:
+                            'linear-gradient(135deg, rgba(var(--vybe-primary), 0.42) 0%, rgba(var(--vybe-secondary), 0.34) 100%)',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(255, 255, 255, 0.22), 0 0 0 1px rgba(var(--music-accent-rgb), 0.42), 0 4px 12px -4px rgba(var(--vybe-glow), 0.34)',
+                          color: '#FFFFFF',
+                          textShadow: '0 1px 3px rgba(0, 0, 0, 0.55)',
+                        }
+                      : undefined
+                  }
                 >
                   {t(tab.labelKey)}
                 </button>
@@ -773,7 +919,13 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
         </div>
 
         {/* Scrollable Panel Body */}
-        <div className="relative z-[2] flex-1 min-h-0 overflow-y-auto overflow-x-hidden vybe-scroll px-2 pb-2.5 pt-1 space-y-2.5">
+        <div
+          ref={scrollBodyRef}
+          onScroll={(e) => {
+            savedScrollTopByMode.set(activeMode, e.currentTarget.scrollTop);
+          }}
+          className="relative z-[2] flex-1 min-h-0 overflow-y-auto overflow-x-hidden vybe-scroll px-2 pb-2.5 pt-1 space-y-2.5"
+        >
         {/* ======================== TAB: QUEUE ======================== */}
         {activeMode === 'queue' && (
           <>
@@ -2168,6 +2320,30 @@ export function QueuePanel({ embedded = false }: QueuePanelProps) {
       </aside>
     </div>
   );
+
+  if (compactOverlay && typeof document !== 'undefined') {
+    return createPortal(
+      <div
+        data-testid="compact-queue-overlay"
+        role="dialog"
+        aria-modal="true"
+        aria-label={t('queue.title')}
+        className="fixed inset-0 z-[115] pointer-events-auto"
+      >
+        <div
+          onClick={() => {
+            closeContextMenu();
+            setIsCompactQueueOpen(false);
+          }}
+          className="absolute inset-0 bg-black/40 backdrop-blur-[2px]"
+        />
+        <div className="fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+60px))] left-3 sm:left-5 w-[min(360px,calc(100vw-24px))] min-w-[280px] h-[min(68dvh,560px)] pointer-events-auto">
+          {panelCard}
+        </div>
+      </div>,
+      document.body
+    );
+  }
 
   if (embedded) {
     return panelCard;

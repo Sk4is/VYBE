@@ -696,6 +696,7 @@ export interface VybeSettings {
   carouselContentType?: CarouselContentType;
   carouselAutoRotate: boolean;
   libraryPlaylistSort?: LibraryPlaylistSortMode;
+  repeatQueue?: boolean;
   mobileLyricsOverlay?: boolean;
   mobileNowPlayingMode?: 'canvas' | 'lyrics-only';
   mobileCanvasLyrics?: MobileCanvasLyricsConfig;

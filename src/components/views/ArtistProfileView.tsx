@@ -96,6 +96,7 @@ export function ArtistProfileView() {
   const [searchLoadingMore, setSearchLoadingMore] = useState(false);
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRetryCounter, setSearchRetryCounter] = useState(0);
+  const [bannerFailed, setBannerFailed] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const formatFollowers = (count: number | null): string | null => {
@@ -213,6 +214,7 @@ export function ArtistProfileView() {
     setLoading(true);
     setError(null);
     setFollowNotice(null);
+    setBannerFailed(false);
     setExtraAlbums({});
     setHasMoreByGroup({});
 
@@ -515,7 +517,7 @@ export function ArtistProfileView() {
       transition={{ duration: 0.3 }}
       className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(5.5rem,calc(env(safe-area-inset-top,0px)+5.25rem))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
     >
-      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-6 sm:space-y-8">
+      <div className="max-w-5xl mx-auto vybe-glass rounded-3xl overflow-hidden p-4 sm:p-8 space-y-6 sm:space-y-8">
 
         {!spAuthenticated ? (
           <div className="py-14 flex flex-col items-center text-center space-y-4">
@@ -582,24 +584,69 @@ export function ArtistProfileView() {
           </div>
         ) : (
           <>
-            {/* Artist Hero */}
-            <div className="flex flex-col md:flex-row gap-6 items-start md:items-center border-b border-white/10 pb-7">
+            {/* Artist Hero with Full-Width Faded Header Banner */}
+            <div
+              data-testid="artist-hero-banner"
+              className="relative -mx-4 -mt-4 sm:-mx-8 sm:-mt-8 px-4 pt-7 pb-7 sm:px-8 sm:pt-12 sm:pb-8 border-b border-white/10 overflow-hidden"
+            >
+              {/* Panoramic Faded Artist Backdrop */}
               <div
-                className="w-32 h-32 sm:w-44 sm:h-44 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 bg-zinc-900"
-                style={{
-                  boxShadow:
-                    '0 22px 54px -12px rgba(0,0,0,0.75), 0 0 44px -10px rgba(var(--vybe-glow), 0.36)',
-                }}
+                aria-hidden="true"
+                className="pointer-events-none absolute inset-0 overflow-hidden select-none"
               >
-                <ArtworkImage
-                  src={profile.artwork}
-                  alt={profile.name}
-                  fallbackLabel={profile.name}
-                  className="w-full h-full object-cover"
+                {profile.artwork && !bannerFailed ? (
+                  <img
+                    src={profile.artwork}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setBannerFailed(true)}
+                    className="w-full h-full object-cover object-[50%_24%] scale-115 blur-[10px] saturate-125 opacity-60"
+                  />
+                ) : (
+                  <div
+                    className="w-full h-full"
+                    style={{
+                      background:
+                        'radial-gradient(circle at 24% 30%, rgba(var(--vybe-primary), 0.36) 0%, transparent 62%), radial-gradient(circle at 80% 40%, rgba(var(--vybe-accent), 0.2) 0%, transparent 60%)',
+                    }}
+                  />
+                )}
+                {/* Multilayer atmospheric top, left, and bottom fade gradients */}
+                <div
+                  className="absolute inset-0"
+                  style={{
+                    background:
+                      'linear-gradient(180deg, rgba(10, 11, 18, 0.42) 0%, rgba(10, 11, 18, 0.22) 38%, rgba(10, 11, 18, 0.72) 82%, rgba(12, 13, 20, 0.94) 100%), linear-gradient(90deg, rgba(10, 11, 18, 0.56) 0%, rgba(10, 11, 18, 0.16) 55%, rgba(10, 11, 18, 0.44) 100%)',
+                  }}
+                />
+                <div
+                  className="absolute inset-0 opacity-45"
+                  style={{
+                    background:
+                      'radial-gradient(ellipse at 18% 45%, rgba(var(--vybe-primary), 0.28) 0%, transparent 58%)',
+                  }}
                 />
               </div>
 
-              <div className="flex-1 min-w-0 w-full">
+              <div className="relative z-10 flex flex-col md:flex-row gap-5 sm:gap-6 items-start md:items-center">
+                <div
+                  className="w-28 h-28 sm:w-44 sm:h-44 rounded-full overflow-hidden shrink-0 ring-1 ring-white/25 bg-zinc-900"
+                  style={{
+                    boxShadow:
+                      '0 22px 54px -12px rgba(0,0,0,0.75), 0 0 44px -10px rgba(var(--vybe-glow), 0.36)',
+                  }}
+                >
+                  <ArtworkImage
+                    src={profile.artwork}
+                    alt={profile.name}
+                    fallbackLabel={profile.name}
+                    className="w-full h-full object-cover"
+                  />
+                </div>
+
+                <div className="flex-1 min-w-0 w-full">
                 <p className="text-xs font-medium text-zinc-400">
                   {t('artist.verified')}
                 </p>
@@ -692,9 +739,10 @@ export function ArtistProfileView() {
                   </button>
                 </div>
 
-                {followNotice && (
-                  <p className="mt-2 text-xs text-amber-200">{followNotice}</p>
-                )}
+                  {followNotice && (
+                    <p className="mt-2 text-xs text-amber-200">{followNotice}</p>
+                  )}
+                </div>
               </div>
             </div>
 

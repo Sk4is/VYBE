@@ -62,6 +62,7 @@ export function computeDualQueueNextStep(params: {
   currentTrackId: string | null;
   shuffle: boolean;
   repeat: RepeatMode;
+  repeatQueue?: boolean;
   isTrackPlayable?: (trackId: string) => boolean;
   randomFn?: () => number;
 }): DualQueueNextStep {
@@ -72,9 +73,13 @@ export function computeDualQueueNextStep(params: {
     currentTrackId,
     shuffle,
     repeat,
+    repeatQueue = false,
     isTrackPlayable = () => true,
     randomFn = Math.random,
   } = params;
+
+  const effectiveRepeat: RepeatMode =
+    repeat === 'one' ? 'one' : repeatQueue || repeat === 'all' ? 'all' : 'off';
 
   const safeContextIndex =
     contextIndex >= 0 && contextIndex < contextQueue.length
@@ -118,7 +123,7 @@ export function computeDualQueueNextStep(params: {
     currentTrackId: anchorTrackId,
     manualUpNextCount: 0,
     shuffle,
-    repeat,
+    repeat: effectiveRepeat,
     isTrackPlayable,
     randomFn,
   });

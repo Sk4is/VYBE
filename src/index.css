@@ -404,7 +404,7 @@
   opacity: 0;
 }
 
-@media (hover: hover) and (pointer: fine) and (min-width: 1024px) {
+@media (hover: hover) and (pointer: fine) and (min-width: 1200px) {
   .vybe-queue-3d-stage:not([data-editing-layout='true']) > .vybe-queue-3d-card {
     backface-visibility: hidden;
     -webkit-font-smoothing: antialiased;
