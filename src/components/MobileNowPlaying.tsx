@@ -172,7 +172,12 @@ export function MobileNowPlaying() {
   );
   const [metadataLoading, setMetadataLoading] = useState(false);
 
+const MOBILE_NON_IMMERSIVE_SELECTOR =
+  'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="dialog"]:not([data-testid="mobile-now-playing-overlay"]), [data-no-immersive="true"]';
+
   const scrollContainerRef = useRef<HTMLDivElement | null>(null);
+  const savedScrollTopRef = useRef<number>(0);
+  const wasImmersiveHiddenRef = useRef<boolean>(false);
   const canvasVideoRef = useRef<HTMLVideoElement | null>(null);
   const localMediaInputRef = useRef<HTMLInputElement | null>(null);
   const headerTouchRef = useRef<{
@@ -184,6 +189,8 @@ export function MobileNowPlaying() {
   const stageTapRef = useRef<{
     x: number;
     y: number;
+    pointerId: number;
+    startMs: number;
     wasHidden: boolean;
   } | null>(null);
 
@@ -206,6 +213,8 @@ export function MobileNowPlaying() {
   // Reset transient overlays, hidden controls state, and scroll top when opening/closing
   useEffect(() => {
     setControlsHidden(false);
+    savedScrollTopRef.current = 0;
+    wasImmersiveHiddenRef.current = false;
     if (!isVisible) {
       setScrolledDown(false);
       setShareSheetOpen(false);
@@ -234,6 +243,56 @@ export function MobileNowPlaying() {
       !scrolledDown &&
       controlsHidden
   );
+
+  // Lock background page scroll while the fullscreen mobile player is open
+  useEffect(() => {
+    if (!isVisible || typeof document === 'undefined') return;
+    const htmlEl = document.documentElement;
+    const bodyEl = document.body;
+    const prevHtmlOverflow = htmlEl.style.overflow;
+    const prevBodyOverflow = bodyEl.style.overflow;
+    const prevBodyOverscroll = bodyEl.style.overscrollBehavior;
+
+    htmlEl.style.overflow = 'hidden';
+    bodyEl.style.overflow = 'hidden';
+    bodyEl.style.overscrollBehavior = 'none';
+
+    return () => {
+      htmlEl.style.overflow = prevHtmlOverflow;
+      bodyEl.style.overflow = prevBodyOverflow;
+      bodyEl.style.overscrollBehavior = prevBodyOverscroll;
+    };
+  }, [isVisible]);
+
+  // Strictly lock scrolling & preserve scroll position when immersive mode hides controls
+  useEffect(() => {
+    const container = scrollContainerRef.current;
+    if (!isVisible || !container) return;
+
+    if (effectiveHidden) {
+      wasImmersiveHiddenRef.current = true;
+      const blockGesture = (ev: Event) => {
+        if (ev.cancelable) ev.preventDefault();
+      };
+      container.addEventListener('touchmove', blockGesture, { passive: false });
+      container.addEventListener('wheel', blockGesture, { passive: false });
+      return () => {
+        container.removeEventListener('touchmove', blockGesture);
+        container.removeEventListener('wheel', blockGesture);
+      };
+    }
+
+    if (wasImmersiveHiddenRef.current) {
+      wasImmersiveHiddenRef.current = false;
+      const restoreTop = savedScrollTopRef.current;
+      const rafId = window.requestAnimationFrame(() => {
+        if (scrollContainerRef.current) {
+          scrollContainerRef.current.scrollTop = restoreTop;
+        }
+      });
+      return () => window.cancelAnimationFrame(rafId);
+    }
+  }, [isVisible, effectiveHidden]);
 
   // Escape key closes share/overflow or the full-screen player
   useEffect(() => {
@@ -486,35 +545,51 @@ export function MobileNowPlaying() {
             <div
               ref={scrollContainerRef}
               onScroll={(e) => {
+                if (effectiveHidden) return;
                 const top = e.currentTarget.scrollTop;
+                savedScrollTopRef.current = top;
                 setScrolledDown((prev) => (top > 40 ? true : prev ? false : prev));
               }}
               data-testid="mobile-np-scroll-container"
-              className="flex-1 min-h-0 w-full overflow-y-auto overflow-x-hidden vybe-scroll overscroll-y-contain scroll-smooth"
+              data-scroll-locked={effectiveHidden ? 'true' : 'false'}
+              style={effectiveHidden ? { touchAction: 'none' } : undefined}
+              className={`flex-1 min-h-0 w-full ${
+                effectiveHidden
+                  ? 'overflow-hidden overscroll-none select-none'
+                  : 'overflow-y-auto overflow-x-hidden vybe-scroll overscroll-y-contain scroll-smooth'
+              }`}
             >
               {/* =============================================================== */}
               {/* SECTION 1: FULL-SCREEN NOW PLAYING (100dvh)                     */}
               {/* =============================================================== */}
               <section
+                data-testid="mobile-np-primary-stage"
                 onPointerDown={(e) => {
                   if (overflowOpen || shareSheetOpen || isQueueOpen || scrolledDown) {
                     stageTapRef.current = null;
                     return;
                   }
-                  const target = e.target as HTMLElement | null;
-                  if (
-                    target?.closest(
-                      'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="dialog"], [data-no-immersive="true"]'
-                    )
-                  ) {
+                  if (e.pointerType === 'mouse' && e.button !== 0) {
                     stageTapRef.current = null;
                     return;
+                  }
+                  if (!effectiveHidden) {
+                    const target = e.target as HTMLElement | null;
+                    if (target?.closest(MOBILE_NON_IMMERSIVE_SELECTOR)) {
+                      stageTapRef.current = null;
+                      return;
+                    }
                   }
                   stageTapRef.current = {
                     x: e.clientX,
                     y: e.clientY,
+                    pointerId: e.pointerId,
+                    startMs: performance.now(),
                     wasHidden: effectiveHidden,
                   };
+                }}
+                onPointerCancel={() => {
+                  stageTapRef.current = null;
                 }}
                 onClick={(e) => {
                   const start = stageTapRef.current;
@@ -522,27 +597,30 @@ export function MobileNowPlaying() {
                   if (!start) return;
                   if (
                     scrolledDown ||
-                    (scrollContainerRef.current?.scrollTop ?? 0) > 40
+                    (!start.wasHidden &&
+                      (scrollContainerRef.current?.scrollTop ?? 0) > 40)
                   ) {
                     return;
                   }
                   const dist = Math.hypot(e.clientX - start.x, e.clientY - start.y);
-                  if (dist > 8) return;
-                  const target = e.target as HTMLElement | null;
-                  if (
-                    target?.closest(
-                      'button, a, input, select, textarea, [role="button"], [role="slider"], [role="tab"], [role="menuitem"], [role="dialog"], [data-no-immersive="true"]'
-                    )
-                  ) {
-                    return;
-                  }
+                  const elapsed = performance.now() - start.startMs;
+                  if (dist > 10 || elapsed > 650) return;
+
                   if (start.wasHidden || effectiveHidden) {
                     setControlsHidden(false);
-                  } else {
-                    setControlsHidden(true);
+                    return;
                   }
+
+                  const target = e.target as HTMLElement | null;
+                  if (target?.closest(MOBILE_NON_IMMERSIVE_SELECTOR)) {
+                    return;
+                  }
+
+                  savedScrollTopRef.current =
+                    scrollContainerRef.current?.scrollTop ?? 0;
+                  setControlsHidden(true);
                 }}
-                className="relative w-full min-h-[100dvh] h-full flex flex-col justify-between overflow-hidden shrink-0"
+                className="relative w-full h-[100dvh] min-h-[100dvh] overflow-hidden shrink-0"
               >
                 {/* Reactive Ambient Layer (Always Ready Fallback) */}
                 <div
@@ -561,7 +639,7 @@ export function MobileNowPlaying() {
                   />
                 )}
 
-                {/* Persistent Spotify Canvas Video Layer (mounted for entire Canvas session so toggling lyrics NEVER reloads!) */}
+                {/* Persistent Spotify Canvas Video Layer (mounted for entire Canvas session so toggling controls/lyrics NEVER reloads!) */}
                 {mobileMode === 'canvas' &&
                   activeCanvasUrl &&
                   failedCanvasUrl !== activeCanvasUrl && (
@@ -569,6 +647,7 @@ export function MobileNowPlaying() {
                       ref={canvasVideoRef}
                       key={activeCanvasUrl}
                       src={activeCanvasUrl}
+                      data-testid="mobile-np-canvas-video"
                       autoPlay={isPlaying}
                       loop
                       muted
@@ -595,129 +674,37 @@ export function MobileNowPlaying() {
                   />
                 )}
 
-                {/* Contrast Vignettes (top & bottom readability over Canvas video) */}
+                {/* Contrast Vignette (shifts from bottom-heavy controls scrim to balanced full-bleed contrast scrim when hidden) */}
                 <div
                   aria-hidden="true"
-                  className={`pointer-events-none absolute inset-0 transition-opacity duration-[280ms] ${
-                    effectiveHidden ? 'opacity-35' : 'opacity-100'
+                  className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
+                    effectiveHidden ? 'opacity-0' : 'opacity-100'
                   }`}
                   style={{
                     background:
-                      'linear-gradient(180deg, rgba(8,7,13,0.30) 0%, rgba(8,7,13,0.06) 24%, rgba(8,7,13,0.12) 58%, rgba(8,7,13,0.68) 88%, rgba(8,7,13,0.86) 100%)',
+                      'linear-gradient(180deg, rgba(8,7,13,0.34) 0%, rgba(8,7,13,0.06) 24%, rgba(8,7,13,0.12) 56%, rgba(8,7,13,0.70) 86%, rgba(8,7,13,0.88) 100%)',
+                  }}
+                />
+                <div
+                  aria-hidden="true"
+                  className={`pointer-events-none absolute inset-0 transition-opacity duration-300 ${
+                    effectiveHidden ? 'opacity-100' : 'opacity-0'
+                  }`}
+                  style={{
+                    background:
+                      'radial-gradient(ellipse at center, rgba(8,7,13,0.14) 0%, rgba(8,7,13,0.38) 100%)',
                   }}
                 />
 
-                {/* DEDICATED TOP DRAG HEADER ZONE (Collapses smoothly when hidden so center stage truly recenters) */}
+                {/* CENTER STAGE: Full-viewport Centered Lyrics over Canvas OR Full Lyrics-Only Mode */}
                 <div
-                  className={`relative z-20 shrink-0 grid transition-[grid-template-rows,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  data-testid="mobile-np-center-stage"
+                  className={`absolute inset-0 z-10 w-full h-full flex items-center justify-center overflow-hidden transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     effectiveHidden
-                      ? 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                      : 'grid-rows-[1fr] opacity-100 pointer-events-auto'
-                  }`}
-                >
-                  <div className="overflow-hidden min-h-0">
-                    <header
-                      data-testid="mobile-np-drag-header"
-                      data-no-immersive="true"
-                      onTouchStart={(e) => {
-                        const t0 = e.touches[0];
-                        if (!t0) return;
-                        headerTouchRef.current = {
-                          x: t0.clientX,
-                          y: t0.clientY,
-                          startMs: performance.now(),
-                          tracking: true,
-                        };
-                        setIsDraggingSheet(true);
-                      }}
-                      onTouchMove={(e) => {
-                        const tr = headerTouchRef.current;
-                        const t1 = e.touches[0];
-                        if (!tr || !tr.tracking || !t1) return;
-                        const dy = t1.clientY - tr.y;
-                        const dx = Math.abs(t1.clientX - tr.x);
-                        if (dy > 0 && dy > dx) {
-                          setDragY(dy);
-                        }
-                      }}
-                      onTouchEnd={(e) => {
-                        const tr = headerTouchRef.current;
-                        const t1 = e.changedTouches[0];
-                        headerTouchRef.current = null;
-                        setIsDraggingSheet(false);
-                        if (!tr || !t1) {
-                          setDragY(0);
-                          return;
-                        }
-                        const dy = t1.clientY - tr.y;
-                        const elapsed = Math.max(1, performance.now() - tr.startMs);
-                        const velocityDown = dy / elapsed;
-                        if (dy > 90 || velocityDown > 0.42) {
-                          setDragY(0);
-                          closeMobileNowPlaying();
-                        } else {
-                          setDragY(0);
-                        }
-                      }}
-                      onTouchCancel={() => {
-                        headerTouchRef.current = null;
-                        setIsDraggingSheet(false);
-                        setDragY(0);
-                      }}
-                      className="px-3 pt-[max(10px,env(safe-area-inset-top,0px))] pb-2"
-                    >
-                      <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-1.5" />
-                      <div className="flex items-center justify-between gap-2">
-                        <button
-                          type="button"
-                          data-testid="mobile-np-close-btn"
-                          onClick={closeMobileNowPlaying}
-                          aria-label={t('mobilePlayer.collapseAria')}
-                          className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
-                        >
-                          <ChevronDown className="w-6 h-6" />
-                        </button>
-
-                        <div className="min-w-0 flex-1 text-center px-1">
-                          <p
-                            className="text-[10px] font-semibold uppercase tracking-[0.16em] truncate"
-                            style={{ color: 'var(--music-text-secondary)' }}
-                          >
-                            {t('mobilePlayer.playingFrom')}
-                          </p>
-                          <p
-                            className="text-xs font-semibold truncate"
-                            style={{ color: 'var(--music-text-primary)' }}
-                          >
-                            {sourceHeading}
-                          </p>
-                        </div>
-
-                        <button
-                          type="button"
-                          data-testid="mobile-np-overflow-btn"
-                          onClick={() => {
-                            setOverflowOpen(true);
-                            if (spotifyStatus?.authenticated) {
-                              void refreshSpotifyDevices();
-                            }
-                          }}
-                          aria-label={t('mobilePlayer.optionsBtn')}
-                          className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
-                        >
-                          <MoreHorizontal className="w-5 h-5" />
-                        </button>
-                      </div>
-                    </header>
-                  </div>
-                </div>
-
-                {/* CENTER STAGE: Canvas + Centered Lyrics OR Full Lyrics-Only Mode */}
-                <div
-                  className={`relative z-10 flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden transition-[padding] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-                    effectiveHidden
-                      ? 'pt-[max(16px,env(safe-area-inset-top,0px))] pb-[max(16px,env(safe-area-inset-bottom,0px))]'
-                      : ''
+                      ? mobileMode === 'canvas'
+                        ? 'p-0 pointer-events-none'
+                        : 'py-[max(20px,env(safe-area-inset-top,0px))] pointer-events-none'
+                      : 'pt-[calc(env(safe-area-inset-top,0px)+68px)] pb-[calc(env(safe-area-inset-bottom,0px)+286px)] pointer-events-auto'
                   }`}
                 >
                   {mobileMode === 'canvas' ? (
@@ -730,6 +717,7 @@ export function MobileNowPlaying() {
                         reducedMotion={settings.reducedMotion}
                         config={settings.mobileCanvasLyrics}
                         seek={seek}
+                        immersiveHidden={effectiveHidden}
                       />
                     ) : null
                   ) : (
@@ -746,16 +734,130 @@ export function MobileNowPlaying() {
                   )}
                 </div>
 
-                {/* LOWER PLAYBACK CONTROLS AREA (Collapses smoothly when hidden so lyrics/canvas expand to 100dvh) */}
+                {/* DEDICATED TOP DRAG HEADER OVERLAY (Fades smoothly without offsetting Canvas/Lyrics) */}
                 <div
-                  className={`relative z-20 shrink-0 grid transition-[grid-template-rows,opacity] duration-[280ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                  aria-hidden={effectiveHidden}
+                  className={`absolute top-0 inset-x-0 z-20 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
                     effectiveHidden
-                      ? 'grid-rows-[0fr] opacity-0 pointer-events-none'
-                      : 'grid-rows-[1fr] opacity-100 pointer-events-auto'
+                      ? 'opacity-0 -translate-y-2 pointer-events-none'
+                      : 'opacity-100 translate-y-0 pointer-events-auto'
                   }`}
                 >
-                  <div className="overflow-hidden min-h-0">
-                    <div className="px-5 pt-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))] space-y-3">
+                  <header
+                    data-testid="mobile-np-drag-header"
+                    data-no-immersive="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    onTouchStart={(e) => {
+                      const t0 = e.touches[0];
+                      if (!t0) return;
+                      headerTouchRef.current = {
+                        x: t0.clientX,
+                        y: t0.clientY,
+                        startMs: performance.now(),
+                        tracking: true,
+                      };
+                      setIsDraggingSheet(true);
+                    }}
+                    onTouchMove={(e) => {
+                      const tr = headerTouchRef.current;
+                      const t1 = e.touches[0];
+                      if (!tr || !tr.tracking || !t1) return;
+                      const dy = t1.clientY - tr.y;
+                      const dx = Math.abs(t1.clientX - tr.x);
+                      if (dy > 0 && dy > dx) {
+                        setDragY(dy);
+                      }
+                    }}
+                    onTouchEnd={(e) => {
+                      const tr = headerTouchRef.current;
+                      const t1 = e.changedTouches[0];
+                      headerTouchRef.current = null;
+                      setIsDraggingSheet(false);
+                      if (!tr || !t1) {
+                        setDragY(0);
+                        return;
+                      }
+                      const dy = t1.clientY - tr.y;
+                      const elapsed = Math.max(1, performance.now() - tr.startMs);
+                      const velocityDown = dy / elapsed;
+                      if (dy > 90 || velocityDown > 0.42) {
+                        setDragY(0);
+                        closeMobileNowPlaying();
+                      } else {
+                        setDragY(0);
+                      }
+                    }}
+                    onTouchCancel={() => {
+                      headerTouchRef.current = null;
+                      setIsDraggingSheet(false);
+                      setDragY(0);
+                    }}
+                    className="px-3 pt-[max(10px,env(safe-area-inset-top,0px))] pb-2"
+                  >
+                    <div className="w-10 h-1 rounded-full bg-white/30 mx-auto mb-1.5" />
+                    <div className="flex items-center justify-between gap-2">
+                      <button
+                        type="button"
+                        data-testid="mobile-np-close-btn"
+                        tabIndex={effectiveHidden ? -1 : 0}
+                        onClick={closeMobileNowPlaying}
+                        aria-label={t('mobilePlayer.collapseAria')}
+                        className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
+                      >
+                        <ChevronDown className="w-6 h-6" />
+                      </button>
+
+                      <div className="min-w-0 flex-1 text-center px-1">
+                        <p
+                          className="text-[10px] font-semibold uppercase tracking-[0.16em] truncate"
+                          style={{ color: 'var(--music-text-secondary)' }}
+                        >
+                          {t('mobilePlayer.playingFrom')}
+                        </p>
+                        <p
+                          className="text-xs font-semibold truncate"
+                          style={{ color: 'var(--music-text-primary)' }}
+                        >
+                          {sourceHeading}
+                        </p>
+                      </div>
+
+                      <button
+                        type="button"
+                        data-testid="mobile-np-overflow-btn"
+                        tabIndex={effectiveHidden ? -1 : 0}
+                        onClick={() => {
+                          setOverflowOpen(true);
+                          if (spotifyStatus?.authenticated) {
+                            void refreshSpotifyDevices();
+                          }
+                        }}
+                        aria-label={t('mobilePlayer.optionsBtn')}
+                        className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
+                      >
+                        <MoreHorizontal className="w-5 h-5" />
+                      </button>
+                    </div>
+                  </header>
+                </div>
+
+                {/* LOWER PLAYBACK CONTROLS OVERLAY (Fades smoothly without pushing lyrics/Canvas off-center) */}
+                <div
+                  data-testid="mobile-np-lower-controls"
+                  aria-hidden={effectiveHidden}
+                  className={`absolute bottom-0 inset-x-0 z-20 transition-[opacity,transform] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${
+                    effectiveHidden
+                      ? 'opacity-0 translate-y-3 pointer-events-none'
+                      : 'opacity-100 translate-y-0 pointer-events-auto'
+                  }`}
+                >
+                  <div
+                    data-no-immersive="true"
+                    onPointerDown={(e) => e.stopPropagation()}
+                    onClick={(e) => e.stopPropagation()}
+                    className="px-5 pt-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))] space-y-3"
+                  >
                   {/* Track Row: Artwork + Title/Artist + Favorite */}
                   <div className="flex items-center gap-3 min-w-0" data-no-immersive="true">
                     <button
@@ -1093,7 +1195,6 @@ export function MobileNowPlaying() {
                 </button>
               </div>
             </div>
-          </div>
         </section>
 
               {/* =============================================================== */}
@@ -1101,7 +1202,10 @@ export function MobileNowPlaying() {
               {/* =============================================================== */}
               <section
                 data-testid="mobile-np-artist-section"
-                className="relative bg-gradient-to-b from-[#08070D] via-[#0c0e15] to-[#08070D] px-4 pt-5 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] space-y-5"
+                aria-hidden={effectiveHidden}
+                className={`relative bg-gradient-to-b from-[#08070D] via-[#0c0e15] to-[#08070D] px-4 pt-5 pb-[max(2.5rem,env(safe-area-inset-bottom,0px))] space-y-5 transition-opacity duration-300 ${
+                  effectiveHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
+                }`}
               >
                 {/* About the Artist Card (Real Spotify metadata only) */}
                 {artistProfile ? (

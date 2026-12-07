@@ -103,6 +103,7 @@ export function ArtistProfileView() {
   const [searchError, setSearchError] = useState<string | null>(null);
   const [searchRetryCounter, setSearchRetryCounter] = useState(0);
   const [bannerFailed, setBannerFailed] = useState(false);
+  const [artworkBgFailed, setArtworkBgFailed] = useState(false);
   const [bannerPalette, setBannerPalette] = useState<{
     primaryHex: string;
     secondaryHex: string;
@@ -226,6 +227,7 @@ export function ArtistProfileView() {
     setError(null);
     setFollowNotice(null);
     setBannerFailed(false);
+    setArtworkBgFailed(false);
     setExtraAlbums({});
     setHasMoreByGroup({});
 
@@ -292,6 +294,9 @@ export function ArtistProfileView() {
     profile?.bannerUrl && profile.bannerUrl !== profile.artwork && !bannerFailed
       ? profile.bannerUrl
       : null;
+  const hasBlurredArtworkBg = Boolean(
+    !distinctBannerUrl && profile?.artwork && !artworkBgFailed
+  );
 
   useEffect(() => {
     if (!profile || distinctBannerUrl) {
@@ -640,44 +645,66 @@ export function ArtistProfileView() {
           </div>
         ) : (
           <>
-            {/* Artist Hero with Dedicated Banner or Adaptive Palette Backdrop */}
+            {/* Artist Hero with Authentic Banner or Blurred Portrait Fallback & Seamless Bottom Fade */}
             <div
               data-testid="artist-hero-banner"
-              className="relative -mx-4 -mt-4 sm:-mx-8 sm:-mt-8 px-4 pt-7 pb-7 sm:px-8 sm:pt-12 sm:pb-8 border-b border-white/10 overflow-hidden"
+              className="relative -mx-4 -mt-4 sm:-mx-8 sm:-mt-8 px-4 pt-7 pb-10 sm:px-8 sm:pt-12 sm:pb-14 -mb-2 sm:-mb-3 overflow-hidden"
             >
-              {/* Genuine Wide Artist Banner (only when distinct) or Smooth Palette Backdrop */}
+              {/* Full-bleed Backdrop Masked to Fade Gradually into the Page Surface */}
               <div
                 aria-hidden="true"
                 className="pointer-events-none absolute inset-0 overflow-hidden select-none"
+                style={{
+                  maskImage:
+                    'linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 42%, rgba(0,0,0,0.48) 76%, rgba(0,0,0,0) 100%)',
+                  WebkitMaskImage:
+                    'linear-gradient(180deg, rgba(0,0,0,1) 0%, rgba(0,0,0,0.95) 42%, rgba(0,0,0,0.48) 76%, rgba(0,0,0,0) 100%)',
+                }}
               >
+                {/* Dominant Color Ambient Base */}
+                <div
+                  data-testid="artist-hero-adaptive-backdrop"
+                  className="absolute inset-0 transition-[background] duration-700"
+                  style={{
+                    background: bannerPalette
+                      ? `radial-gradient(ellipse 80% 90% at 20% 34%, ${bannerPalette.primaryHex}88 0%, transparent 68%), radial-gradient(ellipse 70% 80% at 82% 28%, ${bannerPalette.accentHex}44 0%, transparent 66%), linear-gradient(135deg, ${bannerPalette.primaryHex}55 0%, ${bannerPalette.secondaryHex}aa 100%)`
+                      : 'radial-gradient(ellipse 80% 90% at 20% 34%, rgba(var(--vybe-primary), 0.36) 0%, transparent 68%), radial-gradient(ellipse 70% 80% at 82% 28%, rgba(var(--vybe-accent), 0.24) 0%, transparent 66%)',
+                  }}
+                />
+
                 {distinctBannerUrl ? (
                   <img
+                    data-testid="artist-hero-authentic-banner"
                     src={distinctBannerUrl}
                     alt=""
                     referrerPolicy="no-referrer"
                     loading="lazy"
                     decoding="async"
                     onError={() => setBannerFailed(true)}
-                    className="w-full h-full object-cover object-center"
+                    className="absolute inset-0 w-full h-full object-cover object-center opacity-82"
                   />
-                ) : (
-                  <div
-                    data-testid="artist-hero-adaptive-backdrop"
-                    className="w-full h-full transition-[background] duration-700"
-                    style={{
-                      background: bannerPalette
-                        ? `radial-gradient(ellipse 78% 92% at 18% 34%, ${bannerPalette.primaryHex}cc 0%, transparent 66%), radial-gradient(ellipse 68% 82% at 84% 28%, ${bannerPalette.accentHex}59 0%, transparent 64%), linear-gradient(135deg, ${bannerPalette.primaryHex}88 0%, ${bannerPalette.secondaryHex}ee 58%, rgba(12, 13, 20, 0.96) 100%)`
-                        : 'radial-gradient(ellipse 78% 92% at 18% 34%, rgba(var(--vybe-primary), 0.48) 0%, transparent 66%), radial-gradient(ellipse 68% 82% at 84% 28%, rgba(var(--vybe-accent), 0.28) 0%, transparent 64%), linear-gradient(135deg, rgba(var(--vybe-deep), 0.92) 0%, rgba(12, 13, 20, 0.96) 100%)',
-                    }}
+                ) : hasBlurredArtworkBg ? (
+                  <img
+                    data-testid="artist-hero-blurred-artwork"
+                    src={profile.artwork}
+                    alt=""
+                    referrerPolicy="no-referrer"
+                    loading="lazy"
+                    decoding="async"
+                    onError={() => setArtworkBgFailed(true)}
+                    className="absolute inset-0 w-full h-full object-cover object-[50%_24%] scale-125 blur-[22px] saturate-135 opacity-62"
                   />
-                )}
-                {/* Smooth atmospheric edge and bottom blend into the dark card surface */}
+                ) : null}
+
+                {/* Subtle Contrast & Color Blend Overlay (masked at bottom along with image) */}
                 <div
                   className="absolute inset-0"
                   style={{
                     background: distinctBannerUrl
-                      ? 'linear-gradient(180deg, rgba(10, 11, 18, 0.36) 0%, rgba(10, 11, 18, 0.22) 38%, rgba(10, 11, 18, 0.74) 82%, rgba(12, 13, 20, 0.96) 100%), linear-gradient(90deg, rgba(10, 11, 18, 0.56) 0%, rgba(10, 11, 18, 0.16) 55%, rgba(10, 11, 18, 0.42) 100%)'
-                      : 'linear-gradient(180deg, rgba(10, 11, 18, 0.18) 0%, rgba(10, 11, 18, 0.26) 46%, rgba(12, 13, 20, 0.78) 84%, rgba(12, 13, 20, 0.96) 100%), linear-gradient(90deg, rgba(10, 11, 18, 0.34) 0%, rgba(10, 11, 18, 0.08) 55%, rgba(10, 11, 18, 0.28) 100%)',
+                      ? 'linear-gradient(90deg, rgba(10, 11, 18, 0.58) 0%, rgba(10, 11, 18, 0.24) 55%, rgba(10, 11, 18, 0.42) 100%), linear-gradient(180deg, rgba(10, 11, 18, 0.22) 0%, rgba(10, 11, 18, 0.14) 50%, rgba(10, 11, 18, 0.42) 100%)'
+                      : bannerPalette
+                        ? `linear-gradient(90deg, rgba(10, 11, 18, 0.50) 0%, rgba(10, 11, 18, 0.18) 55%, rgba(10, 11, 18, 0.34) 100%), radial-gradient(ellipse 75% 85% at 18% 36%, ${bannerPalette.primaryHex}38 0%, transparent 70%)`
+                        : 'linear-gradient(90deg, rgba(10, 11, 18, 0.50) 0%, rgba(10, 11, 18, 0.18) 55%, rgba(10, 11, 18, 0.34) 100%)',
                   }}
                 />
               </div>

@@ -347,6 +347,8 @@ interface MobileCanvasLyricsStageProps {
   reducedMotion: boolean;
   config?: Partial<MobileCanvasLyricsConfig> | null;
   seek?: (seconds: number) => void;
+  /** When true, keeps lyrics strictly centered and lets taps pass through to restore controls */
+  immersiveHidden?: boolean;
   /** Controlled index override used by Settings Live Preview */
   controlledActiveIndex?: number;
   compactPreview?: boolean;
@@ -361,6 +363,7 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
   reducedMotion,
   config: rawConfig,
   seek,
+  immersiveHidden = false,
   controlledActiveIndex,
   compactPreview = false,
 }: MobileCanvasLyricsStageProps) {
@@ -568,9 +571,10 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
       negCursor = Math.abs(yPositions[-step]) + hUp / 2;
     }
 
-    const anchorOffsetPx = compactPreview
-      ? 0
-      : getMobileAnchorOffsetPx(config.position, stageSize.height);
+    const anchorOffsetPx =
+      compactPreview || immersiveHidden
+        ? 0
+        : getMobileAnchorOffsetPx(config.position, stageSize.height);
     const maxHalfSpan = Math.max(
       115,
       stageSize.height * 0.48 - Math.abs(anchorOffsetPx)
@@ -593,10 +597,10 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
             : 'mobile-canvas-lyrics-overlay'
         }
         data-animation-style={config.animationStyle}
-        data-lyrics-position={config.position}
+        data-lyrics-position={immersiveHidden ? 'center' : config.position}
         className={`relative w-full h-full flex items-center justify-center overflow-hidden select-none ${
-          compactPreview ? 'px-3' : 'px-4 min-[390px]:px-6'
-        }`}
+          immersiveHidden ? 'pointer-events-none' : ''
+        } ${compactPreview ? 'px-3' : 'px-4 min-[390px]:px-6'}`}
       >
         <div
           className="relative w-full max-w-lg h-full flex items-center justify-center"
@@ -662,16 +666,9 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
               );
 
               return (
-                <motion.button
+                <motion.div
                   key={`${trackId}-mline-${lineIndex}`}
-                  ref={getLineRef(lineIndex)}
-                  type="button"
-                  data-no-immersive="true"
                   data-lyric-offset={offset}
-                  onClick={(e) => {
-                    e.stopPropagation();
-                    seek?.(Math.max(0, line.time + lyricsOffset));
-                  }}
                   initial={
                     reducedMotion
                       ? false
@@ -725,34 +722,51 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
                     willChange: 'transform, opacity',
                     zIndex: 30 - absOff * 6,
                   }}
-                  className="absolute inset-x-0 mx-auto w-full bg-transparent border-0 py-1 px-1 text-center focus-visible:outline-none cursor-pointer"
+                  className="absolute inset-x-0 flex justify-center pointer-events-none"
                 >
-                  <span
-                    className={`block mx-auto max-w-[96%] tracking-tight text-balance break-words [overflow-wrap:anywhere] leading-[1.22] ${
-                      config.animationStyle === 'minimal'
-                        ? isCenter
-                          ? 'font-semibold text-white'
-                          : 'font-medium text-white/90'
-                        : isCenter
-                          ? 'font-display font-bold text-white'
-                          : 'font-display font-semibold text-white/90'
-                    }`}
-                    style={{
-                      fontSize: `${fontPx}px`,
-                      textShadow,
+                  <button
+                    ref={getLineRef(lineIndex)}
+                    type="button"
+                    data-no-immersive={immersiveHidden ? undefined : 'true'}
+                    tabIndex={immersiveHidden ? -1 : 0}
+                    onClick={(e) => {
+                      if (immersiveHidden) return;
+                      e.stopPropagation();
+                      seek?.(Math.max(0, line.time + lyricsOffset));
                     }}
+                    className={`bg-transparent border-0 py-1 px-2 text-center focus-visible:outline-none w-fit max-w-[96%] ${
+                      immersiveHidden
+                        ? 'pointer-events-none'
+                        : 'pointer-events-auto cursor-pointer'
+                    }`}
                   >
-                    {hasWords ? (
-                      <MobileCanvasKaraokeLine
-                        line={line}
-                        lyricsOffset={lyricsOffset}
-                        glowStrength={metrics.glowStrength}
-                      />
-                    ) : (
-                      line.text
-                    )}
-                  </span>
-                </motion.button>
+                    <span
+                      className={`block tracking-tight text-balance break-words [overflow-wrap:anywhere] leading-[1.22] ${
+                        config.animationStyle === 'minimal'
+                          ? isCenter
+                            ? 'font-semibold text-white'
+                            : 'font-medium text-white/90'
+                          : isCenter
+                            ? 'font-display font-bold text-white'
+                            : 'font-display font-semibold text-white/90'
+                      }`}
+                      style={{
+                        fontSize: `${fontPx}px`,
+                        textShadow,
+                      }}
+                    >
+                      {hasWords ? (
+                        <MobileCanvasKaraokeLine
+                          line={line}
+                          lyricsOffset={lyricsOffset}
+                          glowStrength={metrics.glowStrength}
+                        />
+                      ) : (
+                        line.text
+                      )}
+                    </span>
+                  </button>
+                </motion.div>
               );
             })}
           </AnimatePresence>
@@ -773,8 +787,12 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
     return (
       <div
         data-testid="mobile-canvas-plain-lyrics-overlay"
-        data-no-immersive="true"
-        className="w-full max-w-md max-h-[46dvh] overflow-y-auto lyrics-scroll-container px-5 py-3 text-center space-y-2.5"
+        data-no-immersive={immersiveHidden ? undefined : 'true'}
+        className={`w-full max-w-md max-h-[46dvh] lyrics-scroll-container px-5 py-3 text-center space-y-2.5 ${
+          immersiveHidden
+            ? 'overflow-hidden pointer-events-none'
+            : 'overflow-y-auto'
+        }`}
         style={{
           maskImage:
             'linear-gradient(to bottom, transparent 0%, black 14%, black 86%, transparent 100%)',
