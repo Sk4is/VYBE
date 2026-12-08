@@ -408,10 +408,10 @@ export function MoodEnginePanel({
       {!compactRoomPicker && (
         <div className="flex flex-wrap items-end justify-between gap-3">
           <div className="space-y-1">
-            <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-[#F8F7FF]">
+            <h2 className="font-display text-xl sm:text-2xl font-bold tracking-tight text-white">
               {t('moods.title')}
             </h2>
-            <p className="text-xs sm:text-sm text-[#B9AEFF]/75 max-w-2xl">
+            <p className="text-xs sm:text-sm text-zinc-300 max-w-2xl">
               {t('moods.subtitle')}
             </p>
           </div>
@@ -419,7 +419,7 @@ export function MoodEnginePanel({
             <button
               type="button"
               onClick={() => void handleConnectSpotify()}
-              className="min-h-[40px] px-4 py-2 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-xs font-semibold text-white flex items-center gap-2 transition-colors"
+              className="min-h-[40px] px-4 py-2 rounded-xl vybe-adaptive-accent text-xs font-semibold flex items-center gap-2"
             >
               <Music2 className="w-4 h-4" />
               <span>{t('discover.connectCta')}</span>
@@ -444,7 +444,7 @@ export function MoodEnginePanel({
                     onClick={() => handleSelectMood(mId)}
                     className={`min-h-[32px] px-3 py-1 rounded-xl border text-xs font-medium transition-colors ${
                       selectedMood === mId
-                        ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-white'
+                        ? 'vybe-adaptive-subtle'
                         : 'vybe-glass-subtle border-white/10 text-zinc-200 hover:bg-white/10'
                     }`}
                   >
@@ -534,7 +534,7 @@ export function MoodEnginePanel({
               style={{
                 background: active
                   ? `linear-gradient(135deg, ${mood.accentHex}2a 0%, ${mood.secondaryHex}24 100%)`
-                  : `linear-gradient(135deg, ${mood.accentHex}10 0%, rgba(16,14,24,0.6) 100%)`,
+                  : `linear-gradient(135deg, ${mood.accentHex}10 0%, rgba(14,16,24,0.6) 100%)`,
                 borderColor: active
                   ? `${mood.accentHex}88`
                   : 'rgba(255,255,255,0.1)',
@@ -620,7 +620,7 @@ export function MoodEnginePanel({
                   )
                 }
                 disabled={playableTracks.length === 0}
-                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-45 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl vybe-adaptive-accent disabled:opacity-45 text-xs font-semibold flex items-center gap-1.5"
               >
                 <Play className="w-3.5 h-3.5 fill-current" />
                 <span>{t('common.playAll')}</span>
@@ -698,7 +698,7 @@ export function MoodEnginePanel({
 
         {loading && !mix && (
           <div className="py-10 flex items-center justify-center gap-2 text-xs text-zinc-300">
-            <Loader2 className="w-5 h-5 animate-spin text-[#B9AEFF]" />
+            <Loader2 className="w-5 h-5 animate-spin vybe-adaptive-text" />
             <span>{t('common.loading')}</span>
           </div>
         )}
@@ -764,7 +764,7 @@ export function MoodEnginePanel({
                       compactRoomPicker ? '' : 'cursor-pointer'
                     } ${
                       active
-                        ? 'bg-[#4A3BD1]/22 border-[#7969F5]/45'
+                        ? 'vybe-adaptive-subtle'
                         : 'bg-white/[0.03] border-white/8 hover:bg-white/[0.08]'
                     }`}
                   >
@@ -796,7 +796,7 @@ export function MoodEnginePanel({
                     <div className="min-w-0 flex-1">
                       <p
                         className={`text-xs sm:text-sm font-medium truncate ${
-                          active ? 'text-[#B9AEFF]' : 'text-white'
+                          active ? 'vybe-adaptive-text' : 'text-white'
                         }`}
                       >
                         {track.title}
@@ -806,7 +806,7 @@ export function MoodEnginePanel({
                         {track.albumTitle ? ` · ${track.albumTitle}` : ''}
                       </p>
                       {topReasons.length > 0 && !compactRoomPicker && (
-                        <p className="text-[10px] text-[#B9AEFF]/80 truncate mt-0.5">
+                        <p className="text-[10px] text-zinc-300 truncate mt-0.5">
                           {topReasons
                             .map((r) => t(`moods.reason.${r}` as TranslationKey))
                             .join(' · ')}
@@ -826,7 +826,7 @@ export function MoodEnginePanel({
                             setAddingTrackId(null);
                           }
                         }}
-                        className="min-h-[36px] px-3 py-1 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1 shrink-0 transition-colors"
+                        className="min-h-[36px] px-3 py-1 rounded-xl vybe-adaptive-accent disabled:opacity-50 text-xs font-semibold flex items-center gap-1 shrink-0"
                       >
                         <Plus className="w-3.5 h-3.5" />
                         <span>{t('playlist.addBtn')}</span>
@@ -887,10 +887,10 @@ export function MoodEnginePanel({
                                 ? t('moods.taggedForMood')
                                 : t('moods.tagForMood')
                             }
-                            className={`min-w-[32px] min-h-[32px] rounded-lg flex items-center justify-center transition-colors ${
+                            className={`min-w-[32px] min-h-[32px] rounded-lg border flex items-center justify-center transition-colors ${
                               item.userTagged
-                                ? 'text-[#B9AEFF] bg-[#4A3BD1]/30'
-                                : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                                ? 'vybe-adaptive-subtle'
+                                : 'border-transparent text-zinc-400 hover:text-white hover:bg-white/10'
                             }`}
                           >
                             <Tag className="w-3.5 h-3.5" />

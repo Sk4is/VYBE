@@ -104,7 +104,7 @@ export function UnsavedSettingsDialog() {
               reducedMotion ? undefined : { opacity: 0, scale: 0.96, y: 8 }
             }
             transition={{ duration: 0.2, ease: [0.22, 1, 0.36, 1] }}
-            className="relative z-10 w-full max-w-md rounded-3xl bg-gradient-to-b from-[#1A152C]/98 to-[#0D0A16]/99 border border-[#B9AEFF]/22 p-5 sm:p-6 shadow-[0_28px_72px_rgba(0,0,0,0.85),0_0_48px_-14px_rgba(74,59,209,0.45)] space-y-5"
+            className="relative z-10 w-full max-w-md rounded-3xl vybe-glass-strong border border-white/20 p-5 sm:p-6 shadow-2xl space-y-5"
           >
             <div className="flex items-start justify-between gap-3">
               <div className="flex items-start gap-3.5 min-w-0">
@@ -114,13 +114,13 @@ export function UnsavedSettingsDialog() {
                 <div className="min-w-0 space-y-1">
                   <h2
                     id="unsaved-settings-title"
-                    className="font-display text-base sm:text-lg font-semibold text-[#F8F7FF]"
+                    className="font-display text-base sm:text-lg font-semibold text-white"
                   >
                     {t('settings.unsavedModalTitle')}
                   </h2>
                   <p
                     id="unsaved-settings-desc"
-                    className="text-xs sm:text-sm text-[#B9AEFF]/80 leading-relaxed"
+                    className="text-xs sm:text-sm text-zinc-300 leading-relaxed"
                   >
                     {t('settings.unsavedModalBody')}
                   </p>
@@ -132,7 +132,7 @@ export function UnsavedSettingsDialog() {
                 disabled={unsavedSaveBusy}
                 onClick={() => void resolveUnsavedSettings('cancel')}
                 aria-label={t('settings.unsavedCancel')}
-                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-[#B9AEFF]/70 hover:text-white hover:bg-white/10 disabled:opacity-40 transition-colors shrink-0"
+                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-white hover:bg-white/10 disabled:opacity-40 transition-colors shrink-0"
               >
                 <X className="w-4 h-4" />
               </button>
@@ -175,7 +175,7 @@ export function UnsavedSettingsDialog() {
                 disabled={unsavedSaveBusy}
                 data-testid="unsaved-save-exit-btn"
                 onClick={() => void resolveUnsavedSettings('save')}
-                className="min-h-[44px] sm:min-h-[40px] flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-[#F8F7FF] shadow-[0_8px_24px_rgba(74,59,209,0.4)] disabled:opacity-50 transition-colors whitespace-nowrap"
+                className="min-h-[44px] sm:min-h-[40px] flex items-center justify-center gap-1.5 px-4 py-2 rounded-xl text-xs font-semibold vybe-adaptive-accent disabled:opacity-50 whitespace-nowrap"
               >
                 {unsavedSaveBusy ? (
                   <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />

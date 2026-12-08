@@ -785,7 +785,7 @@ function VybeRoot() {
         <div className="flex flex-col items-center gap-3.5">
           <VybeLogo size="lg" withWordmark floating glow />
           <div className="w-28 h-[2px] rounded-full bg-white/10 overflow-hidden">
-            <div className="h-full w-1/2 bg-gradient-to-r from-[#4A3BD1] to-[#7969F5] animate-pulse" />
+            <div className="h-full w-1/2 bg-gradient-to-r from-white/40 via-white to-white/40 animate-pulse" />
           </div>
           <p className="text-xs text-zinc-400 tracking-wide">
             {t('auth.restoringSession')}
@@ -823,10 +823,10 @@ function VybeRoot() {
         <div
           role="dialog"
           aria-label={t('migration.title')}
-          className="fixed bottom-24 sm:bottom-28 right-4 sm:right-7 z-[140] max-w-sm w-[calc(100vw-32px)] rounded-2xl vybe-glass-strong border border-[#4A3BD1]/55 bg-[#100D19]/95 p-4 shadow-2xl space-y-3"
+          className="fixed bottom-24 sm:bottom-28 right-4 sm:right-7 z-[140] max-w-sm w-[calc(100vw-32px)] rounded-2xl vybe-glass-strong border border-white/20 p-4 shadow-2xl space-y-3"
         >
           <div className="flex items-start gap-2.5">
-            <Database className="w-4 h-4 text-[#B9AEFF] shrink-0 mt-0.5" />
+            <Database className="w-4 h-4 vybe-adaptive-text shrink-0 mt-0.5" />
             <div className="min-w-0 space-y-1">
               <p className="text-xs font-semibold text-white">
                 {t('migration.title')}
@@ -852,7 +852,7 @@ function VybeRoot() {
             <button
               type="button"
               onClick={() => void importLocalDataToAccount()}
-              className="px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-white transition-colors"
+              className="px-3.5 py-1.5 rounded-xl text-xs font-semibold vybe-adaptive-accent"
             >
               {t('migration.importAll')}
             </button>

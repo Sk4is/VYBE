@@ -237,13 +237,13 @@ export function PWAInstallTrigger({
           type="button"
           data-testid="pwa-install-landing-btn"
           onClick={() => void handleTrigger()}
-          className="w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between gap-2.5 text-sm font-medium bg-[#21183D]/70 hover:bg-[#4A3BD1]/35 border border-[#7969F5]/25 text-[#F8F7FF] transition-colors"
+          className="w-full min-h-[44px] px-3 py-2 rounded-xl flex items-center justify-between gap-2.5 text-sm font-medium bg-white/[0.08] hover:bg-white/[0.14] border border-white/15 text-white transition-colors"
         >
           <span className="flex items-center gap-2.5 min-w-0">
-            <Smartphone className="w-4 h-4 text-[#B9AEFF] shrink-0" />
+            <Smartphone className="w-4 h-4 text-zinc-200 shrink-0" />
             <span className="truncate">{t('pwa.installMenuTitle')}</span>
           </span>
-          <span className="text-[11px] font-semibold text-[#B9AEFF] shrink-0">
+          <span className="text-[11px] font-semibold text-zinc-300 shrink-0">
             {canPromptInstall ? t('pwa.installCta') : t('pwa.howToInstallCta')}
           </span>
         </button>

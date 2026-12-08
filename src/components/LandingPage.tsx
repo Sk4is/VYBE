@@ -75,7 +75,7 @@ export function LandingPage() {
   ];
 
   return (
-    <div className="relative min-h-[100dvh] w-full bg-[#06070A] text-[#F8FAFC] selection:bg-[#4A3BD1] selection:text-white overflow-x-hidden">
+    <div className="relative min-h-[100dvh] w-full bg-[#06070A] text-[#F8FAFC] selection:bg-white/25 selection:text-white overflow-x-hidden">
       {/* Subtle Obsidian & Neutral Glass Atmospheric Lighting */}
       <div
         aria-hidden="true"
@@ -85,7 +85,7 @@ export function LandingPage() {
           className="absolute -top-[22%] left-1/2 -translate-x-1/2 w-[1080px] h-[580px] rounded-full opacity-35 blur-[150px]"
           style={{
             background:
-              'radial-gradient(circle at 50% 45%, rgba(148, 163, 184, 0.22), rgba(74, 59, 209, 0.14) 48%, transparent 78%)',
+              'radial-gradient(circle at 50% 45%, rgba(148, 163, 184, 0.22), rgba(100, 116, 139, 0.14) 48%, transparent 78%)',
           }}
         />
         <div
@@ -193,7 +193,7 @@ export function LandingPage() {
               type="button"
               onClick={() => setAuthModalOpen('signup')}
               data-testid="landing-signup-btn"
-              className="px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-[#4A3BD1] hover:bg-[#5B4CE0] text-white shadow-[0_6px_24px_rgba(74,59,209,0.42)] transition-all duration-200 whitespace-nowrap shrink-0 min-h-[40px]"
+              className="px-3.5 sm:px-4 py-2 rounded-xl text-xs sm:text-sm font-semibold bg-white hover:bg-zinc-200 text-zinc-950 shadow-[0_6px_24px_rgba(255,255,255,0.2)] transition-all duration-200 whitespace-nowrap shrink-0 min-h-[40px]"
             >
               {isEs ? 'Crear cuenta' : 'Sign Up'}
             </button>
@@ -292,7 +292,7 @@ export function LandingPage() {
                     setMobileMenuOpen(false);
                     setAuthModalOpen('signup');
                   }}
-                  className="min-h-[44px] px-3 py-2 rounded-xl text-sm font-semibold bg-[#4A3BD1] text-white"
+                  className="min-h-[44px] px-3 py-2 rounded-xl text-sm font-semibold bg-white hover:bg-zinc-200 text-zinc-950"
                 >
                   {isEs ? 'Crear cuenta' : 'Sign Up'}
                 </button>
@@ -383,7 +383,7 @@ export function LandingPage() {
                   <button
                     type="button"
                     onClick={() => setAuthModalOpen('signup')}
-                    className="group inline-flex items-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#5B4CE0] text-white shadow-[0_12px_36px_rgba(74,59,209,0.45)] transition-all duration-200 whitespace-nowrap"
+                    className="group inline-flex items-center gap-2 px-6 py-3.5 rounded-xl text-sm font-semibold bg-white hover:bg-zinc-200 text-zinc-950 shadow-[0_12px_36px_rgba(255,255,255,0.2)] transition-all duration-200 whitespace-nowrap"
                   >
                     <span>
                       {isEs ? 'Crear cuenta gratis' : 'Create Free Account'}
@@ -504,7 +504,7 @@ export function LandingPage() {
                   <button
                     type="button"
                     onClick={() => setAuthModalOpen('signup')}
-                    className="px-6 py-3.5 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#5B4CE0] text-white shadow-[0_12px_36px_rgba(74,59,209,0.45)] transition-colors whitespace-nowrap"
+                    className="px-6 py-3.5 rounded-xl text-sm font-semibold bg-white hover:bg-zinc-200 text-zinc-950 shadow-[0_12px_36px_rgba(255,255,255,0.2)] transition-colors whitespace-nowrap"
                   >
                     {isEs ? 'Empieza con VYBE' : 'Get Started with VYBE'}
                   </button>

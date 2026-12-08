@@ -869,7 +869,7 @@ export function MobileCanvasLyricsPreview({
       className="relative rounded-2xl border border-white/15 overflow-hidden bg-[#08070D]"
       style={{
         background:
-          'radial-gradient(circle at 26% 24%, rgba(var(--music-accent-rgb), 0.34) 0%, transparent 56%), radial-gradient(circle at 78% 72%, rgba(121, 105, 245, 0.28) 0%, transparent 58%), linear-gradient(180deg, rgba(16,15,28,0.96) 0%, rgba(8,7,13,0.98) 100%)',
+          'radial-gradient(circle at 26% 24%, rgba(var(--music-accent-rgb), 0.34) 0%, transparent 56%), radial-gradient(circle at 78% 72%, rgba(var(--vybe-primary), 0.28) 0%, transparent 58%), linear-gradient(180deg, rgba(16,18,28,0.96) 0%, rgba(8,10,16,0.98) 100%)',
       }}
     >
       {/* Top Preview Header Bar */}

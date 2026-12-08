@@ -32,15 +32,15 @@ export function LegalModal({ kind, onClose }: LegalModalProps) {
       onClick={onClose}
     >
       <div
-        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-3xl vybe-glass-strong border border-[#B9AEFF]/18 bg-[#100D19]/95 shadow-2xl overflow-hidden"
+        className="w-full max-w-2xl max-h-[90dvh] flex flex-col rounded-3xl vybe-glass-strong border border-white/15 shadow-2xl overflow-hidden"
         onClick={(e) => e.stopPropagation()}
       >
         <div className="flex items-center justify-between gap-3 px-4 sm:px-6 py-3.5 sm:py-4 border-b border-white/10">
           <div className="flex items-center gap-2.5 min-w-0">
             {isPrivacy ? (
-              <ShieldCheck className="w-5 h-5 text-[#7969F5] shrink-0" />
+              <ShieldCheck className="w-5 h-5 vybe-adaptive-text shrink-0" />
             ) : (
-              <FileText className="w-5 h-5 text-[#7969F5] shrink-0" />
+              <FileText className="w-5 h-5 vybe-adaptive-text shrink-0" />
             )}
             <h2 className="font-display text-base sm:text-lg font-semibold text-white truncate">
               {isPrivacy
@@ -62,7 +62,7 @@ export function LegalModal({ kind, onClose }: LegalModalProps) {
           </button>
         </div>
 
-        <div className="p-4 sm:p-6 overflow-y-auto vybe-scroll-purple space-y-5 text-sm text-zinc-300 leading-relaxed">
+        <div className="p-4 sm:p-6 overflow-y-auto vybe-scroll space-y-5 text-sm text-zinc-300 leading-relaxed">
           {isPrivacy ? (
             isEs ? (
               <>

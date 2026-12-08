@@ -296,8 +296,7 @@ export function LibraryView() {
                 setTab('playlists');
                 setCreatorOpen(true);
               }}
-              className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold text-white transition-transform active:scale-95 whitespace-nowrap self-start sm:self-auto min-h-[40px] sm:min-h-0"
-              style={{ backgroundColor: 'rgb(var(--vybe-primary))' }}
+              className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold vybe-adaptive-accent active:scale-95 whitespace-nowrap self-start sm:self-auto min-h-[40px] sm:min-h-0"
             >
               <Plus className="w-4 h-4" />
               <span>{t('library.createPlaylist')}</span>
@@ -347,9 +346,9 @@ export function LibraryView() {
                         onClick={() =>
                           updateSettings({ libraryPlaylistSort: opt.id })
                         }
-                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition-colors ${
+                        className={`px-2.5 py-1.5 rounded-lg text-[11px] font-medium whitespace-nowrap transition-all ${
                           active
-                            ? 'bg-[#4A3BD1] text-white shadow-sm'
+                            ? 'vybe-adaptive-selected'
                             : 'text-zinc-300 hover:text-white hover:bg-white/10'
                         }`}
                       >
@@ -405,10 +404,10 @@ export function LibraryView() {
                         <div className="min-w-0 flex-1">
                           <div className="flex items-center justify-between gap-2">
                             <span
-                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider ${
+                              className={`px-2 py-0.5 rounded-md text-[10px] font-semibold uppercase tracking-wider border ${
                                 item.kind === 'spotify'
-                                  ? 'bg-emerald-500/15 text-emerald-300'
-                                  : 'bg-[#4A3BD1]/30 text-[#B9AEFF]'
+                                  ? 'bg-emerald-500/15 border-emerald-400/25 text-emerald-300'
+                                  : 'vybe-adaptive-subtle'
                               }`}
                             >
                               {item.kind === 'spotify' ? 'Spotify' : 'VYBE'}
@@ -446,7 +445,7 @@ export function LibraryView() {
                             <span>{t('common.play')}</span>
                           </button>
                         ) : (
-                          <span className="text-[11px] font-medium text-[#B9AEFF] group-hover:text-white transition-colors">
+                          <span className="text-[11px] font-medium vybe-adaptive-text group-hover:text-white transition-colors">
                             {t('search.openPlaylist')}
                           </span>
                         )}

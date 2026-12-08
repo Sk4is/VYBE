@@ -662,10 +662,10 @@ export function LayoutEditorStage({
                 setSaveCustomOpen((prev) => !prev);
               }}
               aria-expanded={saveCustomOpen}
-              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium border transition-colors ${
                 saveCustomOpen
-                  ? 'bg-[#4A3BD1]/35 text-white border border-[#7969F5]/60'
-                  : 'text-zinc-200 hover:text-white hover:bg-white/10'
+                  ? 'vybe-adaptive-subtle'
+                  : 'border-transparent text-zinc-200 hover:text-white hover:bg-white/10'
               }`}
             >
               <BookmarkPlus className="w-3 h-3" />
@@ -715,13 +715,13 @@ export function LayoutEditorStage({
                   }}
                   maxLength={80}
                   placeholder={t('layout.customNamePlaceholder')}
-                  className="min-w-[200px] flex-1 max-w-xs px-2.5 py-1 rounded-lg bg-black/45 border border-white/20 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-[#7969F5]"
+                  className="min-w-[200px] flex-1 max-w-xs px-2.5 py-1 rounded-lg bg-black/45 border border-white/20 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-white/50 vybe-adaptive-ring"
                 />
                 <button
                   type="button"
                   disabled={customSaveBusy || !customNameInput.trim()}
                   onClick={() => void handleSaveCustomOnStage()}
-                  className="px-2.5 py-1 rounded-lg bg-[#4A3BD1] hover:bg-[#5E4FE3] disabled:opacity-45 text-white text-[11px] font-semibold transition-colors"
+                  className="px-2.5 py-1 rounded-lg vybe-adaptive-accent disabled:opacity-45 text-[11px] font-semibold"
                 >
                   {customSaveBusy
                     ? t('persistence.statusSaving')

@@ -243,9 +243,9 @@ export function VisualModesStage() {
                   type="button"
                   onClick={() => updateSettings({ cinemaSubMode: opt.id })}
                   aria-pressed={active}
-                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-colors ${
+                  className={`min-h-[34px] px-2.5 py-1 rounded-lg text-[11px] font-medium flex items-center gap-1 transition-all ${
                     active
-                      ? 'bg-[#4A3BD1] text-white shadow-sm'
+                      ? 'vybe-adaptive-selected'
                       : 'text-zinc-300 hover:text-white'
                   }`}
                 >
@@ -344,7 +344,8 @@ export function VisualModesStage() {
                 onChange={(e) =>
                   updateSettings({ cinemaEffectIntensity: Number(e.target.value) })
                 }
-                className="w-full accent-[#7969F5]"
+                style={{ accentColor: 'var(--vybe-accent-text)' }}
+                className="w-full cursor-pointer"
               />
             </label>
 
@@ -361,7 +362,8 @@ export function VisualModesStage() {
                 onChange={(e) =>
                   updateSettings({ cinemaBgDim: Number(e.target.value) })
                 }
-                className="w-full accent-[#7969F5]"
+                style={{ accentColor: 'var(--vybe-accent-text)' }}
+                className="w-full cursor-pointer"
               />
             </label>
 
@@ -375,9 +377,9 @@ export function VisualModesStage() {
                     key={sz}
                     type="button"
                     onClick={() => updateSettings({ cinemaLyricsSize: sz })}
-                    className={`min-h-[34px] rounded-xl text-[11px] font-medium transition-colors ${
+                    className={`min-h-[34px] rounded-xl text-[11px] font-medium transition-all ${
                       cinemaLyricsSize === sz
-                        ? 'bg-[#4A3BD1] text-white'
+                        ? 'vybe-adaptive-selected'
                         : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'
                     }`}
                   >
@@ -403,9 +405,9 @@ export function VisualModesStage() {
                     key={pos.id}
                     type="button"
                     onClick={() => updateSettings({ cinemaLyricsPosition: pos.id })}
-                    className={`min-h-[34px] rounded-xl text-[11px] font-medium transition-colors ${
+                    className={`min-h-[34px] rounded-xl text-[11px] font-medium transition-all ${
                       cinemaLyricsPos === pos.id
-                        ? 'bg-[#4A3BD1] text-white'
+                        ? 'vybe-adaptive-selected'
                         : 'bg-white/[0.07] text-zinc-300 hover:bg-white/[0.12]'
                     }`}
                   >

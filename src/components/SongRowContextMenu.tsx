@@ -192,7 +192,7 @@ export function SongRowContextMenu({
   const menuBody = (
     <div className="space-y-1">
       {/* Track Mini Header */}
-      <div className="flex items-center gap-2.5 px-2.5 py-2 border-b border-[#B9AEFF]/12 mb-1">
+      <div className="flex items-center gap-2.5 px-2.5 py-2 border-b border-white/12 mb-1">
         {track.artwork ? (
           <img
             src={track.artwork}
@@ -200,15 +200,15 @@ export function SongRowContextMenu({
             className="w-9 h-9 rounded-lg object-cover shrink-0 border border-white/10"
           />
         ) : (
-          <div className="w-9 h-9 rounded-lg bg-[#21183D] flex items-center justify-center shrink-0">
-            <ListMusic className="w-4 h-4 text-[#B9AEFF]" />
+          <div className="w-9 h-9 rounded-lg bg-white/10 flex items-center justify-center shrink-0">
+            <ListMusic className="w-4 h-4 vybe-adaptive-text" />
           </div>
         )}
         <div className="min-w-0 flex-1">
-          <p className="text-xs font-semibold text-[#F8F7FF] truncate">
+          <p className="text-xs font-semibold text-white truncate">
             {track.title}
           </p>
-          <p className="text-[11px] text-[#B9AEFF]/70 truncate">
+          <p className="text-[11px] text-zinc-300 truncate">
             {track.artistName}
           </p>
         </div>
@@ -216,7 +216,7 @@ export function SongRowContextMenu({
           type="button"
           onClick={closeMenu}
           aria-label={t('common.close')}
-          className="md:hidden min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-[#B9AEFF]/70 hover:text-white hover:bg-white/10"
+          className="md:hidden min-w-[36px] min-h-[36px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10"
         >
           <X className="w-4 h-4" />
         </button>
@@ -227,9 +227,9 @@ export function SongRowContextMenu({
           <button
             type="button"
             onClick={handlePlayNow}
-            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
           >
-            <Play className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+            <Play className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
             <span>{t('songMenu.playNow')}</span>
           </button>
 
@@ -239,9 +239,9 @@ export function SongRowContextMenu({
               closeMenu();
               void playNext(track.id, track);
             }}
-            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
           >
-            <ListStart className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+            <ListStart className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
             <span>{t('songMenu.playNext')}</span>
           </button>
 
@@ -251,22 +251,22 @@ export function SongRowContextMenu({
               closeMenu();
               void addToQueue(track.id, track);
             }}
-            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
           >
-            <ListPlus className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+            <ListPlus className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
             <span>{t('songMenu.addToQueue')}</span>
           </button>
 
           <button
             type="button"
             onClick={() => setPlaylistPickerOpen(true)}
-            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
           >
             <span className="flex items-center gap-2.5">
-              <Plus className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+              <Plus className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
               <span>{t('songMenu.addToPlaylist')}</span>
             </span>
-            <ChevronRight className="w-3.5 h-3.5 text-[#B9AEFF]/60 shrink-0" />
+            <ChevronRight className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
           </button>
 
           <button
@@ -275,11 +275,11 @@ export function SongRowContextMenu({
               toggleFavoriteTrack(track.id, track);
               closeMenu();
             }}
-            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
           >
             <Heart
               className={`w-3.5 h-3.5 shrink-0 ${
-                fav ? 'fill-rose-400 text-rose-400' : 'text-[#B9AEFF]'
+                fav ? 'fill-rose-400 text-rose-400' : 'vybe-adaptive-text'
               }`}
             />
             <span>
@@ -294,9 +294,9 @@ export function SongRowContextMenu({
                 closeMenu();
                 navigateTo('album', { albumId: track.albumId });
               }}
-              className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+              className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
             >
-              <Disc3 className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+              <Disc3 className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
               <span>{t('songMenu.viewAlbum')}</span>
             </button>
           )}
@@ -311,9 +311,9 @@ export function SongRowContextMenu({
                   artistName: track.artistName,
                 });
               }}
-              className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+              className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
             >
-              <UserRound className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+              <UserRound className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
               <span>{t('songMenu.viewArtist')}</span>
             </button>
           )}
@@ -324,14 +324,14 @@ export function SongRowContextMenu({
               closeMenu();
               openShareTrack(track);
             }}
-            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
           >
-            <Share2 className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+            <Share2 className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
             <span>{t('songMenu.shareTrack')}</span>
           </button>
 
           {onRemoveFromPlaylist && (
-            <div className="pt-1 mt-1 border-t border-[#B9AEFF]/12">
+            <div className="pt-1 mt-1 border-t border-white/12">
               <button
                 type="button"
                 onClick={() => {
@@ -351,7 +351,7 @@ export function SongRowContextMenu({
           <button
             type="button"
             onClick={() => setPlaylistPickerOpen(false)}
-            className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold text-[#B9AEFF] hover:bg-white/10 flex items-center gap-1.5"
+            className="w-full px-2.5 py-1.5 rounded-lg text-[11px] font-semibold vybe-adaptive-text hover:bg-white/10 flex items-center gap-1.5"
           >
             <span>← {t('nav.back')}</span>
             <span className="text-zinc-400">· {t('songMenu.addToPlaylist')}</span>
@@ -363,13 +363,13 @@ export function SongRowContextMenu({
                 key={pl.id}
                 type="button"
                 onClick={() => handleAddToLocalPlaylist(pl.id, pl.name)}
-                className="w-full min-h-[38px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+                className="w-full min-h-[38px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs text-white hover:bg-white/12 transition-colors text-left"
               >
                 <span className="truncate">{pl.name}</span>
                 {addedId === pl.id ? (
                   <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
                 ) : (
-                  <span className="text-[10px] text-[#B9AEFF]/60 shrink-0">
+                  <span className="text-[10px] vybe-adaptive-text opacity-80 shrink-0">
                     VYBE
                   </span>
                 )}
@@ -384,7 +384,7 @@ export function SongRowContextMenu({
                 onClick={() =>
                   void handleAddToSpotifyPlaylist(pl.id, pl.spotifyId, pl.title)
                 }
-                className="w-full min-h-[38px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left disabled:opacity-50"
+                className="w-full min-h-[38px] px-3 rounded-xl flex items-center justify-between gap-2 text-xs text-white hover:bg-white/12 transition-colors text-left disabled:opacity-50"
               >
                 <span className="truncate">{pl.title}</span>
                 {addedId === pl.id ? (
@@ -398,7 +398,7 @@ export function SongRowContextMenu({
             ))}
           </div>
 
-          <div className="pt-1.5 border-t border-[#B9AEFF]/12 flex items-center gap-1.5">
+          <div className="pt-1.5 border-t border-white/12 flex items-center gap-1.5">
             <input
               type="text"
               value={creatingName}
@@ -407,13 +407,13 @@ export function SongRowContextMenu({
                 if (e.key === 'Enter') handleCreatePlaylistAndAdd();
               }}
               placeholder={t('library.createFirstPlaylist')}
-              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-[#08070D]/80 border border-[#B9AEFF]/20 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#7969F5]"
+              className="flex-1 min-w-0 px-2.5 py-1.5 rounded-lg bg-black/50 border border-white/18 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/50 vybe-adaptive-ring"
             />
             <button
               type="button"
               onClick={handleCreatePlaylistAndAdd}
               disabled={!creatingName.trim()}
-              className="px-2.5 py-1.5 rounded-lg bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-40 text-xs font-semibold text-white transition-colors shrink-0"
+              className="px-2.5 py-1.5 rounded-lg vybe-adaptive-accent disabled:opacity-40 text-xs font-semibold shrink-0"
             >
               {t('common.create')}
             </button>
@@ -433,7 +433,7 @@ export function SongRowContextMenu({
                 e.stopPropagation();
                 closeMenu();
               }}
-              className="fixed inset-0 bg-[#08070D]/70 backdrop-blur-[2px] md:bg-transparent md:backdrop-blur-none"
+              className="fixed inset-0 bg-black/65 backdrop-blur-[2px] md:bg-transparent md:backdrop-blur-none"
             />
             <div
               ref={menuRef}
@@ -443,7 +443,7 @@ export function SongRowContextMenu({
                 ['--menu-top' as string]: `${coords.top}px`,
                 ['--menu-left' as string]: `${coords.left}px`,
               }}
-              className="fixed inset-x-3 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] md:inset-auto md:top-[var(--menu-top)] md:left-[var(--menu-left)] md:w-[248px] rounded-2xl bg-[#14111F]/98 backdrop-blur-2xl border border-[#B9AEFF]/20 shadow-[0_24px_64px_rgba(0,0,0,0.85),0_0_32px_-12px_rgba(74,59,209,0.5)] p-2 z-[195]"
+              className="fixed inset-x-3 bottom-[max(1rem,env(safe-area-inset-bottom,0px))] md:inset-auto md:top-[var(--menu-top)] md:left-[var(--menu-left)] md:w-[248px] rounded-2xl vybe-glass-strong border border-white/18 shadow-2xl p-2 z-[195]"
             >
               {menuBody}
             </div>

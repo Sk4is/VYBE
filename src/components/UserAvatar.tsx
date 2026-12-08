@@ -39,15 +39,15 @@ export function UserAvatar({
 
   const showImage = Boolean(user.hasCustomAvatar && !imgFailed);
   const label = displayNameOverride || user.displayName;
-  const bgColor = colorOverride || user.avatarColor || '#4A3BD1';
+  const bgColor = colorOverride || user.avatarColor || '#334155';
   const avatarSrc = `/api/account/avatar/${encodeURIComponent(user.id)}?v=${
     user.avatarUpdatedAt || 1
   }`;
 
   return (
     <span
-      className={`relative overflow-hidden inline-flex items-center justify-center font-display font-semibold text-[#F8F7FF] shrink-0 select-none ${sizeClass} ${roundedClass} ${textClass} ${className}`}
-      style={{ backgroundColor: showImage ? '#14111F' : bgColor }}
+      className={`relative overflow-hidden inline-flex items-center justify-center font-display font-semibold text-white shrink-0 select-none ${sizeClass} ${roundedClass} ${textClass} ${className}`}
+      style={{ backgroundColor: showImage ? '#0E1018' : bgColor }}
     >
       {showImage ? (
         <img

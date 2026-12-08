@@ -372,21 +372,25 @@ export function AuthModal() {
         }}
       >
         <div
-          className="relative w-full max-w-md max-h-[90dvh] flex flex-col rounded-3xl vybe-glass-strong border border-[#B9AEFF]/18 bg-[#100D19]/95 shadow-[0_32px_90px_rgba(0,0,0,0.85),0_0_55px_-16px_rgba(74,59,209,0.45)] overflow-hidden"
+          className="relative w-full max-w-md max-h-[90dvh] flex flex-col rounded-3xl vybe-glass-strong border border-white/15 bg-zinc-950/95 shadow-[0_32px_90px_rgba(0,0,0,0.85)] overflow-hidden"
           onClick={(e) => e.stopPropagation()}
         >
-          {/* Subtle top VYBE purple atmospheric accent line */}
+          {/* Subtle top adaptive accent line */}
           <div
             aria-hidden="true"
-            className="h-[2px] w-full shrink-0 bg-gradient-to-r from-transparent via-[#4A3BD1] to-[#7969F5]/80"
+            className="h-[2px] w-full shrink-0"
+            style={{
+              background:
+                'linear-gradient(90deg, transparent 0%, var(--vybe-accent-text) 50%, transparent 100%)',
+            }}
           />
 
-          <div className="p-5 sm:p-7 space-y-5 overflow-y-auto vybe-scroll-purple">
+          <div className="p-5 sm:p-7 space-y-5 overflow-y-auto vybe-scroll">
             {showRecoveryScreen ? (
               <div className="space-y-5">
                 <div className="flex items-start justify-between gap-3">
                   <div className="flex items-center gap-3">
-                    <div className="w-10 h-10 rounded-2xl bg-[#4A3BD1]/25 border border-[#7969F5]/45 flex items-center justify-center text-[#B9AEFF] shrink-0">
+                    <div className="w-10 h-10 rounded-2xl vybe-adaptive-subtle border flex items-center justify-center shrink-0">
                       <ShieldCheck className="w-5 h-5" />
                     </div>
                     <div>
@@ -405,7 +409,7 @@ export function AuthModal() {
                   {t('auth.recoverySavedBody')}
                 </p>
 
-                <div className="rounded-2xl bg-black/45 border border-[#4A3BD1]/40 px-4 py-3.5 text-center space-y-3">
+                <div className="rounded-2xl bg-black/45 border border-white/15 px-4 py-3.5 text-center space-y-3">
                   <p className="font-mono text-base sm:text-lg font-semibold tracking-[0.12em] text-white tabular-nums select-all break-all">
                     {pendingRecoveryKey}
                   </p>
@@ -444,7 +448,7 @@ export function AuthModal() {
                     dismissPendingRecoveryKey();
                     setAuthModalOpen(null);
                   }}
-                  className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
+                  className="w-full py-2.5 px-4 rounded-xl text-sm font-semibold vybe-adaptive-accent transition-colors"
                 >
                   {t('auth.recoveryContinue')}
                 </button>
@@ -501,7 +505,7 @@ export function AuthModal() {
                           dismissPendingGoogleLink();
                           setAuthModalOpen('forgot');
                         }}
-                        className="text-xs text-[#B9AEFF] hover:text-white transition-colors"
+                        className="text-xs text-zinc-300 hover:text-white transition-colors"
                       >
                         {t('auth.forgotLink')}
                       </button>
@@ -516,7 +520,7 @@ export function AuthModal() {
                         value={password}
                         onChange={(e) => setPassword(e.target.value)}
                         placeholder="••••••••"
-                        className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                        className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                       />
                       <button
                         type="button"
@@ -541,7 +545,7 @@ export function AuthModal() {
                     type="submit"
                     disabled={busy}
                     data-testid="auth-google-link-submit"
-                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
+                    className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold vybe-adaptive-accent disabled:opacity-60 transition-colors"
                   >
                     {busy ? t('common.loading') : t('auth.googleLinkBtn')}
                   </button>
@@ -592,8 +596,8 @@ export function AuthModal() {
                         aria-pressed={language === 'es'}
                         className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
                           language === 'es'
-                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                            : 'text-[#A7A2B8] hover:text-[#F8F7FF]'
+                            ? 'vybe-adaptive-selected'
+                            : 'text-zinc-400 hover:text-white'
                         }`}
                       >
                         Español
@@ -604,8 +608,8 @@ export function AuthModal() {
                         aria-pressed={language === 'en'}
                         className={`px-2 py-1 rounded-lg text-[11px] font-medium transition-colors whitespace-nowrap ${
                           language === 'en'
-                            ? 'bg-[#4A3BD1] text-[#F8F7FF]'
-                            : 'text-[#A7A2B8] hover:text-[#F8F7FF]'
+                            ? 'vybe-adaptive-selected'
+                            : 'text-zinc-400 hover:text-white'
                         }`}
                       >
                         English
@@ -689,7 +693,7 @@ export function AuthModal() {
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder={t('auth.emailPlaceholder')}
-                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                         />
                       </div>
                     </div>
@@ -705,7 +709,7 @@ export function AuthModal() {
                         <button
                           type="button"
                           onClick={() => setAuthModalOpen('forgot')}
-                          className="text-xs text-[#B9AEFF] hover:text-white transition-colors"
+                          className="text-xs text-zinc-300 hover:text-white transition-colors"
                         >
                           {t('auth.forgotLink')}
                         </button>
@@ -720,7 +724,7 @@ export function AuthModal() {
                           value={password}
                           onChange={(e) => setPassword(e.target.value)}
                           placeholder="••••••••"
-                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                         />
                         <button
                           type="button"
@@ -745,7 +749,7 @@ export function AuthModal() {
                       type="submit"
                       disabled={busy}
                       data-testid="auth-login-submit"
-                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold vybe-adaptive-accent disabled:opacity-60 transition-colors"
                     >
                       {busy ? t('common.loading') : t('auth.logIn')}
                     </button>
@@ -755,7 +759,7 @@ export function AuthModal() {
                       <button
                         type="button"
                         onClick={() => setAuthModalOpen('signup')}
-                        className="text-white font-medium hover:text-[#B9AEFF] underline underline-offset-4 transition-colors"
+                        className="text-white font-medium hover:text-zinc-200 underline underline-offset-4 transition-colors"
                       >
                         {t('auth.signUp')}
                       </button>
@@ -784,7 +788,7 @@ export function AuthModal() {
                           value={displayName}
                           onChange={(e) => setDisplayName(e.target.value)}
                           placeholder={isEs ? 'Tu nombre' : 'Alex Rivera'}
-                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                         />
                       </div>
                     </div>
@@ -806,7 +810,7 @@ export function AuthModal() {
                           value={email}
                           onChange={(e) => setEmail(e.target.value)}
                           placeholder={t('auth.emailPlaceholder')}
-                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                         />
                       </div>
                     </div>
@@ -831,7 +835,7 @@ export function AuthModal() {
                           placeholder={
                             isEs ? 'Mínimo 8 caracteres' : 'Minimum 8 characters'
                           }
-                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                          className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                         />
                         <button
                           type="button"
@@ -871,7 +875,7 @@ export function AuthModal() {
                       type="submit"
                       disabled={busy}
                       data-testid="auth-signup-submit"
-                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
+                      className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold vybe-adaptive-accent disabled:opacity-60 transition-colors"
                     >
                       {busy ? t('common.loading') : t('auth.signUp')}
                     </button>
@@ -881,7 +885,7 @@ export function AuthModal() {
                       <button
                         type="button"
                         onClick={() => setAuthModalOpen('login')}
-                        className="text-white font-medium hover:text-[#B9AEFF] underline underline-offset-4 transition-colors"
+                        className="text-white font-medium hover:text-zinc-200 underline underline-offset-4 transition-colors"
                       >
                         {t('auth.logIn')}
                       </button>
@@ -910,7 +914,7 @@ export function AuthModal() {
                               value={email}
                               onChange={(e) => setEmail(e.target.value)}
                               placeholder={t('auth.emailPlaceholder')}
-                              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                              className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                             />
                           </div>
                         </div>
@@ -918,7 +922,7 @@ export function AuthModal() {
                         <button
                           type="submit"
                           disabled={busy}
-                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
+                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold vybe-adaptive-accent disabled:opacity-60 transition-colors"
                         >
                           {busy ? t('common.loading') : t('auth.sendResetBtn')}
                         </button>
@@ -926,8 +930,8 @@ export function AuthModal() {
                     ) : (
                       <form onSubmit={handleResetConfirmSubmit} className="space-y-4">
                         {forgotStatusMsg && (
-                          <div className="flex items-start gap-2.5 rounded-xl bg-[#4A3BD1]/12 border border-[#4A3BD1]/35 px-3.5 py-2.5 text-xs text-zinc-200 leading-relaxed">
-                            <CheckCircle2 className="w-4 h-4 text-[#B9AEFF] shrink-0 mt-0.5" />
+                          <div className="flex items-start gap-2.5 rounded-xl vybe-adaptive-subtle border px-3.5 py-2.5 text-xs text-zinc-200 leading-relaxed">
+                            <CheckCircle2 className="w-4 h-4 vybe-adaptive-text shrink-0 mt-0.5" />
                             <span>{forgotStatusMsg}</span>
                           </div>
                         )}
@@ -938,7 +942,7 @@ export function AuthModal() {
                             onClick={() => setRecoveryMethod('key')}
                             className={`py-2 px-2 rounded-lg text-xs font-medium transition-colors truncate ${
                               recoveryMethod === 'key'
-                                ? 'bg-[#4A3BD1] text-white shadow'
+                                ? 'vybe-adaptive-selected'
                                 : 'text-zinc-300 hover:text-white'
                             }`}
                           >
@@ -949,7 +953,7 @@ export function AuthModal() {
                             onClick={() => setRecoveryMethod('token')}
                             className={`py-2 px-2 rounded-lg text-xs font-medium transition-colors truncate ${
                               recoveryMethod === 'token'
-                                ? 'bg-[#4A3BD1] text-white shadow'
+                                ? 'vybe-adaptive-selected'
                                 : 'text-zinc-300 hover:text-white'
                             }`}
                           >
@@ -972,7 +976,7 @@ export function AuthModal() {
                               value={email}
                               onChange={(e) => setEmail(e.target.value)}
                               placeholder={t('auth.emailPlaceholder')}
-                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                             />
                           </div>
                         )}
@@ -994,7 +998,7 @@ export function AuthModal() {
                                 value={recoveryKeyInput}
                                 onChange={(e) => setRecoveryKeyInput(e.target.value)}
                                 placeholder="VYBE-XXXX-XXXX-XXXX-XXXX"
-                                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                                className="w-full min-h-[44px] pl-10 pr-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                               />
                             </div>
                           </div>
@@ -1017,7 +1021,7 @@ export function AuthModal() {
                                   ? t('auth.pasteEmailCodePlaceholder')
                                   : t('auth.pasteTokenPlaceholder')
                               }
-                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                              className="w-full min-h-[44px] px-3.5 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm font-mono text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                             />
                           </div>
                         )}
@@ -1042,7 +1046,7 @@ export function AuthModal() {
                               placeholder={
                                 isEs ? 'Mínimo 8 caracteres' : 'Minimum 8 characters'
                               }
-                              className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#4A3BD1] transition-colors"
+                              className="w-full min-h-[44px] pl-10 pr-10 py-2.5 rounded-xl bg-white/[0.05] border border-white/12 text-base sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/40 transition-colors"
                             />
                             <button
                               type="button"
@@ -1062,7 +1066,7 @@ export function AuthModal() {
                         <button
                           type="submit"
                           disabled={busy}
-                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-60 text-white shadow-[0_8px_28px_rgba(74,59,209,0.48)] transition-colors"
+                          className="w-full min-h-[44px] py-2.5 px-4 rounded-xl text-sm font-semibold vybe-adaptive-accent disabled:opacity-60 transition-colors"
                         >
                           {busy ? t('common.loading') : t('auth.confirmResetBtn')}
                         </button>

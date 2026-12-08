@@ -56,7 +56,7 @@ export function VybeLogo({
           onError={() => setImgFailed(true)}
           className={`${SIZE_CLASSES[size]} object-contain shrink-0 pointer-events-none select-none ${
             glow
-              ? 'drop-shadow-[0_0_16px_rgba(121,105,245,0.45)]'
+              ? 'drop-shadow-[0_0_16px_rgba(var(--vybe-glow),0.48)]'
               : ''
           } ${imgClassName}`}
         />
@@ -68,9 +68,9 @@ export function VybeLogo({
         >
           <defs>
             <linearGradient id="vybeFallbackGrad" x1="0" y1="0" x2="1" y2="1">
-              <stop offset="0%" stopColor="#F8F7FF" />
-              <stop offset="55%" stopColor="#B9AEFF" />
-              <stop offset="100%" stopColor="#4A3BD1" />
+              <stop offset="0%" stopColor="#FFFFFF" />
+              <stop offset="55%" stopColor="#E2E8F0" />
+              <stop offset="100%" stopColor="#94A3B8" />
             </linearGradient>
           </defs>
           <path
@@ -88,7 +88,7 @@ export function VybeLogo({
             ry="9"
             transform="rotate(-16 32 33)"
             fill="none"
-            stroke="#7969F5"
+            stroke="#CBD5E1"
             strokeWidth="2.4"
           />
         </svg>

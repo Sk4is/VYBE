@@ -443,9 +443,23 @@ export function lerpRgb(a: RGBTuple, b: RGBTuple, t: number): RGBTuple {
 export interface MusicAdaptiveThemeTokens {
   accentRgb: RGBTuple;
   primaryRgb: RGBTuple;
+  accentPrimaryRgb: RGBTuple;
+  accentTextRgb: RGBTuple;
   accent: string;
   accentSoft: string;
   accentContrast: '#0A0C12' | '#F8FAFC';
+  accentPrimary: string;
+  accentHover: string;
+  accentPressed: string;
+  accentSubtle: string;
+  accentForeground: '#0A0C12' | '#F8FAFC';
+  accentText: string;
+  accentBorder: string;
+  selectedBackground: string;
+  selectedForeground: '#0A0C12' | '#F8FAFC';
+  glassSurface: string;
+  glassBorder: string;
+  focusRing: string;
   surface: string;
   surfaceElevated: string;
   border: string;
@@ -455,6 +469,26 @@ export interface MusicAdaptiveThemeTokens {
   progressInactive: string;
 }
 
+function tuneRgbContrastWithInk(
+  hue: number,
+  sat: number,
+  startLum: number,
+  ink: RGBTuple,
+  minContrast: number,
+  direction: 'up' | 'down'
+): RGBTuple {
+  let lum = startLum;
+  let candidate = hslToRgb(hue, sat, lum);
+  for (let i = 0; i < 18; i++) {
+    if (contrastRatioRgb(candidate, ink) >= minContrast) {
+      return candidate;
+    }
+    lum = direction === 'up' ? Math.min(0.92, lum + 0.03) : Math.max(0.18, lum - 0.025);
+    candidate = hslToRgb(hue, sat, lum);
+  }
+  return candidate;
+}
+
 export function computeMusicAdaptiveTheme(
   palette: ThemePalette
 ): MusicAdaptiveThemeTokens {
@@ -462,12 +496,137 @@ export function computeMusicAdaptiveTheme(
   const primaryRgb = palette.primary;
   const deepRgb = palette.deep ?? [10, 12, 18];
   const secRgb = palette.secondary ?? [26, 30, 42];
+  const bgRefRgb = lerpRgb(deepRgb, secRgb, 0.55);
+  const darkSurfaceRef: RGBTuple = [14, 16, 24];
+
+  const [ah, as] = rgbToHsl(accentRgb[0], accentRgb[1], accentRgb[2]);
+  const [ph, ps] = rgbToHsl(primaryRgb[0], primaryRgb[1], primaryRgb[2]);
+  const isMonochrome = as < 0.16 && ps < 0.16;
+
+  const darkInk: RGBTuple = [10, 12, 18];
+  const lightInk: RGBTuple = [248, 250, 252];
+
+  let accentPrimaryRgb: RGBTuple;
+  let accentHoverRgb: RGBTuple;
+  let accentPressedRgb: RGBTuple;
+  let accentForeground: '#0A0C12' | '#F8FAFC';
+  let accentTextRgb: RGBTuple;
+
+  if (isMonochrome) {
+    // Neutral crisp white glass treatment for monochrome / white / obsidian artwork
+    accentPrimaryRgb = [241, 245, 249];
+    accentHoverRgb = [255, 255, 255];
+    accentPressedRgb = [218, 224, 234];
+    accentForeground = '#0A0C12';
+    accentTextRgb = [241, 245, 249];
+  } else {
+    const useHue = as >= 0.18 ? ah : ph;
+    const hueDeg = ((useHue * 360) % 360 + 360) % 360;
+    const calibratedSat = Math.max(0.54, Math.min(0.88, Math.max(as, ps)));
+
+    // Yellow, gold, lime, mint, and cyan hues stay vivid and clean with dark ink on a bright fill
+    const prefersBrightWithDarkInk = hueDeg >= 40 && hueDeg <= 198;
+
+    const brightFill = tuneRgbContrastWithInk(
+      useHue,
+      Math.min(0.9, calibratedSat),
+      hueDeg >= 45 && hueDeg <= 72 ? 0.62 : 0.64,
+      darkInk,
+      6.0,
+      'up'
+    );
+    const deepFill = tuneRgbContrastWithInk(
+      useHue,
+      Math.min(0.84, calibratedSat),
+      0.44,
+      lightInk,
+      4.75,
+      'down'
+    );
+
+    const deepVsBg = contrastRatioRgb(deepFill, bgRefRgb);
+    const brightVsBg = contrastRatioRgb(brightFill, bgRefRgb);
+
+    if (prefersBrightWithDarkInk || deepVsBg < 2.2) {
+      accentPrimaryRgb = brightFill;
+      accentForeground = '#0A0C12';
+      const [, bs, bl] = rgbToHsl(
+        accentPrimaryRgb[0],
+        accentPrimaryRgb[1],
+        accentPrimaryRgb[2]
+      );
+      accentHoverRgb = tuneRgbContrastWithInk(
+        useHue,
+        bs,
+        Math.min(0.9, bl + 0.06),
+        darkInk,
+        6.0,
+        'up'
+      );
+      accentPressedRgb = tuneRgbContrastWithInk(
+        useHue,
+        bs,
+        Math.max(0.52, bl - 0.06),
+        darkInk,
+        4.6,
+        'up'
+      );
+      // Fallback to high-contrast neutral ink/surface if bright chromatic fill lacks bg separation
+      if (brightVsBg < 2.6) {
+        if (relativeLuminanceRgb(bgRefRgb) > 0.35) {
+          accentPrimaryRgb = [15, 23, 42];
+          accentHoverRgb = [30, 41, 59];
+          accentPressedRgb = [2, 6, 23];
+          accentForeground = '#F8FAFC';
+        } else {
+          accentPrimaryRgb = [241, 245, 249];
+          accentHoverRgb = [255, 255, 255];
+          accentPressedRgb = [218, 224, 234];
+          accentForeground = '#0A0C12';
+        }
+      }
+    } else {
+      accentPrimaryRgb = deepFill;
+      accentForeground = '#F8FAFC';
+      const [, ds, dl] = rgbToHsl(
+        accentPrimaryRgb[0],
+        accentPrimaryRgb[1],
+        accentPrimaryRgb[2]
+      );
+      accentHoverRgb = tuneRgbContrastWithInk(
+        useHue,
+        Math.min(0.88, ds + 0.04),
+        Math.min(0.52, dl + 0.045),
+        lightInk,
+        4.55,
+        'down'
+      );
+      accentPressedRgb = tuneRgbContrastWithInk(
+        useHue,
+        ds,
+        Math.max(0.24, dl - 0.05),
+        lightInk,
+        5.2,
+        'down'
+      );
+    }
+
+    // Readable tinted accent text/icon color guaranteed >= 5.2:1 against dark glass
+    accentTextRgb = tuneRgbContrastWithInk(
+      useHue,
+      Math.max(0.42, Math.min(0.88, calibratedSat * 0.92)),
+      0.74,
+      darkSurfaceRef,
+      5.2,
+      'up'
+    );
+  }
 
   // Ensure secondary readable text stays bright and harmonious on dark glass
   const softSecRgb: RGBTuple = [
-    clampByte(accentRgb[0] * 0.45 + 140),
-    clampByte(accentRgb[1] * 0.45 + 140),
-    clampByte(accentRgb[2] * 0.45 + 142),
+    clampByte(accentTextRgb[0] * 0.42 + 148),
+    clampByte(accentTextRgb[1] * 0.42 + 148),
+    clampByte(accentTextRgb[2] * 0.42 + 150),
   ];
 
   const accentContrast = pickAccessibleContrastHex(accentRgb);
@@ -475,15 +634,29 @@ export function computeMusicAdaptiveTheme(
   return {
     accentRgb,
     primaryRgb,
+    accentPrimaryRgb,
+    accentTextRgb,
     accent: `rgb(${accentRgb.join(', ')})`,
-    accentSoft: `rgba(${accentRgb.join(', ')}, 0.18)`,
+    accentSoft: `rgba(${accentTextRgb.join(', ')}, 0.16)`,
     accentContrast,
+    accentPrimary: `rgb(${accentPrimaryRgb.join(', ')})`,
+    accentHover: `rgb(${accentHoverRgb.join(', ')})`,
+    accentPressed: `rgb(${accentPressedRgb.join(', ')})`,
+    accentSubtle: `rgba(${accentTextRgb.join(', ')}, 0.16)`,
+    accentForeground,
+    accentText: `rgb(${accentTextRgb.join(', ')})`,
+    accentBorder: `rgba(${accentTextRgb.join(', ')}, 0.34)`,
+    selectedBackground: `rgb(${accentPrimaryRgb.join(', ')})`,
+    selectedForeground: accentForeground,
+    glassSurface: `rgba(${secRgb.join(', ')}, 0.56)`,
+    glassBorder: `rgba(${accentTextRgb.join(', ')}, 0.24)`,
+    focusRing: `rgba(${accentTextRgb.join(', ')}, 0.65)`,
     surface: `rgba(${deepRgb.join(', ')}, 0.64)`,
     surfaceElevated: `rgba(${secRgb.join(', ')}, 0.74)`,
-    border: `rgba(${accentRgb.join(', ')}, 0.22)`,
+    border: `rgba(${accentTextRgb.join(', ')}, 0.22)`,
     textPrimary: '#F8FAFC',
-    textSecondary: `rgba(${softSecRgb.join(', ')}, 0.8)`,
-    progressActive: `rgb(${accentRgb.join(', ')})`,
+    textSecondary: `rgba(${softSecRgb.join(', ')}, 0.84)`,
+    progressActive: `rgb(${accentTextRgb.join(', ')})`,
     progressInactive: 'rgba(255, 255, 255, 0.16)',
   };
 }
@@ -501,6 +674,21 @@ export function applyPaletteToCssVars(palette: ThemePalette): void {
   );
 
   const musicTheme = computeMusicAdaptiveTheme(palette);
+  root.style.setProperty('--vybe-accent-primary-rgb', musicTheme.accentPrimaryRgb.join(', '));
+  root.style.setProperty('--vybe-accent-text-rgb', musicTheme.accentTextRgb.join(', '));
+  root.style.setProperty('--vybe-accent-primary', musicTheme.accentPrimary);
+  root.style.setProperty('--vybe-accent-hover', musicTheme.accentHover);
+  root.style.setProperty('--vybe-accent-pressed', musicTheme.accentPressed);
+  root.style.setProperty('--vybe-accent-subtle', musicTheme.accentSubtle);
+  root.style.setProperty('--vybe-accent-foreground', musicTheme.accentForeground);
+  root.style.setProperty('--vybe-accent-text', musicTheme.accentText);
+  root.style.setProperty('--vybe-accent-border', musicTheme.accentBorder);
+  root.style.setProperty('--vybe-selected-bg', musicTheme.selectedBackground);
+  root.style.setProperty('--vybe-selected-fg', musicTheme.selectedForeground);
+  root.style.setProperty('--vybe-glass-surface', musicTheme.glassSurface);
+  root.style.setProperty('--vybe-glass-border', musicTheme.glassBorder);
+  root.style.setProperty('--vybe-focus-ring', musicTheme.focusRing);
+
   root.style.setProperty('--music-accent-rgb', musicTheme.accentRgb.join(', '));
   root.style.setProperty('--music-primary-rgb', musicTheme.primaryRgb.join(', '));
   root.style.setProperty('--music-accent', musicTheme.accent);

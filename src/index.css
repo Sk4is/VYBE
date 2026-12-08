@@ -8,17 +8,32 @@
     --vybe-glow: 136, 152, 178;
     --vybe-deep: 10, 12, 18;
 
+    --vybe-accent-primary-rgb: 241, 245, 249;
+    --vybe-accent-text-rgb: 241, 245, 249;
+    --vybe-accent-primary: rgb(241, 245, 249);
+    --vybe-accent-hover: rgb(255, 255, 255);
+    --vybe-accent-pressed: rgb(218, 224, 234);
+    --vybe-accent-subtle: rgba(241, 245, 249, 0.16);
+    --vybe-accent-foreground: #0a0c12;
+    --vybe-accent-text: rgb(241, 245, 249);
+    --vybe-accent-border: rgba(241, 245, 249, 0.34);
+    --vybe-selected-bg: rgb(241, 245, 249);
+    --vybe-selected-fg: #0a0c12;
+    --vybe-glass-surface: rgba(28, 32, 44, 0.56);
+    --vybe-glass-border: rgba(241, 245, 249, 0.24);
+    --vybe-focus-ring: rgba(241, 245, 249, 0.65);
+
     --music-accent-rgb: 212, 220, 234;
     --music-primary-rgb: 118, 132, 156;
     --music-accent: rgb(212, 220, 234);
-    --music-accent-soft: rgba(212, 220, 234, 0.18);
+    --music-accent-soft: rgba(241, 245, 249, 0.16);
     --music-accent-contrast: #0a0c12;
     --music-surface: rgba(10, 12, 18, 0.64);
     --music-surface-elevated: rgba(28, 32, 44, 0.74);
-    --music-border: rgba(212, 220, 234, 0.22);
+    --music-border: rgba(241, 245, 249, 0.22);
     --music-text-primary: #f8fafc;
-    --music-text-secondary: rgba(226, 232, 240, 0.8);
-    --music-progress-active: rgb(212, 220, 234);
+    --music-text-secondary: rgba(226, 232, 240, 0.84);
+    --music-progress-active: rgb(241, 245, 249);
     --music-progress-inactive: rgba(255, 255, 255, 0.16);
 
     --font-display: 'Outfit', system-ui, sans-serif;
@@ -693,3 +708,66 @@ input[type='range'].vybe-slider:hover::-webkit-slider-thumb {
     opacity: 0 !important;
   }
 }
+
+/* Global Adaptive Theme Semantic Primitives & Smooth Artwork Transitions */
+.vybe-adaptive-accent {
+  background-color: var(--vybe-accent-primary);
+  color: var(--vybe-accent-foreground);
+  border-color: var(--vybe-accent-border);
+  box-shadow: 0 10px 28px -8px rgba(var(--vybe-accent-primary-rgb), 0.45);
+  transition:
+    background-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    transform 180ms ease;
+}
+
+.vybe-adaptive-accent:hover:not(:disabled) {
+  background-color: var(--vybe-accent-hover);
+}
+
+.vybe-adaptive-accent:active:not(:disabled) {
+  background-color: var(--vybe-accent-pressed);
+}
+
+.vybe-adaptive-selected {
+  background-color: var(--vybe-selected-bg);
+  color: var(--vybe-selected-fg);
+  border-color: transparent;
+  box-shadow: 0 8px 22px -6px rgba(var(--vybe-accent-primary-rgb), 0.42);
+  transition:
+    background-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    box-shadow 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vybe-adaptive-subtle {
+  background-color: var(--vybe-accent-subtle);
+  color: var(--vybe-accent-text);
+  border-color: var(--vybe-accent-border);
+  transition:
+    background-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    color 320ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vybe-adaptive-text {
+  color: var(--vybe-accent-text);
+  transition: color 360ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vybe-adaptive-surface {
+  background-color: var(--vybe-glass-surface);
+  border-color: var(--vybe-glass-border);
+  transition:
+    background-color 420ms cubic-bezier(0.22, 1, 0.36, 1),
+    border-color 420ms cubic-bezier(0.22, 1, 0.36, 1);
+}
+
+.vybe-adaptive-ring:focus-visible {
+  outline: none;
+  box-shadow: 0 0 0 2px var(--vybe-focus-ring);
+}
+

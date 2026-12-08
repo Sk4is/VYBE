@@ -59,7 +59,7 @@ const REACTION_BUTTONS: Array<{
   { kind: 'heart', icon: Heart, accent: 'text-rose-400' },
   { kind: 'fire', icon: Flame, accent: 'text-orange-400' },
   { kind: 'star', icon: Star, accent: 'text-amber-300' },
-  { kind: 'music', icon: Music2, accent: 'text-[#B9AEFF]' },
+  { kind: 'music', icon: Music2, accent: 'vybe-adaptive-text' },
   { kind: 'glow', icon: Sparkles, accent: 'text-sky-300' },
 ];
 
@@ -886,14 +886,14 @@ export function RoomsView() {
       <div className="w-full h-full overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(4.75rem,calc(env(safe-area-inset-top,0px)+4.5rem))] pb-40 sm:pb-44">
         <div className="max-w-5xl mx-auto space-y-7">
           <div className="space-y-1.5">
-            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#B9AEFF]">
+            <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] vybe-adaptive-text">
               <Radio className="w-3.5 h-3.5" />
               <span>{t('rooms.badge')}</span>
             </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#F8F7FF]">
+            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-white">
               {t('rooms.title')}
             </h1>
-            <p className="text-xs sm:text-sm text-[#B9AEFF]/75 max-w-2xl">
+            <p className="text-xs sm:text-sm text-zinc-300 max-w-2xl">
               {t('rooms.subtitle')}
             </p>
           </div>
@@ -918,8 +918,8 @@ export function RoomsView() {
               className="rounded-3xl vybe-glass-floating border border-white/12 p-5 sm:p-6 space-y-4"
             >
               <div className="flex items-center gap-2.5">
-                <div className="w-9 h-9 rounded-xl bg-[#4A3BD1]/30 border border-[#7969F5]/40 flex items-center justify-center">
-                  <Sparkles className="w-4 h-4 text-[#B9AEFF]" />
+                <div className="w-9 h-9 rounded-xl vybe-adaptive-subtle border flex items-center justify-center">
+                  <Sparkles className="w-4 h-4" />
                 </div>
                 <h2 className="font-display text-lg font-semibold text-white">
                   {t('rooms.createTitle')}
@@ -936,7 +936,7 @@ export function RoomsView() {
                   value={newRoomTitle}
                   onChange={(e) => setNewRoomTitle(e.target.value)}
                   placeholder={t('rooms.roomNamePlaceholder')}
-                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-black/35 border border-white/15 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#7969F5]"
+                  className="w-full min-h-[42px] px-3.5 py-2 rounded-xl bg-black/35 border border-white/15 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/50 vybe-adaptive-ring"
                 />
               </div>
 
@@ -947,7 +947,8 @@ export function RoomsView() {
                     type="checkbox"
                     checked={optHostControls}
                     onChange={(e) => setOptHostControls(e.target.checked)}
-                    className="accent-[#4A3BD1] w-4 h-4"
+                    style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                    className="w-4 h-4"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
@@ -956,7 +957,8 @@ export function RoomsView() {
                     type="checkbox"
                     checked={optEveryoneSuggest}
                     onChange={(e) => setOptEveryoneSuggest(e.target.checked)}
-                    className="accent-[#4A3BD1] w-4 h-4"
+                    style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                    className="w-4 h-4"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
@@ -965,7 +967,8 @@ export function RoomsView() {
                     type="checkbox"
                     checked={optEveryoneReorder}
                     onChange={(e) => setOptEveryoneReorder(e.target.checked)}
-                    className="accent-[#4A3BD1] w-4 h-4"
+                    style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                    className="w-4 h-4"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
@@ -974,11 +977,12 @@ export function RoomsView() {
                     type="checkbox"
                     checked={optVoting}
                     onChange={(e) => setOptVoting(e.target.checked)}
-                    className="accent-[#4A3BD1] w-4 h-4"
+                    style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                    className="w-4 h-4"
                   />
                 </label>
                 {currentTrack && (
-                  <label className="flex items-center justify-between gap-3 py-1 cursor-pointer text-[#B9AEFF]">
+                  <label className="flex items-center justify-between gap-3 py-1 cursor-pointer vybe-adaptive-text">
                     <span className="truncate">
                       + {currentTrack.title} — {currentTrack.artistName}
                     </span>
@@ -986,7 +990,8 @@ export function RoomsView() {
                       type="checkbox"
                       checked={includeCurrentTrack}
                       onChange={(e) => setIncludeCurrentTrack(e.target.checked)}
-                      className="accent-[#4A3BD1] w-4 h-4 shrink-0"
+                      style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                      className="w-4 h-4 shrink-0"
                     />
                   </label>
                 )}
@@ -995,7 +1000,7 @@ export function RoomsView() {
               <button
                 type="submit"
                 disabled={creatingRoom}
-                className="w-full min-h-[44px] rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-55 text-white text-sm font-semibold flex items-center justify-center gap-2 transition-colors"
+                className="w-full min-h-[44px] rounded-xl vybe-adaptive-accent disabled:opacity-55 text-sm font-semibold flex items-center justify-center gap-2"
               >
                 {creatingRoom ? (
                   <Loader2 className="w-4 h-4 animate-spin" />
@@ -1014,7 +1019,7 @@ export function RoomsView() {
               >
                 <div className="flex items-center gap-2.5">
                   <div className="w-9 h-9 rounded-xl bg-white/10 border border-white/15 flex items-center justify-center">
-                    <Link2 className="w-4 h-4 text-[#B9AEFF]" />
+                    <Link2 className="w-4 h-4 vybe-adaptive-text" />
                   </div>
                   <h2 className="font-display text-lg font-semibold text-white">
                     {t('rooms.joinTitle')}
@@ -1029,7 +1034,7 @@ export function RoomsView() {
                       setInviteInput(e.target.value.toUpperCase())
                     }
                     placeholder={t('rooms.inviteCodePlaceholder')}
-                    className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-black/35 border border-white/15 text-sm font-mono tracking-wider text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#7969F5]"
+                    className="flex-1 min-h-[44px] px-3.5 py-2 rounded-xl bg-black/35 border border-white/15 text-sm font-mono tracking-wider text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/50 vybe-adaptive-ring"
                   />
                   <button
                     type="submit"
@@ -1047,7 +1052,7 @@ export function RoomsView() {
               <div className="rounded-3xl vybe-glass-subtle border border-white/10 p-5 space-y-3">
                 <div className="flex items-center justify-between gap-2">
                   <h3 className="font-display text-sm font-semibold text-white flex items-center gap-2">
-                    <Users className="w-4 h-4 text-[#B9AEFF]" />
+                    <Users className="w-4 h-4 vybe-adaptive-text" />
                     <span>{t('rooms.yourRoomsTitle')}</span>
                   </h3>
                   <button
@@ -1081,7 +1086,7 @@ export function RoomsView() {
                               {rm.title}
                             </p>
                             {rm.isHost && (
-                              <span className="text-[10px] px-2 py-0.5 rounded-md bg-[#4A3BD1]/35 text-[#B9AEFF] font-semibold">
+                              <span className="text-[10px] px-2 py-0.5 rounded-md vybe-adaptive-subtle border font-semibold">
                                 {t('rooms.hostBadge')}
                               </span>
                             )}
@@ -1093,7 +1098,7 @@ export function RoomsView() {
                             })}
                           </p>
                         </div>
-                        <span className="text-xs font-semibold text-[#B9AEFF] shrink-0">
+                        <span className="text-xs font-semibold vybe-adaptive-text shrink-0">
                           {t('rooms.joinBtn')}
                         </span>
                       </button>
@@ -1166,7 +1171,7 @@ export function RoomsView() {
             <button
               type="button"
               onClick={() => setVisualMode('cinema')}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+              className="min-h-[38px] px-3 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold flex items-center gap-1.5"
             >
               <Clapperboard className="w-3.5 h-3.5" />
               <span>{t('rooms.localCinemaBtn')}</span>
@@ -1221,7 +1226,8 @@ export function RoomsView() {
                     hostControlsPlayback: e.target.checked,
                   })
                 }
-                className="accent-[#4A3BD1] w-4 h-4"
+                style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                className="w-4 h-4"
               />
             </label>
             <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] cursor-pointer">
@@ -1234,7 +1240,8 @@ export function RoomsView() {
                     allowEveryoneSuggest: e.target.checked,
                   })
                 }
-                className="accent-[#4A3BD1] w-4 h-4"
+                style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                className="w-4 h-4"
               />
             </label>
             <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] cursor-pointer">
@@ -1247,7 +1254,8 @@ export function RoomsView() {
                     allowEveryoneReorder: e.target.checked,
                   })
                 }
-                className="accent-[#4A3BD1] w-4 h-4"
+                style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                className="w-4 h-4"
               />
             </label>
             <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] cursor-pointer">
@@ -1260,7 +1268,8 @@ export function RoomsView() {
                     votingEnabled: e.target.checked,
                   })
                 }
-                className="accent-[#4A3BD1] w-4 h-4"
+                style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                className="w-4 h-4"
               />
             </label>
           </div>
@@ -1281,7 +1290,7 @@ export function RoomsView() {
               <button
                 type="button"
                 onClick={() => void handleConnectSpotify()}
-                className="min-h-[38px] px-4 py-1.5 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-xs font-semibold text-white shrink-0 transition-colors"
+                className="min-h-[38px] px-4 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold shrink-0"
               >
                 {t('nav.connectSpotify')}
               </button>
@@ -1353,7 +1362,7 @@ export function RoomsView() {
                   <p className="font-display text-base sm:text-lg font-bold text-white truncate">
                     {roomTrack?.title || t('player.noTrackSelected')}
                   </p>
-                  <p className="text-xs sm:text-sm text-[#B9AEFF] truncate">
+                  <p className="text-xs sm:text-sm vybe-adaptive-text truncate">
                     {roomTrack?.artistName || activeRoom.title}
                   </p>
                   {roomTrack && roomTrackDurationMs > 0 && (
@@ -1373,7 +1382,7 @@ export function RoomsView() {
                       type="button"
                       onClick={() => void handleRoomTogglePlay()}
                       disabled={!roomTrack && !currentTrack}
-                      className="min-h-[40px] px-4 py-1.5 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-45 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                      className="min-h-[40px] px-4 py-1.5 rounded-xl vybe-adaptive-accent disabled:opacity-45 text-xs font-semibold flex items-center gap-1.5"
                     >
                       {activeRoom.playback.isPlaying ? (
                         <Pause className="w-4 h-4 fill-current" />
@@ -1441,7 +1450,7 @@ export function RoomsView() {
             <div className="rounded-3xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
               <h2 className="font-display text-sm font-semibold text-white flex items-center justify-between">
                 <span className="flex items-center gap-2">
-                  <Users className="w-4 h-4 text-[#B9AEFF]" />
+                  <Users className="w-4 h-4 vybe-adaptive-text" />
                   <span>
                     {t('rooms.participantsCount', {
                       count: activeRoom.participants.length,
@@ -1466,7 +1475,7 @@ export function RoomsView() {
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
-                          style={{ backgroundColor: p.avatarColor || '#4A3BD1' }}
+                          style={{ backgroundColor: p.avatarColor || '#334155' }}
                           className="w-8 h-8 rounded-full flex items-center justify-center text-xs font-bold text-white shrink-0 overflow-hidden"
                         >
                           {p.avatarUpdatedAt > 0 ? (
@@ -1557,7 +1566,7 @@ export function RoomsView() {
                             onClick={() => void handleVoteQueueItem(item.id)}
                             className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-semibold tabular-nums flex items-center gap-1 transition-colors ${
                               item.votedByMe
-                                ? 'bg-[#4A3BD1]/35 border-[#7969F5]/60 text-white'
+                                ? 'vybe-adaptive-subtle'
                                 : 'bg-white/[0.05] border-white/10 text-zinc-300 hover:bg-white/12'
                             }`}
                           >
@@ -1571,7 +1580,7 @@ export function RoomsView() {
                             type="button"
                             onClick={() => void handlePlayQueueItem(item)}
                             aria-label={t('common.play')}
-                            className="min-w-[34px] min-h-[34px] rounded-xl bg-white/10 hover:bg-[#4A3BD1] text-white flex items-center justify-center transition-colors"
+                            className="min-w-[34px] min-h-[34px] rounded-xl bg-white/10 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
                           >
                             <Play className="w-3.5 h-3.5 fill-current" />
                           </button>
@@ -1628,9 +1637,9 @@ export function RoomsView() {
                     <button
                       type="button"
                       onClick={() => setAddTab('search')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
                         addTab === 'search'
-                          ? 'bg-[#4A3BD1] text-white'
+                          ? 'vybe-adaptive-selected'
                           : 'text-zinc-300 hover:text-white'
                       }`}
                     >
@@ -1640,9 +1649,9 @@ export function RoomsView() {
                     <button
                       type="button"
                       onClick={() => setAddTab('moods')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-colors ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
                         addTab === 'moods'
-                          ? 'bg-[#4A3BD1] text-white'
+                          ? 'vybe-adaptive-selected'
                           : 'text-zinc-300 hover:text-white'
                       }`}
                     >
@@ -1663,12 +1672,12 @@ export function RoomsView() {
                         value={searchQuery}
                         onChange={(e) => setSearchQuery(e.target.value)}
                         placeholder={t('rooms.searchPlaceholder')}
-                        className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-black/35 border border-white/15 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-[#7969F5]"
+                        className="flex-1 min-h-[42px] px-3.5 py-2 rounded-xl bg-black/35 border border-white/15 text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/50 vybe-adaptive-ring"
                       />
                       <button
                         type="submit"
                         disabled={searching || !searchQuery.trim()}
-                        className="min-h-[42px] px-4 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-45 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+                        className="min-h-[42px] px-4 rounded-xl vybe-adaptive-accent disabled:opacity-45 text-xs font-semibold flex items-center gap-1.5"
                       >
                         {searching ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -1703,7 +1712,7 @@ export function RoomsView() {
                               type="button"
                               disabled={addingTrackId === tr.id}
                               onClick={() => void handleAddToRoomQueue(tr)}
-                              className="min-h-[34px] px-3 py-1 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-50 text-xs font-semibold text-white flex items-center gap-1 shrink-0 transition-colors"
+                              className="min-h-[34px] px-3 py-1 rounded-xl vybe-adaptive-accent disabled:opacity-50 text-xs font-semibold flex items-center gap-1 shrink-0"
                             >
                               <Plus className="w-3.5 h-3.5" />
                               <span>{t('playlist.addBtn')}</span>

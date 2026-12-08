@@ -1913,6 +1913,46 @@ export const EN_TRANSLATIONS = {
   'player.repeatModeOneBadge': 'One',
   'player.repeatModeAllBadge': 'All',
   'player.repeatModeOffBadge': 'Off',
+
+  // Singular/Plural, Errors, Local Media & Accessibility
+  'library.likedSongsCountLabel': '{count} liked songs',
+  'replay.albumsCount': '{count} albums',
+  'replay.artistsCount': '{count} artists',
+  'replay.uniqueTracksCount': '{count} unique songs',
+  'replay.discoveredArtistsCount': '{count} new artists discovered',
+  'replay.playsFullCount': '{count} completed & active plays',
+  'playlist.searchFailed': 'Spotify song search failed.',
+  'playlist.loadMoreFailed': 'Could not load additional songs.',
+  'playlist.addSongFailed': 'Failed to add song to this playlist.',
+  'playlist.addSpotifyFailed': 'Could not add track to Spotify playlist.',
+  'playlist.coverAlt': 'Playlist cover',
+  'playlist.coverLoadError': 'Unable to load the selected image.',
+  'playlist.coverProcessError': 'Could not process cover artwork.',
+  'playlist.saveFailed': 'Unable to save playlist changes.',
+  'playlist.untitled': 'Untitled Playlist',
+  'rooms.loadError': 'Could not load listening rooms.',
+  'rooms.invalidInvite': 'Invalid room invite.',
+  'rooms.joinError': 'Could not join listening room.',
+  'rooms.createError': 'Could not create room.',
+  'rooms.addTrackError': 'Could not add track to room.',
+  'hub.searchError': 'Unable to search Spotify right now.',
+  'playback.artworkAlt': '{album} artwork',
+  'playback.openTrackAria': 'Open {title}',
+  'playback.inspectTrackAria': 'Inspect {title}',
+  'playback.errTransferDevice': 'Unable to transfer playback to selected Spotify device.',
+  'lyrics.errRetrieve': 'Unable to retrieve lyrics.',
+  'spotify.errLoadHistory': 'Unable to load Spotify listening history right now.',
+  'spotify.errLoadCarousel': 'Unable to load Spotify carousel right now.',
+  'spotify.errLoadHome': 'Unable to load Spotify home discovery right now.',
+  'spotify.errLoadDiscover': 'Unable to load Spotify Discover right now.',
+  'local.videoTitle': 'Local Video',
+  'local.audioTitle': 'Local Audio Track',
+  'local.audioArtist': 'Local Audio',
+  'local.fileArtist': 'Local File',
+  'local.videoAlbum': 'Authorized HTML5 Video',
+  'local.audioAlbum': 'Local Audio Session',
+  'local.videoSource': 'Local HTML5 Video',
+  'local.audioSource': 'Local Audio File',
 } as const;
 
 export type TranslationKey = keyof typeof EN_TRANSLATIONS;
@@ -3836,6 +3876,46 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'player.repeatModeOneBadge': 'Una',
   'player.repeatModeAllBadge': 'Todo',
   'player.repeatModeOffBadge': 'No',
+
+  // Singular/Plural, Errores, Archivos Locales y Accesibilidad
+  'library.likedSongsCountLabel': '{count} canciones favoritas',
+  'replay.albumsCount': '{count} álbumes',
+  'replay.artistsCount': '{count} artistas',
+  'replay.uniqueTracksCount': '{count} canciones únicas',
+  'replay.discoveredArtistsCount': '{count} artistas descubiertos',
+  'replay.playsFullCount': '{count} reproducciones activas',
+  'playlist.searchFailed': 'Falló la búsqueda de canciones en Spotify.',
+  'playlist.loadMoreFailed': 'No se pudieron cargar más canciones.',
+  'playlist.addSongFailed': 'No se pudo añadir la canción a esta lista.',
+  'playlist.addSpotifyFailed': 'No se pudo añadir la canción a la lista de Spotify.',
+  'playlist.coverAlt': 'Portada de la lista',
+  'playlist.coverLoadError': 'No se pudo cargar la imagen seleccionada.',
+  'playlist.coverProcessError': 'No se pudo procesar la portada.',
+  'playlist.saveFailed': 'No se pudieron guardar los cambios de la lista.',
+  'playlist.untitled': 'Lista sin título',
+  'rooms.loadError': 'No se pudieron cargar las salas de escucha.',
+  'rooms.invalidInvite': 'Invitación de sala no válida.',
+  'rooms.joinError': 'No se pudo unir a la sala de escucha.',
+  'rooms.createError': 'No se pudo crear la sala.',
+  'rooms.addTrackError': 'No se pudo añadir la canción a la sala.',
+  'hub.searchError': 'No se puede buscar en Spotify ahora mismo.',
+  'playback.artworkAlt': 'Carátula de {album}',
+  'playback.openTrackAria': 'Abrir {title}',
+  'playback.inspectTrackAria': 'Ver detalles de {title}',
+  'playback.errTransferDevice': 'No se pudo transferir la reproducción al dispositivo Spotify seleccionado.',
+  'lyrics.errRetrieve': 'No se pudieron obtener las letras.',
+  'spotify.errLoadHistory': 'No se puede cargar el historial de Spotify ahora mismo.',
+  'spotify.errLoadCarousel': 'No se puede cargar el carrusel de Spotify ahora mismo.',
+  'spotify.errLoadHome': 'No se puede cargar el inicio de Spotify ahora mismo.',
+  'spotify.errLoadDiscover': 'No se puede cargar Descubrir de Spotify ahora mismo.',
+  'local.videoTitle': 'Vídeo local',
+  'local.audioTitle': 'Pista de audio local',
+  'local.audioArtist': 'Audio local',
+  'local.fileArtist': 'Archivo local',
+  'local.videoAlbum': 'Vídeo HTML5 autorizado',
+  'local.audioAlbum': 'Sesión de audio local',
+  'local.videoSource': 'Vídeo HTML5 local',
+  'local.audioSource': 'Archivo de audio local',
 } as const;
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {
@@ -3843,14 +3923,121 @@ export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> =
   es: ES_TRANSLATIONS,
 };
 
+const SINGULAR_TRANSLATIONS: Record<
+  AppLanguage,
+  Partial<Record<TranslationKey, string>>
+> = {
+  en: {
+    'common.songsCount': '1 song',
+    'common.followersCount': '1 follower',
+    'mobilePlayer.followersCount': '1 follower',
+    'hub.followersCount': '1 follower',
+    'album.tracksCount': '1 track',
+    'queue.subtitleCount': '1 track',
+    'queue.tracksCount': '1 track in queue',
+    'queue.addedBatchToQueue': 'Added 1 song to queue',
+    'carousel.discographyCount': '1 release',
+    'library.localCount': '1 local file',
+    'library.albumsSavedCount': '1 saved album',
+    'library.playlistsCountLabel': '1 playlist',
+    'library.favoritesCountLabel': '1 favorite',
+    'library.likedSongsCountLabel': '1 liked song',
+    'library.playsCountLabel': '1 recent play',
+    'library.playsCountShort': '1 play',
+    'artist.releasesScanned': '1 release scanned',
+    'replay.playsCount': '1 play',
+    'replay.hourlyActiveHours': '1 active hour',
+    'replay.albumsCount': '1 album',
+    'replay.artistsCount': '1 artist',
+    'replay.uniqueTracksCount': '1 unique song',
+    'replay.discoveredArtistsCount': '1 new artist discovered',
+    'replay.playsFullCount': '1 completed & active play',
+    'settings.diagEntries': '1 entry',
+    'replay.identityCriteria.streak_or_daily':
+      'High endurance: 1-day streak or {min} min average per active day.',
+  },
+  es: {
+    'common.songsCount': '1 canción',
+    'common.followersCount': '1 seguidor',
+    'mobilePlayer.followersCount': '1 seguidor',
+    'hub.followersCount': '1 seguidor',
+    'album.tracksCount': '1 canción',
+    'queue.subtitleCount': '1 canción',
+    'queue.tracksCount': '1 canción en la cola',
+    'queue.addedBatchToQueue': 'Se añadió 1 canción a la cola',
+    'carousel.discographyCount': '1 lanzamiento',
+    'library.localCount': '1 archivo local',
+    'library.albumsSavedCount': '1 álbum guardado',
+    'library.playlistsCountLabel': '1 lista',
+    'library.favoritesCountLabel': '1 favorito',
+    'library.likedSongsCountLabel': '1 canción favorita',
+    'library.playsCountLabel': '1 reproducción reciente',
+    'library.playsCountShort': '1 repr.',
+    'artist.releasesScanned': '1 lanzamiento analizado',
+    'replay.playsCount': '1 reprod.',
+    'replay.hourlyActiveHours': '1 hora activa',
+    'replay.albumsCount': '1 álbum',
+    'replay.artistsCount': '1 artista',
+    'replay.uniqueTracksCount': '1 canción única',
+    'replay.discoveredArtistsCount': '1 artista descubierto',
+    'replay.playsFullCount': '1 reproducción activa',
+    'settings.diagEntries': '1 entrada',
+    'replay.identityCriteria.streak_or_daily':
+      'Constancia alta: racha de 1 día o promedio de {min} min por día activo.',
+  },
+};
+
+function isSingularCountValue(value: string | number | undefined): boolean {
+  if (typeof value === 'number') return value === 1;
+  if (typeof value === 'string') return value.trim() === '1';
+  return false;
+}
+
 export function translate(
   lang: AppLanguage,
   key: TranslationKey,
   vars?: Record<string, string | number>
 ): string {
-  const dict = TRANSLATIONS[lang] ?? EN_TRANSLATIONS;
+  const resolvedLang: AppLanguage = lang === 'en' ? 'en' : 'es';
+  if (key === 'library.summaryLine' && vars) {
+    const playlistsText = translate(resolvedLang, 'library.playlistsCountLabel', {
+      count: vars.playlists ?? 0,
+    });
+    const favoritesText = translate(resolvedLang, 'library.favoritesCountLabel', {
+      count: vars.favorites ?? 0,
+    });
+    const albumsText = translate(resolvedLang, 'library.albumsSavedCount', {
+      count: vars.albums ?? 0,
+    });
+    return `${playlistsText} · ${favoritesText} · ${albumsText}`;
+  }
+  if (key === 'migration.body' && vars) {
+    const playlistsText = translate(resolvedLang, 'library.playlistsCountLabel', {
+      count: vars.playlists ?? 0,
+    });
+    const favoritesText = translate(resolvedLang, 'library.likedSongsCountLabel', {
+      count: vars.favorites ?? 0,
+    });
+    const albumsText = translate(resolvedLang, 'library.albumsSavedCount', {
+      count: vars.albums ?? 0,
+    });
+    const accountName = String(vars.name ?? '');
+    return resolvedLang === 'es'
+      ? `Encontramos ${playlistsText}, ${favoritesText} y ${albumsText} en este navegador. ¿Quieres importarlos a ${accountName}?`
+      : `We found ${playlistsText}, ${favoritesText}, and ${albumsText} stored locally in this browser. Import them into ${accountName}?`;
+  }
+
+  const dict = TRANSLATIONS[resolvedLang] ?? EN_TRANSLATIONS;
   let template = dict[key] ?? EN_TRANSLATIONS[key] ?? key;
+
   if (vars) {
+    const singularCandidate = SINGULAR_TRANSLATIONS[resolvedLang]?.[key];
+    if (
+      singularCandidate &&
+      (isSingularCountValue(vars.count) || isSingularCountValue(vars.streak))
+    ) {
+      template = singularCandidate;
+    }
     for (const [k, v] of Object.entries(vars)) {
       template = template.replace(new RegExp(`\\{${k}\\}`, 'g'), String(v));
     }

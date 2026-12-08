@@ -1734,9 +1734,9 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     setVisualMode('cinema');
                     closeMobileNowPlaying();
                   }}
-                  className="col-span-2 min-h-[44px] px-3 rounded-xl bg-[#4A3BD1]/35 border border-[#7969F5]/45 text-xs font-semibold text-white flex items-center justify-center gap-2"
+                  className="col-span-2 min-h-[44px] px-3 rounded-xl vybe-adaptive-subtle border text-xs font-semibold flex items-center justify-center gap-2"
                 >
-                  <Clapperboard className="w-4 h-4 text-[#B9AEFF]" />
+                  <Clapperboard className="w-4 h-4" />
                   <span className="truncate">{t('cinema.title')}</span>
                 </button>
               </div>

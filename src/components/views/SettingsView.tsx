@@ -456,6 +456,18 @@ export function SettingsView() {
     });
   };
 
+  // Language switches take effect & persist immediately across navigation, refreshes, and devices
+  const handleImmediateLanguageChange = (nextLanguage: AppLanguage) => {
+    setDraft((prev) => ({ ...prev, language: nextLanguage }));
+    const nextCommitted: VybeSettings = {
+      ...committedRef.current,
+      language: nextLanguage,
+    };
+    committedRef.current = nextCommitted;
+    lastCommittedRef.current = nextCommitted;
+    void commitUserSettingsNow(nextCommitted);
+  };
+
   const selectDraftLayoutPreset = (preset: LayoutPresetId) => {
     setDraft((prev) => {
       const presetClock =
@@ -1005,7 +1017,7 @@ export function SettingsView() {
               <button
                 type="button"
                 onClick={() => setAccountModalOpen(true)}
-                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold bg-[#4800FF] hover:bg-[#591aff] text-white transition-colors whitespace-nowrap"
+                className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl text-xs font-semibold vybe-adaptive-accent transition-colors whitespace-nowrap"
               >
                 <ShieldCheck className="w-3.5 h-3.5" />
                 <span>{t('account.title')}</span>
@@ -1054,10 +1066,10 @@ export function SettingsView() {
                   type="button"
                   data-testid={`lang-btn-${langOpt.id}`}
                   aria-pressed={draft.language === langOpt.id}
-                  onClick={() => updateDraft({ language: langOpt.id })}
+                  onClick={() => handleImmediateLanguageChange(langOpt.id)}
                   className={`px-3 py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                     draft.language === langOpt.id
-                      ? 'bg-[#4A3BD1] text-white font-semibold shadow'
+                      ? 'vybe-adaptive-selected font-semibold'
                       : 'text-zinc-300 hover:text-white'
                   }`}
                 >
@@ -1255,7 +1267,7 @@ export function SettingsView() {
             <div className="vybe-glass-subtle rounded-2xl p-4 space-y-3.5 border border-white/10">
               <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
                 <div className="flex items-start gap-2.5 min-w-0">
-                  <div className="w-8 h-8 rounded-xl bg-[#4A3BD1]/25 border border-[#7969F5]/35 flex items-center justify-center shrink-0 text-[#C8BFFF]">
+                  <div className="w-8 h-8 rounded-xl vybe-adaptive-subtle border flex items-center justify-center shrink-0">
                     <BookmarkPlus className="w-4 h-4" />
                   </div>
                   <div className="min-w-0">
@@ -1310,7 +1322,7 @@ export function SettingsView() {
                   }}
                   maxLength={80}
                   placeholder={t('layout.customNamePlaceholder')}
-                  className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-black/35 border border-white/15 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-[#7969F5]"
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-black/35 border border-white/15 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-white/40"
                 />
                 <button
                   type="button"
@@ -1344,7 +1356,7 @@ export function SettingsView() {
                       setCustomLayoutBusyId(null);
                     }
                   }}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#4A3BD1] hover:bg-[#5E4FE3] disabled:opacity-45 text-white transition-colors whitespace-nowrap"
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold vybe-adaptive-accent disabled:opacity-45 transition-colors whitespace-nowrap"
                 >
                   <Save className="w-3.5 h-3.5" />
                   <span>
@@ -1397,7 +1409,7 @@ export function SettingsView() {
                                   setEditingCustomName(e.target.value)
                                 }
                                 maxLength={80}
-                                className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg bg-black/45 border border-white/25 text-xs text-white focus:outline-none focus:border-[#7969F5]"
+                                className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg bg-black/45 border border-white/25 text-xs text-white focus:outline-none focus:border-white/50"
                               />
                               <button
                                 type="button"
@@ -2808,7 +2820,7 @@ export function SettingsView() {
                 <button
                   type="button"
                   onClick={() => setVisualMode('cinema')}
-                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-white text-xs font-semibold transition-colors"
+                  className="min-h-[36px] px-3.5 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold transition-colors"
                 >
                   {t('nav.cinema')}
                 </button>
@@ -2853,7 +2865,8 @@ export function SettingsView() {
                         cinemaEffectIntensity: Number(e.target.value),
                       })
                     }
-                    className="w-full accent-[#7969F5]"
+                    style={{ accentColor: 'var(--vybe-accent-text)' }}
+                    className="w-full"
                   />
                 </label>
 
@@ -2872,7 +2885,8 @@ export function SettingsView() {
                     onChange={(e) =>
                       updateDraft({ cinemaBgDim: Number(e.target.value) })
                     }
-                    className="w-full accent-[#7969F5]"
+                    style={{ accentColor: 'var(--vybe-accent-text)' }}
+                    className="w-full"
                   />
                 </label>
               </div>
@@ -3002,7 +3016,7 @@ export function SettingsView() {
                         onClick={() => updateDraft({ lyricsFontSize: sz })}
                         className={`px-2.5 sm:px-3 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                           draft.lyricsFontSize === sz
-                            ? 'bg-[#4A3BD1] text-white shadow-sm'
+                            ? 'vybe-adaptive-selected'
                             : 'text-zinc-400 hover:text-white'
                         }`}
                       >
@@ -3013,8 +3027,8 @@ export function SettingsView() {
                 </div>
 
                 {draft.lyricsFontSize === 'custom' && (
-                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-white/[0.04] border border-[#7969F5]/30 p-3">
-                    <span className="text-xs font-medium text-[#B9AEFF]">
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3 rounded-xl bg-white/[0.04] border border-white/15 p-3">
+                    <span className="text-xs font-medium vybe-adaptive-text">
                       {t('settings.lyricsCustomScale')}
                     </span>
                     <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[240px]">
@@ -3030,7 +3044,8 @@ export function SettingsView() {
                           })
                         }
                         aria-label={t('settings.lyricsCustomScale')}
-                        className="flex-1 accent-[#7969F5]"
+                        style={{ accentColor: 'var(--vybe-accent-text)' }}
+                        className="flex-1"
                       />
                       <span className="text-xs font-mono-tabular text-white w-12 text-right">
                         {draft.lyricsCustomScale ?? 100}%
@@ -3062,13 +3077,13 @@ export function SettingsView() {
                   return (
                     <div
                       data-testid="lyrics-size-live-preview"
-                      className="rounded-2xl border border-white/10 bg-[#08070D]/75 px-4 py-4 space-y-1.5 text-center overflow-hidden"
+                      className="rounded-2xl border border-white/10 bg-zinc-950/75 px-4 py-4 space-y-1.5 text-center overflow-hidden"
                       style={{
                         background:
-                          'radial-gradient(circle at 50% 50%, rgba(74, 59, 209, 0.18) 0%, rgba(8, 7, 13, 0.85) 75%)',
+                          'radial-gradient(circle at 50% 50%, rgba(var(--vybe-accent-primary-rgb), 0.16) 0%, rgba(10, 12, 18, 0.88) 75%)',
                       }}
                     >
-                      <p className="text-[10px] uppercase tracking-[0.16em] text-[#B9AEFF]/65 mb-2">
+                      <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-400 mb-2">
                         {t('settings.lyricsLivePreview')} · {Math.round(previewScale * 100)}%
                       </p>
                       <p
@@ -3086,7 +3101,7 @@ export function SettingsView() {
                           textShadow:
                             draft.lyricsStyle === 'minimal'
                               ? '0 2px 10px rgba(0,0,0,0.5)'
-                              : '0 0 24px rgba(121, 105, 245, 0.55), 0 2px 12px rgba(0,0,0,0.65)',
+                              : '0 0 24px rgba(var(--vybe-accent-text-rgb), 0.45), 0 2px 12px rgba(0,0,0,0.65)',
                         }}
                         className="font-display font-bold text-white leading-snug transition-all duration-150"
                       >
@@ -3262,7 +3277,7 @@ export function SettingsView() {
                   <div className="flex flex-wrap items-start justify-between gap-3">
                     <div className="flex items-start gap-2.5">
                       <div className="w-8 h-8 rounded-xl bg-white/10 border border-white/10 flex items-center justify-center shrink-0 mt-0.5">
-                        <Smartphone className="w-4 h-4 text-[#B9AEFF]" />
+                        <Smartphone className="w-4 h-4 vybe-adaptive-text" />
                       </div>
                       <div>
                         <h3 className="font-display text-sm sm:text-base font-semibold text-white">
@@ -3329,7 +3344,7 @@ export function SettingsView() {
                               }
                               className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
                                 mobileCfg.fontSizeScale === preset.scale
-                                  ? 'bg-[#4A3BD1] text-white shadow-sm'
+                                  ? 'vybe-adaptive-selected'
                                   : 'text-zinc-400 hover:text-white'
                               }`}
                             >
@@ -3351,7 +3366,8 @@ export function SettingsView() {
                             })
                           }
                           aria-label={t('settings.mobileLyricsFontSize')}
-                          className="flex-1 accent-[#7969F5]"
+                          style={{ accentColor: 'var(--vybe-accent-text)' }}
+                          className="flex-1"
                         />
                         <span className="text-xs font-mono-tabular text-white w-12 text-right">
                           {mobileCfg.fontSizeScale}%
@@ -3426,7 +3442,7 @@ export function SettingsView() {
                               }
                               className={`p-3 rounded-xl text-left border transition-all ${
                                 selected
-                                  ? 'bg-[#4A3BD1]/28 border-[#7969F5]/65 shadow-md'
+                                  ? 'vybe-adaptive-subtle shadow-md'
                                   : 'bg-white/[0.03] border-white/10 hover:bg-white/[0.08]'
                               }`}
                             >
@@ -3435,7 +3451,7 @@ export function SettingsView() {
                                   {st.title}
                                 </span>
                                 {selected && (
-                                  <Check className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+                                  <Check className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
                                 )}
                               </div>
                               <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
@@ -4520,7 +4536,7 @@ export function SettingsView() {
                                     type="button"
                                     onClick={() => setConfirmSwitchSpotify(true)}
                                     disabled={spotifyBusy}
-                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-[#4A3BD1]/80 hover:bg-[#7969F5] text-white disabled:opacity-50 transition-colors"
+                                    className="flex items-center gap-1 px-2.5 py-1.5 rounded-lg text-[11px] font-medium bg-white/12 hover:bg-white/20 text-white disabled:opacity-50 transition-colors"
                                   >
                                     <ArrowLeftRight className="w-3 h-3" />
                                     <span>{t('account.spotifySwitchBtn')}</span>
@@ -4553,7 +4569,7 @@ export function SettingsView() {
                                   </button>
                                 </div>
                                 {confirmSwitchSpotify && (
-                                  <div className="rounded-xl bg-[#21183D]/70 border border-[#7969F5]/45 p-2.5 space-y-2">
+                                  <div className="rounded-xl bg-white/[0.06] border border-white/20 p-2.5 space-y-2">
                                     <p className="text-[11px] font-semibold text-white">
                                       {t('account.spotifySwitchConfirmTitle')}
                                     </p>
@@ -4573,7 +4589,7 @@ export function SettingsView() {
                                         type="button"
                                         disabled={spotifyBusy}
                                         onClick={() => void handleConfirmSwitchSpotify()}
-                                        className="px-2.5 py-1 rounded-lg text-[10px] font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] text-white"
+                                        className="px-2.5 py-1 rounded-lg text-[10px] font-semibold vybe-adaptive-accent"
                                       >
                                         {t('account.spotifySwitchProceed')}
                                       </button>

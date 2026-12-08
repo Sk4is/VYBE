@@ -398,15 +398,15 @@ export function AvatarEditorModal({
           const f = e.dataTransfer.files?.[0];
           if (f) handleSelectFile(f);
         }}
-        className="w-full sm:max-w-lg max-h-[96dvh] flex flex-col sm:rounded-3xl rounded-t-3xl bg-[#08070D]/98 border border-[#B9AEFF]/18 shadow-[0_32px_100px_rgba(0,0,0,0.9),0_0_50px_-18px_rgba(74,59,209,0.5)] overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
+        className="w-full sm:max-w-lg max-h-[96dvh] flex flex-col sm:rounded-3xl rounded-t-3xl vybe-glass-strong border border-white/18 shadow-2xl overflow-hidden pb-[env(safe-area-inset-bottom,0px)]"
       >
         {/* Header */}
-        <header className="px-5 py-4 border-b border-[#B9AEFF]/12 bg-[#14111F]/70 flex items-center justify-between gap-3 shrink-0">
+        <header className="px-5 py-4 border-b border-white/12 bg-black/25 flex items-center justify-between gap-3 shrink-0">
           <div className="min-w-0">
-            <h3 className="font-display text-base font-semibold text-[#F8F7FF] truncate">
+            <h3 className="font-display text-base font-semibold text-white truncate">
               {t('account.avatarEditorTitle')}
             </h3>
-            <p className="text-xs text-[#B9AEFF]/70 truncate">
+            <p className="text-xs text-zinc-300 truncate">
               {t('account.avatarEditorSubtitle')}
             </p>
           </div>
@@ -415,14 +415,14 @@ export function AvatarEditorModal({
             disabled={busy}
             onClick={onClose}
             aria-label={t('common.close')}
-            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-[#14111F] hover:bg-[#21183D] border border-[#B9AEFF]/15 text-[#B9AEFF] hover:text-[#F8F7FF] transition-colors shrink-0"
+            className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-zinc-300 hover:text-white transition-colors shrink-0"
           >
             <X className="w-4 h-4" />
           </button>
         </header>
 
         {/* Body */}
-        <div className="flex-1 min-h-0 overflow-y-auto vybe-scroll-purple p-5 space-y-5">
+        <div className="flex-1 min-h-0 overflow-y-auto vybe-scroll p-5 space-y-5">
           <input
             ref={fileInputRef}
             type="file"
@@ -449,31 +449,31 @@ export function AvatarEditorModal({
                   handleZoomChange(zoom + step);
                 }}
                 style={{ width: CROP_VIEW_PX, height: CROP_VIEW_PX }}
-                className="relative rounded-2xl overflow-hidden bg-[#08070D] border border-[#7969F5]/45 shadow-[0_16px_48px_rgba(74,59,209,0.28)] cursor-grab active:cursor-grabbing touch-none select-none"
+                className="relative rounded-2xl overflow-hidden bg-black/70 border border-white/25 shadow-2xl cursor-grab active:cursor-grabbing touch-none select-none"
               >
                 <canvas
                   ref={previewCanvasRef}
                   style={{ width: CROP_VIEW_PX, height: CROP_VIEW_PX }}
                   className="block pointer-events-none"
                 />
-                {/* Circular Mask Overlay with Crisp Purple Border */}
+                {/* Circular Mask Overlay with Crisp Adaptive Ring */}
                 <div
                   aria-hidden="true"
-                  className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-[#B9AEFF]/75"
+                  className="pointer-events-none absolute inset-0 rounded-full ring-2 ring-white/75"
                   style={{
-                    boxShadow: '0 0 0 999px rgba(8, 7, 13, 0.62)',
+                    boxShadow: '0 0 0 999px rgba(8, 10, 16, 0.62)',
                   }}
                 />
               </div>
 
               {/* Zoom & Rotate Controls */}
-              <div className="w-full rounded-2xl bg-[#14111F]/85 border border-[#B9AEFF]/12 p-3.5 space-y-3">
+              <div className="w-full rounded-2xl bg-white/[0.05] border border-white/12 p-3.5 space-y-3">
                 <div className="flex items-center gap-3">
                   <button
                     type="button"
                     onClick={() => handleZoomChange(zoom - 0.15)}
                     aria-label={t('account.avatarZoom')}
-                    className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#21183D]/80 hover:bg-[#4A3BD1] text-[#F8F7FF] transition-colors shrink-0"
+                    className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.16] text-white transition-colors shrink-0"
                   >
                     <ZoomOut className="w-4 h-4" />
                   </button>
@@ -485,26 +485,27 @@ export function AvatarEditorModal({
                     value={zoom}
                     onChange={(e) => handleZoomChange(Number(e.target.value))}
                     aria-label={t('account.avatarZoom')}
-                    className="flex-1 accent-[#7969F5] cursor-pointer"
+                    style={{ accentColor: 'var(--vybe-accent-text)' }}
+                    className="flex-1 cursor-pointer"
                   />
                   <button
                     type="button"
                     onClick={() => handleZoomChange(zoom + 0.15)}
                     aria-label={t('account.avatarZoom')}
-                    className="w-9 h-9 rounded-xl flex items-center justify-center bg-[#21183D]/80 hover:bg-[#4A3BD1] text-[#F8F7FF] transition-colors shrink-0"
+                    className="w-9 h-9 rounded-xl flex items-center justify-center bg-white/[0.08] hover:bg-white/[0.16] text-white transition-colors shrink-0"
                   >
                     <ZoomIn className="w-4 h-4" />
                   </button>
                 </div>
 
-                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-[#B9AEFF]/10">
+                <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10">
                   <div className="flex items-center gap-1.5">
                     <button
                       type="button"
                       onClick={() => handleRotate(-90)}
                       aria-label={t('account.avatarRotateLeft')}
                       title={t('account.avatarRotateLeft')}
-                      className="min-h-[38px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium bg-[#21183D]/70 hover:bg-[#4A3BD1] text-[#F8F7FF] transition-colors whitespace-nowrap"
+                      className="min-h-[38px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium bg-white/[0.08] hover:bg-white/[0.16] text-white transition-colors whitespace-nowrap"
                     >
                       <RotateCcw className="w-3.5 h-3.5" />
                       <span>-90°</span>
@@ -514,7 +515,7 @@ export function AvatarEditorModal({
                       onClick={() => handleRotate(90)}
                       aria-label={t('account.avatarRotateRight')}
                       title={t('account.avatarRotateRight')}
-                      className="min-h-[38px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium bg-[#21183D]/70 hover:bg-[#4A3BD1] text-[#F8F7FF] transition-colors whitespace-nowrap"
+                      className="min-h-[38px] px-3 rounded-xl flex items-center gap-1.5 text-xs font-medium bg-white/[0.08] hover:bg-white/[0.16] text-white transition-colors whitespace-nowrap"
                     >
                       <RotateCw className="w-3.5 h-3.5" />
                       <span>+90°</span>
@@ -523,13 +524,13 @@ export function AvatarEditorModal({
 
                   {exportPreviewUrl && (
                     <div className="flex items-center gap-2">
-                      <span className="text-[11px] text-[#B9AEFF]/70">
+                      <span className="text-[11px] text-zinc-300">
                         {t('account.avatarPreviewLabel')}
                       </span>
                       <img
                         src={exportPreviewUrl}
                         alt={t('account.avatarPreviewLabel')}
-                        className="w-9 h-9 rounded-full object-cover border border-[#7969F5]/60"
+                        className="w-9 h-9 rounded-full object-cover border border-white/30"
                       />
                     </div>
                   )}
@@ -541,18 +542,18 @@ export function AvatarEditorModal({
               type="button"
               disabled={loadingSource}
               onClick={() => fileInputRef.current?.click()}
-              className="w-full min-h-[200px] rounded-2xl border-2 border-dashed border-[#7969F5]/40 hover:border-[#7969F5] bg-[#14111F]/70 hover:bg-[#21183D]/45 p-6 flex flex-col items-center justify-center gap-3 text-center transition-colors"
+              className="w-full min-h-[200px] rounded-2xl border-2 border-dashed border-white/25 hover:border-white/50 bg-white/[0.04] hover:bg-white/[0.08] p-6 flex flex-col items-center justify-center gap-3 text-center transition-colors"
             >
-              <div className="w-12 h-12 rounded-2xl bg-[#21183D] border border-[#7969F5]/35 flex items-center justify-center text-[#B9AEFF]">
+              <div className="w-12 h-12 rounded-2xl vybe-adaptive-subtle border flex items-center justify-center">
                 <Camera className="w-6 h-6" />
               </div>
               <div className="space-y-1">
-                <p className="font-display text-sm font-semibold text-[#F8F7FF]">
+                <p className="font-display text-sm font-semibold text-white">
                   {loadingSource
                     ? t('common.loading')
                     : t('account.avatarChooseFile')}
                 </p>
-                <p className="text-xs text-[#B9AEFF]/70 max-w-xs">
+                <p className="text-xs text-zinc-300 max-w-xs">
                   {t('account.avatarHint')}
                 </p>
               </div>
@@ -565,9 +566,9 @@ export function AvatarEditorModal({
               type="button"
               disabled={busy || loadingSource}
               onClick={() => fileInputRef.current?.click()}
-              className="min-h-[42px] flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#14111F] hover:bg-[#21183D] border border-[#B9AEFF]/16 text-[#F8F7FF] transition-colors whitespace-nowrap"
+              className="min-h-[42px] flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-white transition-colors whitespace-nowrap"
             >
-              <Upload className="w-3.5 h-3.5 text-[#B9AEFF]" />
+              <Upload className="w-3.5 h-3.5 text-zinc-300" />
               <span>{t('account.avatarChooseFile')}</span>
             </button>
 
@@ -576,7 +577,7 @@ export function AvatarEditorModal({
                 type="button"
                 disabled={busy || loadingSource}
                 onClick={handleUseSpotifyPhoto}
-                className="min-h-[42px] flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium bg-[#14111F] hover:bg-[#21183D] border border-emerald-400/25 text-emerald-200 transition-colors whitespace-nowrap"
+                className="min-h-[42px] flex items-center gap-2 px-3.5 py-2 rounded-xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.14] border border-emerald-400/25 text-emerald-200 transition-colors whitespace-nowrap"
               >
                 <Music2 className="w-3.5 h-3.5 text-emerald-400" />
                 <span>{t('account.avatarUseSpotify')}</span>
@@ -605,12 +606,12 @@ export function AvatarEditorModal({
         </div>
 
         {/* Footer Actions */}
-        <footer className="px-5 py-4 border-t border-[#B9AEFF]/12 bg-[#14111F]/70 flex items-center justify-end gap-2.5 shrink-0">
+        <footer className="px-5 py-4 border-t border-white/12 bg-black/25 flex items-center justify-end gap-2.5 shrink-0">
           <button
             type="button"
             disabled={busy}
             onClick={onClose}
-            className="min-h-[44px] px-4 py-2 rounded-2xl text-xs font-medium bg-[#14111F] hover:bg-[#21183D] border border-[#B9AEFF]/16 text-[#B9AEFF] hover:text-[#F8F7FF] transition-colors whitespace-nowrap"
+            className="min-h-[44px] px-4 py-2 rounded-2xl text-xs font-medium bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-zinc-300 hover:text-white transition-colors whitespace-nowrap"
           >
             {t('common.cancel')}
           </button>
@@ -618,7 +619,7 @@ export function AvatarEditorModal({
             type="button"
             disabled={!loadedImg || busy || loadingSource}
             onClick={() => void handleSave()}
-            className="min-h-[44px] flex items-center gap-2 px-5 py-2 rounded-2xl text-xs font-semibold bg-[#4A3BD1] hover:bg-[#7969F5] disabled:opacity-45 disabled:cursor-not-allowed text-[#F8F7FF] shadow-[0_8px_24px_rgba(74,59,209,0.4)] transition-colors whitespace-nowrap"
+            className="min-h-[44px] flex items-center gap-2 px-5 py-2 rounded-2xl text-xs font-semibold vybe-adaptive-accent disabled:opacity-45 disabled:cursor-not-allowed whitespace-nowrap"
           >
             <Check className="w-3.5 h-3.5" />
             <span>
