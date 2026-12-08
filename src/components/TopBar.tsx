@@ -347,7 +347,7 @@ export function TopBar() {
                     }
                   }}
                   style={{ willChange: 'transform, opacity' }}
-                  className="fixed top-[max(12px,env(safe-area-inset-top,0px))] bottom-[max(12px,env(safe-area-inset-bottom,0px))] left-[max(10px,env(safe-area-inset-left,0px))] w-[min(324px,calc(100vw-24px))] rounded-[28px] vybe-liquid-glass flex flex-col overflow-hidden"
+                  className="fixed top-[max(12px,env(safe-area-inset-top,0px))] bottom-[max(12px,env(safe-area-inset-bottom,0px))] left-[max(10px,env(safe-area-inset-left,0px))] w-[min(324px,calc(100vw-24px))] rounded-[28px] vybe-liquid-glass-drawer flex flex-col overflow-hidden"
                 >
                   {/* Subtle Top Glass Specular Rim */}
                   <div

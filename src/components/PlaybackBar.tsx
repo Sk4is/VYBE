@@ -1,9 +1,11 @@
 import {
   ChevronUp,
+  Check,
   Disc3,
   ExternalLink,
   Film,
   Heart,
+  Layers,
   ListMusic,
   Mic2,
   MonitorSpeaker,
@@ -23,13 +25,17 @@ import {
   VolumeX,
   X,
 } from 'lucide-react';
-import { useCallback, useEffect, useId, useRef, useState } from 'react';
+import { useCallback, useEffect, useId, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { usePlaybackTime, useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { TranslationKey } from '../i18n/translations';
 import { formatTime } from '../services/musicProvider';
 import { PlaybackBarConfig, RGBTuple, ThemePalette, VisualMode } from '../types/music';
+import {
+  computePlaybackCapsuleLayoutPlan,
+  PlaybackCapsuleLayoutMode,
+} from '../utils/playbackBarLayout';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 import {
@@ -207,50 +213,6 @@ export function PlaybackProgressBar({
   );
 }
 
-function IntegratedProgressStrip({
-  hasTrack,
-  duration,
-  previewMode,
-  primaryRgb,
-  accentRgb,
-  glowRgb,
-  glowAlpha,
-}: {
-  hasTrack: boolean;
-  duration: number;
-  previewMode: boolean;
-  primaryRgb: string;
-  accentRgb: string;
-  glowRgb: string;
-  glowAlpha: number;
-}) {
-  const currentTime = usePlaybackTime(!previewMode, 200);
-  const safeDuration = hasTrack && duration > 0 ? duration : previewMode ? 214 : 0;
-  const safeTime = hasTrack ? currentTime : previewMode ? 82 : 0;
-  const progressPct =
-    safeDuration > 0
-      ? Math.min(100, Math.max(0, (safeTime / safeDuration) * 100))
-      : 0;
-
-  return (
-    <div
-      aria-hidden="true"
-      className="absolute top-0 left-0 right-0 h-[2px] bg-white/10 pointer-events-none"
-    >
-      <div
-        className="h-full transition-[width] duration-100"
-        style={{
-          width: `${progressPct}%`,
-          background: `linear-gradient(90deg, rgba(${primaryRgb}, 0.9), rgb(${accentRgb}))`,
-          boxShadow:
-            glowAlpha > 0.05
-              ? `0 0 10px rgba(${glowRgb}, ${glowAlpha.toFixed(2)})`
-              : undefined,
-        }}
-      />
-    </div>
-  );
-}
 
 function MobileMiniProgressBar({
   hasTrack,
@@ -545,36 +507,42 @@ export function PlaybackControlsCapsule({
     playOnConnectDevice,
     setMenuInteracting,
   } = useVybe();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
+  const [modeMenuOpen, setModeMenuOpen] = useState(false);
   const localMediaInputRef = useRef<HTMLInputElement | null>(null);
   const capsuleRef = useRef<HTMLDivElement | null>(null);
+  const centerRef = useRef<HTMLDivElement | null>(null);
+  const rightRef = useRef<HTMLDivElement | null>(null);
   const moreBtnRef = useRef<HTMLButtonElement | null>(null);
+  const modeBtnRef = useRef<HTMLButtonElement | null>(null);
   const overflowPopoverRef = useRef<HTMLDivElement | null>(null);
+  const modePopoverRef = useRef<HTMLDivElement | null>(null);
   const overflowMenuId = `playback-overflow-${useId()}`;
+  const modeMenuId = `playback-mode-${useId()}`;
 
   const cfg = configOverride ?? activePlaybackBarConfig;
+  const hasActiveDeviceBadge = Boolean(activeConnectDevice && !spotifySdkReady);
 
-  const [capsuleTier, setCapsuleTier] = useState<'compact' | 'condensed' | 'wide'>(() => {
-    if (typeof window === 'undefined') return 'wide';
-    const estWidth = embedded && !previewMode
-      ? window.innerWidth * 0.72
-      : window.innerWidth * (cfg.widthPct / 100);
-    if (estWidth >= 860) return 'wide';
-    if (estWidth >= 660) return 'condensed';
-    return 'compact';
+  const [capsuleWidth, setCapsuleWidth] = useState<number>(() => {
+    if (typeof window === 'undefined') return 1120;
+    return embedded && !previewMode
+      ? Math.round(window.innerWidth * (cfg.widthPct / 100))
+      : Math.round(window.innerWidth * (cfg.widthPct / 100));
   });
+  const [measuredCenterWidth, setMeasuredCenterWidth] = useState<number | null>(null);
+  const [measuredRightInlineWidth, setMeasuredRightInlineWidth] = useState<number | null>(null);
+  const previousModeRef = useRef<PlaybackCapsuleLayoutMode | undefined>(undefined);
 
   useEffect(() => {
     const el = capsuleRef.current;
     if (!el || typeof ResizeObserver === 'undefined') return;
     const evaluateWidth = (w: number) => {
       if (w <= 0) return;
-      const next: 'compact' | 'condensed' | 'wide' =
-        w >= 860 ? 'wide' : w >= 660 ? 'condensed' : 'compact';
-      setCapsuleTier((prev) => (prev === next ? prev : next));
+      const rounded = Math.round(w);
+      setCapsuleWidth((prev) => (Math.abs(prev - rounded) <= 1 ? prev : rounded));
     };
     evaluateWidth(el.getBoundingClientRect().width);
     const observer = new ResizeObserver((entries) => {
@@ -586,16 +554,79 @@ export function PlaybackControlsCapsule({
     return () => observer.disconnect();
   }, [isMobileViewport, previewMode, cfg.widthPct]);
 
+  const layoutPlan = computePlaybackCapsuleLayoutPlan({
+    capsuleWidth,
+    language,
+    spacing: cfg.spacing,
+    density: cfg.density,
+    hasCurrentTrack: Boolean(currentTrack || previewMode),
+    spotifyAuthenticated: Boolean(spotifyStatus?.authenticated),
+    previewMode,
+    hasActiveConnectDeviceBadge: hasActiveDeviceBadge,
+    measuredCenterWidth,
+    measuredRightInlineWidth,
+    previousMode: previousModeRef.current,
+  });
+
+  useLayoutEffect(() => {
+    previousModeRef.current = layoutPlan.mode;
+    const cWidth = centerRef.current
+      ? Math.ceil(centerRef.current.getBoundingClientRect().width)
+      : null;
+    if (cWidth && cWidth > 100) {
+      setMeasuredCenterWidth((prev) => (prev === cWidth ? prev : cWidth));
+    }
+    if (layoutPlan.showInlineModes && !layoutPlan.showInlineDeviceName && rightRef.current) {
+      const rWidth = Math.ceil(rightRef.current.getBoundingClientRect().width);
+      if (rWidth > 260) {
+        setMeasuredRightInlineWidth((prev) =>
+          prev !== null && Math.abs(prev - rWidth) <= 2 ? prev : rWidth
+        );
+      }
+    }
+  }, [
+    layoutPlan.mode,
+    layoutPlan.showInlineModes,
+    layoutPlan.showInlineDeviceName,
+    language,
+    cfg.spacing,
+    cfg.density,
+    spotifyStatus?.authenticated,
+    capsuleWidth,
+  ]);
+
+  // Keep right inline cache fresh when language or auth changes while still checking safely
+  useEffect(() => {
+    setMeasuredRightInlineWidth(null);
+  }, [language, cfg.spacing, spotifyStatus?.authenticated]);
+
+  const capsuleTier: 'compact' | 'condensed' | 'wide' = layoutPlan.showInlineModes
+    ? 'wide'
+    : layoutPlan.mode === 'condensed'
+      ? 'condensed'
+      : 'compact';
+
   const closeOverflowMenu = useCallback(() => {
     setMobileMoreOpen(false);
   }, []);
 
+  const closeModeMenu = useCallback(() => {
+    setModeMenuOpen(false);
+  }, []);
+
   useMenuCoordination(overflowMenuId, mobileMoreOpen, closeOverflowMenu);
+  useMenuCoordination(modeMenuId, modeMenuOpen, closeModeMenu);
   usePortalDismissal({
     open: mobileMoreOpen && !isMobileViewport,
     anchorEl: moreBtnRef.current,
     menuRef: overflowPopoverRef,
     onDismiss: closeOverflowMenu,
+  });
+  usePortalDismissal({
+    open: modeMenuOpen && !isMobileViewport,
+    anchorEl: modeBtnRef.current,
+    menuRef: modePopoverRef,
+    onDismiss: closeModeMenu,
   });
 
   const overflowCoords = useViewportPortalPosition({
@@ -608,22 +639,33 @@ export function PlaybackControlsCapsule({
     recalcKey: `${capsuleTier}-${spotifyDevices.length}-${settings.visualMode}-${currentTrack?.id ?? ''}`,
   });
 
-  useEffect(() => {
-    setMenuInteracting(mobileMoreOpen || connectOpen);
-    return () => setMenuInteracting(false);
-  }, [mobileMoreOpen, connectOpen, setMenuInteracting]);
+  const modeCoords = useViewportPortalPosition({
+    open: modeMenuOpen && !isMobileViewport,
+    anchorEl: modeBtnRef.current,
+    menuRef: modePopoverRef,
+    preferredWidth: 210,
+    estimatedHeight: 190,
+    align: 'right',
+    recalcKey: `${capsuleTier}-${settings.visualMode}-${language}`,
+  });
 
   useEffect(() => {
-    if (!mobileMoreOpen && !connectOpen) return;
+    setMenuInteracting(mobileMoreOpen || connectOpen || modeMenuOpen);
+    return () => setMenuInteracting(false);
+  }, [mobileMoreOpen, connectOpen, modeMenuOpen, setMenuInteracting]);
+
+  useEffect(() => {
+    if (!mobileMoreOpen && !connectOpen && !modeMenuOpen) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         setMobileMoreOpen(false);
         setConnectOpen(false);
+        setModeMenuOpen(false);
       }
     };
     window.addEventListener('keydown', onKeyDown);
     return () => window.removeEventListener('keydown', onKeyDown);
-  }, [mobileMoreOpen, connectOpen]);
+  }, [mobileMoreOpen, connectOpen, modeMenuOpen]);
   const rgb = resolveBarRgb(cfg, activePalette);
   const currentCanvasBg = settings.canvasBackgroundMode ?? 'spotify-canvas';
 
@@ -827,9 +869,12 @@ export function PlaybackControlsCapsule({
     return <MobileExpandableMiniPlayer />;
   }
 
-  const isWideCapsule = capsuleTier === 'wide';
-  const isCondensedCapsule = capsuleTier === 'condensed';
-  const isCompactCapsule = capsuleTier === 'compact';
+  const isCenteredGrid = layoutPlan.mode === 'wide-centered';
+  const isWideCapsule = layoutPlan.showInlineModes;
+  const isCondensedCapsule = layoutPlan.mode === 'condensed';
+  const isCompactCapsule = layoutPlan.mode === 'compact';
+  const activeVisualModeMeta =
+    VISUAL_MODES.find((m) => m.id === settings.visualMode) ?? VISUAL_MODES[0];
   const queueToggleActive = shouldOverlayQueuePanel
     ? isCompactQueueOpen
     : isQueueOpen && (isMobileViewport || settings.visualMode !== 'lyrics-only');
@@ -840,36 +885,34 @@ export function PlaybackControlsCapsule({
       data-testid="playback-controls-capsule"
       data-bar-preset={cfg.preset}
       data-capsule-tier={capsuleTier}
+      data-capsule-layout={layoutPlan.mode}
       style={containerStyle}
       className={`relative ${
-        isWideCapsule
+        isCenteredGrid
           ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'
           : 'flex'
       } flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
-        isCompactCapsule ? '!px-2.5 !gap-2' : isCondensedCapsule ? '!px-3.5 !gap-2.5' : ''
+        isCompactCapsule
+          ? '!px-2.5 !gap-2'
+          : isCondensedCapsule
+            ? '!px-3 !gap-2'
+            : !isCenteredGrid
+              ? '!gap-2.5'
+              : ''
       } ${
         isTransparentFloat ? 'hover:bg-white/[0.03]' : ''
       } ${cfg.density === 'expanded' ? 'py-1 sm:py-2' : 'py-0.5 sm:py-1'}`}
     >
-      {/* Integrated hairline progress strip along top border when selected */}
-      {cfg.progressStyle === 'integrated' && (
-        <IntegratedProgressStrip
-          hasTrack={Boolean(currentTrack)}
-          duration={duration}
-          previewMode={previewMode}
-          primaryRgb={rgb.primary}
-          accentRgb={rgb.accent}
-          glowRgb={rgb.glow}
-          glowAlpha={glowAlpha}
-        />
-      )}
-
       {/* Left: Artwork, Track Info, Favorite & Playlist */}
       <div
-        className={`flex items-center gap-1.5 sm:gap-2.5 min-w-0 ${
-          isWideCapsule
+        className={`flex items-center gap-1.5 sm:gap-2.5 min-w-0 overflow-hidden ${
+          isCenteredGrid
             ? 'w-full max-w-[300px] justify-self-start'
-            : 'flex-1 max-w-[300px]'
+            : isCompactCapsule
+              ? 'flex-1 min-w-[96px] max-w-[230px]'
+              : isCondensedCapsule
+                ? 'flex-1 min-w-[124px] max-w-[260px]'
+                : 'flex-1 min-w-[144px] max-w-[290px]'
         }`}
       >
         {currentTrack || previewMode ? (
@@ -920,7 +963,7 @@ export function PlaybackControlsCapsule({
 
             {currentTrack && (
               <>
-                {!isCompactCapsule && (
+                {layoutPlan.showInlineFavorite && (
                   <button
                     type="button"
                     onClick={() =>
@@ -941,7 +984,7 @@ export function PlaybackControlsCapsule({
                   </button>
                 )}
 
-                {isWideCapsule && (
+                {layoutPlan.showInlineAddToPlaylist && (
                   <div className="inline-flex shrink-0">
                     <AddToPlaylistButton
                       trackId={currentTrack.id}
@@ -981,6 +1024,8 @@ export function PlaybackControlsCapsule({
 
       {/* Center: Sculpted Transport Well */}
       <div
+        ref={centerRef}
+        data-testid="playback-transport-well"
         className={`${transportWellClass} ${playBtnRadius} px-1 sm:px-2.5 py-0.5 sm:py-1 flex items-center shrink-0 ${
           cfg.spacing === 'spacious'
             ? 'gap-0.5 sm:gap-3'
@@ -995,7 +1040,7 @@ export function PlaybackControlsCapsule({
           aria-label={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
           title={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
           aria-pressed={shuffle}
-          className={`${isCompactCapsule ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
+          className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
             shuffle
               ? 'bg-white/14'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -1011,7 +1056,7 @@ export function PlaybackControlsCapsule({
           disabled={!canPlayOrControl && !previewMode}
           aria-label={t('player.previous')}
           title={t('player.previous')}
-          className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none shrink-0 ${iconBtnStyleClass}`}
         >
           <SkipBack className="w-4 h-4 fill-current" />
         </button>
@@ -1023,7 +1068,7 @@ export function PlaybackControlsCapsule({
           aria-label={isPlaying ? t('common.pause') : t('common.play')}
           className={`relative before:content-[''] before:absolute before:-inset-1 sm:before:hidden ${
             cfg.density === 'expanded' ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-9 sm:h-9'
-          } ${playBtnRadius} flex items-center justify-center transition-transform active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none`}
+          } ${playBtnRadius} flex items-center justify-center transition-transform active:scale-95 hover:scale-105 disabled:opacity-40 disabled:pointer-events-none shrink-0`}
           style={playButtonStyle}
         >
           {isPlaying ? (
@@ -1039,7 +1084,7 @@ export function PlaybackControlsCapsule({
           disabled={!canPlayOrControl && !previewMode}
           aria-label={t('player.next')}
           title={t('player.next')}
-          className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none ${iconBtnStyleClass}`}
+          className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none shrink-0 ${iconBtnStyleClass}`}
         >
           <SkipForward className="w-4 h-4 fill-current" />
         </button>
@@ -1061,7 +1106,7 @@ export function PlaybackControlsCapsule({
                 ? t('player.repeatAll')
                 : t('player.repeatOff')
           }
-          className={`${isCompactCapsule ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 ${
+          className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
             repeat !== 'off'
               ? 'bg-white/14'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -1078,15 +1123,17 @@ export function PlaybackControlsCapsule({
 
       {/* Right: Mode Selector, Lyrics, Devices, Queue, Volume */}
       <div
+        ref={rightRef}
+        data-testid="playback-right-cluster"
         className={`flex items-center justify-end shrink-0 ${
-          isWideCapsule ? 'justify-self-end' : ''
+          isCenteredGrid ? 'justify-self-end' : ''
         } ${cfg.spacing === 'spacious' ? 'gap-1.5 sm:gap-2.5' : 'gap-1 sm:gap-2'}`}
       >
-        {isWideCapsule && (
+        {isWideCapsule ? (
           <div
             role="group"
             aria-label={t('player.visualModeHeading')}
-            className={`flex items-center p-0.5 rounded-full ${
+            className={`flex items-center p-0.5 rounded-full shrink-0 ${
               isTransparentFloat
                 ? 'bg-transparent border border-transparent'
                 : 'bg-white/[0.07] border border-white/[0.08]'
@@ -1100,7 +1147,9 @@ export function PlaybackControlsCapsule({
                   type="button"
                   onClick={() => setVisualMode(mode.id)}
                   aria-pressed={active}
-                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`${
+                    !isCenteredGrid && capsuleWidth < 960 ? 'px-2' : 'px-2.5'
+                  } py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? isTransparentFloat
                         ? 'bg-white/15 text-white border border-white/20'
@@ -1113,9 +1162,41 @@ export function PlaybackControlsCapsule({
               );
             })}
           </div>
+        ) : (
+          <button
+            ref={modeBtnRef}
+            type="button"
+            data-testid="playback-mode-dropdown-btn"
+            onClick={() => {
+              setConnectOpen(false);
+              setMobileMoreOpen(false);
+              setModeMenuOpen((v) => !v);
+            }}
+            aria-label={t('player.visualModeHeading')}
+            aria-expanded={modeMenuOpen}
+            className={`flex items-center gap-1 rounded-full px-2.5 py-1 text-[11px] font-medium whitespace-nowrap shrink-0 transition-colors ${
+              modeMenuOpen
+                ? 'bg-white/20 text-white'
+                : isTransparentFloat
+                  ? 'bg-white/[0.08] border border-white/15 text-zinc-100 hover:bg-white/15'
+                  : 'bg-white/[0.08] border border-white/[0.1] text-zinc-100 hover:bg-white/15'
+            }`}
+          >
+            <Layers className="w-3 h-3 shrink-0 text-zinc-300" />
+            {!isCompactCapsule && (
+              <span className="max-w-[92px] truncate">
+                {t(activeVisualModeMeta.labelKey)}
+              </span>
+            )}
+            <ChevronUp
+              className={`w-3 h-3 shrink-0 transition-transform ${
+                modeMenuOpen ? 'rotate-180' : ''
+              }`}
+            />
+          </button>
         )}
 
-        {!isCompactCapsule && (
+        {layoutPlan.showInlineLyricsBtn && (
           <button
             type="button"
             onClick={() =>
@@ -1136,12 +1217,13 @@ export function PlaybackControlsCapsule({
         )}
 
         {spotifyStatus?.authenticated && !previewMode && isWideCapsule && (
-          <div className="relative block">
+          <div className="relative block shrink-0">
             <button
               type="button"
               onClick={() => {
                 const next = !connectOpen;
                 setMobileMoreOpen(false);
+                setModeMenuOpen(false);
                 setConnectOpen(next);
                 if (next) void refreshSpotifyDevices();
               }}
@@ -1154,7 +1236,9 @@ export function PlaybackControlsCapsule({
               }
               className={`flex items-center gap-1.5 rounded-full transition-colors shrink-0 ${
                 activeConnectDevice && !spotifySdkReady
-                  ? 'px-2.5 py-1 bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                  ? layoutPlan.showInlineDeviceName
+                    ? 'px-2.5 py-1 bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
+                    : 'p-1.5 bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : connectOpen
                     ? 'p-1.5 bg-white/20 text-white'
                     : !spotifyCompatibility.drmSupported
@@ -1163,8 +1247,8 @@ export function PlaybackControlsCapsule({
               }`}
             >
               <MonitorSpeaker className="w-3.5 h-3.5 shrink-0" />
-              {activeConnectDevice && !spotifySdkReady && (
-                <span className="hidden lg:inline max-w-[100px] truncate text-[10px] font-medium">
+              {activeConnectDevice && !spotifySdkReady && layoutPlan.showInlineDeviceName && (
+                <span className="max-w-[96px] truncate text-[10px] font-medium">
                   {activeConnectDevice.name}
                 </span>
               )}
@@ -1265,6 +1349,7 @@ export function PlaybackControlsCapsule({
           data-testid="player-queue-btn"
           onClick={() => {
             setMobileMoreOpen(false);
+            setModeMenuOpen(false);
             if (shouldOverlayQueuePanel) {
               setIsCompactQueueOpen(!isCompactQueueOpen);
             } else {
@@ -1291,6 +1376,7 @@ export function PlaybackControlsCapsule({
             data-testid="mobile-player-options-btn"
             onClick={() => {
               setConnectOpen(false);
+              setModeMenuOpen(false);
               const next = !mobileMoreOpen;
               setMobileMoreOpen(next);
               if (next && spotifyStatus?.authenticated) {
@@ -1310,8 +1396,8 @@ export function PlaybackControlsCapsule({
         )}
 
         {/* Inline Mute + Volume Slider (Wide & Condensed capsule tiers) */}
-        {!isCompactCapsule && (
-          <div className="flex items-center gap-1.5 pl-0.5">
+        {layoutPlan.showInlineVolume && (
+          <div className="flex items-center gap-1.5 pl-0.5 shrink-0">
             <button
               type="button"
               onClick={toggleMute}
@@ -1346,6 +1432,65 @@ export function PlaybackControlsCapsule({
           </div>
         )}
       </div>
+
+      {/* Compact/Condensed Visual Mode Portal Menu */}
+      {modeMenuOpen &&
+        !previewMode &&
+        !isMobileViewport &&
+        typeof document !== 'undefined' &&
+        createPortal(
+          <div
+            ref={modePopoverRef}
+            role="menu"
+            aria-label={t('player.visualModeHeading')}
+            data-portal-menu="true"
+            onClick={(e) => e.stopPropagation()}
+            style={
+              modeCoords
+                ? {
+                    position: 'fixed',
+                    top: modeCoords.top,
+                    left: modeCoords.left,
+                    width: modeCoords.width,
+                  }
+                : {
+                    position: 'fixed',
+                    bottom: '84px',
+                    right: '24px',
+                    width: '210px',
+                  }
+            }
+            className="rounded-2xl vybe-glass-strong border border-white/16 p-1.5 z-[130] shadow-2xl space-y-0.5 pointer-events-auto"
+          >
+            <p className="px-2.5 py-1 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+              {t('player.visualModeHeading')}
+            </p>
+            {VISUAL_MODES.map((mode) => {
+              const active = settings.visualMode === mode.id;
+              return (
+                <button
+                  key={mode.id}
+                  type="button"
+                  role="menuitemradio"
+                  aria-checked={active}
+                  onClick={() => {
+                    setVisualMode(mode.id);
+                    setModeMenuOpen(false);
+                  }}
+                  className={`w-full flex items-center justify-between gap-2 px-2.5 py-2 rounded-xl text-xs font-medium transition-colors text-left ${
+                    active
+                      ? 'bg-white/18 text-white'
+                      : 'text-zinc-200 hover:text-white hover:bg-white/10'
+                  }`}
+                >
+                  <span className="truncate">{t(mode.labelKey)}</span>
+                  {active && <Check className="w-3.5 h-3.5 shrink-0 text-white" />}
+                </button>
+              );
+            })}
+          </div>,
+          document.body
+        )}
 
       {/* Hidden local audio/video picker for Overflow Options */}
       <input

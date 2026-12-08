@@ -5,6 +5,7 @@ import { MODULE_CONSTRAINTS } from '../data/layoutPresets';
 import { useTranslation } from '../i18n/useTranslation';
 import { LayoutModuleId } from '../types/music';
 import { computeResponsivePanelPlacement } from '../utils/responsiveLayout';
+import { CANVAS_LYRICS_QUEUE_BOUNDS } from '../utils/canvasLyricsLayout';
 import { useLayoutEditorContext } from './LayoutEditor';
 
 type ResizeDir = 'nw' | 'ne' | 'sw' | 'se' | 'n' | 's' | 'w' | 'e';
@@ -72,15 +73,22 @@ export function DraggablePanel({
     ? hasCustomMobileGeom
     : hasCustomDesktopGeom;
 
-  const responsivePlacement = computeResponsivePanelPlacement({
-    moduleId,
-    preset: effectiveLayoutPreset,
-    geom,
-    hasCustomGeom,
-    isEditingLayout,
-    profile: responsiveProfile,
-    controlsHeightPx: activePlaybackBarConfig.heightPx,
-  });
+  const isCanvasLyricsQueue =
+    !isMobileViewport &&
+    settings.visualMode === 'canvas-lyrics' &&
+    moduleId === 'queue';
+
+  const responsivePlacement = isCanvasLyricsQueue
+    ? null
+    : computeResponsivePanelPlacement({
+        moduleId,
+        preset: effectiveLayoutPreset,
+        geom,
+        hasCustomGeom,
+        isEditingLayout,
+        profile: responsiveProfile,
+        controlsHeightPx: activePlaybackBarConfig.heightPx,
+      });
 
   if (geom.visible === false || responsivePlacement?.hidden) {
     return null;
@@ -179,28 +187,29 @@ export function DraggablePanel({
       let nextX = origX;
       let nextY = origY;
 
+      const minWBound = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.minWPct
+        : constraint.minW;
+      const maxWBound = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.maxWPct
+        : constraint.maxW;
+      const minHBound = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.minHPct
+        : constraint.minH;
+      const maxHBound = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.maxHPct
+        : constraint.maxH;
+
       if (dir.includes('e')) {
-        nextW = Math.max(
-          constraint.minW,
-          Math.min(constraint.maxW, origW + dxPct * 2)
-        );
+        nextW = Math.max(minWBound, Math.min(maxWBound, origW + dxPct * 2));
       } else if (dir.includes('w')) {
-        nextW = Math.max(
-          constraint.minW,
-          Math.min(constraint.maxW, origW - dxPct * 2)
-        );
+        nextW = Math.max(minWBound, Math.min(maxWBound, origW - dxPct * 2));
       }
 
       if (dir.includes('s')) {
-        nextH = Math.max(
-          constraint.minH,
-          Math.min(constraint.maxH, origH + dyPct * 2)
-        );
+        nextH = Math.max(minHBound, Math.min(maxHBound, origH + dyPct * 2));
       } else if (dir.includes('n')) {
-        nextH = Math.max(
-          constraint.minH,
-          Math.min(constraint.maxH, origH - dyPct * 2)
-        );
+        nextH = Math.max(minHBound, Math.min(maxHBound, origH - dyPct * 2));
       }
 
       // If single-edge resize feels better anchored from opposite edge: keep symmetric or nudge slightly

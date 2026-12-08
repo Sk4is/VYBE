@@ -584,6 +584,7 @@ export function SpotifyCanvasBackground() {
                   loop
                   muted
                   playsInline
+                  disableRemotePlayback
                   preload="metadata"
                   aria-hidden="true"
                   className={`h-full w-full scale-125 object-cover saturate-125 transition-all duration-700 ${
@@ -655,6 +656,7 @@ export function SpotifyCanvasBackground() {
                     loop
                     muted
                     playsInline
+                    disableRemotePlayback
                     preload="auto"
                     onCanPlay={() => setReadyUrl(videoUrl)}
                     onLoadedData={() => setReadyUrl(videoUrl)}

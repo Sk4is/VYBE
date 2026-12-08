@@ -17,6 +17,7 @@ import { fetchLyricsForTrack } from '../services/lyricsService';
 import {
   computeMobileStatusBarThemeColor,
   isMobileDeviceContext,
+  PlaybackSourceMode,
 } from '../services/mediaSessionService';
 import { useMobileMediaSession } from '../hooks/useMobileMediaSession';
 import {
@@ -68,6 +69,7 @@ import {
   removeManualQueueByUid,
   removeTrackFromQueueAt,
   resolveCurrentQueueIndex,
+  resolvePlayTrackListSelection,
   shouldTriggerSdkTrackEnd,
 } from '../utils/queueLogic';
 import {
@@ -80,6 +82,7 @@ import {
   shouldOverlayQueue,
   useResponsiveViewport,
 } from '../utils/responsiveLayout';
+import { computeCanvasLyricsQueueGeometry } from '../utils/canvasLyricsLayout';
 import { translate } from '../i18n/translations';
 import {
   createDefaultClockConfig,
@@ -731,7 +734,7 @@ function savePreferredLanguage(lang: AppLanguage): void {
   }
 }
 
-function normalizeVybeSettings(
+export function normalizeVybeSettings(
   parsedRaw?: Partial<VybeSettings> | null
 ): VybeSettings {
   try {
@@ -1900,6 +1903,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     useState<LayoutModuleId | null>(null);
   const [previewLayoutPreset, setPreviewLayoutPreset] =
     useState<LayoutPresetId | null>(null);
+  const [canvasLyricsQueueOverride, setCanvasLyricsQueueOverride] =
+    useState<Partial<PanelGeometry> | null>(null);
   const snapToGrid = Boolean(effectiveSettings.snapToGrid);
   const preventLayoutOverlap = Boolean(effectiveSettings.preventLayoutOverlap);
   const setSnapToGrid = useCallback((snap: boolean) => {
@@ -1955,6 +1960,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const spotifyActiveModeRef = useRef<'none' | 'sdk' | 'preview' | 'connect'>(
     'none'
   );
+  const [spotifyActiveModeState, setSpotifyActiveModeState] = useState<
+    'none' | 'sdk' | 'preview' | 'connect'
+  >('none');
+  const [mediaSessionSyncTick, setMediaSessionSyncTick] = useState<number>(0);
+  const setSpotifyModeSynced = useCallback(
+    (mode: 'none' | 'sdk' | 'preview' | 'connect') => {
+      spotifyActiveModeRef.current = mode;
+      setSpotifyActiveModeState((prev) => (prev === mode ? prev : mode));
+    },
+    []
+  );
+  const bumpMediaSessionSync = useCallback(() => {
+    setMediaSessionSyncTick((n) => (n + 1) % 100000);
+  }, []);
   const shouldAutoPlaySpotifyRef = useRef<boolean>(false);
   const loadedSpotifyTrackIdRef = useRef<string | null>(null);
   const spLastStateRef = useRef<{
@@ -2624,7 +2643,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (audioRef.current) {
       audioRef.current.pause();
     }
-    spotifyActiveModeRef.current = 'none';
+    setSpotifyModeSynced('none');
     loadedSpotifyTrackIdRef.current = null;
     loadedLocalTrackIdRef.current = null;
     liveRegisteredTracksRef.current.clear();
@@ -5188,6 +5207,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         failureCode: SpotifySdkFailureCode
       ) => {
         setSpotifySdkStatus(st);
+        if (st === 'ready') {
+          bumpMediaSessionSync();
+        }
         if (failureCode || st === 'unsupported') {
           setSpotifyCompatibility((prev) => ({
             ...prev,
@@ -5278,12 +5300,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                   metadataStatus: 'verified',
                   lyrics: null,
                 };
-            spotifyActiveModeRef.current = 'sdk';
+            setSpotifyModeSynced('sdk');
             adoptExternalSpotifyTrack(
               resolvedTrack,
               st.isPlaying,
               st.positionSec
             );
+            bumpMediaSessionSync();
             return;
           }
         }
@@ -5486,6 +5509,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           endedTrackId: st.isPlaying ? null : prev.endedTrackId,
         };
 
+        if (
+          prev.wasPlaying !== st.isPlaying ||
+          (!prev.hasStartedPlayback && hasStartedPlayback)
+        ) {
+          bumpMediaSessionSync();
+        }
+        setSpotifyModeSynced('sdk');
         setIsPlaying(st.isPlaying);
         setCurrentTime(st.positionSec);
         if (st.durationSec > 0) {
@@ -5495,7 +5525,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
     spotifySdkRef.current = ctrl;
     return ctrl;
-  }, [adoptExternalSpotifyTrack, clearSdkNearEndTimer]);
+  }, [adoptExternalSpotifyTrack, bumpMediaSessionSync, clearSdkNearEndTimer, setSpotifyModeSynced]);
 
   useEffect(() => {
     if (spotifyStatus && !spotifyStatus.authenticated) {
@@ -5504,7 +5534,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         spotifySdkRef.current.destroy();
         spotifySdkRef.current = null;
       }
-      spotifyActiveModeRef.current = 'none';
+      setSpotifyModeSynced('none');
       pendingSpotifyTargetRef.current = null;
       endedCycleKeyRef.current = null;
       setSpotifySdkStatus('idle');
@@ -5826,7 +5856,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (!active) {
         if (st.isPlaying) {
           if (!isOurBrowserSdkDevice) {
-            spotifyActiveModeRef.current = 'connect';
+            setSpotifyModeSynced('connect');
           }
           adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
         }
@@ -5836,7 +5866,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (active.id !== st.track.id) {
         if (st.isPlaying && spotifyActiveModeRef.current !== 'sdk') {
           if (!isOurBrowserSdkDevice) {
-            spotifyActiveModeRef.current = 'connect';
+            setSpotifyModeSynced('connect');
           }
           adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
         }
@@ -5846,7 +5876,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       // Same track playing or paused externally while SDK is not running locally
       if (spotifyActiveModeRef.current === 'none') {
         if (!isOurBrowserSdkDevice && st.isPlaying) {
-          spotifyActiveModeRef.current = 'connect';
+          setSpotifyModeSynced('connect');
         }
         setIsPlaying(st.isPlaying);
         if (Math.abs(playbackTimeRef.current - st.progressSec) > 2.2) {
@@ -5912,7 +5942,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (restoredResumeSeekRef.current?.trackId === track.id) {
           restoredResumeSeekRef.current = null;
         }
-        spotifyActiveModeRef.current = 'connect';
+        setSpotifyModeSynced('connect');
         loadedSpotifyTrackIdRef.current = track.id;
         spLastStateRef.current = {
           trackId: track.id,
@@ -5930,6 +5960,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setDuration(track.duration || 180);
         setCurrentTime(pendingResume);
         setIsPlaying(true);
+        bumpMediaSessionSync();
         setPlaybackError(null);
         if (pendingResume > 0.5) {
           void seekSpotifyRemote(
@@ -5973,7 +6004,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const pAudio = previewAudioRef.current;
       clearSdkNearEndTimer();
       userPausedRef.current = null;
-      spotifyActiveModeRef.current = 'none';
+      setSpotifyModeSynced('none');
       endedCycleKeyRef.current = null;
       pendingSpotifyTargetRef.current = {
         trackId: target.id,
@@ -6069,7 +6100,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               if (restoredResumeSeekRef.current?.trackId === target.id) {
                 restoredResumeSeekRef.current = null;
               }
-              spotifyActiveModeRef.current = 'sdk';
+              setSpotifyModeSynced('sdk');
               setSpotifyRemoteQueue([]);
               void sdk.setVolume(
                 toPerceptualGain(
@@ -6093,6 +6124,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                 void sdk.seek(pendingResume);
               }
               setIsPlaying(true);
+              bumpMediaSessionSync();
               setPlaybackError(null);
               return;
             }
@@ -6136,7 +6168,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             if (restoredResumeSeekRef.current?.trackId === target.id) {
               restoredResumeSeekRef.current = null;
             }
-            spotifyActiveModeRef.current = 'connect';
+            setSpotifyModeSynced('connect');
             persistedPlaybackPosRef.current = pendingResume;
             spLastStateRef.current = {
               trackId: target.id,
@@ -6157,6 +6189,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               ).catch(() => {});
             }
             setIsPlaying(true);
+            bumpMediaSessionSync();
             setPlaybackError(null);
             const deviceMeta = spotifyDevicesRef.current.find(
               (d) => d.id === availableDevice
@@ -6180,7 +6213,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       // 3. 30-second MP3 preview playback if provided by Spotify catalog (works in DRM-free browsers)
       if (target.previewUrl && pAudio) {
-        spotifyActiveModeRef.current = 'preview';
+        setSpotifyModeSynced('preview');
+        setDuration(
+          Number.isFinite(pAudio.duration) && pAudio.duration > 0 && pAudio.duration <= 35
+            ? pAudio.duration
+            : 0
+        );
         pAudio.src = target.previewUrl;
         pAudio.volume = toPerceptualGain(
           isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
@@ -6195,6 +6233,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           ) {
             pAudio.pause();
             return;
+          }
+          if (
+            Number.isFinite(pAudio.duration) &&
+            pAudio.duration > 0
+          ) {
+            setDuration(pAudio.duration);
           }
           if (
             restoredResumeSeekRef.current?.trackId === target.id &&
@@ -6216,10 +6260,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           }
           pendingSpotifyTargetRef.current = null;
           setIsPlaying(true);
+          bumpMediaSessionSync();
           setPlaybackError(null);
           return;
         } catch {
-          spotifyActiveModeRef.current = 'none';
+          setSpotifyModeSynced('none');
         }
       }
 
@@ -6286,7 +6331,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (spotifyActiveModeRef.current === 'sdk') {
         void spotifySdkRef.current?.pause();
       }
-      spotifyActiveModeRef.current = 'none';
+      setSpotifyModeSynced('none');
       loadedSpotifyTrackIdRef.current = null;
       loadedLocalTrackIdRef.current = null;
       prevSourceSwitchIdRef.current = null;
@@ -6307,7 +6352,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (previewAudio && !previewAudio.paused) {
         previewAudio.pause();
       }
-      spotifyActiveModeRef.current = 'none';
+      setSpotifyModeSynced('none');
       setSpotifyRemoteQueue([]);
     }
 
@@ -6651,6 +6696,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         mediaEl.duration > 0
       ) {
         setDuration(mediaEl.duration);
+        bumpMediaSessionSync();
         if (
           restoredResumeSeekRef.current?.trackId === active.id &&
           restoredResumeSeekRef.current.positionSec > 0.25
@@ -6682,6 +6728,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (currentTrackRef.current?.sourceType === 'local') {
         ensureAudioAnalyser();
         setIsPlaying(true);
+        bumpMediaSessionSync();
       }
     };
     const handlePause = () => {
@@ -6725,6 +6772,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         pAudio.duration > 0
       ) {
         setDuration(pAudio.duration);
+        bumpMediaSessionSync();
         if (
           restoredResumeSeekRef.current?.trackId === active.id &&
           restoredResumeSeekRef.current.positionSec > 0.25
@@ -6763,6 +6811,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         spotifyActiveModeRef.current === 'preview'
       ) {
         setIsPlaying(true);
+        bumpMediaSessionSync();
       }
     };
     const onPause = () => {
@@ -7245,28 +7294,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       shuffleOrder = false,
       contextLabel?: string | null
     ) => {
-      const playable = trackList.filter((t) => t.isPlayable !== false);
-      const list = playable.length > 0 ? playable : trackList;
-      if (list.length === 0) return;
+      const resolution = resolvePlayTrackListSelection(trackList, startIndex);
+      if (!resolution) return;
 
-      registerTracks(list);
-      let orderedIds = list.map((t) => t.id);
+      const { playableTracks, orderedIds: baseOrderedIds, targetTrack, resolvedIndex } =
+        resolution;
+
+      registerTracks(playableTracks);
+      let orderedIds = baseOrderedIds;
       if (shuffleOrder) {
         setShuffle(true);
-        const copy = [...orderedIds];
+        const copy = [...baseOrderedIds];
         for (let i = copy.length - 1; i > 0; i--) {
           const j = Math.floor(Math.random() * (i + 1));
           [copy[i], copy[j]] = [copy[j], copy[i]];
         }
         orderedIds = copy;
-        const firstTrack = list.find((t) => t.id === orderedIds[0]) || list[0];
+        const firstTrack =
+          playableTracks.find((t) => t.id === orderedIds[0]) || playableTracks[0];
         playTrack(firstTrack.id, orderedIds, firstTrack, 0, contextLabel);
         return;
       }
 
-      const safeIdx = Math.max(0, Math.min(startIndex, list.length - 1));
-      const target = list[safeIdx];
-      playTrack(target.id, orderedIds, target, safeIdx, contextLabel);
+      playTrack(
+        targetTrack.id,
+        orderedIds,
+        targetTrack,
+        resolvedIndex,
+        contextLabel
+      );
     },
     [registerTracks, playTrack]
   );
@@ -7525,7 +7581,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const seek = useCallback(
     (seconds: number) => {
       if (!currentTrack) return;
-      const clamped = Math.max(0, Math.min(seconds, duration || 1));
+      const maxSeekDur = duration > 0 ? duration : currentTrack.duration || 1;
+      const clamped = Math.max(0, Math.min(seconds, maxSeekDur));
       const rounded = Number(clamped.toFixed(2));
       clearSdkNearEndTimer();
       persistedPlaybackPosRef.current = rounded;
@@ -8721,6 +8778,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const setLayoutPreset = useCallback((preset: LayoutPresetId) => {
     setSelectedLayoutModule(null);
     setPreviewLayoutPreset(null);
+    setCanvasLyricsQueueOverride(null);
     if (preset === 'ultra-minimal') {
       setIsQueueOpen(false);
     }
@@ -8765,18 +8823,42 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
       const custom = effectiveSettings.layoutsByPreset?.[preset]?.[moduleId];
       const base = custom ?? getModuleDefaultGeometry(preset, moduleId, false);
-      return clampGeometry(moduleId, base, false);
+      const clamped = clampGeometry(moduleId, base, false);
+      if (effectiveSettings.visualMode === 'canvas-lyrics' && moduleId === 'queue') {
+        return computeCanvasLyricsQueueGeometry(clamped, canvasLyricsQueueOverride);
+      }
+      return clamped;
     },
     [
       effectiveLayoutPreset,
       effectiveSettings.layoutsByPreset,
       effectiveSettings.mobileLayoutsByPreset,
+      effectiveSettings.visualMode,
+      canvasLyricsQueueOverride,
       isMobileViewport,
     ]
   );
 
   const updateModuleGeometry = useCallback(
     (moduleId: LayoutModuleId, patch: Partial<PanelGeometry>) => {
+      if (
+        !isMobileViewport &&
+        effectiveSettings.visualMode === 'canvas-lyrics' &&
+        moduleId === 'queue'
+      ) {
+        setCanvasLyricsQueueOverride((prevOverride) => {
+          const preset = effectiveLayoutPreset;
+          const base =
+            effectiveSettings.layoutsByPreset?.[preset]?.queue ??
+            getModuleDefaultGeometry(preset, 'queue', false);
+          const clampedBase = clampGeometry('queue', base, false);
+          return computeCanvasLyricsQueueGeometry(clampedBase, {
+            ...(prevOverride ?? {}),
+            ...patch,
+          });
+        });
+        return;
+      }
       setSettings((prev) => {
         const preset = prev.layoutPreset;
         if (isMobileViewport) {
@@ -8815,11 +8897,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         };
       });
     },
-    [isMobileViewport]
+    [
+      isMobileViewport,
+      effectiveSettings.visualMode,
+      effectiveSettings.layoutsByPreset,
+      effectiveLayoutPreset,
+    ]
   );
 
   const resetSelectedModule = useCallback(() => {
     if (!selectedLayoutModule) return;
+    if (
+      !isMobileViewport &&
+      effectiveSettings.visualMode === 'canvas-lyrics' &&
+      selectedLayoutModule === 'queue'
+    ) {
+      setCanvasLyricsQueueOverride(null);
+      return;
+    }
     setSettings((prev) => {
       const preset = prev.layoutPreset;
       if (isMobileViewport) {
@@ -8845,10 +8940,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         },
       };
     });
-  }, [selectedLayoutModule, isMobileViewport]);
+  }, [selectedLayoutModule, isMobileViewport, effectiveSettings.visualMode]);
 
   const resetCurrentLayout = useCallback(() => {
     setSelectedLayoutModule(null);
+    setCanvasLyricsQueueOverride(null);
     setSettings((prev) => {
       const preset = prev.layoutPreset;
       if (isMobileViewport) {
@@ -8870,6 +8966,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const resetAllLayouts = useCallback(() => {
     setSelectedLayoutModule(null);
+    setCanvasLyricsQueueOverride(null);
     setSettings((prev) =>
       isMobileViewport
         ? { ...prev, mobileLayoutsByPreset: {} }
@@ -10386,7 +10483,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setIsPlaying(false);
     }
 
-    spotifyActiveModeRef.current = 'none';
+    setSpotifyModeSynced('none');
     loadedSpotifyTrackIdRef.current = null;
     pendingSpotifyTargetRef.current = null;
     endedCycleKeyRef.current = null;
@@ -10636,12 +10733,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
+  const mediaPlaybackMode: PlaybackSourceMode = currentTrack
+    ? currentTrack.sourceType === 'local'
+      ? 'local'
+      : spotifyActiveModeState
+    : 'none';
+
   useMobileMediaSession({
     enabled: Boolean(user),
     isMobileViewport,
     currentTrack,
     isPlaying,
     duration,
+    playbackMode: mediaPlaybackMode,
+    mediaSyncTick: mediaSessionSyncTick,
     getCurrentTime: getCurrentPlaybackTimeForMedia,
     subscribePlaybackTiming,
     onPlay: resumePlayback,

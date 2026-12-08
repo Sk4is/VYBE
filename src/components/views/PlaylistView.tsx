@@ -62,6 +62,9 @@ export function PlaylistView() {
     registerTracks,
     currentTrack,
     isPlaying,
+    queue,
+    queueIndex,
+    isMobileViewport,
     playTrackList,
     togglePlay,
     addTracksToQueue,
@@ -694,30 +697,51 @@ export function PlaylistView() {
                       {spFilteredEntries.map((entry, idx) => {
                       const track = entry.track;
                       const originalIdx = entry.originalIndex;
-                      const isActive = currentTrack?.id === track.id;
+                      const sameIdCount = spDisplayedTracks.reduce(
+                        (acc, item) => (item.id === track.id ? acc + 1 : acc),
+                        0
+                      );
+                      const isActiveOccurrence =
+                        sameIdCount <= 1
+                          ? currentTrack?.id === track.id
+                          : currentTrack?.id === track.id &&
+                            (() => {
+                              const playableOccIdx = spDisplayedTracks
+                                .slice(0, idx + 1)
+                                .filter((item) => item.id === track.id && item.isPlayable !== false).length;
+                              const queueOccIdx =
+                                queueIndex >= 0 && queue[queueIndex] === track.id
+                                  ? queue
+                                      .slice(0, queueIndex + 1)
+                                      .filter((id) => id === track.id).length
+                                  : -1;
+                              return queueOccIdx > 0 ? playableOccIdx === queueOccIdx : true;
+                            })();
+                      const isActive = isActiveOccurrence;
                       const liked = isFavoriteTrack(track.id);
                       const playable = track.isPlayable !== false;
                       const isDragging = dragIdx === idx;
                       const isDragOver = dragOverIdx === idx && dragIdx !== idx;
+                      const allowDrag = canReorderSpotify && !isMobileViewport;
 
                       return (
                         <div
                           key={`${track.id}-${originalIdx}`}
-                          draggable={canReorderSpotify}
+                          draggable={allowDrag}
                           onDragStart={(e) => {
-                            if (!canReorderSpotify) return;
+                            if (!allowDrag) return;
                             setDragIdx(idx);
                             e.dataTransfer.effectAllowed = 'move';
                           }}
                           onDragOver={(e) => {
-                            if (!canReorderSpotify) return;
+                            if (!allowDrag) return;
                             e.preventDefault();
                             if (dragIdx !== null && dragOverIdx !== idx) {
                               setDragOverIdx(idx);
                             }
                           }}
                           onDrop={(e) => {
-                            if (!canReorderSpotify) return;
+                            if (!allowDrag) return;
                             e.preventDefault();
                             if (dragIdx !== null && dragIdx !== idx) {
                               void handleSpotifyMoveTrack(dragIdx, idx);
@@ -742,7 +766,7 @@ export function PlaylistView() {
                               playTrackList(spDisplayedTracks, idx);
                             }
                           }}
-                          className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors ${
+                          className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
                             playable
                               ? 'cursor-pointer'
                               : 'opacity-50 cursor-not-allowed'
@@ -1106,30 +1130,50 @@ export function PlaylistView() {
                 const rawIdx =
                   localResolvedItems[entry.originalIndex]?.rawIndex ??
                   entry.originalIndex;
-                const isActive = currentTrack?.id === track.id;
+                const sameIdCount = localDisplayedTracks.reduce(
+                  (acc, item) => (item.id === track.id ? acc + 1 : acc),
+                  0
+                );
+                const isActive =
+                  sameIdCount <= 1
+                    ? currentTrack?.id === track.id
+                    : currentTrack?.id === track.id &&
+                      (() => {
+                        const playableOccIdx = localDisplayedTracks
+                          .slice(0, idx + 1)
+                          .filter((item) => item.id === track.id && item.isPlayable !== false).length;
+                        const queueOccIdx =
+                          queueIndex >= 0 && queue[queueIndex] === track.id
+                            ? queue
+                                .slice(0, queueIndex + 1)
+                                .filter((id) => id === track.id).length
+                            : -1;
+                        return queueOccIdx > 0 ? playableOccIdx === queueOccIdx : true;
+                      })();
                 const liked = isFavoriteTrack(track.id);
                 const playable = track.isPlayable !== false;
                 const isDragging = dragIdx === idx;
                 const isDragOver = dragOverIdx === idx && dragIdx !== idx;
+                const allowLocalDrag = canReorderLocal && !isMobileViewport;
 
                 return (
                   <div
                     key={`${track.id}-${rawIdx}`}
-                    draggable={canReorderLocal}
+                    draggable={allowLocalDrag}
                     onDragStart={(e) => {
-                      if (!canReorderLocal) return;
+                      if (!allowLocalDrag) return;
                       setDragIdx(idx);
                       e.dataTransfer.effectAllowed = 'move';
                     }}
                     onDragOver={(e) => {
-                      if (!canReorderLocal) return;
+                      if (!allowLocalDrag) return;
                       e.preventDefault();
                       if (dragIdx !== null && dragOverIdx !== idx) {
                         setDragOverIdx(idx);
                       }
                     }}
                     onDrop={(e) => {
-                      if (!canReorderLocal) return;
+                      if (!allowLocalDrag) return;
                       e.preventDefault();
                       if (dragIdx !== null && dragIdx !== idx) {
                         const fromRawIdx =
@@ -1158,7 +1202,7 @@ export function PlaylistView() {
                         playTrackList(localDisplayedTracks, idx, false);
                       }
                     }}
-                    className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors ${
+                    className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
                       playable
                         ? 'cursor-pointer'
                         : 'opacity-50 cursor-not-allowed'

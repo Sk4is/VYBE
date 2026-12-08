@@ -353,7 +353,7 @@ function VybeShell() {
     !shouldOverlayQueuePanel &&
     !isModularHome &&
     isCanvasLyrics &&
-    activeView === 'home' &&
+    activeView !== 'settings' &&
     isQueueOpen;
   const showCompactQueueOverlay =
     !isMobileViewport &&
@@ -363,7 +363,7 @@ function VybeShell() {
   const showCompactQueueLauncher =
     showCompactQueueOverlay &&
     !isCompactQueueOpen &&
-    (isModularHome || (isCanvasLyrics && activeView === 'home'));
+    (isModularHome || isCanvasLyrics);
   const showMobileQueueDrawer =
     isMobileViewport && !isEditingLayout && isQueueOpen && activeView !== 'settings';
 
@@ -430,7 +430,11 @@ function VybeShell() {
       <AuthorizedHtml5VideoBackground />
       <SpotifyCanvasBackground />
 
-      <LayoutEditorStage activeModules={presetMeta.modules}>
+      <LayoutEditorStage
+        activeModules={
+          isCanvasLyrics ? ['queue', 'progress', 'controls'] : presetMeta.modules
+        }
+      >
         {/* Center Stage Layer (fixed inset-0 z-20) — smoothly crossfades without unmounting background, video, or playback bar */}
         <main
           className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out opacity-100 ${

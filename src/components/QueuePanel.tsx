@@ -215,6 +215,7 @@ export function QueuePanel({
     isMobileNowPlayingOpen,
     isEditingLayout,
     getModuleGeometry,
+    effectiveLayoutPreset,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -733,11 +734,25 @@ export function QueuePanel({
 
   const queueGeom = embedded && !compactOverlay ? getModuleGeometry('queue') : null;
   const dockSide: 'left' | 'right' =
-    queueGeom && queueGeom.xPct > 55 ? 'right' : 'left';
+    settings.visualMode === 'canvas-lyrics'
+      ? 'left'
+      : queueGeom && queueGeom.xPct > 55
+        ? 'right'
+        : 'left';
+  const isMultiPanelDocked =
+    embedded &&
+    !compactOverlay &&
+    (effectiveLayoutPreset === 'floating-studio' ||
+      effectiveLayoutPreset === 'music-hub');
+  const isFloatingStudioDocked =
+    embedded && !compactOverlay && effectiveLayoutPreset === 'floating-studio';
+  const hideInlineNowPlayingCard =
+    isFloatingStudioDocked && getModuleGeometry('nowPlaying').visible !== false;
   const useDesktop3DStage =
     !isMobileViewport &&
     !compactOverlay &&
     embedded &&
+    !isMultiPanelDocked &&
     responsiveProfile.width >= 1200;
 
   const panelCard = (
@@ -768,7 +783,9 @@ export function QueuePanel({
         className={`@container relative w-full h-full flex flex-col rounded-3xl overflow-hidden pointer-events-auto min-w-0 [text-shadow:0_1px_6px_rgba(0,0,0,0.82),0_1px_2px_rgba(0,0,0,0.9)] ${
           compactOverlay
             ? 'vybe-liquid-glass shadow-2xl border border-white/16'
-            : 'vybe-glass-curved-panel'
+            : isMultiPanelDocked
+              ? 'vybe-glass-floating'
+              : 'vybe-glass-curved-panel'
         } ${
           useDesktop3DStage
             ? `vybe-queue-3d-card ${
@@ -913,8 +930,8 @@ export function QueuePanel({
         {/* ======================== TAB: QUEUE ======================== */}
         {activeMode === 'queue' && (
           <>
-            {/* Now Playing Card */}
-            {currentTrack && (() => {
+            {/* Now Playing Card (hidden in Floating Studio when NowPlayingCard is stacked above QueuePanel) */}
+            {currentTrack && !hideInlineNowPlayingCard && (() => {
               const currentUnavailable = isQueueTrackUnavailable(currentTrack);
               const unavailableTooltip =
                 currentTrack.sourceType === 'local'
@@ -1523,7 +1540,7 @@ export function QueuePanel({
                     const menuOpen = menuTarget?.key === menuKey;
                     return (
                       <div
-                        key={tr.id}
+                        key={menuKey}
                         onClick={() =>
                           isActive
                             ? togglePlay()
@@ -1544,7 +1561,7 @@ export function QueuePanel({
                               }
                             : undefined
                         }
-                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors touch-manipulation min-w-0 ${
                           isActive
                             ? ''
                             : menuOpen
@@ -1697,7 +1714,7 @@ export function QueuePanel({
                     const menuOpen = menuTarget?.key === menuKey;
                     return (
                       <div
-                        key={tr.id}
+                        key={menuKey}
                         onClick={() =>
                           isActive
                             ? togglePlay()
@@ -1718,7 +1735,7 @@ export function QueuePanel({
                               }
                             : undefined
                         }
-                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors touch-manipulation min-w-0 ${
                           isActive
                             ? ''
                             : menuOpen

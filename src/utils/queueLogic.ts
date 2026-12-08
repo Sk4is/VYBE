@@ -1,4 +1,61 @@
-import { ManualQueueItem, RepeatMode } from '../types/music';
+import { ManualQueueItem, RepeatMode, Track } from '../types/music';
+
+export interface PlayTrackListResolution {
+  playableTracks: Track[];
+  orderedIds: string[];
+  targetTrack: Track;
+  resolvedIndex: number;
+}
+
+/**
+ * Resolves the exact clicked track inside a rendered playlist/album/artist array
+ * before filtering out unplayable items (`isPlayable === false`), so unplayable
+ * rows earlier in the list never shift the tapped row index onto the next song.
+ */
+export function resolvePlayTrackListSelection(
+  trackList: Track[],
+  startIndex = 0
+): PlayTrackListResolution | null {
+  if (!Array.isArray(trackList) || trackList.length === 0) {
+    return null;
+  }
+
+  const normalizedStart = Number.isFinite(startIndex)
+    ? Math.max(0, Math.min(Math.trunc(startIndex), trackList.length - 1))
+    : 0;
+
+  const playableEntries = trackList
+    .map((track, rawIndex) => ({ track, rawIndex }))
+    .filter(({ track }) => track.isPlayable !== false);
+
+  const effectiveEntries =
+    playableEntries.length > 0
+      ? playableEntries
+      : trackList.map((track, rawIndex) => ({ track, rawIndex }));
+
+  let resolvedIndex = effectiveEntries.findIndex(
+    (entry) => entry.rawIndex === normalizedStart
+  );
+
+  if (resolvedIndex === -1) {
+    resolvedIndex = effectiveEntries.findIndex(
+      (entry) => entry.rawIndex > normalizedStart
+    );
+  }
+  if (resolvedIndex === -1) {
+    resolvedIndex = 0;
+  }
+
+  const targetEntry = effectiveEntries[resolvedIndex];
+  if (!targetEntry) return null;
+
+  return {
+    playableTracks: effectiveEntries.map((entry) => entry.track),
+    orderedIds: effectiveEntries.map((entry) => entry.track.id),
+    targetTrack: targetEntry.track,
+    resolvedIndex,
+  };
+}
 
 export function insertManualPlayNext(
   manualQueue: ManualQueueItem[],

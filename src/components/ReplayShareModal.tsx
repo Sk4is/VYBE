@@ -1,12 +1,15 @@
 import { Check, Copy, Download, Share2, Sparkles, X } from 'lucide-react';
-import { useEffect, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { ReplayRange, ReplaySummaryResponse } from '../types/music';
+import { resolveReplayThemeTokens } from '../utils/replayTheme';
+import { drawIdentityEmblemOnCanvas } from './ReplayIdentityEmblem';
 
-type ShareTheme = 'violet' | 'artwork' | 'obsidian' | 'aurora' | 'monochrome';
+type ShareTheme = 'artwork' | 'obsidian' | 'aurora' | 'nocturne' | 'monochrome';
 type ShareSubject = 'summary' | 'artist' | 'track' | 'identity';
+type ShareFormat = 'portrait' | 'square' | 'story';
 
 function formatHoursMinutes(
   ms: number,
@@ -21,6 +24,13 @@ function formatHoursMinutes(
     : t('replay.minutesShort', { m: totalMin });
 }
 
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'VY';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+}
+
 function drawRoundedRect(
   ctx: CanvasRenderingContext2D,
   x: number,
@@ -29,12 +39,13 @@ function drawRoundedRect(
   h: number,
   r: number
 ) {
+  const rad = Math.min(r, w / 2, h / 2);
   ctx.beginPath();
-  ctx.moveTo(x + r, y);
-  ctx.arcTo(x + w, y, x + w, y + h, r);
-  ctx.arcTo(x + w, y + h, x, y + h, r);
-  ctx.arcTo(x, y + h, x, y, r);
-  ctx.arcTo(x, y, x + w, y, r);
+  ctx.moveTo(x + rad, y);
+  ctx.arcTo(x + w, y, x + w, y + h, rad);
+  ctx.arcTo(x + w, y + h, x, y + h, rad);
+  ctx.arcTo(x, y + h, x, y, rad);
+  ctx.arcTo(x, y, x + w, y, rad);
   ctx.closePath();
 }
 
@@ -51,35 +62,79 @@ function truncateText(
   return `${out}…`;
 }
 
+function wrapLines(
+  ctx: CanvasRenderingContext2D,
+  text: string,
+  maxWidth: number,
+  maxLines: number
+): string[] {
+  const words = text.trim().split(/\s+/);
+  const lines: string[] = [];
+  let cur = '';
+  for (const w of words) {
+    const test = cur ? `${cur} ${w}` : w;
+    if (ctx.measureText(test).width <= maxWidth) {
+      cur = test;
+    } else {
+      if (cur) lines.push(cur);
+      cur = w;
+      if (lines.length === maxLines - 1) break;
+    }
+  }
+  if (cur && lines.length < maxLines) lines.push(cur);
+  if (lines.length === maxLines && words.length > 0) {
+    lines[maxLines - 1] = truncateText(ctx, lines[maxLines - 1], maxWidth);
+  }
+  return lines;
+}
+
 async function loadImageViaProxy(url: string): Promise<HTMLImageElement | null> {
   if (!url) return null;
   const src = url.startsWith('http')
     ? `/api/artwork?url=${encodeURIComponent(url)}`
     : url;
+
   return new Promise((resolve) => {
     const img = new Image();
     img.crossOrigin = 'anonymous';
-    const timeout = window.setTimeout(() => resolve(null), 5000);
-    img.onload = () => {
+    let settled = false;
+    const finish = (result: HTMLImageElement | null) => {
+      if (settled) return;
+      settled = true;
       window.clearTimeout(timeout);
-      resolve(img);
+      resolve(result);
     };
-    img.onerror = () => {
-      window.clearTimeout(timeout);
-      resolve(null);
+    const timeout = window.setTimeout(() => finish(null), 6500);
+    img.onload = async () => {
+      try {
+        if (typeof img.decode === 'function') {
+          await img.decode();
+        }
+      } catch {
+        // Proceed with loaded natural dimensions
+      }
+      if (img.naturalWidth > 0 && img.naturalHeight > 0) {
+        finish(img);
+      } else {
+        finish(null);
+      }
     };
+    img.onerror = () => finish(null);
     img.src = src;
   });
 }
 
-function sampleDominantRgb(img: HTMLImageElement | null): [number, number, number] {
-  if (!img) return [109, 86, 232];
+function sampleDominantRgb(
+  img: HTMLImageElement | null,
+  fallback: [number, number, number]
+): [number, number, number] {
+  if (!img) return fallback;
   try {
     const c = document.createElement('canvas');
     c.width = 16;
     c.height = 16;
     const g = c.getContext('2d');
-    if (!g) return [109, 86, 232];
+    if (!g) return fallback;
     g.drawImage(img, 0, 0, 16, 16);
     const data = g.getImageData(0, 0, 16, 16).data;
     let r = 0;
@@ -87,20 +142,96 @@ function sampleDominantRgb(img: HTMLImageElement | null): [number, number, numbe
     let b = 0;
     let count = 0;
     for (let i = 0; i < data.length; i += 4) {
+      if (data[i + 3] < 120) continue;
       r += data[i];
       gr += data[i + 1];
       b += data[i + 2];
       count += 1;
     }
-    if (!count) return [109, 86, 232];
+    if (!count) return fallback;
     return [
-      Math.max(40, Math.round(r / count)),
-      Math.max(35, Math.round(gr / count)),
-      Math.max(55, Math.round(b / count)),
+      Math.max(48, Math.round(r / count)),
+      Math.max(48, Math.round(gr / count)),
+      Math.max(58, Math.round(b / count)),
     ];
   } catch {
-    return [109, 86, 232];
+    return fallback;
   }
+}
+
+function drawCoverImage(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement,
+  x: number,
+  y: number,
+  w: number,
+  h: number
+) {
+  const scale = Math.max(w / img.naturalWidth, h / img.naturalHeight);
+  const drawW = img.naturalWidth * scale;
+  const drawH = img.naturalHeight * scale;
+  const dx = x + (w - drawW) / 2;
+  const dy = y + (h - drawH) / 2;
+  ctx.drawImage(img, dx, dy, drawW, drawH);
+}
+
+function drawArtworkOrFallback(
+  ctx: CanvasRenderingContext2D,
+  img: HTMLImageElement | null,
+  label: string,
+  x: number,
+  y: number,
+  size: number,
+  radius: number,
+  primaryHex: string,
+  accentHex: string
+) {
+  ctx.save();
+  drawRoundedRect(ctx, x, y, size, size, radius);
+  ctx.clip();
+
+  if (img) {
+    drawCoverImage(ctx, img, x, y, size, size);
+  } else {
+    const grad = ctx.createLinearGradient(x, y, x + size, y + size);
+    grad.addColorStop(0, '#1B2234');
+    grad.addColorStop(0.55, '#101420');
+    grad.addColorStop(1, '#090B12');
+    ctx.fillStyle = grad;
+    ctx.fillRect(x, y, size, size);
+
+    // Subtle concentric groove rings so non-artwork frames look intentional and bespoke
+    const cx = x + size / 2;
+    const cy = y + size / 2;
+    ctx.strokeStyle = accentHex;
+    for (const factor of [0.42, 0.31, 0.2]) {
+      ctx.globalAlpha = 0.14;
+      ctx.lineWidth = 2;
+      ctx.beginPath();
+      ctx.arc(cx, cy, size * factor, 0, Math.PI * 2);
+      ctx.stroke();
+    }
+    ctx.globalAlpha = 0.24;
+    ctx.fillStyle = primaryHex;
+    ctx.beginPath();
+    ctx.arc(cx, cy, size * 0.24, 0, Math.PI * 2);
+    ctx.fill();
+
+    ctx.globalAlpha = 1;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.font = `700 ${Math.round(size * 0.26)}px Inter, system-ui, sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(getInitials(label), cx, cy + 4);
+    ctx.textBaseline = 'alphabetic';
+    ctx.textAlign = 'left';
+  }
+  ctx.restore();
+
+  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.lineWidth = 3;
+  drawRoundedRect(ctx, x, y, size, size, radius);
+  ctx.stroke();
 }
 
 export function ReplayShareModal({
@@ -114,10 +245,17 @@ export function ReplayShareModal({
   summary: ReplaySummaryResponse | null;
   range: ReplayRange;
 }) {
-  const { user, showQueueNotice } = useVybe();
+  const { user, activePalette, showQueueNotice } = useVybe();
   const { t } = useTranslation();
-  const [theme, setTheme] = useState<ShareTheme>('violet');
+
+  const themeTokens = useMemo(
+    () => resolveReplayThemeTokens(activePalette),
+    [activePalette]
+  );
+
+  const [theme, setTheme] = useState<ShareTheme>('artwork');
   const [subject, setSubject] = useState<ShareSubject>('summary');
+  const [format, setFormat] = useState<ShareFormat>('portrait');
   const [previewUrl, setPreviewUrl] = useState<string | null>(null);
   const [rendering, setRendering] = useState(false);
   const [exported, setExported] = useState(false);
@@ -141,8 +279,16 @@ export function ReplayShareModal({
     setExported(false);
 
     (async () => {
+      if (typeof document !== 'undefined' && document.fonts?.ready) {
+        try {
+          await document.fonts.ready;
+        } catch {
+          // Proceed cleanly
+        }
+      }
+
       const W = 1080;
-      const H = 1350;
+      const H = format === 'square' ? 1080 : format === 'story' ? 1920 : 1350;
       const canvas = document.createElement('canvas');
       canvas.width = W;
       canvas.height = H;
@@ -156,103 +302,128 @@ export function ReplayShareModal({
           ? topArtist?.artwork || topTrack?.artwork || ''
           : topTrack?.artwork || topArtist?.artwork || '';
 
-      const img = await loadImageViaProxy(heroArt);
+      const img = heroArt ? await loadImageViaProxy(heroArt) : null;
       if (cancelled) return;
-      const [ar, ag, ab] = sampleDominantRgb(img);
 
-      // Background gradient per selected theme
+      const [ar, ag, ab] = sampleDominantRgb(img, themeTokens.primaryRgb);
+
+      // Theme palette selection (zero hardcoded purple)
+      let accentColor = themeTokens.accentHex;
+      let primaryColor = themeTokens.primaryHex;
+      let labelTint = 'rgba(255,255,255,0.68)';
+
       const bg = ctx.createLinearGradient(0, 0, W, H);
       if (theme === 'artwork') {
-        bg.addColorStop(
-          0,
-          `rgb(${Math.round(ar * 0.48)}, ${Math.round(ag * 0.42)}, ${Math.round(ab * 0.56)})`
-        );
-        bg.addColorStop(
-          0.55,
-          `rgb(${Math.round(ar * 0.2)}, ${Math.round(ag * 0.18)}, ${Math.round(ab * 0.26)})`
-        );
-        bg.addColorStop(1, '#07070C');
-      } else if (theme === 'violet') {
-        bg.addColorStop(0, '#1B133D');
-        bg.addColorStop(0.55, '#0F0D1D');
-        bg.addColorStop(1, '#07070C');
+        accentColor = `rgb(${Math.min(255, ar + 90)}, ${Math.min(255, ag + 90)}, ${Math.min(255, ab + 90)})`;
+        primaryColor = `rgb(${ar}, ${ag}, ${ab})`;
+        bg.addColorStop(0, `rgb(${Math.round(ar * 0.44)}, ${Math.round(ag * 0.44)}, ${Math.round(ab * 0.48)})`);
+        bg.addColorStop(0.55, `rgb(${Math.round(ar * 0.18)}, ${Math.round(ag * 0.18)}, ${Math.round(ab * 0.22)})`);
+        bg.addColorStop(1, '#07090F');
       } else if (theme === 'aurora') {
-        bg.addColorStop(0, '#0F2537');
-        bg.addColorStop(0.5, '#1B143D');
-        bg.addColorStop(1, '#08090F');
+        accentColor = '#7CE8FF';
+        primaryColor = '#2DD4BF';
+        bg.addColorStop(0, '#0D2936');
+        bg.addColorStop(0.5, '#0F1B33');
+        bg.addColorStop(1, '#07090E');
+      } else if (theme === 'nocturne') {
+        accentColor = '#F3C969';
+        primaryColor = '#4F7CAC';
+        bg.addColorStop(0, '#101D33');
+        bg.addColorStop(0.55, '#0B1222');
+        bg.addColorStop(1, '#05070D');
       } else if (theme === 'monochrome') {
-        bg.addColorStop(0, '#18181D');
-        bg.addColorStop(1, '#08080B');
+        accentColor = '#E4E4E7';
+        primaryColor = '#A1A1AA';
+        bg.addColorStop(0, '#18181B');
+        bg.addColorStop(0.6, '#0E0E11');
+        bg.addColorStop(1, '#060608');
       } else {
-        bg.addColorStop(0, '#13131A');
-        bg.addColorStop(1, '#060609');
+        // Obsidian with live track palette accent
+        accentColor = themeTokens.accentHex;
+        primaryColor = themeTokens.primaryHex;
+        bg.addColorStop(0, '#141720');
+        bg.addColorStop(0.55, '#0D0F16');
+        bg.addColorStop(1, '#06070B');
       }
       ctx.fillStyle = bg;
       ctx.fillRect(0, 0, W, H);
 
-      // Soft radial ambient glow
-      const glow = ctx.createRadialGradient(540, 390, 40, 540, 390, 520);
-      glow.addColorStop(
-        0,
-        theme === 'artwork'
-          ? `rgba(${ar}, ${ag}, ${ab}, 0.42)`
-          : theme === 'aurora'
-            ? 'rgba(56, 189, 248, 0.28)'
-            : theme === 'monochrome'
-              ? 'rgba(255, 255, 255, 0.14)'
-              : 'rgba(121, 105, 245, 0.34)'
-      );
-      glow.addColorStop(1, 'rgba(0, 0, 0, 0)');
+      // Ambient Glow
+      const glowCy = format === 'story' ? 560 : format === 'square' ? 350 : 410;
+      const glow = ctx.createRadialGradient(540, glowCy, 40, 540, glowCy, 560);
+      if (theme === 'artwork') {
+        glow.addColorStop(0, `rgba(${ar}, ${ag}, ${ab}, 0.4)`);
+      } else if (theme === 'aurora') {
+        glow.addColorStop(0, 'rgba(45, 212, 191, 0.28)');
+      } else if (theme === 'nocturne') {
+        glow.addColorStop(0, 'rgba(243, 201, 105, 0.22)');
+      } else if (theme === 'monochrome') {
+        glow.addColorStop(0, 'rgba(255, 255, 255, 0.11)');
+      } else {
+        glow.addColorStop(0, `rgba(${themeTokens.glowStr}, 0.28)`);
+      }
+      glow.addColorStop(1, 'rgba(0,0,0,0)');
       ctx.fillStyle = glow;
       ctx.fillRect(0, 0, W, H);
 
-      // Header branding (strictly public nickname + stats — never email/PII)
-      ctx.fillStyle = '#B9AEFF';
-      ctx.font = '700 28px Inter, system-ui, sans-serif';
-      ctx.fillText('VYBE REPLAY', 80, 106);
+      // Top Header (Strictly public nickname + range — never email)
+      ctx.fillStyle = accentColor;
+      ctx.font = '700 26px Inter, system-ui, sans-serif';
+      ctx.fillText('VYBE REPLAY', 80, 96);
 
-      ctx.fillStyle = 'rgba(255,255,255,0.68)';
-      ctx.font = '600 26px Inter, system-ui, sans-serif';
+      ctx.fillStyle = labelTint;
+      ctx.font = '600 24px Inter, system-ui, sans-serif';
       const rightTxt = rangeLabel.toUpperCase();
       const rightW = ctx.measureText(rightTxt).width;
-      ctx.fillText(rightTxt, W - 80 - rightW, 106);
+      ctx.fillText(rightTxt, W - 80 - rightW, 96);
 
       const safeName = user?.displayName || 'VYBE Listener';
       ctx.fillStyle = '#FFFFFF';
-      ctx.font = '700 44px Inter, system-ui, sans-serif';
-      ctx.fillText(truncateText(ctx, safeName, W - 160), 80, 170);
+      ctx.font = '700 42px Inter, system-ui, sans-serif';
+      ctx.fillText(truncateText(ctx, safeName, W - 160), 80, 156);
 
-      // Hero Artwork
-      const artSize = 420;
+      // Hero region scaled per format
+      const artSize = format === 'square' ? 290 : format === 'story' ? 470 : 390;
       const artX = (W - artSize) / 2;
-      const artY = 230;
-      ctx.save();
-      drawRoundedRect(ctx, artX, artY, artSize, artSize, subject === 'artist' ? 210 : 42);
-      ctx.clip();
-      if (img) {
-        ctx.drawImage(img, artX, artY, artSize, artSize);
+      const artY = format === 'square' ? 200 : format === 'story' ? 260 : 210;
+
+      if (subject === 'identity' && summary.identity) {
+        drawIdentityEmblemOnCanvas(
+          ctx,
+          summary.identity.archetype,
+          W / 2,
+          artY + artSize / 2,
+          artSize * 0.44,
+          primaryColor,
+          accentColor
+        );
       } else {
-        const fb = ctx.createLinearGradient(artX, artY, artX + artSize, artY + artSize);
-        fb.addColorStop(0, '#4A3BD1');
-        fb.addColorStop(1, '#1A1633');
-        ctx.fillStyle = fb;
-        ctx.fillRect(artX, artY, artSize, artSize);
+        const fallbackTitle =
+          subject === 'artist'
+            ? topArtist?.artistName || safeName
+            : topTrack?.title || topArtist?.artistName || 'VYBE';
+        drawArtworkOrFallback(
+          ctx,
+          img,
+          fallbackTitle,
+          artX,
+          artY,
+          artSize,
+          subject === 'artist' ? artSize / 2 : 36,
+          primaryColor,
+          accentColor
+        );
       }
-      ctx.restore();
 
-      ctx.strokeStyle = 'rgba(255,255,255,0.22)';
-      ctx.lineWidth = 3;
-      drawRoundedRect(ctx, artX, artY, artSize, artSize, subject === 'artist' ? 210 : 42);
-      ctx.stroke();
-
-      // Subject Title & Subtitle
+      // Subject Headline + Subline
       let headline = topTrack?.title || topArtist?.artistName || 'VYBE';
       let subline = topTrack?.artistName || t('replay.badge');
       if (subject === 'artist' && topArtist) {
         headline = topArtist.artistName;
-        subline = `${formatHoursMinutes(topArtist.listenedMs, t)} · ${t('replay.artistShare', {
-          pct: topArtist.sharePct,
-        })}`;
+        subline = `${formatHoursMinutes(topArtist.listenedMs, t)} · ${t(
+          'replay.artistShare',
+          { pct: topArtist.sharePct }
+        )}`;
       } else if (subject === 'track' && topTrack) {
         headline = topTrack.title;
         subline = `${topTrack.artistName} · ${t('replay.playsCount', {
@@ -267,66 +438,160 @@ export function ReplayShareModal({
           : formatHoursMinutes(summary.totals.listenedMs, t);
       }
 
+      const titleY = artY + artSize + (format === 'square' ? 66 : 78);
       ctx.textAlign = 'center';
       ctx.fillStyle = '#FFFFFF';
       ctx.font = '700 40px Inter, system-ui, sans-serif';
-      ctx.fillText(truncateText(ctx, headline, W - 180), W / 2, 728);
+      ctx.fillText(truncateText(ctx, headline, W - 160), W / 2, titleY);
 
-      ctx.fillStyle = '#B9AEFF';
-      ctx.font = '500 28px Inter, system-ui, sans-serif';
-      ctx.fillText(truncateText(ctx, subline, W - 200), W / 2, 776);
+      ctx.fillStyle = accentColor;
+      ctx.font = '500 27px Inter, system-ui, sans-serif';
+      ctx.fillText(truncateText(ctx, subline, W - 180), W / 2, titleY + 46);
+
+      // Extra Story-format archetype line when Story aspect & Identity selected
+      if (format === 'story' && subject === 'identity' && summary.identity) {
+        ctx.fillStyle = 'rgba(255,255,255,0.78)';
+        ctx.font = '400 26px Inter, system-ui, sans-serif';
+        const lines = wrapLines(
+          ctx,
+          t(`replay.archetypeDesc.${summary.identity.archetype}`),
+          W - 200,
+          2
+        );
+        lines.forEach((line, i) => {
+          ctx.fillText(line, W / 2, titleY + 106 + i * 36);
+        });
+      }
       ctx.textAlign = 'left';
 
-      // Stats Grid (2x2 cards)
-      const stats = [
-        {
-          label: t('replay.statListeningTime'),
-          val: formatHoursMinutes(summary.totals.listenedMs, t),
-        },
-        {
-          label: t('replay.statPlays'),
-          val: String(summary.totals.plays),
-        },
-        {
-          label: t('replay.topArtistsTitle'),
-          val: topArtist?.artistName || '—',
-        },
-        {
-          label: t('replay.statStreak'),
-          val: t('replay.daysUnit', { count: summary.totals.streakDays }),
-        },
-      ];
-
+      // Bottom Metrics Grid
+      const gridTop =
+        format === 'square'
+          ? 690
+          : format === 'story'
+            ? 1060
+            : 810;
       const cardW = 440;
-      const cardH = 158;
+      const cardH = format === 'square' ? 124 : format === 'story' ? 180 : 154;
       const gap = 40;
+      const rowGap = format === 'square' ? 22 : 28;
+
+      const stats =
+        subject === 'identity' && summary.identity
+          ? [
+              {
+                label: t('replay.statListeningTime'),
+                val: formatHoursMinutes(summary.totals.listenedMs, t),
+              },
+              {
+                label: t('replay.statActiveDays'),
+                val: t('replay.identityAvgDaily', {
+                  min: summary.identity.avgDailyMinutes,
+                }),
+              },
+              {
+                label: t('replay.statPlays'),
+                val: t('replay.identityRepeat', {
+                  ratio: summary.identity.repeatRatio,
+                }),
+              },
+              {
+                label: t('replay.statStreak'),
+                val: t('replay.daysUnit', { count: summary.totals.streakDays }),
+              },
+            ]
+          : [
+              {
+                label: t('replay.statListeningTime'),
+                val: formatHoursMinutes(summary.totals.listenedMs, t),
+              },
+              {
+                label: t('replay.statPlays'),
+                val: String(summary.totals.plays),
+              },
+              {
+                label: t('replay.topArtistsTitle'),
+                val: topArtist?.artistName || '—',
+              },
+              {
+                label: t('replay.statStreak'),
+                val: t('replay.daysUnit', { count: summary.totals.streakDays }),
+              },
+            ];
+
       stats.forEach((st, idx) => {
         const col = idx % 2;
         const row = Math.floor(idx / 2);
         const cx = 80 + col * (cardW + gap);
-        const cy = 845 + row * (cardH + 28);
+        const cy = gridTop + row * (cardH + rowGap);
 
         ctx.fillStyle = 'rgba(255,255,255,0.06)';
-        drawRoundedRect(ctx, cx, cy, cardW, cardH, 28);
+        drawRoundedRect(ctx, cx, cy, cardW, cardH, 26);
         ctx.fill();
 
         ctx.strokeStyle = 'rgba(255,255,255,0.12)';
         ctx.lineWidth = 2;
-        drawRoundedRect(ctx, cx, cy, cardW, cardH, 28);
+        drawRoundedRect(ctx, cx, cy, cardW, cardH, 26);
         ctx.stroke();
 
-        ctx.fillStyle = 'rgba(185,174,255,0.8)';
-        ctx.font = '600 22px Inter, system-ui, sans-serif';
-        ctx.fillText(truncateText(ctx, st.label.toUpperCase(), cardW - 56), cx + 28, cy + 52);
+        ctx.fillStyle = accentColor;
+        ctx.font = '600 20px Inter, system-ui, sans-serif';
+        ctx.fillText(
+          truncateText(ctx, st.label.toUpperCase(), cardW - 52),
+          cx + 26,
+          cy + (format === 'square' ? 44 : 52)
+        );
 
         ctx.fillStyle = '#FFFFFF';
-        ctx.font = '700 40px Inter, system-ui, sans-serif';
-        ctx.fillText(truncateText(ctx, st.val, cardW - 56), cx + 28, cy + 114);
+        ctx.font = `700 ${format === 'square' ? 32 : 38}px Inter, system-ui, sans-serif`;
+        ctx.fillText(
+          truncateText(ctx, st.val, cardW - 52),
+          cx + 26,
+          cy + (format === 'square' ? 96 : 112)
+        );
       });
+
+      // Story format top 3 tracks footer highlight
+      if (format === 'story' && summary.topTracks.length > 0 && subject !== 'identity') {
+        const extraY = gridTop + cardH * 2 + rowGap + 56;
+        ctx.fillStyle = accentColor;
+        ctx.font = '600 22px Inter, system-ui, sans-serif';
+        ctx.fillText(t('replay.topTracksTitle').toUpperCase(), 80, extraY);
+        summary.topTracks.slice(0, 3).forEach((tr, i) => {
+          const rowY = extraY + 48 + i * 54;
+          ctx.fillStyle = 'rgba(255,255,255,0.58)';
+          ctx.font = '700 24px Inter, system-ui, sans-serif';
+          ctx.fillText(`0${i + 1}`, 80, rowY);
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '600 26px Inter, system-ui, sans-serif';
+          ctx.fillText(
+            truncateText(ctx, `${tr.title} · ${tr.artistName}`, W - 260),
+            134,
+            rowY
+          );
+          ctx.fillStyle = accentColor;
+          ctx.textAlign = 'right';
+          ctx.fillText(formatHoursMinutes(tr.listenedMs, t), W - 80, rowY);
+          ctx.textAlign = 'left';
+        });
+      }
+
+      // Embedded subtle identity crest on non-identity summary cards
+      if (subject === 'summary' && summary.identity && format !== 'square') {
+        drawIdentityEmblemOnCanvas(
+          ctx,
+          summary.identity.archetype,
+          W - 118,
+          H - 72,
+          30,
+          primaryColor,
+          accentColor
+        );
+      }
 
       // Footer
       ctx.fillStyle = 'rgba(255,255,255,0.48)';
-      ctx.font = '500 22px Inter, system-ui, sans-serif';
+      ctx.font = '500 21px Inter, system-ui, sans-serif';
       ctx.fillText('VYBE · Personal Listening Insights', 80, H - 56);
 
       if (!cancelled) {
@@ -338,7 +603,7 @@ export function ReplayShareModal({
     return () => {
       cancelled = true;
     };
-  }, [open, summary, theme, subject, rangeLabel, user?.displayName, t]);
+  }, [open, summary, theme, subject, format, rangeLabel, user?.displayName, themeTokens, t]);
 
   if (!open || !summary || typeof document === 'undefined') return null;
 
@@ -346,7 +611,7 @@ export function ReplayShareModal({
     if (!previewUrl) return;
     const link = document.createElement('a');
     link.href = previewUrl;
-    link.download = `vybe-replay-${subject}-${range}.png`;
+    link.download = `vybe-replay-${subject}-${format}-${range}.png`;
     link.click();
     setExported(true);
     showQueueNotice('success', t('replay.shareReady'));
@@ -379,9 +644,11 @@ export function ReplayShareModal({
     if (!previewUrl) return;
     try {
       const blob = await (await fetch(previewUrl)).blob();
-      const file = new File([blob], `vybe-replay-${subject}-${range}.png`, {
-        type: 'image/png',
-      });
+      const file = new File(
+        [blob],
+        `vybe-replay-${subject}-${format}-${range}.png`,
+        { type: 'image/png' }
+      );
       if (navigator.canShare?.({ files: [file] })) {
         await navigator.share({
           title: t('replay.shareTitle'),
@@ -417,11 +684,11 @@ export function ReplayShareModal({
     >
       <div
         onClick={(e) => e.stopPropagation()}
-        className="w-full max-w-lg rounded-3xl vybe-glass-strong border border-white/16 p-5 sm:p-6 shadow-2xl space-y-4 max-h-[92dvh] overflow-y-auto vybe-scroll"
+        className="w-full max-w-lg rounded-3xl vybe-glass-strong border border-white/16 p-5 sm:p-6 shadow-2xl space-y-3.5 max-h-[92dvh] overflow-y-auto vybe-scroll"
       >
         <div className="flex items-center justify-between gap-2">
           <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-[#B9AEFF]" />
+            <Sparkles className="w-4 h-4" style={{ color: themeTokens.accentHex }} />
             <h2 className="font-display text-base font-bold text-white">
               {t('replay.shareTitle')}
             </h2>
@@ -465,21 +732,49 @@ export function ReplayShareModal({
         <div className="grid grid-cols-5 gap-1.5">
           {(
             [
-              { id: 'violet', label: t('replay.shareThemeViolet') },
               { id: 'artwork', label: t('replay.shareThemeArtwork') },
               { id: 'obsidian', label: t('replay.shareThemeObsidian') },
               { id: 'aurora', label: t('replay.shareThemeAurora') },
+              { id: 'nocturne', label: t('replay.shareThemeNocturne') },
               { id: 'monochrome', label: t('replay.shareThemeMonochrome') },
+            ] as const
+          ).map((opt) => {
+            const active = theme === opt.id;
+            return (
+              <button
+                key={opt.id}
+                type="button"
+                onClick={() => setTheme(opt.id)}
+                style={active ? themeTokens.activePillStyle : undefined}
+                className={`min-h-[34px] px-1.5 rounded-xl text-[11px] font-medium transition-colors truncate ${
+                  active
+                    ? 'font-semibold'
+                    : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                }`}
+              >
+                {opt.label}
+              </button>
+            );
+          })}
+        </div>
+
+        {/* Export Aspect Format Selector */}
+        <div className="grid grid-cols-3 gap-1.5">
+          {(
+            [
+              { id: 'portrait', label: t('replay.shareFormatPortrait') },
+              { id: 'square', label: t('replay.shareFormatSquare') },
+              { id: 'story', label: t('replay.shareFormatStory') },
             ] as const
           ).map((opt) => (
             <button
               key={opt.id}
               type="button"
-              onClick={() => setTheme(opt.id)}
-              className={`min-h-[36px] px-1.5 rounded-xl text-[11px] font-medium transition-colors truncate ${
-                theme === opt.id
-                  ? 'bg-[#4A3BD1] text-white'
-                  : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+              onClick={() => setFormat(opt.id)}
+              className={`min-h-[32px] px-2 rounded-xl text-[11px] font-medium transition-colors truncate ${
+                format === opt.id
+                  ? 'bg-white/20 text-white border border-white/30 font-semibold'
+                  : 'bg-white/[0.04] text-zinc-400 border border-white/[0.06] hover:text-zinc-200'
               }`}
             >
               {opt.label}
@@ -488,7 +783,15 @@ export function ReplayShareModal({
         </div>
 
         {/* Card Preview */}
-        <div className="rounded-2xl overflow-hidden border border-white/12 bg-black/40 aspect-[4/5] max-h-[400px] mx-auto flex items-center justify-center">
+        <div
+          className={`rounded-2xl overflow-hidden border border-white/12 bg-black/40 mx-auto flex items-center justify-center ${
+            format === 'square'
+              ? 'aspect-square max-h-[360px]'
+              : format === 'story'
+                ? 'aspect-[9/16] max-h-[410px]'
+                : 'aspect-[4/5] max-h-[390px]'
+          }`}
+        >
           {rendering || !previewUrl ? (
             <span className="text-xs text-zinc-400">{t('common.loading')}</span>
           ) : (
@@ -538,7 +841,8 @@ export function ReplayShareModal({
             type="button"
             disabled={!previewUrl || rendering}
             onClick={() => void handleShare()}
-            className="min-h-[44px] rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-xs font-semibold text-white flex items-center justify-center gap-1.5 transition-colors disabled:opacity-50"
+            style={themeTokens.activePillStyle}
+            className="min-h-[44px] rounded-xl text-xs font-semibold flex items-center justify-center gap-1.5 transition-transform active:scale-95 disabled:opacity-50"
           >
             <Share2 className="w-4 h-4" />
             <span className="truncate">{t('replay.shareNative')}</span>

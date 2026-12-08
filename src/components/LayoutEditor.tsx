@@ -17,6 +17,7 @@ import { useVybe } from '../context/VybeContext';
 import { LAYOUT_PRESETS } from '../data/layoutPresets';
 import { useTranslation } from '../i18n/useTranslation';
 import { LayoutModuleId } from '../types/music';
+import { CANVAS_LYRICS_QUEUE_BOUNDS } from '../utils/canvasLyricsLayout';
 
 export interface ActiveSnapGuides {
   verticalLinesPct: number[];
@@ -177,9 +178,27 @@ export function LayoutEditorStage({
       const halfW = wPct / 2;
       const halfH = hPct / 2;
 
-      // Keep inside safe viewport bounds
-      let x = Math.max(halfW + 0.5, Math.min(99.5 - halfW, rawX));
-      let y = Math.max(halfH + 6.5, Math.min(99.2 - halfH, rawY));
+      // Keep inside safe viewport bounds (with Canvas+Lyrics zone guards)
+      const isCanvasLyricsQueue =
+        settings.visualMode === 'canvas-lyrics' && moduleId === 'queue';
+      const minX = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.minLeftPct + halfW
+        : halfW + 0.5;
+      const maxX = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.maxRightPct - halfW
+        : 99.5 - halfW;
+      const minY = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.minTopPct + halfH
+        : settings.visualMode === 'canvas-lyrics' &&
+            (moduleId === 'progress' || moduleId === 'controls')
+          ? 79 + halfH
+          : halfH + 6.5;
+      const maxY = isCanvasLyricsQueue
+        ? CANVAS_LYRICS_QUEUE_BOUNDS.maxBottomPct - halfH
+        : 99.2 - halfH;
+
+      let x = Math.max(minX, Math.min(maxX, rawX));
+      let y = Math.max(minY, Math.min(maxY, rawY));
 
       if (snapToGrid) {
         x = Math.round(x / 2.5) * 2.5;
@@ -347,11 +366,19 @@ export function LayoutEditorStage({
       });
 
       return {
-        xPct: Math.max(halfW + 0.5, Math.min(99.5 - halfW, x)),
-        yPct: Math.max(halfH + 6.5, Math.min(99.2 - halfH, y)),
+        xPct: Math.max(minX, Math.min(maxX, x)),
+        yPct: Math.max(minY, Math.min(maxY, y)),
       };
     },
-    [activeModules, getModuleGeometry, snapToGrid, preventLayoutOverlap, moduleLabel, t]
+    [
+      activeModules,
+      getModuleGeometry,
+      snapToGrid,
+      preventLayoutOverlap,
+      moduleLabel,
+      settings.visualMode,
+      t,
+    ]
   );
 
   const activePresetMeta =

@@ -314,6 +314,392 @@ export type ReplayMusicArchetype =
   | 'marathon_listener'
   | 'steady_curator';
 
+export type ReplayIdentityCriteriaKey =
+  | 'night_share'
+  | 'morning_share'
+  | 'artist_loyalty'
+  | 'streak_or_daily'
+  | 'artist_variety'
+  | 'balanced';
+
+const ARTIST_PORTRAIT_CACHE_TTL_MS = 6 * 60 * 60 * 1000;
+const artistPortraitCache = new Map<string, { url: string; expiresAt: number }>();
+
+function extractRawSpotifyArtistId(artistId: string): string | null {
+  const clean = artistId.replace(/^sp-art-/, '').trim();
+  return /^[A-Za-z0-9]{22}$/.test(clean) ? clean : null;
+}
+
+async function resolveArtistPortraits(
+  artistIds: string[],
+  accessToken: string | undefined,
+  expiresAt: number | undefined
+): Promise<Map<string, string>> {
+  const result = new Map<string, string>();
+  const now = Date.now();
+  const missingRawIds: string[] = [];
+
+  for (const id of artistIds) {
+    const rawId = extractRawSpotifyArtistId(id);
+    if (!rawId) continue;
+    const cached = artistPortraitCache.get(rawId);
+    if (cached && cached.expiresAt > now) {
+      if (cached.url) result.set(rawId, cached.url);
+    } else if (!missingRawIds.includes(rawId)) {
+      missingRawIds.push(rawId);
+    }
+  }
+
+  if (
+    missingRawIds.length > 0 &&
+    accessToken &&
+    typeof expiresAt === 'number' &&
+    expiresAt > now + 10_000
+  ) {
+    const batch = missingRawIds.slice(0, 20);
+    try {
+      const resp = await fetch(
+        `https://api.spotify.com/v1/artists?ids=${encodeURIComponent(batch.join(','))}`,
+        {
+          headers: { Authorization: `Bearer ${accessToken}` },
+          signal: AbortSignal.timeout(2500),
+        }
+      );
+      if (resp.ok) {
+        const json = (await resp.json()) as {
+          artists?: Array<{ id?: string; images?: Array<{ url?: string }> } | null>;
+        };
+        for (const art of json.artists || []) {
+          if (!art?.id) continue;
+          const portrait = art.images?.[0]?.url || '';
+          artistPortraitCache.set(art.id, {
+            url: portrait,
+            expiresAt: now + ARTIST_PORTRAIT_CACHE_TTL_MS,
+          });
+          if (portrait) result.set(art.id, portrait);
+        }
+      }
+    } catch {
+      // Non-fatal: keep album/track artwork fallback cleanly
+    }
+  }
+
+  return result;
+}
+
+export function determineMusicalIdentity(params: {
+  totalListenedMs: number;
+  totalPlays: number;
+  uniqueTracks: number;
+  uniqueArtists: number;
+  activeDays: number;
+  streakDays: number;
+  topArtistName: string | null;
+  topArtistSharePct: number;
+  dominantGenre: string | null;
+  peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
+  periodTotals: {
+    morning: number;
+    afternoon: number;
+    evening: number;
+    night: number;
+  };
+  weekdayMs: number[];
+}) {
+  const {
+    totalListenedMs,
+    totalPlays,
+    uniqueTracks,
+    uniqueArtists,
+    activeDays,
+    streakDays,
+    topArtistName,
+    topArtistSharePct,
+    dominantGenre,
+    peakPeriod,
+    periodTotals,
+    weekdayMs,
+  } = params;
+
+  if (totalListenedMs < 180_000 && totalPlays < 3) {
+    return null;
+  }
+
+  const avgDailyMinutes = Math.max(
+    1,
+    Math.round(totalListenedMs / Math.max(1, activeDays) / 60_000)
+  );
+  const repeatRatio =
+    uniqueTracks > 0 ? Number((totalPlays / uniqueTracks).toFixed(2)) : 1;
+
+  const safeTotal = Math.max(1, totalListenedMs);
+  const nightShare = periodTotals.night / safeTotal;
+  const morningShare = periodTotals.morning / safeTotal;
+  const afternoonShare = periodTotals.afternoon / safeTotal;
+  const eveningShare = periodTotals.evening / safeTotal;
+  const weekendMs = (weekdayMs[5] || 0) + (weekdayMs[6] || 0);
+  const weekendSharePct = Math.round((weekendMs / safeTotal) * 100);
+
+  let archetype: ReplayMusicArchetype = 'steady_curator';
+  let criteriaKey: ReplayIdentityCriteriaKey = 'balanced';
+
+  if (nightShare >= 0.42) {
+    archetype = 'night_explorer';
+    criteriaKey = 'night_share';
+  } else if (morningShare >= 0.42) {
+    archetype = 'morning_ritual';
+    criteriaKey = 'morning_share';
+  } else if (topArtistSharePct >= 38 && uniqueArtists >= 2) {
+    archetype = 'deep_loyalist';
+    criteriaKey = 'artist_loyalty';
+  } else if (avgDailyMinutes >= 60 || streakDays >= 5) {
+    archetype = 'marathon_listener';
+    criteriaKey = 'streak_or_daily';
+  } else if (uniqueArtists >= 8 && topArtistSharePct <= 24) {
+    archetype = 'genre_nomad';
+    criteriaKey = 'artist_variety';
+  }
+
+  return {
+    archetype,
+    topArtistName,
+    topArtistSharePct,
+    dominantGenre,
+    peakPeriod,
+    avgDailyMinutes,
+    repeatRatio,
+    criteriaKey,
+    metrics: {
+      nightSharePct: Math.round(nightShare * 100),
+      morningSharePct: Math.round(morningShare * 100),
+      afternoonSharePct: Math.round(afternoonShare * 100),
+      eveningSharePct: Math.round(eveningShare * 100),
+      weekendSharePct,
+      uniqueArtists,
+      uniqueTracks,
+      streakDays,
+    },
+  };
+}
+
+export function aggregateRankingsWindow(
+  windowRows: DbListeningEventRow[],
+  prevWindowRows: DbListeningEventRow[] = []
+) {
+  let totalMs = 0;
+  let totalPlays = 0;
+
+  const trackMap = new Map<
+    string,
+    {
+      trackId: string;
+      title: string;
+      artistId: string;
+      artistName: string;
+      albumId: string;
+      albumTitle: string;
+      artwork: string;
+      sourceType: string;
+      listenedMs: number;
+      plays: number;
+      lastPlayedAt: number;
+    }
+  >();
+
+  const artistMap = new Map<
+    string,
+    {
+      artistKey: string;
+      artistId: string;
+      artistName: string;
+      artwork: string;
+      listenedMs: number;
+      plays: number;
+      trackIds: Set<string>;
+      genres: Set<string>;
+    }
+  >();
+
+  const artistTrackMap = new Map<
+    string,
+    Map<
+      string,
+      {
+        trackId: string;
+        title: string;
+        artistId: string;
+        artistName: string;
+        albumId: string;
+        albumTitle: string;
+        artwork: string;
+        sourceType: string;
+        listenedMs: number;
+        plays: number;
+      }
+    >
+  >();
+
+  for (const row of windowRows) {
+    const ms = Math.max(0, Number(row.listenedMs || 0));
+    const playInc = Number(row.isNewPlay || 0) > 0 ? 1 : 0;
+    const endedAt = Number(row.endedAt || 0);
+    totalMs += ms;
+    totalPlays += playInc;
+
+    const tEntry = trackMap.get(row.trackId) || {
+      trackId: row.trackId,
+      title: row.trackTitle,
+      artistId: row.artistId,
+      artistName: row.artistName,
+      albumId: row.albumId,
+      albumTitle: row.albumTitle,
+      artwork: row.artwork,
+      sourceType: row.sourceType,
+      listenedMs: 0,
+      plays: 0,
+      lastPlayedAt: 0,
+    };
+    tEntry.listenedMs += ms;
+    tEntry.plays += playInc;
+    if (endedAt >= tEntry.lastPlayedAt) {
+      tEntry.lastPlayedAt = endedAt;
+      if (row.artwork) tEntry.artwork = row.artwork;
+    }
+    trackMap.set(row.trackId, tEntry);
+
+    const artistKey = row.artistId || row.artistName.toLowerCase();
+    const aEntry = artistMap.get(artistKey) || {
+      artistKey,
+      artistId: row.artistId,
+      artistName: row.artistName,
+      artwork: row.artwork,
+      listenedMs: 0,
+      plays: 0,
+      trackIds: new Set<string>(),
+      genres: new Set<string>(),
+    };
+    aEntry.listenedMs += ms;
+    aEntry.plays += playInc;
+    aEntry.trackIds.add(row.trackId);
+    if (!aEntry.artwork && row.artwork) aEntry.artwork = row.artwork;
+    const rawGenres = parseJsonSafe<string[]>(row.genresJson, []);
+    for (const g of rawGenres) {
+      const clean = String(g || '').trim().toLowerCase();
+      if (clean && !EXCLUDED_GENRES.has(clean)) aEntry.genres.add(clean);
+    }
+    artistMap.set(artistKey, aEntry);
+
+    const perArtistTracks = artistTrackMap.get(artistKey) || new Map();
+    const atEntry = perArtistTracks.get(row.trackId) || {
+      trackId: row.trackId,
+      title: row.trackTitle,
+      artistId: row.artistId,
+      artistName: row.artistName,
+      albumId: row.albumId,
+      albumTitle: row.albumTitle,
+      artwork: row.artwork,
+      sourceType: row.sourceType,
+      listenedMs: 0,
+      plays: 0,
+    };
+    atEntry.listenedMs += ms;
+    atEntry.plays += playInc;
+    if (!atEntry.artwork && row.artwork) atEntry.artwork = row.artwork;
+    perArtistTracks.set(row.trackId, atEntry);
+    artistTrackMap.set(artistKey, perArtistTracks);
+  }
+
+  const prevArtistMs = new Map<string, number>();
+  const prevTrackMs = new Map<string, number>();
+  let prevTotalMs = 0;
+  for (const row of prevWindowRows) {
+    const ms = Math.max(0, Number(row.listenedMs || 0));
+    prevTotalMs += ms;
+    const artistKey = row.artistId || row.artistName.toLowerCase();
+    prevArtistMs.set(artistKey, (prevArtistMs.get(artistKey) || 0) + ms);
+    prevTrackMs.set(row.trackId, (prevTrackMs.get(row.trackId) || 0) + ms);
+  }
+  const hasPreviousData = prevTotalMs > 0;
+
+  const artists = Array.from(artistMap.values())
+    .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
+    .slice(0, 12)
+    .map((a) => {
+      const prevMs = prevArtistMs.get(a.artistKey) || 0;
+      return {
+        artistKey: a.artistKey,
+        artistId: a.artistId,
+        artistName: a.artistName,
+        artwork: a.artwork,
+        listenedMs: a.listenedMs,
+        plays: a.plays,
+        uniqueTracks: a.trackIds.size,
+        genres: Array.from(a.genres).slice(0, 3),
+        sharePct:
+          totalMs > 0 ? Math.max(1, Math.round((a.listenedMs / totalMs) * 100)) : 0,
+        previousWeekMs: prevMs,
+        deltaPct:
+          hasPreviousData && prevMs > 0
+            ? Math.round(((a.listenedMs - prevMs) / prevMs) * 100)
+            : null,
+      };
+    });
+
+  const tracks = Array.from(trackMap.values())
+    .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
+    .slice(0, 12)
+    .map((t) => {
+      const prevMs = prevTrackMs.get(t.trackId) || 0;
+      return {
+        ...t,
+        sharePct:
+          totalMs > 0 ? Math.max(1, Math.round((t.listenedMs / totalMs) * 100)) : 0,
+        previousWeekMs: prevMs,
+        deltaPct:
+          hasPreviousData && prevMs > 0
+            ? Math.round(((t.listenedMs - prevMs) / prevMs) * 100)
+            : null,
+      };
+    });
+
+  const artistTopTracks: Record<
+    string,
+    Array<{
+      trackId: string;
+      title: string;
+      artistId: string;
+      artistName: string;
+      albumId: string;
+      albumTitle: string;
+      artwork: string;
+      sourceType: string;
+      listenedMs: number;
+      plays: number;
+    }>
+  > = {};
+
+  for (const [artistKey, tMap] of artistTrackMap.entries()) {
+    const sorted = Array.from(tMap.values())
+      .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
+      .slice(0, 5);
+    artistTopTracks[artistKey] = sorted;
+    const first = sorted[0];
+    if (first?.artistName) {
+      const nameKey = first.artistName.toLowerCase();
+      if (!artistTopTracks[nameKey]) artistTopTracks[nameKey] = sorted;
+    }
+  }
+
+  return {
+    totalMs,
+    totalPlays,
+    hasPreviousData,
+    artists,
+    tracks,
+    artistTopTracks,
+  };
+}
+
 export async function buildReplaySummaryForUser(
   userId: string,
   options: {
@@ -590,9 +976,16 @@ export async function buildReplaySummaryForUser(
 
   const topTracks = Array.from(trackAgg.values())
     .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
-    .slice(0, 20);
+    .slice(0, 20)
+    .map((tr) => ({
+      ...tr,
+      sharePct:
+        totalListenedMs > 0
+          ? Math.max(1, Math.round((tr.listenedMs / totalListenedMs) * 100))
+          : 0,
+    }));
 
-  const topArtists = Array.from(artistAgg.values())
+  const rawTopArtists = Array.from(artistAgg.values())
     .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
     .slice(0, 15)
     .map((a) => ({
@@ -608,6 +1001,42 @@ export async function buildReplaySummaryForUser(
           ? Math.max(1, Math.round((a.listenedMs / totalListenedMs) * 100))
           : 0,
     }));
+
+  // Compute genuine All-Time & This-Week rankings from persisted user rows
+  const weekSpanMs = 7 * 24 * 60 * 60 * 1000;
+  const weekStartMs = now - weekSpanMs;
+  const prevWeekStartMs = now - weekSpanMs * 2;
+  const thisWeekRows = allTimeRows.filter((r) => Number(r.endedAt) >= weekStartMs);
+  const prevWeekRows = allTimeRows.filter((r) => {
+    const e = Number(r.endedAt);
+    return e >= prevWeekStartMs && e < weekStartMs;
+  });
+
+  const allTimeRankAgg = aggregateRankingsWindow(allTimeRows);
+  const thisWeekRankAgg = aggregateRankingsWindow(thisWeekRows, prevWeekRows);
+
+  // Best-effort cached Spotify artist portrait enrichment (falls back gracefully to existing artwork)
+  const candidateArtistIds = Array.from(
+    new Set([
+      ...rawTopArtists.map((a) => a.artistId),
+      ...allTimeRankAgg.artists.map((a) => a.artistId),
+      ...thisWeekRankAgg.artists.map((a) => a.artistId),
+    ])
+  ).filter(Boolean);
+  const artistPortraits = await resolveArtistPortraits(
+    candidateArtistIds,
+    spConn?.accessToken,
+    spConn?.expiresAt
+  );
+  const resolvePortrait = (artistId: string, fallbackArtwork: string) => {
+    const rawId = extractRawSpotifyArtistId(artistId);
+    return (rawId ? artistPortraits.get(rawId) : undefined) || fallbackArtwork;
+  };
+
+  const topArtists = rawTopArtists.map((a) => ({
+    ...a,
+    artwork: resolvePortrait(a.artistId, a.artwork),
+  }));
 
   const topAlbums = Array.from(albumAgg.values())
     .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
@@ -697,55 +1126,21 @@ export async function buildReplaySummaryForUser(
       : null;
 
   // Deterministic "Tu identidad musical" derived strictly from real persisted listening patterns
-  let identity: {
-    archetype: ReplayMusicArchetype;
-    topArtistName: string | null;
-    topArtistSharePct: number;
-    dominantGenre: string | null;
-    peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
-    avgDailyMinutes: number;
-    repeatRatio: number;
-  } | null = null;
-
-  if (totalListenedMs >= 180_000 || totalPlays >= 3) {
-    const topArt = topArtists[0];
-    const topArtistSharePct = topArt?.sharePct ?? 0;
-    const avgDailyMinutes = Math.max(
-      1,
-      Math.round(totalListenedMs / Math.max(1, dailyMap.size) / 60_000)
-    );
-    const repeatRatio =
-      trackAgg.size > 0
-        ? Number((totalPlays / trackAgg.size).toFixed(2))
-        : 1;
-    const nightShare =
-      totalListenedMs > 0 ? periodTotals.night / totalListenedMs : 0;
-    const morningShare =
-      totalListenedMs > 0 ? periodTotals.morning / totalListenedMs : 0;
-
-    let archetype: ReplayMusicArchetype = 'steady_curator';
-    if (nightShare >= 0.42) {
-      archetype = 'night_explorer';
-    } else if (morningShare >= 0.42) {
-      archetype = 'morning_ritual';
-    } else if (topArtistSharePct >= 38 && artistAgg.size >= 2) {
-      archetype = 'deep_loyalist';
-    } else if (avgDailyMinutes >= 60 || streakDays >= 5) {
-      archetype = 'marathon_listener';
-    } else if (artistAgg.size >= 8 && topArtistSharePct <= 24) {
-      archetype = 'genre_nomad';
-    }
-
-    identity = {
-      archetype,
-      topArtistName: topArt?.artistName ?? null,
-      topArtistSharePct,
-      dominantGenre: topGenres[0]?.genre ?? null,
-      peakPeriod,
-      avgDailyMinutes,
-      repeatRatio,
-    };
-  }
+  const topArt = topArtists[0];
+  const identity = determineMusicalIdentity({
+    totalListenedMs,
+    totalPlays,
+    uniqueTracks: trackAgg.size,
+    uniqueArtists: artistAgg.size,
+    activeDays: dailyMap.size,
+    streakDays,
+    topArtistName: topArt?.artistName ?? null,
+    topArtistSharePct: topArt?.sharePct ?? 0,
+    dominantGenre: topGenres[0]?.genre ?? null,
+    peakPeriod,
+    periodTotals,
+    weekdayMs,
+  });
 
   return {
     range,
@@ -795,6 +1190,26 @@ export async function buildReplaySummaryForUser(
     topAlbums,
     topGenres,
     recentEvents,
+    rankings: {
+      hasPreviousWeekData: thisWeekRankAgg.hasPreviousData,
+      artistsAllTime: allTimeRankAgg.artists.map(
+        ({ artistKey: _k, previousWeekMs: _p, deltaPct: _d, ...rest }) => ({
+          ...rest,
+          artwork: resolvePortrait(rest.artistId, rest.artwork),
+        })
+      ),
+      artistsThisWeek: thisWeekRankAgg.artists.map(
+        ({ artistKey: _k, ...rest }) => ({
+          ...rest,
+          artwork: resolvePortrait(rest.artistId, rest.artwork),
+        })
+      ),
+      tracksAllTime: allTimeRankAgg.tracks.map(
+        ({ previousWeekMs: _p, deltaPct: _d, ...rest }) => rest
+      ),
+      tracksThisWeek: thisWeekRankAgg.tracks,
+    },
+    artistTopTracks: allTimeRankAgg.artistTopTracks,
   };
 }
 

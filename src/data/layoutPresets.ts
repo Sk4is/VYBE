@@ -221,7 +221,7 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
     carousel: { xPct: 50, yPct: 54, wPct: 54, hPct: 40, visible: true },
     queue: { xPct: 11.5, yPct: 50, wPct: 19, hPct: 52, visible: true },
     progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 74, hPct: 8.5, visible: true },
   },
   'ultra-minimal': {
     clock: { xPct: 50, yPct: 16.5, wPct: 28, hPct: 14, visible: true },
@@ -246,27 +246,27 @@ export const DEFAULT_LAYOUT_GEOMETRIES: Record<
   },
   'orbit-player': {
     clock: { xPct: 12, yPct: 17, wPct: 20, hPct: 14, visible: true },
-    orbit: { xPct: 50, yPct: 47.5, wPct: 54, hPct: 63, visible: true },
+    orbit: { xPct: 50, yPct: 47.5, wPct: 52, hPct: 63, visible: true },
     queue: { xPct: 88, yPct: 48, wPct: 20, hPct: 52, visible: true },
-    progress: { xPct: 50, yPct: 85.5, wPct: 50, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 64, hPct: 8.5, visible: true },
+    progress: { xPct: 50, yPct: 85.5, wPct: 52, hPct: 4.5, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 74, hPct: 8.5, visible: true },
   },
   'floating-studio': {
-    clock: { xPct: 13.5, yPct: 16, wPct: 22, hPct: 15, visible: true },
-    nowPlaying: { xPct: 13.5, yPct: 34, wPct: 22, hPct: 18, visible: true },
-    queue: { xPct: 13.5, yPct: 62.5, wPct: 22, hPct: 35, visible: true },
-    carousel: { xPct: 50, yPct: 46, wPct: 46, hPct: 44, visible: true },
-    lyrics: { xPct: 86, yPct: 47, wPct: 24, hPct: 58, visible: true },
-    progress: { xPct: 50, yPct: 85.5, wPct: 52, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 68, hPct: 8.5, visible: true },
+    clock: { xPct: 14, yPct: 14.5, wPct: 23, hPct: 14, visible: true },
+    nowPlaying: { xPct: 14, yPct: 30.25, wPct: 23, hPct: 14.5, visible: true },
+    queue: { xPct: 14, yPct: 59.5, wPct: 23, hPct: 40, visible: true },
+    carousel: { xPct: 50, yPct: 46, wPct: 45, hPct: 46, visible: true },
+    lyrics: { xPct: 86, yPct: 46.5, wPct: 23, hPct: 66, visible: true },
+    progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 74, hPct: 8.5, visible: true },
   },
   'music-hub': {
-    sourceSelector: { xPct: 13, yPct: 32, wPct: 21, hPct: 38, visible: true },
-    nowPlaying: { xPct: 13, yPct: 65, wPct: 21, hPct: 22, visible: true },
-    searchPanel: { xPct: 50, yPct: 46, wPct: 48, hPct: 64, visible: true },
-    queue: { xPct: 86.5, yPct: 46, wPct: 22, hPct: 64, visible: true },
-    progress: { xPct: 50, yPct: 85.5, wPct: 52, hPct: 4.5, visible: true },
-    controls: { xPct: 50, yPct: 92.5, wPct: 66, hPct: 8.5, visible: true },
+    sourceSelector: { xPct: 12.5, yPct: 29.5, wPct: 20, hPct: 35, visible: true },
+    nowPlaying: { xPct: 12.5, yPct: 63.5, wPct: 20, hPct: 28, visible: true },
+    searchPanel: { xPct: 50, yPct: 45, wPct: 51, hPct: 66, visible: true },
+    queue: { xPct: 87.5, yPct: 45, wPct: 20, hPct: 66, visible: true },
+    progress: { xPct: 50, yPct: 85.5, wPct: 54, hPct: 4.5, visible: true },
+    controls: { xPct: 50, yPct: 92.5, wPct: 74, hPct: 8.5, visible: true },
   },
 };
 
@@ -436,7 +436,7 @@ export const PLAYBACK_BAR_PRESETS: PlaybackBarPresetMeta[] = [
       transparency: 34,
       glassIntensity: 78,
       cornerRadius: 999,
-      widthPct: 68,
+      widthPct: 74,
       heightPx: 54,
       spacing: 'balanced',
       artworkSize: 'md',
@@ -471,7 +471,7 @@ export function createDefaultPlaybackBarConfig(
   if (preset === 'orbit-player') {
     return {
       ...base,
-      widthPct: 64,
+      widthPct: 74,
       heightPx: 54,
       artworkSize: 'md',
       progressStyle: 'glow',
@@ -485,9 +485,16 @@ export function createDefaultPlaybackBarConfig(
       transparency: 30,
       glassIntensity: 84,
       cornerRadius: 24,
-      widthPct: 68,
+      widthPct: 74,
       heightPx: 58,
       buttonStyle: 'solid',
+    };
+  }
+
+  if (preset === 'music-hub') {
+    return {
+      ...base,
+      widthPct: 74,
     };
   }
 

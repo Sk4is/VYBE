@@ -157,6 +157,54 @@ export function buildMediaArtworkList(
   return entries;
 }
 
+export type PlaybackSourceMode = 'none' | 'local' | 'sdk' | 'preview' | 'connect';
+
+export interface MediaSessionCapabilities {
+  canSeek: boolean;
+  effectiveDuration: number;
+}
+
+/**
+ * Resolves honest playback duration and seek support for the active provider.
+ * In 30-second Spotify preview mode, avoids reporting the full 3+ minute catalog
+ * duration before `<audio>` loadedmetadata resolves the real ~30s preview length.
+ */
+export function getMediaSessionCapabilities(params: {
+  track: Track | null | undefined;
+  playbackMode: PlaybackSourceMode;
+  duration: number;
+}): MediaSessionCapabilities {
+  const { track, playbackMode, duration } = params;
+  if (!track) {
+    return { canSeek: false, effectiveDuration: 0 };
+  }
+
+  const safeDur = Number.isFinite(duration) && duration > 0 ? duration : 0;
+  const catalogDur =
+    Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0;
+
+  if (track.sourceType === 'spotify' && playbackMode === 'preview') {
+    const previewDur = safeDur > 0 && safeDur <= 35 ? safeDur : 0;
+    return {
+      canSeek: previewDur > 0,
+      effectiveDuration: previewDur,
+    };
+  }
+
+  if (track.sourceType === 'local' && !track.audioUrl && !track.videoUrl) {
+    return {
+      canSeek: false,
+      effectiveDuration: catalogDur,
+    };
+  }
+
+  const effectiveDuration = safeDur > 0 ? safeDur : catalogDur;
+  return {
+    canSeek: effectiveDuration > 0,
+    effectiveDuration,
+  };
+}
+
 /**
  * Builds MediaMetadata payload strictly from the active track's real metadata.
  * Never exposes the page title ("VYBE — ...") as the song title.
@@ -166,15 +214,15 @@ export function buildMediaMetadataPayload(
   origin?: string
 ): MediaMetadataPayload | null {
   if (!track) return null;
-  const title = (track.title || '').trim();
+  const rawTitle = (track.title || '').trim();
   const artist = formatTrackArtistForMediaSession(track);
   const album = (track.albumTitle || '').trim();
   const artwork = buildMediaArtworkList(track, origin);
 
-  if (!title && !artist) return null;
+  if (!rawTitle && !artist) return null;
 
   return {
-    title,
+    title: rawTitle || artist,
     artist,
     album,
     artwork,

@@ -654,6 +654,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       loop
                       muted
                       playsInline
+                      disableRemotePlayback
                       preload="auto"
                       aria-hidden="true"
                       onCanPlay={() => setReadyCanvasUrl(activeCanvasUrl)}
@@ -1259,26 +1260,30 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     </div>
 
                     <div className="p-4 space-y-3">
-                      {(artistProfile.followers !== null ||
-                        artistProfile.genres.length > 0) && (
-                        <p
-                          className="text-xs leading-relaxed"
-                          style={{ color: 'var(--music-text-secondary)' }}
-                        >
-                          {[
-                            artistProfile.followers !== null
-                              ? t('mobilePlayer.followersCount', {
-                                  count: artistProfile.followers.toLocaleString(),
-                                })
-                              : null,
-                            artistProfile.genres.length > 0
-                              ? artistProfile.genres.slice(0, 3).join(' · ')
-                              : null,
-                          ]
-                            .filter(Boolean)
-                            .join(' · ')}
-                        </p>
-                      )}
+                      <p
+                        className="text-xs leading-relaxed"
+                        style={{ color: 'var(--music-text-secondary)' }}
+                      >
+                        {[
+                          typeof artistProfile.monthlyListeners === 'number' &&
+                          Number.isFinite(artistProfile.monthlyListeners) &&
+                          artistProfile.monthlyListeners > 0
+                            ? t('artist.monthlyListenersCount', {
+                                count: artistProfile.monthlyListeners.toLocaleString(),
+                              })
+                            : t('artist.monthlyListenersUnavailable'),
+                          artistProfile.followers !== null
+                            ? t('mobilePlayer.followersCount', {
+                                count: artistProfile.followers.toLocaleString(),
+                              })
+                            : null,
+                          artistProfile.genres.length > 0
+                            ? artistProfile.genres.slice(0, 3).join(' · ')
+                            : null,
+                        ]
+                          .filter(Boolean)
+                          .join(' · ')}
+                      </p>
 
                       <button
                         type="button"

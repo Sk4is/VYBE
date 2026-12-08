@@ -477,13 +477,13 @@ export function ArtistProfileView() {
 
     return (
       <div
-        key={track.id}
+        key={`${track.id}-${idx}`}
         onClick={() => {
           if (!playable) return;
           if (isActive) togglePlay();
           else playTrackList(trackList, idx);
         }}
-        className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors ${
+        className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
           playable ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
         } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
       >
@@ -561,15 +561,15 @@ export function ArtistProfileView() {
 
   const isSearchingArtist = artistSearchInput.trim().length > 0;
   const followersLabel = profile ? formatFollowers(profile.followers) : null;
-  const monthlyListenersLabel =
-    profile &&
-    typeof profile.monthlyListeners === 'number' &&
-    Number.isFinite(profile.monthlyListeners) &&
-    profile.monthlyListeners > 0
+  const monthlyListenersLabel = profile
+    ? typeof profile.monthlyListeners === 'number' &&
+      Number.isFinite(profile.monthlyListeners) &&
+      profile.monthlyListeners > 0
       ? t('artist.monthlyListenersCount', {
           count: formatNumber(profile.monthlyListeners),
         })
-      : null;
+      : t('artist.monthlyListenersUnavailable')
+    : null;
 
   return (
     <motion.div
@@ -733,7 +733,7 @@ export function ArtistProfileView() {
                   {profile.name}
                 </h1>
 
-                {(followersLabel || monthlyListenersLabel) && (
+                {(monthlyListenersLabel || followersLabel) && (
                   <p className="mt-1.5 text-sm text-zinc-300 tabular-nums">
                     {[monthlyListenersLabel, followersLabel]
                       .filter(Boolean)

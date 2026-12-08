@@ -2,11 +2,13 @@ import {
   Award,
   BarChart3,
   Calendar,
+  ChevronDown,
   Clock,
   Compass,
   Disc3,
   Flame,
   History,
+  ListPlus,
   Play,
   RefreshCw,
   Search,
@@ -14,13 +16,15 @@ import {
   Sparkles,
   TrendingDown,
   TrendingUp,
-  Users,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { ReplayRange, ReplaySummaryResponse, Track } from '../../types/music';
+import { resolveReplayThemeTokens } from '../../utils/replayTheme';
 import { ArtworkImage } from '../ArtworkImage';
+import { ReplayIdentityEmblem } from '../ReplayIdentityEmblem';
+import { ReplayRankingsSection } from '../ReplayRankingsSection';
 import { ReplayShareModal } from '../ReplayShareModal';
 import { ReplayStoriesModal } from '../ReplayStoriesModal';
 
@@ -46,9 +50,20 @@ function getLocalTodayKey(): string {
   )}-${String(d.getDate()).padStart(2, '0')}`;
 }
 
-function useAnimatedNumber(target: number, disabled: boolean): number {
-  const [display, setDisplay] = useState(target);
-  const currentRef = useRef(target);
+function getInitials(name: string): string {
+  const parts = name.trim().split(/\s+/).filter(Boolean);
+  if (parts.length === 0) return 'VY';
+  if (parts.length === 1) return parts[0].slice(0, 2).toUpperCase();
+  return `${parts[0][0] || ''}${parts[1][0] || ''}`.toUpperCase();
+}
+
+function useAnimatedNumber(
+  target: number,
+  disabled: boolean,
+  active: boolean
+): number {
+  const [display, setDisplay] = useState(disabled ? target : 0);
+  const currentRef = useRef(disabled ? target : 0);
 
   useEffect(() => {
     if (disabled) {
@@ -56,9 +71,10 @@ function useAnimatedNumber(target: number, disabled: boolean): number {
       setDisplay(target);
       return;
     }
+    if (!active) return;
     const startVal = currentRef.current;
     if (startVal === target) return;
-    const duration = 520;
+    const duration = 560;
     const startTime = performance.now();
     let rafId = 0;
 
@@ -78,7 +94,7 @@ function useAnimatedNumber(target: number, disabled: boolean): number {
 
     rafId = window.requestAnimationFrame(tick);
     return () => window.cancelAnimationFrame(rafId);
-  }, [target, disabled]);
+  }, [target, disabled, active]);
 
   return display;
 }
@@ -87,11 +103,13 @@ export function ReplayView() {
   const {
     user,
     settings,
+    activePalette,
     spotifyStatus,
     recentlyPlayedHistory,
     refreshRecentlyPlayed,
     playTrack,
     playTrackList,
+    addToQueue,
     registerTracks,
     getTrackById,
     navigateTo,
@@ -100,18 +118,44 @@ export function ReplayView() {
   } = useVybe();
   const { t, language } = useTranslation();
 
+  const theme = useMemo(
+    () => resolveReplayThemeTokens(activePalette),
+    [activePalette]
+  );
+
   const [range, setRange] = useState<ReplayRange>('30d');
-  const [scope, setScope] = useState<string>('all');
   const [summary, setSummary] = useState<ReplaySummaryResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [storiesOpen, setStoriesOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
+  const [identityExplainOpen, setIdentityExplainOpen] = useState(false);
+  const [statsVisible, setStatsVisible] = useState(true);
+  const statsGridRef = useRef<HTMLDivElement | null>(null);
   const [selectedHeatmapDay, setSelectedHeatmapDay] = useState<{
     dayKey: string;
     listenedMs: number;
     plays: number;
   } | null>(null);
+
+  useEffect(() => {
+    const el = statsGridRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') {
+      setStatsVisible(true);
+      return;
+    }
+    const observer = new IntersectionObserver(
+      (entries) => {
+        if (entries.some((e) => e.isIntersecting)) {
+          setStatsVisible(true);
+          observer.disconnect();
+        }
+      },
+      { threshold: 0.1 }
+    );
+    observer.observe(el);
+    return () => observer.disconnect();
+  }, [summary?.totals.listenedMs]);
 
   const loadSummary = useCallback(
     async (options?: { silent?: boolean }) => {
@@ -121,7 +165,6 @@ export function ReplayView() {
       try {
         const params = new URLSearchParams({
           range,
-          scope,
           todayKey: getLocalTodayKey(),
         });
         const res = await fetch(`/api/replay/summary?${params.toString()}`, {
@@ -138,7 +181,7 @@ export function ReplayView() {
         if (!silent) setLoading(false);
       }
     },
-    [user, range, scope]
+    [user, range]
   );
 
   useEffect(() => {
@@ -181,7 +224,16 @@ export function ReplayView() {
   }, [spotifyStatus?.authenticated, recentlyPlayedHistory.length, refreshRecentlyPlayed]);
 
   const toPlayableTrack = useCallback(
-    (item: ReplaySummaryResponse['topTracks'][number]): Track => {
+    (item: {
+      trackId: string;
+      title: string;
+      artistId: string;
+      artistName: string;
+      albumId: string;
+      albumTitle: string;
+      artwork: string;
+      sourceType: string;
+    }): Track => {
       const existing = getTrackById(item.trackId);
       if (existing) return existing;
       return {
@@ -210,25 +262,47 @@ export function ReplayView() {
     [getTrackById]
   );
 
+  const handlePlayRankedTrack = useCallback(
+    (track: Track, list?: Track[]) => {
+      const toRegister = list && list.length > 0 ? list : [track];
+      registerTracks(toRegister, false);
+      const ids = toRegister.map((item) => item.id);
+      playTrack(track.id, ids, track, 0, 'VYBE Replay');
+    },
+    [registerTracks, playTrack]
+  );
+
+  const handleAddRankedTrackToQueue = useCallback(
+    (track: Track) => {
+      registerTracks([track], false);
+      void addToQueue(track.id, track);
+    },
+    [registerTracks, addToQueue]
+  );
+
   const hasActivity = Boolean(
     summary && (summary.totals.listenedMs > 0 || summary.totals.plays > 0)
   );
 
   const animatedListenedMs = useAnimatedNumber(
     summary?.totals.listenedMs || 0,
-    settings.reducedMotion
+    settings.reducedMotion,
+    statsVisible
   );
   const animatedTracks = useAnimatedNumber(
     summary?.totals.uniqueTracks || 0,
-    settings.reducedMotion
+    settings.reducedMotion,
+    statsVisible
   );
   const animatedArtists = useAnimatedNumber(
     summary?.totals.uniqueArtists || 0,
-    settings.reducedMotion
+    settings.reducedMotion,
+    statsVisible
   );
   const animatedStreak = useAnimatedNumber(
     summary?.totals.streakDays || 0,
-    settings.reducedMotion
+    settings.reducedMotion,
+    statsVisible
   );
 
   const maxHourlyMs = useMemo(() => {
@@ -259,7 +333,6 @@ export function ReplayView() {
     for (const d of summary?.patterns.heatmapDays || []) {
       byKey.set(d.dayKey, { listenedMs: d.listenedMs, plays: d.plays });
     }
-    // Build 16 weeks (112 days) ending today in chronological columns
     const totalDays = 112;
     const today = new Date();
     const cells: Array<{ dayKey: string; listenedMs: number; plays: number }> = [];
@@ -308,129 +381,181 @@ export function ReplayView() {
     return top3.map((artist, idx) => ({ artist, rank: idx + 1 }));
   }, [summary?.topArtists]);
 
+  const identityExplanationText = useMemo(() => {
+    const id = summary?.identity;
+    if (!id) return '';
+    const key = id.criteriaKey || 'balanced';
+    const metrics = id.metrics;
+    if (key === 'night_share') {
+      return t('replay.identityCriteria.night_share', {
+        pct: metrics?.nightSharePct ?? 42,
+      });
+    }
+    if (key === 'morning_share') {
+      return t('replay.identityCriteria.morning_share', {
+        pct: metrics?.morningSharePct ?? 42,
+      });
+    }
+    if (key === 'artist_loyalty') {
+      return t('replay.identityCriteria.artist_loyalty', {
+        pct: id.topArtistSharePct,
+      });
+    }
+    if (key === 'streak_or_daily') {
+      return t('replay.identityCriteria.streak_or_daily', {
+        streak: metrics?.streakDays ?? summary?.totals.streakDays ?? 0,
+        min: id.avgDailyMinutes,
+      });
+    }
+    if (key === 'artist_variety') {
+      return t('replay.identityCriteria.artist_variety', {
+        artists: metrics?.uniqueArtists ?? summary?.totals.uniqueArtists ?? 0,
+      });
+    }
+    return t('replay.identityCriteria.balanced', {
+      artists: metrics?.uniqueArtists ?? summary?.totals.uniqueArtists ?? 0,
+      tracks: metrics?.uniqueTracks ?? summary?.totals.uniqueTracks ?? 0,
+    });
+  }, [summary?.identity, summary?.totals.streakDays, summary?.totals.uniqueArtists, summary?.totals.uniqueTracks, t]);
+
+  const formatDurationShort = useCallback(
+    (ms: number) => formatReplayDuration(ms, t),
+    [t]
+  );
+
   return (
     <div className="w-full h-full overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(4.75rem,calc(env(safe-area-inset-top,0px)+4.5rem))] pb-40 sm:pb-44">
       <div className="max-w-6xl mx-auto space-y-6">
-        {/* Header */}
-        <div className="flex flex-wrap items-end justify-between gap-4">
-          <div className="space-y-1">
-            <div className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#B9AEFF]">
-              <BarChart3 className="w-3.5 h-3.5" />
-              <span>{t('replay.badge')}</span>
-            </div>
-            <h1 className="font-display text-2xl sm:text-3xl font-bold tracking-tight text-[#F8F7FF]">
-              {t('replay.title')}
-            </h1>
-            <p className="text-xs sm:text-sm text-[#B9AEFF]/75 max-w-2xl">
-              {t('replay.subtitle')}
-            </p>
-          </div>
-
-          <div className="flex flex-wrap items-center gap-2">
-            {hasActivity && (
-              <>
-                <button
-                  type="button"
-                  onClick={() => setStoriesOpen(true)}
-                  className="min-h-[42px] px-4 py-2 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-xs font-semibold text-white flex items-center gap-2 transition-colors shadow-lg"
-                >
-                  <Sparkles className="w-3.5 h-3.5" />
-                  <span>{t('replay.storiesCta')}</span>
-                </button>
-                <button
-                  type="button"
-                  onClick={() => setShareOpen(true)}
-                  className="min-h-[42px] px-4 py-2 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-2 transition-colors"
-                >
-                  <Share2 className="w-3.5 h-3.5" />
-                  <span>{t('replay.shareCardCta')}</span>
-                </button>
-              </>
-            )}
-            <button
-              type="button"
-              onClick={() => void loadSummary()}
-              disabled={loading}
-              aria-label={t('common.refresh')}
-              className="min-h-[42px] min-w-[42px] px-3 py-2 rounded-xl vybe-glass-subtle border border-white/12 hover:bg-white/15 text-zinc-200 flex items-center justify-center transition-colors disabled:opacity-50"
-            >
-              <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
-            </button>
-          </div>
-        </div>
-
-        {/* Time Range & Scope Filters */}
-        <div className="flex flex-wrap items-center justify-between gap-3">
-          <div className="inline-flex flex-wrap items-center p-1 rounded-2xl vybe-glass-subtle border border-white/10 gap-1">
-            {(
-              [
-                { id: 'today', label: t('replay.rangeToday') },
-                { id: '7d', label: t('replay.range7d') },
-                { id: '30d', label: t('replay.range30d') },
-                { id: 'year', label: t('replay.rangeYear') },
-                { id: 'all', label: t('replay.rangeAll') },
-              ] as const
-            ).map((r) => (
-              <button
-                key={r.id}
-                type="button"
-                onClick={() => setRange(r.id)}
-                className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
-                  range === r.id
-                    ? 'bg-[#4A3BD1] text-white shadow-sm'
-                    : 'text-zinc-300 hover:text-white'
-                }`}
+        {/* Adaptive Hero Header */}
+        <header
+          data-testid="replay-hero-header"
+          className="rounded-3xl p-5 sm:p-7 border transition-colors duration-500 space-y-5"
+          style={{
+            background: theme.heroBackground,
+            borderColor: theme.cardBorderColor,
+          }}
+        >
+          <div className="flex flex-wrap items-end justify-between gap-4">
+            <div className="space-y-1.5">
+              <div
+                className="inline-flex items-center gap-2 text-[11px] font-semibold uppercase tracking-[0.16em]"
+                style={{ color: theme.accentHex }}
               >
-                {r.label}
+                <BarChart3 className="w-3.5 h-3.5" />
+                <span>{t('replay.badge')}</span>
+              </div>
+              <h1 className="font-display text-2xl sm:text-4xl font-bold tracking-tight text-white">
+                {t('replay.title')}
+              </h1>
+              <p className="text-xs sm:text-sm text-zinc-300/85 max-w-2xl">
+                {t('replay.subtitle')}
+              </p>
+            </div>
+
+            <div className="flex flex-wrap items-center gap-2">
+              {hasActivity && (
+                <>
+                  <button
+                    type="button"
+                    onClick={() => setStoriesOpen(true)}
+                    style={theme.activePillStyle}
+                    className="min-h-[42px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-transform active:scale-95 whitespace-nowrap"
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>{t('replay.storiesCta')}</span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setShareOpen(true)}
+                    className="min-h-[42px] px-4 py-2 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-semibold text-white flex items-center gap-2 transition-colors whitespace-nowrap"
+                  >
+                    <Share2 className="w-3.5 h-3.5" />
+                    <span>{t('replay.shareCardCta')}</span>
+                  </button>
+                </>
+              )}
+              <button
+                type="button"
+                onClick={() => void loadSummary()}
+                disabled={loading}
+                aria-label={t('common.refresh')}
+                className="min-h-[42px] min-w-[42px] px-3 py-2 rounded-xl vybe-glass-subtle border border-white/12 hover:bg-white/15 text-zinc-200 flex items-center justify-center transition-colors disabled:opacity-50"
+              >
+                <RefreshCw className={`w-4 h-4 ${loading ? 'animate-spin' : ''}`} />
               </button>
-            ))}
+            </div>
           </div>
 
-          {summary && summary.availableScopes.length > 0 && (
-            <select
-              value={scope}
-              onChange={(e) => setScope(e.target.value)}
-              aria-label={t('replay.scopeAll')}
-              className="min-h-[42px] px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/12 text-xs font-medium text-zinc-100 bg-[#12101c] focus:outline-none focus:border-[#7969F5]"
-            >
-              <option value="all">{t('replay.scopeAll')}</option>
-              {summary.availableScopes.map((sc) => (
-                <option key={sc.scopeId} value={sc.scopeId}>
-                  {sc.scopeId === 'local'
-                    ? t('replay.scopeLocal')
-                    : sc.isCurrentSpotify
-                      ? `${t('replay.scopeCurrentSpotify')} (${sc.scopeId})`
-                      : sc.scopeId}
-                </option>
-              ))}
-            </select>
-          )}
-        </div>
+          {/* Time Range Filter + Attribution */}
+          <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
+            <div className="inline-flex flex-wrap items-center p-1 rounded-2xl bg-black/35 border border-white/10 gap-1">
+              {(
+                [
+                  { id: 'today', label: t('replay.rangeToday') },
+                  { id: '7d', label: t('replay.range7d') },
+                  { id: '30d', label: t('replay.range30d') },
+                  { id: 'year', label: t('replay.rangeYear') },
+                  { id: 'all', label: t('replay.rangeAll') },
+                ] as const
+              ).map((r) => {
+                const active = range === r.id;
+                return (
+                  <button
+                    key={r.id}
+                    type="button"
+                    onClick={() => setRange(r.id)}
+                    style={active ? theme.activePillStyle : undefined}
+                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                      active
+                        ? 'font-semibold'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    {r.label}
+                  </button>
+                );
+              })}
+            </div>
+
+            {sinceDateLabel && (
+              <span
+                className="text-[11px] font-medium inline-flex items-center gap-1.5"
+                style={{ color: theme.accentHex }}
+              >
+                <Clock className="w-3.5 h-3.5 shrink-0" />
+                <span>{t('replay.trackingSince', { date: sinceDateLabel })}</span>
+              </span>
+            )}
+          </div>
+        </header>
 
         {/* Truthful Tracking Attribution Notice */}
-        <div className="rounded-2xl vybe-glass-subtle border border-white/10 px-4 py-3 flex flex-wrap items-center justify-between gap-2 text-xs text-zinc-300">
-          <span className="flex items-center gap-2">
-            <Clock className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
-            <span>{t('replay.trackingHonestyNote')}</span>
-          </span>
-          {sinceDateLabel && (
-            <span className="text-[11px] font-medium text-[#B9AEFF]">
-              {t('replay.trackingSince', { date: sinceDateLabel })}
-            </span>
-          )}
+        <div className="rounded-2xl vybe-glass-subtle border border-white/10 px-4 py-3 flex items-center gap-2 text-xs text-zinc-300">
+          <Clock
+            className="w-3.5 h-3.5 shrink-0"
+            style={{ color: theme.accentHex }}
+          />
+          <span>{t('replay.trackingHonestyNote')}</span>
         </div>
 
         {/* Empty State */}
         {!loading && !hasActivity && (
           <div className="rounded-3xl vybe-glass-floating border border-white/12 p-8 sm:p-10 text-center space-y-4">
-            <div className="w-14 h-14 mx-auto rounded-2xl bg-[#4A3BD1]/25 border border-[#7969F5]/40 flex items-center justify-center">
-              <Sparkles className="w-7 h-7 text-[#B9AEFF]" />
+            <div
+              className="w-14 h-14 mx-auto rounded-2xl border flex items-center justify-center"
+              style={{
+                backgroundColor: `rgba(${theme.primaryStr}, 0.2)`,
+                borderColor: `rgba(${theme.accentStr}, 0.35)`,
+                color: theme.accentHex,
+              }}
+            >
+              <Sparkles className="w-7 h-7" />
             </div>
             <div className="space-y-1.5 max-w-md mx-auto">
               <h2 className="font-display text-xl font-bold text-white">
                 {t('replay.emptyTitle')}
               </h2>
-              <p className="text-xs sm:text-sm text-zinc-300/80 leading-relaxed">
+              <p className="text-xs sm:text-sm text-zinc-300/85 leading-relaxed">
                 {t('replay.emptyBody')}
               </p>
             </div>
@@ -438,7 +563,8 @@ export function ReplayView() {
               <button
                 type="button"
                 onClick={() => navigateTo('discover')}
-                className="min-h-[44px] px-4 py-2 rounded-xl bg-[#4A3BD1] hover:bg-[#7969F5] text-white text-xs font-semibold flex items-center gap-2 transition-colors"
+                style={theme.activePillStyle}
+                className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold flex items-center gap-2 transition-transform active:scale-95 whitespace-nowrap"
               >
                 <Compass className="w-4 h-4" />
                 <span>{t('nav.forYou')}</span>
@@ -446,7 +572,7 @@ export function ReplayView() {
               <button
                 type="button"
                 onClick={() => navigateTo('search')}
-                className="min-h-[44px] px-4 py-2 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-zinc-100 text-xs font-semibold flex items-center gap-2 transition-colors"
+                className="min-h-[44px] px-4 py-2 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-zinc-100 text-xs font-semibold flex items-center gap-2 transition-colors whitespace-nowrap"
               >
                 <Search className="w-4 h-4" />
                 <span>{t('nav.search')}</span>
@@ -459,7 +585,10 @@ export function ReplayView() {
         {summary && hasActivity && (
           <>
             {/* Key Metric Counters + Period Comparison */}
-            <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+            <div
+              ref={statsGridRef}
+              className="grid grid-cols-2 sm:grid-cols-4 gap-3"
+            >
               {[
                 {
                   label: t('replay.statListeningTime'),
@@ -493,7 +622,8 @@ export function ReplayView() {
               ].map((stat) => (
                 <div
                   key={stat.label}
-                  className="rounded-2xl vybe-glass-subtle border border-white/10 p-4 space-y-1.5"
+                  className="rounded-2xl vybe-glass-subtle p-4 space-y-1.5 transition-colors duration-300"
+                  style={{ borderColor: theme.cardBorderColor }}
                 >
                   <div className="flex items-center justify-between gap-2">
                     <p className="text-[11px] font-medium text-zinc-400 truncate">
@@ -516,9 +646,8 @@ export function ReplayView() {
                     )}
                   </div>
                   <p
-                    className={`font-display text-2xl sm:text-3xl font-bold font-mono-tabular ${
-                      stat.accent ? 'text-[#B9AEFF]' : 'text-white'
-                    }`}
+                    className="font-display text-2xl sm:text-3xl font-bold font-mono-tabular"
+                    style={{ color: stat.accent ? theme.accentHex : '#FFFFFF' }}
                   >
                     {stat.value}
                   </p>
@@ -527,28 +656,63 @@ export function ReplayView() {
               ))}
             </div>
 
-            {/* Your Music Identity Hero Insight */}
-            <section className="rounded-3xl bg-gradient-to-br from-[#23194D]/85 via-[#141126]/90 to-[#0C0B16]/95 border border-[#7969F5]/30 p-5 sm:p-6 shadow-[0_18px_48px_rgba(0,0,0,0.45)]">
-              <div className="flex flex-col md:flex-row md:items-center justify-between gap-4">
-                <div className="space-y-2 max-w-2xl">
-                  <div className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em] text-[#B9AEFF]">
-                    <Award className="w-3.5 h-3.5" />
-                    <span>{t('replay.identityTitle')}</span>
-                  </div>
+            {/* Your Music Identity Hero Card with Custom SVG Emblem + Metrics Breakdown */}
+            <section
+              data-testid="replay-identity-card"
+              className="rounded-3xl p-5 sm:p-7 border shadow-[0_18px_48px_rgba(0,0,0,0.45)] transition-colors duration-500 space-y-4"
+              style={{
+                background: theme.heroBackground,
+                borderColor: theme.cardBorderColor,
+              }}
+            >
+              <div className="flex flex-col md:flex-row md:items-center justify-between gap-5">
+                <div className="flex flex-col sm:flex-row sm:items-center gap-4 max-w-2xl">
                   {summary.identity ? (
-                    <>
-                      <h2 className="font-display text-xl sm:text-2xl font-bold text-white">
-                        {t(`replay.archetype.${summary.identity.archetype}`)}
-                      </h2>
-                      <p className="text-xs sm:text-sm text-zinc-300/90 leading-relaxed">
-                        {t(`replay.archetypeDesc.${summary.identity.archetype}`)}
-                      </p>
-                    </>
+                    <div
+                      className="w-24 h-24 sm:w-28 sm:h-28 rounded-3xl bg-black/35 border border-white/10 flex items-center justify-center shrink-0"
+                      style={{ boxShadow: `0 12px 32px -12px rgba(${theme.glowStr}, 0.55)` }}
+                    >
+                      <ReplayIdentityEmblem
+                        archetype={summary.identity.archetype}
+                        size={96}
+                        primaryHex={theme.primaryHex}
+                        accentHex={theme.accentHex}
+                        glowHex={theme.glowHex}
+                        reducedMotion={settings.reducedMotion}
+                      />
+                    </div>
                   ) : (
-                    <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
-                      {t('replay.identityStarter')}
-                    </p>
+                    <div
+                      className="w-20 h-20 rounded-2xl bg-black/35 border border-white/10 flex items-center justify-center shrink-0"
+                      style={{ color: theme.accentHex }}
+                    >
+                      <Award className="w-8 h-8" />
+                    </div>
                   )}
+
+                  <div className="space-y-1.5">
+                    <div
+                      className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.16em]"
+                      style={{ color: theme.accentHex }}
+                    >
+                      <Award className="w-3.5 h-3.5" />
+                      <span>{t('replay.identityTitle')}</span>
+                    </div>
+                    {summary.identity ? (
+                      <>
+                        <h2 className="font-display text-xl sm:text-3xl font-bold text-white tracking-tight">
+                          {t(`replay.archetype.${summary.identity.archetype}`)}
+                        </h2>
+                        <p className="text-xs sm:text-sm text-zinc-300/90 leading-relaxed">
+                          {t(`replay.archetypeDesc.${summary.identity.archetype}`)}
+                        </p>
+                      </>
+                    ) : (
+                      <p className="text-xs sm:text-sm text-zinc-300 leading-relaxed">
+                        {t('replay.identityStarter')}
+                      </p>
+                    )}
+                  </div>
                 </div>
 
                 {summary.identity && (
@@ -558,7 +722,7 @@ export function ReplayView() {
                         <p className="text-[10px] uppercase tracking-wider text-zinc-400">
                           {t('replay.storySlideTopArtist')}
                         </p>
-                        <p className="text-xs font-semibold text-white truncate max-w-[140px]">
+                        <p className="text-xs font-semibold text-white truncate max-w-[155px] font-mono-tabular">
                           {summary.identity.topArtistName} ·{' '}
                           {summary.identity.topArtistSharePct}%
                         </p>
@@ -582,14 +746,112 @@ export function ReplayView() {
                         })}
                       </p>
                     </div>
+                    <div className="rounded-2xl bg-white/[0.06] border border-white/10 px-3.5 py-2.5">
+                      <p className="text-[10px] uppercase tracking-wider text-zinc-400">
+                        {t('replay.statPlays')}
+                      </p>
+                      <p className="text-xs font-semibold text-white font-mono-tabular">
+                        {t('replay.identityRepeat', {
+                          ratio: summary.identity.repeatRatio,
+                        })}
+                      </p>
+                    </div>
                   </div>
                 )}
               </div>
+
+              {summary.identity && (
+                <div className="pt-2 border-t border-white/10">
+                  <button
+                    type="button"
+                    onClick={() => setIdentityExplainOpen((v) => !v)}
+                    aria-expanded={identityExplainOpen}
+                    className="inline-flex items-center gap-1.5 text-xs font-medium text-zinc-300 hover:text-white transition-colors"
+                  >
+                    <span>{t('replay.identityExplainToggle')}</span>
+                    <ChevronDown
+                      className={`w-3.5 h-3.5 transition-transform duration-200 ${
+                        identityExplainOpen ? 'rotate-180' : ''
+                      }`}
+                    />
+                  </button>
+
+                  {identityExplainOpen && (
+                    <div className="mt-3 rounded-2xl bg-black/30 border border-white/10 p-4 space-y-3">
+                      <p className="text-xs text-zinc-200 leading-relaxed">
+                        {identityExplanationText}
+                      </p>
+                      {summary.identity.metrics && (
+                        <div className="grid grid-cols-2 sm:grid-cols-5 gap-2 text-[11px] font-mono-tabular">
+                          <div className="rounded-xl bg-white/[0.04] px-3 py-2 border border-white/[0.07]">
+                            <p className="text-zinc-400">{t('replay.periodMorning')}</p>
+                            <p className="text-white font-semibold mt-0.5">
+                              {summary.identity.metrics.morningSharePct}%
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-white/[0.04] px-3 py-2 border border-white/[0.07]">
+                            <p className="text-zinc-400">{t('replay.periodAfternoon')}</p>
+                            <p className="text-white font-semibold mt-0.5">
+                              {summary.identity.metrics.afternoonSharePct}%
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-white/[0.04] px-3 py-2 border border-white/[0.07]">
+                            <p className="text-zinc-400">{t('replay.periodEvening')}</p>
+                            <p className="text-white font-semibold mt-0.5">
+                              {summary.identity.metrics.eveningSharePct}%
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-white/[0.04] px-3 py-2 border border-white/[0.07]">
+                            <p className="text-zinc-400">{t('replay.periodNight')}</p>
+                            <p className="text-white font-semibold mt-0.5">
+                              {summary.identity.metrics.nightSharePct}%
+                            </p>
+                          </div>
+                          <div className="rounded-xl bg-white/[0.04] px-3 py-2 border border-white/[0.07]">
+                            <p className="text-zinc-400">
+                              {t('replay.identityWeekendShare', {
+                                pct: summary.identity.metrics.weekendSharePct,
+                              })}
+                            </p>
+                            <p
+                              className="font-semibold mt-0.5"
+                              style={{ color: theme.accentHex }}
+                            >
+                              {summary.identity.metrics.uniqueArtists}{' '}
+                              {t('replay.statArtists').toLowerCase()}
+                            </p>
+                          </div>
+                        </div>
+                      )}
+                    </div>
+                  )}
+                </div>
+              )}
             </section>
+
+            {/* Interactive Horizontal Rankings (Most Listened Artists + Most Listened Songs) */}
+            <ReplayRankingsSection
+              summary={summary}
+              theme={theme}
+              reducedMotion={settings.reducedMotion}
+              formatDuration={formatDurationShort}
+              toPlayableTrack={toPlayableTrack}
+              onPlayTrack={handlePlayRankedTrack}
+              onAddToQueue={handleAddRankedTrackToQueue}
+              onOpenArtistProfile={(artistId, artistName) =>
+                navigateTo('artist', {
+                  artistId,
+                  artistName,
+                })
+              }
+            />
 
             {/* Top Artists Podium */}
             {podiumArtists.length > 0 && (
-              <section className="rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-6 space-y-4">
+              <section
+                className="rounded-3xl vybe-glass-subtle p-4 sm:p-6 space-y-4 transition-colors duration-300"
+                style={{ borderColor: theme.cardBorderColor }}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-display text-base sm:text-lg font-semibold text-white">
                     {t('replay.topArtistsTitle')}
@@ -612,19 +874,33 @@ export function ReplayView() {
                             artistName: artist.artistName,
                           })
                         }
+                        style={
+                          isFirst
+                            ? {
+                                background: `linear-gradient(180deg, rgba(${theme.primaryStr}, 0.28) 0%, rgba(18, 20, 30, 0.86) 100%)`,
+                                borderColor: `rgba(${theme.accentStr}, 0.48)`,
+                                boxShadow: `0 16px 40px -12px rgba(${theme.glowStr}, 0.45)`,
+                              }
+                            : undefined
+                        }
                         className={`group relative rounded-2xl border text-left transition-transform duration-200 hover:-translate-y-1 p-4 flex sm:flex-col items-center sm:text-center gap-3.5 ${
                           isFirst
-                            ? 'bg-gradient-to-b from-[#4A3BD1]/35 to-[#161329]/80 border-[#7969F5]/50 shadow-[0_14px_40px_rgba(74,59,209,0.28)] sm:py-6'
+                            ? 'sm:py-6'
                             : 'bg-white/[0.04] hover:bg-white/[0.08] border-white/10'
                         }`}
                       >
                         <div className="relative shrink-0">
                           <div
-                            className={`rounded-full overflow-hidden bg-white/[0.08] ring-2 ${
+                            className={`rounded-full overflow-hidden bg-white/[0.08] ring-2 flex items-center justify-center ${
                               isFirst
-                                ? 'w-16 h-16 sm:w-24 sm:h-24 ring-[#7969F5]'
+                                ? 'w-16 h-16 sm:w-24 sm:h-24'
                                 : 'w-14 h-14 sm:w-18 sm:h-18 ring-white/15'
                             }`}
+                            style={
+                              isFirst
+                                ? { boxShadow: `0 0 0 2px ${theme.accentHex}` }
+                                : undefined
+                            }
                           >
                             {artist.artwork ? (
                               <ArtworkImage
@@ -633,15 +909,24 @@ export function ReplayView() {
                                 className="w-full h-full object-cover"
                               />
                             ) : (
-                              <Users className="w-6 h-6 m-auto mt-4 text-zinc-500" />
+                              <span
+                                className="font-display text-lg font-bold"
+                                style={{ color: theme.accentHex }}
+                              >
+                                {getInitials(artist.artistName)}
+                              </span>
                             )}
                           </div>
                           <span
-                            className={`absolute -bottom-1 -right-1 w-6 h-6 rounded-full text-[11px] font-bold font-mono-tabular flex items-center justify-center shadow ${
+                            className="absolute -bottom-1 -right-1 w-6 h-6 rounded-full text-[11px] font-bold font-mono-tabular flex items-center justify-center shadow border border-white/15"
+                            style={
                               isFirst
-                                ? 'bg-[#7969F5] text-white'
-                                : 'bg-[#211C35] text-[#B9AEFF] border border-white/15'
-                            }`}
+                                ? theme.activePillStyle
+                                : {
+                                    backgroundColor: 'rgba(18, 20, 30, 0.94)',
+                                    color: theme.accentHex,
+                                  }
+                            }
                           >
                             #{rank}
                           </span>
@@ -651,7 +936,10 @@ export function ReplayView() {
                           <p className="font-display text-sm sm:text-base font-bold text-white truncate">
                             {artist.artistName}
                           </p>
-                          <p className="text-xs text-[#B9AEFF] font-mono-tabular">
+                          <p
+                            className="text-xs font-mono-tabular"
+                            style={{ color: theme.accentHex }}
+                          >
                             {formatReplayDuration(artist.listenedMs, t)} ·{' '}
                             {t('replay.artistShare', { pct: artist.sharePct })}
                           </p>
@@ -664,58 +952,23 @@ export function ReplayView() {
                     );
                   })}
                 </div>
-
-                {summary.topArtists.length > 3 && (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-2 pt-1">
-                    {summary.topArtists.slice(3, 9).map((art, idx) => (
-                      <button
-                        key={`${art.artistId}-${art.artistName}`}
-                        type="button"
-                        onClick={() =>
-                          navigateTo('artist', {
-                            artistId: art.artistId || undefined,
-                            artistName: art.artistName,
-                          })
-                        }
-                        className="min-h-[50px] px-3 py-2 rounded-xl bg-white/[0.03] hover:bg-white/[0.07] border border-white/[0.06] flex items-center gap-3 text-left transition-colors"
-                      >
-                        <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                          {idx + 4}
-                        </span>
-                        <div className="w-9 h-9 rounded-full overflow-hidden bg-white/[0.06] shrink-0">
-                          {art.artwork ? (
-                            <ArtworkImage
-                              src={art.artwork}
-                              alt={art.artistName}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Users className="w-4 h-4 m-2.5 text-zinc-500" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs font-medium text-white truncate">
-                            {art.artistName}
-                          </p>
-                          <p className="text-[11px] text-zinc-400 font-mono-tabular">
-                            {formatReplayDuration(art.listenedMs, t)} · {art.sharePct}%
-                          </p>
-                        </div>
-                      </button>
-                    ))}
-                  </div>
-                )}
               </section>
             )}
 
             {/* Hourly Pattern Chart + Top Genres */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div className="lg:col-span-8 rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+              <div
+                className="lg:col-span-8 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                style={{ borderColor: theme.cardBorderColor }}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-sm font-semibold text-white">
                     {t('replay.hourlyChartTitle')}
                   </h2>
-                  <span className="text-[11px] text-[#B9AEFF] font-medium flex items-center gap-1">
+                  <span
+                    className="text-[11px] font-medium flex items-center gap-1 font-mono-tabular"
+                    style={{ color: theme.accentHex }}
+                  >
                     <Flame className="w-3.5 h-3.5" />
                     {selectedHour !== null
                       ? `${String(selectedHour).padStart(2, '0')}:00 · ${formatReplayDuration(
@@ -747,16 +1000,17 @@ export function ReplayView() {
                         title={`${String(hr).padStart(2, '0')}:00 · ${formatReplayDuration(ms, t)}`}
                       >
                         <div
-                          className={`w-full rounded-t-md transition-all ${
-                            isSelected
-                              ? 'bg-white'
+                          className="w-full rounded-t-md transition-all"
+                          style={{
+                            height: `${pct}%`,
+                            backgroundColor: isSelected
+                              ? '#FFFFFF'
                               : isPeak
-                                ? 'bg-[#7969F5]'
+                                ? theme.accentHex
                                 : ms > 0
-                                  ? 'bg-[#4A3BD1]/75 group-hover:bg-[#7969F5]'
-                                  : 'bg-white/[0.06]'
-                          }`}
-                          style={{ height: `${pct}%` }}
+                                  ? `rgba(${theme.primaryStr}, 0.72)`
+                                  : 'rgba(255, 255, 255, 0.06)',
+                          }}
                         />
                         {hr % 4 === 0 && (
                           <span className="text-[9px] font-mono-tabular text-zinc-500">
@@ -769,7 +1023,10 @@ export function ReplayView() {
                 </div>
               </div>
 
-              <div className="lg:col-span-4 rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+              <div
+                className="lg:col-span-4 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                style={{ borderColor: theme.cardBorderColor }}
+              >
                 <h2 className="font-display text-sm font-semibold text-white">
                   {t('replay.topGenresTitle')}
                 </h2>
@@ -799,8 +1056,11 @@ export function ReplayView() {
                           </div>
                           <div className="h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
                             <div
-                              className="h-full rounded-full bg-gradient-to-r from-[#4A3BD1] to-[#7969F5]"
-                              style={{ width: `${pct}%` }}
+                              className="h-full rounded-full transition-[width] duration-700"
+                              style={{
+                                width: `${pct}%`,
+                                background: theme.barGradient,
+                              }}
                             />
                           </div>
                         </div>
@@ -811,10 +1071,12 @@ export function ReplayView() {
               </div>
             </div>
 
-            {/* Weekday Rhythm + Activity Heatmap + Monthly Evolution */}
+            {/* Weekday Rhythm + Activity Heatmap */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              {/* Weekday Rhythm */}
-              <div className="lg:col-span-5 rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+              <div
+                className="lg:col-span-5 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                style={{ borderColor: theme.cardBorderColor }}
+              >
                 <h2 className="font-display text-sm font-semibold text-white">
                   {t('replay.weekdayChartTitle')}
                 </h2>
@@ -828,10 +1090,14 @@ export function ReplayView() {
                         title={`${weekdayLabels[idx]} · ${formatReplayDuration(ms, t)}`}
                       >
                         <div
-                          className={`w-full rounded-t-lg transition-all ${
-                            ms > 0 ? 'bg-gradient-to-t from-[#4A3BD1] to-[#7969F5]' : 'bg-white/[0.06]'
-                          }`}
-                          style={{ height: `${pct}%` }}
+                          className="w-full rounded-t-lg transition-all"
+                          style={{
+                            height: `${pct}%`,
+                            background:
+                              ms > 0
+                                ? theme.barVerticalGradient
+                                : 'rgba(255, 255, 255, 0.06)',
+                          }}
                         />
                         <span className="text-[10px] font-medium text-zinc-400">
                           {weekdayLabels[idx]}
@@ -842,11 +1108,16 @@ export function ReplayView() {
                 </div>
               </div>
 
-              {/* Activity Heatmap (Last 16 Weeks) */}
-              <div className="lg:col-span-7 rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+              <div
+                className="lg:col-span-7 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                style={{ borderColor: theme.cardBorderColor }}
+              >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-sm font-semibold text-white flex items-center gap-2">
-                    <Calendar className="w-4 h-4 text-[#B9AEFF]" />
+                    <Calendar
+                      className="w-4 h-4"
+                      style={{ color: theme.accentHex }}
+                    />
                     <span>{t('replay.heatmapTitle')}</span>
                   </h2>
                   <span className="text-[11px] text-zinc-400 font-mono-tabular">
@@ -862,16 +1133,16 @@ export function ReplayView() {
                 <div className="grid grid-cols-16 gap-1 overflow-x-auto pb-1">
                   {heatmapGrid.cells.map((cell) => {
                     const ratio = cell.listenedMs / heatmapGrid.maxMs;
-                    const bg =
+                    const bgColor =
                       cell.listenedMs <= 0
-                        ? 'bg-white/[0.05]'
+                        ? 'rgba(255, 255, 255, 0.05)'
                         : ratio < 0.25
-                          ? 'bg-[#4A3BD1]/35'
+                          ? `rgba(${theme.primaryStr}, 0.34)`
                           : ratio < 0.55
-                            ? 'bg-[#4A3BD1]/65'
+                            ? `rgba(${theme.primaryStr}, 0.65)`
                             : ratio < 0.8
-                              ? 'bg-[#7969F5]/85'
-                              : 'bg-[#B9AEFF]';
+                              ? `rgba(${theme.accentStr}, 0.82)`
+                              : theme.accentHex;
                     return (
                       <button
                         key={cell.dayKey}
@@ -879,7 +1150,8 @@ export function ReplayView() {
                         onClick={() => setSelectedHeatmapDay(cell)}
                         title={`${cell.dayKey} · ${formatReplayDuration(cell.listenedMs, t)}`}
                         aria-label={`${cell.dayKey} · ${formatReplayDuration(cell.listenedMs, t)}`}
-                        className={`aspect-square w-full min-w-[10px] rounded-[3px] transition-transform hover:scale-125 ${bg}`}
+                        className="aspect-square w-full min-w-[10px] rounded-[3px] transition-transform hover:scale-125"
+                        style={{ backgroundColor: bgColor }}
                       />
                     );
                   })}
@@ -888,18 +1160,33 @@ export function ReplayView() {
                 <div className="flex items-center justify-end gap-1.5 text-[10px] text-zinc-400">
                   <span>{t('replay.heatmapLess')}</span>
                   <span className="w-2.5 h-2.5 rounded-[2px] bg-white/[0.05]" />
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#4A3BD1]/35" />
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#4A3BD1]/65" />
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#7969F5]/85" />
-                  <span className="w-2.5 h-2.5 rounded-[2px] bg-[#B9AEFF]" />
+                  <span
+                    className="w-2.5 h-2.5 rounded-[2px]"
+                    style={{ backgroundColor: `rgba(${theme.primaryStr}, 0.34)` }}
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-[2px]"
+                    style={{ backgroundColor: `rgba(${theme.primaryStr}, 0.65)` }}
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-[2px]"
+                    style={{ backgroundColor: `rgba(${theme.accentStr}, 0.82)` }}
+                  />
+                  <span
+                    className="w-2.5 h-2.5 rounded-[2px]"
+                    style={{ backgroundColor: theme.accentHex }}
+                  />
                   <span>{t('replay.heatmapMore')}</span>
                 </div>
               </div>
             </div>
 
-            {/* Monthly Evolution (when multiple months exist) */}
+            {/* Monthly Evolution */}
             {summary.patterns.monthlySeries && summary.patterns.monthlySeries.length > 1 && (
-              <section className="rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+              <section
+                className="rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                style={{ borderColor: theme.cardBorderColor }}
+              >
                 <h2 className="font-display text-sm font-semibold text-white">
                   {t('replay.monthlyChartTitle')}
                 </h2>
@@ -913,8 +1200,11 @@ export function ReplayView() {
                         title={`${m.monthKey} · ${formatReplayDuration(m.listenedMs, t)}`}
                       >
                         <div
-                          className="w-full max-w-[44px] rounded-t-lg bg-gradient-to-t from-[#4A3BD1] to-[#B9AEFF]"
-                          style={{ height: `${pct}%` }}
+                          className="w-full max-w-[44px] rounded-t-lg"
+                          style={{
+                            height: `${pct}%`,
+                            background: theme.barVerticalGradient,
+                          }}
                         />
                         <span className="text-[10px] font-mono-tabular text-zinc-400">
                           {m.monthKey.slice(2)}
@@ -926,10 +1216,12 @@ export function ReplayView() {
               </section>
             )}
 
-            {/* Top Tracks & Top Albums */}
+            {/* Quick-Play Top Tracks + Top Albums */}
             <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-              {/* Top Tracks */}
-              <div className="lg:col-span-7 rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+              <div
+                className="lg:col-span-7 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                style={{ borderColor: theme.cardBorderColor }}
+              >
                 <div className="flex items-center justify-between gap-2">
                   <h2 className="font-display text-base font-semibold text-white">
                     {t('replay.topTracksTitle')}
@@ -942,7 +1234,8 @@ export function ReplayView() {
                         registerTracks(playable, false);
                         playTrackList(playable, 0, false, 'VYBE Replay');
                       }}
-                      className="text-xs font-semibold text-[#B9AEFF] hover:text-white flex items-center gap-1 transition-colors"
+                      className="text-xs font-semibold hover:text-white flex items-center gap-1 transition-colors"
+                      style={{ color: theme.accentHex }}
                     >
                       <Play className="w-3.5 h-3.5 fill-current" />
                       <span>{t('common.playAll')}</span>
@@ -955,59 +1248,82 @@ export function ReplayView() {
                     const trackObj = toPlayableTrack(item);
                     const active = currentTrack?.id === trackObj.id;
                     return (
-                      <button
+                      <div
                         key={item.trackId}
-                        type="button"
-                        onClick={() => {
-                          registerTracks([trackObj], false);
-                          playTrack(trackObj.id, [trackObj.id], trackObj, 0, 'VYBE Replay');
-                        }}
-                        className={`w-full min-h-[54px] px-2.5 py-1.5 rounded-xl flex items-center gap-3 text-left transition-colors ${
+                        style={
                           active
-                            ? 'bg-[#4A3BD1]/30 border border-[#7969F5]/40'
-                            : 'hover:bg-white/[0.06] border border-transparent'
+                            ? {
+                                backgroundColor: `rgba(${theme.primaryStr}, 0.24)`,
+                                borderColor: `rgba(${theme.accentStr}, 0.42)`,
+                              }
+                            : undefined
+                        }
+                        className={`w-full min-h-[54px] px-2.5 py-1.5 rounded-xl flex items-center gap-2 transition-colors border ${
+                          active
+                            ? ''
+                            : 'hover:bg-white/[0.06] border-transparent'
                         }`}
                       >
-                        <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                          {idx + 1}
-                        </span>
-                        <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0">
-                          {item.artwork ? (
-                            <ArtworkImage
-                              src={item.artwork}
-                              alt={item.title}
-                              className="w-full h-full object-cover"
-                            />
-                          ) : (
-                            <Disc3 className="w-5 h-5 m-2.5 text-zinc-500" />
-                          )}
-                        </div>
-                        <div className="min-w-0 flex-1">
-                          <p className="text-xs sm:text-sm font-medium text-white truncate">
-                            {item.title}
-                          </p>
-                          <p className="text-[11px] text-zinc-400 truncate">
-                            {item.artistName}
-                          </p>
-                        </div>
-                        <div className="text-right shrink-0">
-                          <p className="text-xs font-mono-tabular text-zinc-200">
-                            {formatReplayDuration(item.listenedMs, t)}
-                          </p>
-                          <p className="text-[10px] text-zinc-400 font-mono-tabular">
-                            {t('replay.playsCount', { count: item.plays })}
-                          </p>
-                        </div>
-                      </button>
+                        <button
+                          type="button"
+                          onClick={() => {
+                            registerTracks([trackObj], false);
+                            playTrack(trackObj.id, [trackObj.id], trackObj, 0, 'VYBE Replay');
+                          }}
+                          className="flex items-center gap-3 flex-1 min-w-0 text-left"
+                        >
+                          <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+                            {idx + 1}
+                          </span>
+                          <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0">
+                            {item.artwork ? (
+                              <ArtworkImage
+                                src={item.artwork}
+                                alt={item.title}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3 className="w-5 h-5 m-2.5 text-zinc-500" />
+                            )}
+                          </div>
+                          <div className="min-w-0 flex-1">
+                            <p className="text-xs sm:text-sm font-medium text-white truncate">
+                              {item.title}
+                            </p>
+                            <p className="text-[11px] text-zinc-400 truncate">
+                              {item.artistName}
+                            </p>
+                          </div>
+                          <div className="text-right shrink-0">
+                            <p className="text-xs font-mono-tabular text-zinc-200">
+                              {formatReplayDuration(item.listenedMs, t)}
+                            </p>
+                            <p className="text-[10px] text-zinc-400 font-mono-tabular">
+                              {t('replay.playsCount', { count: item.plays })}
+                            </p>
+                          </div>
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => handleAddRankedTrackToQueue(trackObj)}
+                          aria-label={t('replay.addToQueueAction')}
+                          title={t('replay.addToQueueAction')}
+                          className="min-w-[34px] min-h-[34px] rounded-lg bg-white/[0.05] hover:bg-white/15 border border-white/10 text-zinc-300 hover:text-white flex items-center justify-center shrink-0"
+                        >
+                          <ListPlus className="w-3.5 h-3.5" />
+                        </button>
+                      </div>
                     );
                   })}
                 </div>
               </div>
 
-              {/* Top Albums */}
               <div className="lg:col-span-5 space-y-5">
                 {summary.topAlbums.length > 0 && (
-                  <div className="rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+                  <div
+                    className="rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                    style={{ borderColor: theme.cardBorderColor }}
+                  >
                     <h2 className="font-display text-base font-semibold text-white">
                       {t('replay.topAlbumsTitle')}
                     </h2>
@@ -1041,7 +1357,10 @@ export function ReplayView() {
                             <p className="text-[11px] text-zinc-400 truncate">
                               {alb.artistName}
                             </p>
-                            <p className="text-[10px] text-[#B9AEFF] font-mono-tabular mt-0.5">
+                            <p
+                              className="text-[10px] font-mono-tabular mt-0.5"
+                              style={{ color: theme.accentHex }}
+                            >
                               {formatReplayDuration(alb.listenedMs, t)}
                             </p>
                           </div>
@@ -1055,9 +1374,12 @@ export function ReplayView() {
           </>
         )}
 
-        {/* Transparently Labeled Recent Spotify Plays (never mixed into VYBE Replay totals) */}
+        {/* Transparently Labeled Recent Spotify Plays */}
         {spotifyStatus?.authenticated && recentlyPlayedHistory.length > 0 && (
-          <section className="rounded-2xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
+          <section
+            className="rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+            style={{ borderColor: theme.cardBorderColor }}
+          >
             <div className="flex flex-wrap items-center justify-between gap-2">
               <div>
                 <h2 className="font-display text-sm font-semibold text-white flex items-center gap-2">

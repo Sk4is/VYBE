@@ -986,6 +986,23 @@ export interface ReplaySummaryResponse {
     peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
     avgDailyMinutes: number;
     repeatRatio: number;
+    criteriaKey?:
+      | 'night_share'
+      | 'morning_share'
+      | 'artist_loyalty'
+      | 'streak_or_daily'
+      | 'artist_variety'
+      | 'balanced';
+    metrics?: {
+      nightSharePct: number;
+      morningSharePct: number;
+      afternoonSharePct: number;
+      eveningSharePct: number;
+      weekendSharePct: number;
+      uniqueArtists: number;
+      uniqueTracks: number;
+      streakDays: number;
+    };
   } | null;
   patterns: {
     peakPeriod: 'morning' | 'afternoon' | 'evening' | 'night' | null;
@@ -1026,6 +1043,7 @@ export interface ReplaySummaryResponse {
     listenedMs: number;
     plays: number;
     lastPlayedAt: number;
+    sharePct?: number;
   }>;
   topArtists: Array<{
     artistId: string;
@@ -1062,6 +1080,76 @@ export interface ReplaySummaryResponse {
     sourceType: string;
     roomId: string | null;
   }>;
+  rankings?: {
+    hasPreviousWeekData: boolean;
+    artistsAllTime: Array<{
+      artistId: string;
+      artistName: string;
+      artwork: string;
+      listenedMs: number;
+      plays: number;
+      uniqueTracks: number;
+      genres: string[];
+      sharePct: number;
+    }>;
+    artistsThisWeek: Array<{
+      artistId: string;
+      artistName: string;
+      artwork: string;
+      listenedMs: number;
+      plays: number;
+      uniqueTracks: number;
+      genres: string[];
+      sharePct: number;
+      previousWeekMs: number;
+      deltaPct: number | null;
+    }>;
+    tracksAllTime: Array<{
+      trackId: string;
+      title: string;
+      artistId: string;
+      artistName: string;
+      albumId: string;
+      albumTitle: string;
+      artwork: string;
+      sourceType: string;
+      listenedMs: number;
+      plays: number;
+      lastPlayedAt: number;
+      sharePct: number;
+    }>;
+    tracksThisWeek: Array<{
+      trackId: string;
+      title: string;
+      artistId: string;
+      artistName: string;
+      albumId: string;
+      albumTitle: string;
+      artwork: string;
+      sourceType: string;
+      listenedMs: number;
+      plays: number;
+      lastPlayedAt: number;
+      sharePct: number;
+      previousWeekMs: number;
+      deltaPct: number | null;
+    }>;
+  };
+  artistTopTracks?: Record<
+    string,
+    Array<{
+      trackId: string;
+      title: string;
+      artistId: string;
+      artistName: string;
+      albumId: string;
+      albumTitle: string;
+      artwork: string;
+      sourceType: string;
+      listenedMs: number;
+      plays: number;
+    }>
+  >;
 }
 
 export type RoomPresenceStatus =

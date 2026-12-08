@@ -438,7 +438,7 @@ export function AlbumDetailsView() {
 
                       return (
                         <div
-                          key={track.id}
+                          key={`${track.id}-${flatIdx}`}
                           onClick={() => {
                             if (!playable) return;
                             if (isActive) {
@@ -447,7 +447,7 @@ export function AlbumDetailsView() {
                               playTrackList(album.tracks, flatIdx);
                             }
                           }}
-                          className={`group grid grid-cols-[24px_1fr_auto] sm:grid-cols-[32px_1fr_auto] items-center gap-2.5 sm:gap-4 px-2 sm:px-3 py-2.5 rounded-xl transition-colors ${
+                          className={`group grid grid-cols-[24px_1fr_auto] sm:grid-cols-[32px_1fr_auto] items-center gap-2.5 sm:gap-4 px-2 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
                             playable
                               ? 'cursor-pointer'
                               : 'opacity-50 cursor-not-allowed'

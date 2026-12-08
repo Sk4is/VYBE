@@ -337,8 +337,16 @@ export function computeResponsivePanelPlacement(params: {
     if (moduleId === 'clock') {
       const isCornerClock = geom.xPct < 35 || geom.xPct > 65;
       return {
-        topCss: isCornerClock ? 'max(17%, 118px)' : 'max(16.5%, 116px)',
-        heightCss: 'min(15%, 104px)',
+        topCss:
+          preset === 'floating-studio'
+            ? 'max(14.5%, 106px)'
+            : isCornerClock
+              ? 'max(17%, 118px)'
+              : 'max(16.5%, 116px)',
+        heightCss:
+          preset === 'floating-studio'
+            ? 'min(14%, 100px)'
+            : 'min(15%, 104px)',
       };
     }
     if (moduleId === 'queue') {
@@ -346,22 +354,34 @@ export function computeResponsivePanelPlacement(params: {
         return { hidden: true };
       }
       return {
-        topCss: preset === 'floating-studio' ? '63%' : '48.5%',
+        topCss:
+          preset === 'floating-studio'
+            ? '59.5%'
+            : preset === 'music-hub'
+              ? '45.5%'
+              : '48.5%',
         widthCss:
-          preset === 'floating-studio' || preset === 'music-hub'
-            ? 'clamp(260px, 21.5vw, 320px)'
-            : 'clamp(268px, 21.5vw, 330px)',
-        heightCss: preset === 'floating-studio' ? '34%' : '50%',
+          preset === 'floating-studio'
+            ? 'clamp(256px, 22.5vw, 320px)'
+            : preset === 'music-hub'
+              ? 'clamp(236px, 20vw, 290px)'
+              : 'clamp(268px, 21.5vw, 330px)',
+        heightCss:
+          preset === 'floating-studio'
+            ? '37%'
+            : preset === 'music-hub'
+              ? '62%'
+              : '50%',
       };
     }
     if (moduleId === 'carousel') {
       return {
-        topCss: preset === 'floating-studio' ? '50%' : '52%',
+        topCss: preset === 'floating-studio' ? '48%' : '52%',
         widthCss:
           preset === 'floating-studio'
-            ? 'min(46vw, 580px)'
+            ? 'min(44vw, 580px)'
             : 'min(50vw, 650px)',
-        heightCss: preset === 'floating-studio' ? '39%' : '42%',
+        heightCss: preset === 'floating-studio' ? '42%' : '42%',
       };
     }
     if (
@@ -377,22 +397,45 @@ export function computeResponsivePanelPlacement(params: {
     }
     if (moduleId === 'lyrics') {
       return {
-        topCss: '48.5%',
-        widthCss: 'clamp(264px, 23vw, 330px)',
-        heightCss: '54%',
+        topCss: '47.5%',
+        widthCss: 'clamp(258px, 22.5vw, 325px)',
+        heightCss: '60%',
       };
     }
     if (moduleId === 'nowPlaying' && preset === 'floating-studio') {
       return {
-        topCss: '34%',
-        widthCss: 'clamp(260px, 21.5vw, 320px)',
+        topCss: 'max(31%, 222px)',
+        widthCss: 'clamp(256px, 22.5vw, 320px)',
+        heightCss: 'min(15%, 108px)',
+      };
+    }
+    if (moduleId === 'sourceSelector' && preset === 'music-hub') {
+      return {
+        topCss: '30%',
+        widthCss: 'clamp(236px, 20vw, 290px)',
+        heightCss: '33%',
+      };
+    }
+    if (moduleId === 'nowPlaying' && preset === 'music-hub') {
+      return {
+        topCss: '63%',
+        widthCss: 'clamp(236px, 20vw, 290px)',
+        heightCss: '27%',
       };
     }
     if (moduleId === 'searchPanel' && preset === 'music-hub') {
+      if (overlayQueueActive) {
+        return {
+          leftPct: 60.5,
+          topCss: '45.5%',
+          widthCss: 'min(71vw, 880px)',
+          heightCss: '62%',
+        };
+      }
       return {
-        topCss: '47%',
-        widthCss: 'min(46vw, 600px)',
-        heightCss: '56%',
+        topCss: '45.5%',
+        widthCss: 'min(49vw, 660px)',
+        heightCss: '62%',
       };
     }
     return null;
@@ -405,8 +448,21 @@ export function computeResponsivePanelPlacement(params: {
         return { hidden: true };
       }
       return {
-        widthCss: `clamp(268px, ${wPct}%, 340px)`,
+        widthCss: `clamp(248px, ${wPct}%, 340px)`,
       };
+    }
+    if (preset === 'music-hub') {
+      if (moduleId === 'sourceSelector' || moduleId === 'nowPlaying') {
+        return {
+          widthCss: `clamp(236px, ${wPct}%, 296px)`,
+        };
+      }
+      if (moduleId === 'searchPanel' && overlayQueueActive) {
+        return {
+          leftPct: 60.5,
+          widthCss: 'min(71vw, 880px)',
+        };
+      }
     }
     if (
       moduleId === 'carousel' ||
@@ -417,7 +473,7 @@ export function computeResponsivePanelPlacement(params: {
       return {
         widthCss:
           preset === 'floating-studio'
-            ? 'min(46vw, 640px)'
+            ? 'min(45vw, 640px)'
             : 'min(52vw, 700px)',
       };
     }
@@ -513,19 +569,19 @@ export function computeResponsivePanelPlacement(params: {
       }
       return {
         leftPct: 50,
-        topCss: profile.isTallPortrait ? '18%' : 'max(22%, 172px)',
-        widthCss: 'min(90vw, 720px)',
-        heightCss: '14%',
-        maxHeightCss: '132px',
+        topCss: profile.isTallPortrait ? '18%' : 'max(20%, 156px)',
+        widthCss: 'min(92vw, 760px)',
+        heightCss: '13%',
+        maxHeightCss: '116px',
       };
     }
     if (moduleId === 'searchPanel') {
       return {
         leftPct: 50,
-        topCss: profile.height < 720 ? '49%' : '54.5%',
-        widthCss: 'min(92vw, 760px)',
-        heightCss: profile.height < 720 ? '56%' : '46%',
-        maxHeightCss: '560px',
+        topCss: profile.height < 720 ? '47%' : '53.5%',
+        widthCss: 'min(92vw, 780px)',
+        heightCss: profile.height < 720 ? '60%' : '50%',
+        maxHeightCss: '620px',
       };
     }
   }

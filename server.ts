@@ -31,6 +31,8 @@ import {
   type MoodTrackCandidate,
 } from './server/moods.ts';
 import { registerReplayRoutes, sanitizeGenres } from './server/replay.ts';
+import { fetchProxiedImage } from './server/imageProxy.ts';
+import { lookupVerifiedSpotifyMonthlyListeners } from './server/monthlyListeners.ts';
 import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
 import {
   consumePendingSpotifyAuth,
@@ -1661,86 +1663,30 @@ async function createServer() {
     }
   });
 
-  // 11. Strict Allowlisted Image Proxy (SSRF-safe manual redirect verification for Spotify CDN & Color Engine)
-  app.get('/api/thumbnail', async (req: Request, res: Response) => {
+  // 11. Strict Allowlisted Image Proxy (SSRF-safe manual redirect & DNS IP verification for Spotify CDN, Replay Share Cards & Color Engine)
+  const handleImageProxy = async (req: Request, res: Response) => {
     const rawUrl = String(req.query.url || '').trim();
     if (!rawUrl) {
       res.status(400).send('Missing url');
       return;
     }
 
-    let currentUrl: URL;
-    try {
-      currentUrl = new URL(rawUrl);
-    } catch {
-      res.status(400).send('Invalid url');
+    const result = await fetchProxiedImage(rawUrl);
+    if (!result.ok) {
+      res.status(result.status).send(result.message);
       return;
     }
 
-    if (
-      currentUrl.protocol !== 'https:' ||
-      !isAllowedImageHost(currentUrl.hostname)
-    ) {
-      res.status(403).send('Host not allowed');
-      return;
-    }
+    res.setHeader('Content-Type', result.contentType);
+    res.setHeader('Cache-Control', 'public, max-age=86400');
+    res.setHeader('Access-Control-Allow-Origin', '*');
+    res.setHeader('Cross-Origin-Resource-Policy', 'cross-origin');
+    res.setHeader('X-Content-Type-Options', 'nosniff');
+    res.send(result.buffer);
+  };
 
-    try {
-      let upstream: globalThis.Response | null = null;
-      let target = currentUrl;
-
-      for (let hop = 0; hop < 4; hop++) {
-        if (
-          target.protocol !== 'https:' ||
-          !isAllowedImageHost(target.hostname)
-        ) {
-          res.status(403).send('Redirect host not allowed');
-          return;
-        }
-
-        const attempt = await fetch(target.toString(), {
-          redirect: 'manual',
-          signal: AbortSignal.timeout(6000),
-        });
-
-        if (
-          attempt.status >= 300 &&
-          attempt.status < 400 &&
-          attempt.headers.get('location')
-        ) {
-          const next = new URL(attempt.headers.get('location')!, target);
-          target = next;
-          continue;
-        }
-
-        upstream = attempt;
-        break;
-      }
-
-      if (!upstream || !upstream.ok) {
-        res.status(upstream?.status || 502).send('Upstream error');
-        return;
-      }
-
-      const contentType = upstream.headers.get('content-type') || '';
-      if (!contentType.startsWith('image/')) {
-        res.status(415).send('Unsupported media type');
-        return;
-      }
-
-      const buf = Buffer.from(await upstream.arrayBuffer());
-      if (buf.length > 3 * 1024 * 1024) {
-        res.status(413).send('Image too large');
-        return;
-      }
-
-      res.setHeader('Content-Type', contentType);
-      res.setHeader('Cache-Control', 'public, max-age=86400');
-      res.send(buf);
-    } catch {
-      res.status(502).send('Thumbnail fetch failed');
-    }
-  });
+  app.get('/api/thumbnail', handleImageProxy);
+  app.get('/api/artwork', handleImageProxy);
 
   // 12. Modular Spotify OAuth 2.0 PKCE + Web API Proxy Routes
   // Strictly isolated per authenticated VYBE user account in SQLite.
@@ -4136,23 +4082,28 @@ async function createServer() {
         };
       });
 
-      let isFollowing: boolean | null = null;
-      if (scopeSet.has('user-follow-read')) {
-        try {
-          const followCheck = await fetchSpotifyWithAuth<boolean[]>(
-            req,
-            `https://api.spotify.com/v1/me/following/contains?type=artist&ids=${encodeURIComponent(spotifyArtistId)}`
-          );
-          if (Array.isArray(followCheck)) {
-            isFollowing = Boolean(followCheck[0]);
+      const [isFollowing, monthlyStats] = await Promise.all([
+        (async (): Promise<boolean | null> => {
+          if (!scopeSet.has('user-follow-read')) return null;
+          try {
+            const followCheck = await fetchSpotifyWithAuth<boolean[]>(
+              req,
+              `https://api.spotify.com/v1/me/following/contains?type=artist&ids=${encodeURIComponent(spotifyArtistId)}`
+            );
+            return Array.isArray(followCheck) ? Boolean(followCheck[0]) : null;
+          } catch {
+            return null;
           }
-        } catch {
-          isFollowing = null;
-        }
-      }
+        })(),
+        lookupVerifiedSpotifyMonthlyListeners(spotifyArtistId).catch(() => ({
+          monthlyListeners: null,
+          source: null,
+        })),
+      ]);
 
       res.json({
         ...profileCore,
+        monthlyListeners: monthlyStats.monthlyListeners,
         isFollowing,
         followSupported,
       });

@@ -99,7 +99,7 @@ export function SongRowContextMenu({
 
     updatePosition();
 
-    const handleOutside = (e: MouseEvent | TouchEvent) => {
+    const handleOutsideMouseDown = (e: MouseEvent) => {
       const target = e.target as Node | null;
       if (
         menuRef.current?.contains(target) ||
@@ -118,14 +118,12 @@ export function SongRowContextMenu({
       }
     };
 
-    window.addEventListener('mousedown', handleOutside);
-    window.addEventListener('touchstart', handleOutside, { passive: true });
+    window.addEventListener('mousedown', handleOutsideMouseDown);
     window.addEventListener('keydown', handleEsc);
     window.addEventListener('resize', updatePosition);
     return () => {
       setMenuInteracting(false);
-      window.removeEventListener('mousedown', handleOutside);
-      window.removeEventListener('touchstart', handleOutside);
+      window.removeEventListener('mousedown', handleOutsideMouseDown);
       window.removeEventListener('keydown', handleEsc);
       window.removeEventListener('resize', updatePosition);
     };
