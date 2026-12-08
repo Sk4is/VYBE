@@ -87,22 +87,23 @@ function testCanvasLyricsLeftQueueAndRightStageAllPresets() {
       isCollapsed: false,
       queueGeom: computed,
     });
-    assert.ok(
-      inset.leftReservePct > rightEdge,
-      `${presetId} right stage inset (${inset.leftReservePct}%) must clear left queue right edge (${rightEdge}%)`
+    assert.equal(
+      inset.leftReservePct,
+      0,
+      `${presetId} Canvas+Lyrics stage must remain centered at viewport midpoint (leftReservePct=0)`
     );
 
     // Ensure base saved geometry object was NOT mutated (preserving Normal mode)
     assert.deepEqual(baseQueue, savedCopy);
   }
 
-  // Collapsed queue leaves compact dock reserve
+  // Collapsed queue also leaves zero horizontal shift
   const collapsedInset = computeCanvasLyricsStageInset({
     isDesktopQueueVisible: true,
     isCollapsed: true,
     queueGeom: { xPct: 12, yPct: 45, wPct: 21, hPct: 50, visible: true },
   });
-  assert.equal(collapsedInset.leftReservePct, 5);
+  assert.equal(collapsedInset.leftReservePct, 0);
 }
 
 function testDuplicateProgressBarAndScopeDropdownRemoved() {

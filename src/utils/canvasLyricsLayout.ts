@@ -68,25 +68,14 @@ export function computeCanvasLyricsQueueGeometry(
 }
 
 /**
- * Computes the horizontal reserve (in viewport %) needed on the left side of the
- * Canvas + Lyrics desktop stage so the Clock & 3D Lyrics center cleanly in the
- * RIGHT region without overlapping the left Queue panel.
+ * Canvas + Lyrics stage remains anchored strictly to the viewport horizontal
+ * center regardless of left Queue panel visibility or collapse state, so
+ * horizontal inset reserve is always 0.
  */
-export function computeCanvasLyricsStageInset(params: {
+export function computeCanvasLyricsStageInset(_params: {
   isDesktopQueueVisible: boolean;
   isCollapsed: boolean;
   queueGeom: PanelGeometry;
 }): { leftReservePct: number } {
-  const { isDesktopQueueVisible, isCollapsed, queueGeom } = params;
-  if (!isDesktopQueueVisible || queueGeom.visible === false) {
-    return { leftReservePct: 0 };
-  }
-  if (isCollapsed) {
-    return { leftReservePct: 5 };
-  }
-  const wPct = clamp(queueGeom.wPct ?? 21, 18, 28);
-  const queueRightPct = queueGeom.xPct + wPct / 2;
-  return {
-    leftReservePct: Number(clamp(queueRightPct + 2, 22, 38).toFixed(2)),
-  };
+  return { leftReservePct: 0 };
 }

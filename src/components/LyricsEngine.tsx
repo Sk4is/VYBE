@@ -1009,7 +1009,9 @@ export function LyricsEngine({
               style={{
                 fontSize: `${Math.round((isMobileViewport ? 18 : 22) * fontSizeMult)}px`,
               }}
-              className="font-display font-medium text-zinc-100/90 leading-relaxed break-words [overflow-wrap:anywhere]"
+              className={`font-display font-medium text-zinc-100/90 leading-relaxed break-words [overflow-wrap:anywhere] ${
+                isCanvasVariant ? 'max-w-2xl mx-auto text-center' : ''
+              }`}
             >
               {row}
             </p>
@@ -1606,7 +1608,7 @@ export function LyricsEngine({
                         : 'transform, opacity, filter',
                       zIndex: 40 - absOff * 10,
                     }}
-                    className="absolute inset-x-0 mx-auto w-full max-w-3xl text-center cursor-pointer focus-visible:outline-none px-2 sm:px-6 bg-transparent border-0 shadow-none"
+                    className="absolute inset-x-0 mx-auto w-full max-w-[min(46rem,calc(100vw-48px))] min-[1200px]:max-w-[min(46rem,56vw)] text-center cursor-pointer focus-visible:outline-none px-2 sm:px-6 bg-transparent border-0 shadow-none"
                   >
                     <span
                       className={`block max-w-[94%] sm:max-w-[90%] mx-auto tracking-tight text-balance break-words leading-[1.18] transition-colors duration-300 ${

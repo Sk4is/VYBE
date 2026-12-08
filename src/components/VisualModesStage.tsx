@@ -15,7 +15,6 @@ import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { CinemaLyricsPosition, CinemaSubMode } from '../types/music';
-import { computeCanvasLyricsStageInset } from '../utils/canvasLyricsLayout';
 import { ArtworkImage } from './ArtworkImage';
 import { LargeClock } from './LargeClock';
 import { LyricsEngine } from './LyricsEngine';
@@ -34,11 +33,6 @@ export function VisualModesStage() {
     activeRoomId,
     setMenuInteracting,
     lyricsState,
-    isMobileViewport,
-    shouldOverlayQueuePanel,
-    isQueueOpen,
-    activeView,
-    getModuleGeometry,
   } = useVybe();
   const { t } = useTranslation();
   const [cinemaControlsOpen, setCinemaControlsOpen] = useState(false);
@@ -56,21 +50,6 @@ export function VisualModesStage() {
     Boolean(currentTrack?.videoUrl) && settings.backgroundMode === 'video';
   const lyricsHidden = Boolean(settings.lyricsHiddenInLyricsMode);
 
-  const isDesktopCanvasQueueSidebarShown =
-    settings.visualMode === 'canvas-lyrics' &&
-    !isMobileViewport &&
-    !shouldOverlayQueuePanel &&
-    isQueueOpen &&
-    activeView !== 'settings';
-  const canvasQueueGeom = isDesktopCanvasQueueSidebarShown
-    ? getModuleGeometry('queue')
-    : { xPct: 12, yPct: 50, wPct: 20, hPct: 50, visible: false };
-  const { leftReservePct: canvasLeftReservePct } = computeCanvasLyricsStageInset({
-    isDesktopQueueVisible: isDesktopCanvasQueueSidebarShown,
-    isCollapsed: Boolean(settings.leftPanelCollapsed),
-    queueGeom: canvasQueueGeom,
-  });
-
   const stagePadTransition = settings.reducedMotion
     ? ''
     : 'transition-[padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]';
@@ -84,11 +63,6 @@ export function VisualModesStage() {
       return (
         <div
           data-testid="canvas-lyrics-stage"
-          style={
-            canvasLeftReservePct > 0 && !isUiHidden
-              ? { paddingLeft: `${canvasLeftReservePct}%` }
-              : undefined
-          }
           className={`w-full h-full flex flex-col items-center justify-center px-4 sm:px-8 text-center ${stagePadTransition} ${
             isUiHidden
               ? fullImmersiveSafePad
@@ -554,17 +528,12 @@ export function VisualModesStage() {
     );
   }
 
-  // MODE 2 — CANVAS + LYRICS (Right region when desktop left Queue is open; full-center when Queue closed/mobile)
+  // MODE 2 — CANVAS + LYRICS (Always centered horizontally on full viewport, independent of left Queue state)
   if (settings.visualMode === 'canvas-lyrics') {
     return (
       <div
         data-testid="canvas-lyrics-stage"
-        style={
-          canvasLeftReservePct > 0 && !isUiHidden
-            ? { paddingLeft: `${canvasLeftReservePct}%` }
-            : undefined
-        }
-        className={`w-full h-full flex flex-col items-center justify-center gap-1 sm:gap-3 px-3 sm:px-8 transition-[padding] duration-300 ease-[cubic-bezier(0.22,1,0.36,1)] ${stagePadTransition} ${
+        className={`w-full h-full flex flex-col items-center justify-center gap-1 sm:gap-3 px-3 sm:px-8 ${stagePadTransition} ${
           isUiHidden
             ? fullImmersiveSafePad
             : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(58px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)]'

@@ -573,7 +573,7 @@ export function PlaybackControlsCapsule({
     const cWidth = centerRef.current
       ? Math.ceil(centerRef.current.getBoundingClientRect().width)
       : null;
-    if (cWidth && cWidth > 100) {
+    if (layoutPlan.showFullTransport && cWidth && cWidth > 150) {
       setMeasuredCenterWidth((prev) => (prev === cWidth ? prev : cWidth));
     }
     if (layoutPlan.showInlineModes && !layoutPlan.showInlineDeviceName && rightRef.current) {
@@ -586,6 +586,7 @@ export function PlaybackControlsCapsule({
     }
   }, [
     layoutPlan.mode,
+    layoutPlan.showFullTransport,
     layoutPlan.showInlineModes,
     layoutPlan.showInlineDeviceName,
     language,
@@ -595,10 +596,11 @@ export function PlaybackControlsCapsule({
     capsuleWidth,
   ]);
 
-  // Keep right inline cache fresh when language or auth changes while still checking safely
+  // Keep inline width caches fresh when language, auth, spacing, or density change
   useEffect(() => {
     setMeasuredRightInlineWidth(null);
-  }, [language, cfg.spacing, spotifyStatus?.authenticated]);
+    setMeasuredCenterWidth(null);
+  }, [language, cfg.spacing, cfg.density, spotifyStatus?.authenticated]);
 
   const capsuleTier: 'compact' | 'condensed' | 'wide' = layoutPlan.showInlineModes
     ? 'wide'
@@ -869,7 +871,6 @@ export function PlaybackControlsCapsule({
     return <MobileExpandableMiniPlayer />;
   }
 
-  const isCenteredGrid = layoutPlan.mode === 'wide-centered';
   const isWideCapsule = layoutPlan.showInlineModes;
   const isCondensedCapsule = layoutPlan.mode === 'condensed';
   const isCompactCapsule = layoutPlan.mode === 'compact';
@@ -887,33 +888,20 @@ export function PlaybackControlsCapsule({
       data-capsule-tier={capsuleTier}
       data-capsule-layout={layoutPlan.mode}
       style={containerStyle}
-      className={`relative ${
-        isCenteredGrid
-          ? 'grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)]'
-          : 'flex'
-      } flex-nowrap items-center justify-between overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
+      className={`relative grid grid-cols-[minmax(0,1fr)_auto_minmax(0,1fr)] items-center overflow-visible transition-[border-radius,height,background,box-shadow] duration-200 ${spacingClasses} ${
         isCompactCapsule
           ? '!px-2.5 !gap-2'
           : isCondensedCapsule
             ? '!px-3 !gap-2'
-            : !isCenteredGrid
-              ? '!gap-2.5'
-              : ''
+            : ''
       } ${
         isTransparentFloat ? 'hover:bg-white/[0.03]' : ''
       } ${cfg.density === 'expanded' ? 'py-1 sm:py-2' : 'py-0.5 sm:py-1'}`}
     >
       {/* Left: Artwork, Track Info, Favorite & Playlist */}
       <div
-        className={`flex items-center gap-1.5 sm:gap-2.5 min-w-0 overflow-hidden ${
-          isCenteredGrid
-            ? 'w-full max-w-[300px] justify-self-start'
-            : isCompactCapsule
-              ? 'flex-1 min-w-[96px] max-w-[230px]'
-              : isCondensedCapsule
-                ? 'flex-1 min-w-[124px] max-w-[260px]'
-                : 'flex-1 min-w-[144px] max-w-[290px]'
-        }`}
+        data-testid="playback-left-cluster"
+        className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 w-full max-w-[320px] justify-self-start overflow-hidden"
       >
         {currentTrack || previewMode ? (
           <>
@@ -1026,7 +1014,7 @@ export function PlaybackControlsCapsule({
       <div
         ref={centerRef}
         data-testid="playback-transport-well"
-        className={`${transportWellClass} ${playBtnRadius} px-1 sm:px-2.5 py-0.5 sm:py-1 flex items-center shrink-0 ${
+        className={`${transportWellClass} ${playBtnRadius} px-1 sm:px-2.5 py-0.5 sm:py-1 flex items-center justify-center shrink-0 justify-self-center ${
           cfg.spacing === 'spacious'
             ? 'gap-0.5 sm:gap-3'
             : cfg.spacing === 'compact'
@@ -1063,6 +1051,7 @@ export function PlaybackControlsCapsule({
 
         <button
           type="button"
+          data-testid="playback-play-pause-btn"
           onClick={togglePlay}
           disabled={!canPlayOrControl && !previewMode}
           aria-label={isPlaying ? t('common.pause') : t('common.play')}
@@ -1125,9 +1114,11 @@ export function PlaybackControlsCapsule({
       <div
         ref={rightRef}
         data-testid="playback-right-cluster"
-        className={`flex items-center justify-end shrink-0 ${
-          isCenteredGrid ? 'justify-self-end' : ''
-        } ${cfg.spacing === 'spacious' ? 'gap-1.5 sm:gap-2.5' : 'gap-1 sm:gap-2'}`}
+        className={`flex items-center justify-end justify-self-end min-w-0 shrink-0 ${
+          cfg.spacing === 'spacious' && isWideCapsule
+            ? 'gap-1.5 sm:gap-2.5'
+            : 'gap-1 sm:gap-2'
+        }`}
       >
         {isWideCapsule ? (
           <div
@@ -1147,9 +1138,7 @@ export function PlaybackControlsCapsule({
                   type="button"
                   onClick={() => setVisualMode(mode.id)}
                   aria-pressed={active}
-                  className={`${
-                    !isCenteredGrid && capsuleWidth < 960 ? 'px-2' : 'px-2.5'
-                  } py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
+                  className={`px-2.5 py-1 rounded-full text-[11px] font-medium transition-colors whitespace-nowrap shrink-0 ${
                     active
                       ? isTransparentFloat
                         ? 'bg-white/15 text-white border border-white/20'
@@ -1183,7 +1172,7 @@ export function PlaybackControlsCapsule({
             }`}
           >
             <Layers className="w-3 h-3 shrink-0 text-zinc-300" />
-            {!isCompactCapsule && (
+            {layoutPlan.showModeLabel && (
               <span className="max-w-[92px] truncate">
                 {t(activeVisualModeMeta.labelKey)}
               </span>
@@ -1216,7 +1205,7 @@ export function PlaybackControlsCapsule({
           </button>
         )}
 
-        {spotifyStatus?.authenticated && !previewMode && isWideCapsule && (
+        {layoutPlan.showInlineConnectBtn && (
           <div className="relative block shrink-0">
             <button
               type="button"
@@ -1411,7 +1400,11 @@ export function PlaybackControlsCapsule({
               )}
             </button>
 
-            <div className={`relative ${isCondensedCapsule ? 'w-14' : 'w-16'} h-4 flex items-center`}>
+            <div
+              className={`relative ${
+                layoutPlan.useCompactVolumeSlider ? 'w-12' : 'w-16'
+              } h-4 flex items-center`}
+            >
               <div className="w-full h-1 rounded-full bg-white/20 overflow-hidden">
                 <div
                   className="h-full rounded-full bg-white/90"

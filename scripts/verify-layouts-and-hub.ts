@@ -68,46 +68,28 @@ function testPlaybackCapsuleZeroOverlap() {
             hasActiveConnectDeviceBadge: hasBadge,
           });
 
-          const padX =
-            spacing === 'spacious' ? 40 : spacing === 'compact' ? 24 : 32;
-          const regionGap =
-            spacing === 'spacious' ? 20 : spacing === 'compact' ? 8 : 14;
-          const centerW =
-            spacing === 'spacious' ? 226 : spacing === 'compact' ? 188 : 208;
-          const leftMin = 204;
+          assert.ok(
+            plan.estimatedActiveRightWidth <= plan.availableHalfColumnWidth - 12,
+            `Right cluster overflow at w=${w}, lang=${language}, spacing=${spacing}, mode=${plan.mode}: activeRight=${plan.estimatedActiveRightWidth} > budget=${plan.availableHalfColumnWidth - 12}`
+          );
 
           if (plan.mode === 'wide-centered') {
-            const halfColWidth = (w - centerW - padX - 2 * regionGap) / 2;
-            assert.ok(
-              halfColWidth >= plan.estimatedRightInlineWidth,
-              `wide-centered overflow at w=${w}, lang=${language}, spacing=${spacing}: halfCol=${halfColWidth} < right=${plan.estimatedRightInlineWidth}`
-            );
             assert.equal(plan.showInlineModes, true);
-          } else if (plan.mode === 'wide-flex') {
-            const minRequired =
-              padX +
-              2 * regionGap +
-              leftMin +
-              centerW +
-              plan.estimatedRightInlineWidth;
-            assert.ok(
-              w >= minRequired,
-              `wide-flex overflow at w=${w}, lang=${language}, spacing=${spacing}: w=${w} < required=${minRequired}`
-            );
-            assert.equal(plan.showInlineModes, true);
+            assert.equal(plan.showFullTransport, true);
+          } else if (plan.mode === 'condensed') {
+            assert.equal(plan.showInlineModes, false);
+            assert.equal(plan.showFullTransport, true);
           } else {
-            assert.equal(
-              plan.showInlineModes,
-              false,
-              `condensed/compact must hide inline modes so dropdown pill prevents overlap at w=${w}`
-            );
+            assert.equal(plan.mode, 'compact');
+            assert.equal(plan.showInlineModes, false);
+            assert.equal(plan.showFullTransport, false);
           }
         }
       }
     }
   }
 
-  // Orbit Player & Cinematic Minimal at 1440px and 1920px must have room for inline modes
+  // Orbit Player at 1440px condenses mode pill so Play/Pause stays at exact viewport center with zero collision
   const orbit1440 = computePlaybackCapsuleLayoutPlan({
     capsuleWidth: Math.round(1440 * 0.74),
     language: 'es',
@@ -118,8 +100,10 @@ function testPlaybackCapsuleZeroOverlap() {
     previewMode: false,
     hasActiveConnectDeviceBadge: true,
   });
-  assert.equal(orbit1440.showInlineModes, true);
-  assert.equal(orbit1440.mode, 'wide-flex');
+  assert.equal(orbit1440.mode, 'condensed');
+  assert.equal(orbit1440.showInlineModes, false);
+  assert.equal(orbit1440.showInlineVolume, true);
+  assert.ok(orbit1440.estimatedActiveRightWidth <= orbit1440.availableHalfColumnWidth - 12);
 
   const cinematic1920 = computePlaybackCapsuleLayoutPlan({
     capsuleWidth: Math.round(1920 * 0.74),
@@ -133,6 +117,63 @@ function testPlaybackCapsuleZeroOverlap() {
   });
   assert.equal(cinematic1920.mode, 'wide-centered');
   assert.equal(cinematic1920.showInlineModes, true);
+
+  // Verify every preset & desktop/tablet viewport keeps controls centered at 50% and zero right-cluster overflow
+  const densities: ('compact' | 'expanded')[] = ['compact', 'expanded'];
+  for (const w of [480, 620, 740, 900, 1024, 1280, 1440, 1920]) {
+    for (const density of densities) {
+      for (const spacing of spacings) {
+        const plan = computePlaybackCapsuleLayoutPlan({
+          capsuleWidth: w,
+          language: 'es',
+          spacing,
+          density,
+          hasCurrentTrack: true,
+          spotifyAuthenticated: true,
+          previewMode: false,
+          hasActiveConnectDeviceBadge: true,
+        });
+        assert.ok(
+          plan.estimatedActiveRightWidth <= plan.availableHalfColumnWidth - 12,
+          `Centering collision risk at w=${w}, density=${density}, spacing=${spacing}: activeRight=${plan.estimatedActiveRightWidth} > budget=${plan.availableHalfColumnWidth - 12}`
+        );
+      }
+    }
+  }
+
+  for (const preset of LAYOUT_PRESETS) {
+    const controlsGeom = DEFAULT_LAYOUT_GEOMETRIES[preset.id].controls;
+    assert.equal(
+      controlsGeom?.xPct,
+      50,
+      `Preset ${preset.id} controls.xPct must remain anchored at 50% viewport center`
+    );
+    for (const [vw, vh] of [
+      [1920, 1080],
+      [1440, 900],
+      [1280, 720],
+      [1024, 768],
+      [768, 1024],
+      [640, 720],
+    ]) {
+      const profile = computeResponsiveViewportProfile(vw, vh, true);
+      const placement = computeResponsivePanelPlacement({
+        moduleId: 'controls',
+        preset: preset.id,
+        geom: controlsGeom!,
+        hasCustomGeom: false,
+        isEditingLayout: false,
+        profile,
+      });
+      if (placement?.leftPct !== undefined) {
+        assert.equal(
+          placement.leftPct,
+          50,
+          `Responsive controls placement at ${vw}x${vh} (${preset.id}) must keep leftPct=50`
+        );
+      }
+    }
+  }
 }
 
 function testPresetBoundsAndNonOverlap() {
