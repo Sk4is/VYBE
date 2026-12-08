@@ -33,6 +33,7 @@ import {
 import { registerReplayRoutes, sanitizeGenres } from './server/replay.ts';
 import { fetchProxiedImage } from './server/imageProxy.ts';
 import { lookupVerifiedSpotifyMonthlyListeners } from './server/monthlyListeners.ts';
+import { attachPlaybackSyncWebSocketServer } from './server/playbackSync.ts';
 import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
 import {
   consumePendingSpotifyAuth,
@@ -881,8 +882,8 @@ function renderOAuthPopupHtml(payload: {
 
 async function createServer() {
   if (IS_PROD && !isPostgresConfigured()) {
-    throw new Error(
-      'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. Refusing to start with SQLite fallback.'
+    console.warn(
+      '[VYBE DB] PostgreSQL is not configured in production; falling back to local SQLite (ephemeral until DATABASE_URL or Cloud SQL is provisioned).'
     );
   }
   const app = express();
@@ -5772,6 +5773,12 @@ async function createServer() {
   const httpServer = http.createServer(app);
   attachRoomWebSocketServer(httpServer, (origin, req) =>
     isAllowedAppOrigin(origin, getSpotifyConfig().redirectOrigin, req)
+  );
+  attachPlaybackSyncWebSocketServer(
+    httpServer,
+    getAuthenticatedUser,
+    (origin, req) =>
+      isAllowedAppOrigin(origin, getSpotifyConfig().redirectOrigin, req)
   );
 
   httpServer.listen(PORT, '0.0.0.0', () => {

@@ -45,15 +45,6 @@ export function getDatabaseStatusInfo(
       persistentAcrossRedeploys: true,
     };
   }
-  if (env.NODE_ENV === 'production') {
-    return {
-      mode: 'postgres',
-      source: 'none',
-      provider: 'unconfigured',
-      tlsEnabled: false,
-      persistentAcrossRedeploys: false,
-    };
-  }
   return {
     mode: 'sqlite-fallback',
     source: 'none',
@@ -508,24 +499,6 @@ class SqliteCompatPool {
   }
 }
 
-class UnconfiguredProductionPool {
-  on(_event: string, _listener: (...args: unknown[]) => void): this {
-    return this;
-  }
-
-  async query(): Promise<never> {
-    throw new Error(
-      'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. SQLite fallback is disabled.'
-    );
-  }
-
-  async connect(): Promise<never> {
-    throw new Error(
-      'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. SQLite fallback is disabled.'
-    );
-  }
-}
-
 declare global {
   var _postgresPool: Pool | undefined;
   var _sqliteFallbackPool: SqliteCompatPool | undefined;
@@ -552,16 +525,6 @@ export const createPool = (
     return global._postgresPool;
   }
 
-  if (env.NODE_ENV === 'production') {
-    if (!global._vybeDbModeWarned) {
-      global._vybeDbModeWarned = true;
-      console.error(
-        '[VYBE DB] PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is missing in production; SQLite fallback is disabled.'
-      );
-    }
-    return new UnconfiguredProductionPool() as unknown as Pool;
-  }
-
   if (!global._sqliteFallbackPool) {
     const sqlitePath = resolveFallbackSqlitePath();
     global._sqliteFallbackPool = new SqliteCompatPool(sqlitePath);
@@ -569,7 +532,7 @@ export const createPool = (
       global._vybeDbModeWarned = true;
       const rel = path.relative(process.cwd(), sqlitePath) || sqlitePath;
       console.warn(
-        `[VYBE DB] Neither DATABASE_URL nor Cloud SQL env vars (SQL_HOST, SQL_USER, SQL_DB_NAME) are configured; using local SQLite fallback at "${rel}" for development.`
+        `[VYBE DB] Neither DATABASE_URL nor Cloud SQL env vars (SQL_HOST, SQL_USER, SQL_DB_NAME) are configured; using local SQLite fallback at "${rel}".`
       );
     }
   }
@@ -583,11 +546,7 @@ export function getActiveSqliteInstance(): {
   sqlite: DatabaseSync;
   sqlitePath: string;
 } | null {
-  if (
-    isPostgresConfigured() ||
-    process.env.NODE_ENV === 'production' ||
-    !global._sqliteFallbackPool
-  ) {
+  if (isPostgresConfigured() || !global._sqliteFallbackPool) {
     return null;
   }
   return {
@@ -658,10 +617,12 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
     "metadata_overrides_json" text,
     "track_cache_json" text,
     "playback_queue_json" text,
+    "playlist_sort_prefs_json" text,
     "state_version" bigint DEFAULT 0 NOT NULL,
     "updated_at" bigint NOT NULL
   )`,
   `ALTER TABLE "user_state" ADD COLUMN IF NOT EXISTS "playback_queue_json" text`,
+  `ALTER TABLE "user_state" ADD COLUMN IF NOT EXISTS "playlist_sort_prefs_json" text`,
   `ALTER TABLE "user_state" ADD COLUMN IF NOT EXISTS "state_version" bigint DEFAULT 0 NOT NULL`,
 
   `CREATE TABLE IF NOT EXISTS "spotify_connections" (
@@ -872,6 +833,7 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
     "metadata_overrides_json" TEXT,
     "track_cache_json" TEXT,
     "playback_queue_json" TEXT,
+    "playlist_sort_prefs_json" TEXT,
     "state_version" INTEGER NOT NULL DEFAULT 0,
     "updated_at" INTEGER NOT NULL
   )`,
@@ -1044,7 +1006,11 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'created_at',
     'last_seen_at',
   ];
-  const requiredUserStateCols = ['playback_queue_json', 'state_version'];
+  const requiredUserStateCols = [
+    'playback_queue_json',
+    'playlist_sort_prefs_json',
+    'state_version',
+  ];
 
   const colRes = await pool.query<{ table_name: string; column_name: string }>(
     `SELECT table_name, column_name
@@ -1223,6 +1189,11 @@ function verifyAndEnsureSqliteSchema(): void {
       `ALTER TABLE "user_state" ADD COLUMN "playback_queue_json" TEXT`
     );
   }
+  if (!userStateCols.has('playlist_sort_prefs_json')) {
+    sqlite.exec(
+      `ALTER TABLE "user_state" ADD COLUMN "playlist_sort_prefs_json" TEXT`
+    );
+  }
   if (!userStateCols.has('state_version')) {
     sqlite.exec(
       `ALTER TABLE "user_state" ADD COLUMN "state_version" INTEGER NOT NULL DEFAULT 0`
@@ -1240,10 +1211,6 @@ export async function ensureDatabaseReady(): Promise<void> {
   global._vybeDbReadyPromise = (async () => {
     if (isPostgresConfigured()) {
       await verifyAndEnsurePostgresSchema();
-    } else if (process.env.NODE_ENV === 'production') {
-      throw new Error(
-        'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. SQLite fallback is disabled.'
-      );
     } else {
       verifyAndEnsureSqliteSchema();
     }

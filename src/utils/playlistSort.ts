@@ -206,36 +206,70 @@ export function sortPlaylistEntries(
   });
 }
 
+export function normalizePlaylistSearchText(value: string): string {
+  return value
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .trim();
+}
+
+export function matchesPlaylistTrackSearch(
+  track: Track,
+  normalizedQuery: string
+): boolean {
+  if (!normalizedQuery) return true;
+  const haystack = normalizePlaylistSearchText(
+    `${track.title || ''} ${track.artistName || ''} ${
+      track.featuredArtists?.join(' ') || ''
+    } ${track.albumTitle || ''}`
+  );
+  return haystack.includes(normalizedQuery);
+}
+
+export function loadAllPlaylistSortPreferences(): Record<
+  string,
+  PlaylistSortPreference
+> {
+  if (typeof localStorage === 'undefined') return {};
+  try {
+    const raw = localStorage.getItem(PLAYLIST_SORT_STORAGE_KEY);
+    if (!raw) return {};
+    const parsed = JSON.parse(raw) as Record<
+      string,
+      { field?: unknown; direction?: unknown }
+    >;
+    if (!parsed || typeof parsed !== 'object') return {};
+    const out: Record<string, PlaylistSortPreference> = {};
+    for (const [k, v] of Object.entries(parsed)) {
+      if (
+        k &&
+        v &&
+        typeof v.field === 'string' &&
+        VALID_SORT_FIELDS.has(v.field as PlaylistSortField)
+      ) {
+        const field = v.field as PlaylistSortField;
+        const direction: PlaylistSortDirection =
+          v.direction === 'asc' || v.direction === 'desc'
+            ? v.direction
+            : getDefaultSortDirection(field);
+        out[k] = { field, direction };
+      }
+    }
+    return out;
+  } catch {
+    return {};
+  }
+}
+
 export function loadPlaylistSortPreference(
   playlistId?: string | null
 ): PlaylistSortPreference {
   if (!playlistId || typeof localStorage === 'undefined') {
     return DEFAULT_PLAYLIST_SORT;
   }
-  try {
-    const raw = localStorage.getItem(PLAYLIST_SORT_STORAGE_KEY);
-    if (!raw) return DEFAULT_PLAYLIST_SORT;
-    const map = JSON.parse(raw) as Record<
-      string,
-      { field?: unknown; direction?: unknown }
-    >;
-    const saved = map?.[playlistId];
-    if (
-      saved &&
-      typeof saved.field === 'string' &&
-      VALID_SORT_FIELDS.has(saved.field as PlaylistSortField)
-    ) {
-      const field = saved.field as PlaylistSortField;
-      const direction: PlaylistSortDirection =
-        saved.direction === 'asc' || saved.direction === 'desc'
-          ? saved.direction
-          : getDefaultSortDirection(field);
-      return { field, direction };
-    }
-  } catch {
-    // Ignore storage read errors
-  }
-  return DEFAULT_PLAYLIST_SORT;
+  const map = loadAllPlaylistSortPreferences();
+  return map[playlistId] ?? DEFAULT_PLAYLIST_SORT;
 }
 
 export function savePlaylistSortPreference(
@@ -244,10 +278,7 @@ export function savePlaylistSortPreference(
 ): void {
   if (!playlistId || typeof localStorage === 'undefined') return;
   try {
-    const raw = localStorage.getItem(PLAYLIST_SORT_STORAGE_KEY);
-    const map = raw
-      ? (JSON.parse(raw) as Record<string, PlaylistSortPreference>)
-      : {};
+    const map = loadAllPlaylistSortPreferences();
     map[playlistId] = preference;
     localStorage.setItem(PLAYLIST_SORT_STORAGE_KEY, JSON.stringify(map));
   } catch {

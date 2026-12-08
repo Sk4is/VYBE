@@ -52,7 +52,6 @@ import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 import { LyricsEngine } from './LyricsEngine';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
-import { MobileShareSheet } from './MobileShareSheet';
 
 function MobileSeekProgressBar({
   track,
@@ -151,12 +150,16 @@ export function MobileNowPlaying() {
     refreshSpotifyDevices,
     transferToConnectDevice,
     playOnConnectDevice,
+    playbackOwnership,
+    takeOverPlaybackHere,
+    shareModalTrack,
+    openShareTrack,
+    closeShareModal,
   } = useVybe();
   const { t } = useTranslation();
 
   const [controlsHidden, setControlsHidden] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
-  const [shareSheetOpen, setShareSheetOpen] = useState(false);
   const [overflowOpen, setOverflowOpen] = useState(false);
   const [canvasState, setCanvasState] = useState<{
     id: string;
@@ -219,7 +222,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
     wasImmersiveHiddenRef.current = false;
     if (!isVisible) {
       setScrolledDown(false);
-      setShareSheetOpen(false);
+      closeShareModal();
       setOverflowOpen(false);
       setDragY(0);
       setIsDraggingSheet(false);
@@ -228,19 +231,19 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
     if (scrollContainerRef.current) {
       scrollContainerRef.current.scrollTop = 0;
     }
-  }, [isVisible]);
+  }, [isVisible, closeShareModal]);
 
   // Ensure scrolled-down artist view or modals always restore controls cleanly
   useEffect(() => {
-    if (scrolledDown || overflowOpen || shareSheetOpen || isQueueOpen) {
+    if (scrolledDown || overflowOpen || Boolean(shareModalTrack) || isQueueOpen) {
       setControlsHidden(false);
     }
-  }, [scrolledDown, overflowOpen, shareSheetOpen, isQueueOpen]);
+  }, [scrolledDown, overflowOpen, shareModalTrack, isQueueOpen]);
 
   const effectiveHidden = Boolean(
     isVisible &&
       !overflowOpen &&
-      !shareSheetOpen &&
+      !shareModalTrack &&
       !isQueueOpen &&
       !scrolledDown &&
       controlsHidden
@@ -301,13 +304,13 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
     if (!isVisible) return;
     const onKey = (e: KeyboardEvent) => {
       if (e.key !== 'Escape') return;
-      if (shareSheetOpen) setShareSheetOpen(false);
+      if (shareModalTrack) closeShareModal();
       else if (overflowOpen) setOverflowOpen(false);
       else closeMobileNowPlaying();
     };
     window.addEventListener('keydown', onKey);
     return () => window.removeEventListener('keydown', onKey);
-  }, [isVisible, shareSheetOpen, overflowOpen, closeMobileNowPlaying]);
+  }, [isVisible, shareModalTrack, closeShareModal, overflowOpen, closeMobileNowPlaying]);
 
   // Lookup Spotify Canvas for current track while player is open
   useEffect(() => {
@@ -528,7 +531,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
             data-testid="mobile-now-playing-overlay"
             data-allow-immersive="true"
             data-immersive-suspend={
-              overflowOpen || shareSheetOpen || isQueueOpen || scrolledDown
+              overflowOpen || Boolean(shareModalTrack) || isQueueOpen || scrolledDown
                 ? 'true'
                 : undefined
             }
@@ -567,7 +570,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
               <section
                 data-testid="mobile-np-primary-stage"
                 onPointerDown={(e) => {
-                  if (overflowOpen || shareSheetOpen || isQueueOpen || scrolledDown) {
+                  if (overflowOpen || Boolean(shareModalTrack) || isQueueOpen || scrolledDown) {
                     stageTapRef.current = null;
                     return;
                   }
@@ -917,6 +920,32 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     </button>
                   </div>
 
+                  {playbackOwnership.hasOtherActiveOwner &&
+                    playbackOwnership.ownerDeviceLabel && (
+                      <div
+                        data-no-immersive="true"
+                        className="rounded-2xl bg-sky-500/15 border border-sky-400/30 px-3 py-2 flex items-center justify-between gap-2"
+                      >
+                        <span className="text-[11px] font-medium text-sky-100 truncate">
+                          {t(
+                            playbackOwnership.remoteIsPlaying
+                              ? 'sync.playingElsewhere'
+                              : 'sync.pausedElsewhere',
+                            {
+                              device: playbackOwnership.ownerDeviceLabel,
+                            }
+                          )}
+                        </span>
+                        <button
+                          type="button"
+                          onClick={() => void takeOverPlaybackHere()}
+                          className="px-2.5 py-1 rounded-xl bg-sky-500/30 hover:bg-sky-500/40 text-[11px] font-semibold text-white shrink-0"
+                        >
+                          {t('sync.takeOverHere')}
+                        </button>
+                      </div>
+                    )}
+
                   {/* Seekable Progress Bar */}
                   <MobileSeekProgressBar
                     track={currentTrack}
@@ -1160,7 +1189,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       <button
                         type="button"
                         data-testid="mobile-np-share-btn"
-                        onClick={() => setShareSheetOpen(true)}
+                        onClick={() => openShareTrack(currentTrack, activeCanvasUrl)}
                         aria-label={t('mobilePlayer.shareBtn')}
                         className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-white hover:bg-white/15 transition-colors"
                       >
@@ -1667,7 +1696,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   type="button"
                   onClick={() => {
                     setOverflowOpen(false);
-                    setShareSheetOpen(true);
+                    openShareTrack(currentTrack, activeCanvasUrl);
                   }}
                   className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
                 >
@@ -1809,16 +1838,6 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
           </div>,
           document.body
         )}
-
-      {/* Customizable Share Bottom Sheet */}
-      {isVisible && currentTrack && (
-        <MobileShareSheet
-          open={shareSheetOpen}
-          onClose={() => setShareSheetOpen(false)}
-          track={currentTrack}
-          canvasVideoUrl={activeCanvasUrl}
-        />
-      )}
     </>,
     document.body
   );

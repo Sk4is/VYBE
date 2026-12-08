@@ -138,8 +138,15 @@ export function computePlaybackCapsuleLayoutPlan(
   const minCenteredWidthWithBadge =
     widePadX + 2 * wideRegionGap + fullCenterWidth + 2 * wideHalfForBadge;
 
-  // Compact mode keeps Prev + Play/Pause + Next centered cleanly below 740px capsules
-  const minCondensedCapsuleWidth = 740;
+  // Condensed mode keeps Shuffle + Prev + Play + Next + Repeat directly visible as long as
+  // each flanking side cluster retains enough room for Mode + Queue + More + safety margin.
+  const minCondensedSideCluster =
+    modeDropdownIconW + queueBtnW + moreBtnW + 2 * condensedItemGap + safetyPad;
+  const minCondensedCapsuleWidth =
+    condensedPadX +
+    2 * condensedRegionGap +
+    fullCenterWidth +
+    2 * minCondensedSideCluster;
 
   const centeredThreshold =
     previousMode === 'wide-centered'

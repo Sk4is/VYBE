@@ -2173,6 +2173,7 @@ export function registerAuthAndAccountRoutes(
           lyricsOverrides: parseJsonSafe(dataSummary.rawLyricsOverrides, {}),
           metadataOverrides: parseJsonSafe(dataSummary.rawMetadataOverrides, {}),
           playbackQueue: parseJsonSafe(dataSummary.rawPlaybackQueue, null),
+          playlistSortPrefs: parseJsonSafe(dataSummary.rawPlaylistSortPrefs, {}),
           playlistUsage: playlistUsageMap,
           moodPreferences: moodPrefs,
         },

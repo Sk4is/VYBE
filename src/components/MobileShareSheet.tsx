@@ -771,9 +771,12 @@ export function MobileShareSheet({
     lockupAlign === 'centered' ||
     (lockupAlign === 'classic' && (template === 'minimal' || template === 'story'));
 
+  const hasNativeShare =
+    typeof navigator !== 'undefined' && typeof navigator.share === 'function';
+
   return createPortal(
     <div
-      className="fixed inset-0 z-[195] flex flex-col justify-end"
+      className="fixed inset-0 z-[195] flex flex-col justify-end md:items-center md:justify-center md:p-6"
       role="dialog"
       aria-modal="true"
       aria-label={t('mobileShare.title')}
@@ -787,13 +790,13 @@ export function MobileShareSheet({
       <div
         onClick={(e) => e.stopPropagation()}
         style={{ borderColor: 'var(--music-border)' }}
-        className="relative w-full max-h-[92dvh] flex flex-col rounded-t-3xl vybe-liquid-glass border-t shadow-[0_-24px_70px_rgba(0,0,0,0.85)] overflow-hidden"
+        className="relative w-full md:max-w-xl max-h-[92dvh] md:max-h-[88dvh] flex flex-col rounded-t-3xl md:rounded-3xl vybe-liquid-glass border-t md:border shadow-[0_-24px_70px_rgba(0,0,0,0.85)] md:shadow-[0_28px_80px_rgba(0,0,0,0.85)] overflow-hidden"
       >
         {/* Drag Handle + Header */}
-        <div className="shrink-0 px-4 pt-2.5 pb-2 border-b border-white/10 flex flex-col">
+        <div className="shrink-0 px-4 pt-2.5 md:pt-4 pb-2 md:pb-3 border-b border-white/10 flex flex-col">
           <span
             aria-hidden="true"
-            className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-2"
+            className="w-10 h-1 rounded-full bg-white/25 mx-auto mb-2 md:hidden"
           />
           <div className="flex items-center justify-between gap-3">
             <div className="min-w-0">
@@ -1390,7 +1393,9 @@ export function MobileShareSheet({
           <button
             type="button"
             disabled={busyExport}
-            onClick={() => void handleNativeShare()}
+            onClick={() =>
+              void (hasNativeShare ? handleNativeShare() : handleDownloadCard())
+            }
             style={{
               backgroundColor: 'var(--music-accent)',
               color: 'var(--music-accent-contrast)',
@@ -1398,8 +1403,16 @@ export function MobileShareSheet({
             }}
             className="w-full min-h-[48px] rounded-2xl active:scale-[0.99] text-sm font-semibold flex items-center justify-center gap-2 transition-[transform,background-color,color,box-shadow] duration-300 disabled:opacity-60"
           >
-            <Share2 className="w-4 h-4" />
-            <span>{t('mobileShare.shareNow')}</span>
+            {hasNativeShare ? (
+              <Share2 className="w-4 h-4" />
+            ) : (
+              <Download className="w-4 h-4" />
+            )}
+            <span>
+              {hasNativeShare
+                ? t('mobileShare.shareNow')
+                : t('mobileShare.downloadPngCard')}
+            </span>
           </button>
 
           <div className="grid grid-cols-3 gap-2">

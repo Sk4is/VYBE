@@ -42,6 +42,7 @@ export async function getUserStateSummary(userId: string) {
     rawMetadataOverrides: row?.metadataOverridesJson ?? null,
     rawTrackCache: row?.trackCacheJson ?? null,
     rawPlaybackQueue: row?.playbackQueueJson ?? null,
+    rawPlaylistSortPrefs: row?.playlistSortPrefsJson ?? null,
     stateVersion: Number(row?.stateVersion ?? 0),
     updatedAt: row?.updatedAt ?? 0,
   };
@@ -372,6 +373,52 @@ function validatePlaybackQueuePayload(raw: unknown):
   return { ok: true, provided: true, json: serialized };
 }
 
+const VALID_SORT_FIELDS = new Set([
+  'custom',
+  'title',
+  'artist',
+  'album',
+  'addedAt',
+  'duration',
+  'releaseDate',
+]);
+
+function validatePlaylistSortPrefsPayload(raw: unknown):
+  | { ok: true; provided: false }
+  | { ok: true; provided: true; json: string }
+  | { ok: false; message: string } {
+  if (raw === undefined) {
+    return { ok: true, provided: false };
+  }
+  if (!raw || typeof raw !== 'object' || Array.isArray(raw)) {
+    return {
+      ok: false,
+      message: 'Playlist sort preferences must be a JSON object.',
+    };
+  }
+  const clean: Record<string, { field: string; direction: 'asc' | 'desc' }> = {};
+  let count = 0;
+  for (const [key, val] of Object.entries(raw as Record<string, unknown>)) {
+    if (typeof key !== 'string' || !key.trim() || key.length > 200) continue;
+    if (!val || typeof val !== 'object' || Array.isArray(val)) continue;
+    const rec = val as Record<string, unknown>;
+    const field =
+      typeof rec.field === 'string' && VALID_SORT_FIELDS.has(rec.field)
+        ? rec.field
+        : null;
+    if (!field) continue;
+    const direction = rec.direction === 'desc' ? 'desc' : 'asc';
+    clean[key.trim()] = { field, direction };
+    count++;
+    if (count >= 500) break;
+  }
+  return {
+    ok: true,
+    provided: true,
+    json: JSON.stringify(clean),
+  };
+}
+
 export function registerUserDataRoutes(
   app: Express,
   assertAllowedPostOrigin: (req: Request) => boolean
@@ -427,7 +474,8 @@ export function registerUserDataRoutes(
             row.playlistsJson ||
             row.lyricsOverridesJson ||
             row.metadataOverridesJson ||
-            row.playbackQueueJson)) ||
+            row.playbackQueueJson ||
+            row.playlistSortPrefsJson)) ||
           Object.keys(playlistUsageMap).length > 0
       );
 
@@ -449,6 +497,10 @@ export function registerUserDataRoutes(
         playbackQueue: parseJsonSafe<Record<string, unknown> | null>(
           row?.playbackQueueJson,
           null
+        ),
+        playlistSortPrefs: parseJsonSafe<Record<string, unknown>>(
+          row?.playlistSortPrefsJson,
+          {}
         ),
         playlistUsage: playlistUsageMap,
         stateVersion: Number(row?.stateVersion ?? 0),
@@ -491,6 +543,7 @@ export function registerUserDataRoutes(
         metadataOverrides?: unknown;
         trackCache?: unknown;
         playbackQueue?: unknown;
+        playlistSortPrefs?: unknown;
         expectedStateVersion?: unknown;
         clientWriteSeq?: unknown;
       };
@@ -509,6 +562,17 @@ export function registerUserDataRoutes(
         res.status(400).json({
           error: 'VALIDATION_ERROR',
           message: queueValidation.message,
+        });
+        return;
+      }
+
+      const sortPrefsValidation = validatePlaylistSortPrefsPayload(
+        body.playlistSortPrefs
+      );
+      if (!sortPrefsValidation.ok) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: sortPrefsValidation.message,
         });
         return;
       }
@@ -561,6 +625,14 @@ export function registerUserDataRoutes(
             return {
               conflict: true as const,
               currentStateVersion: currentVersion,
+              latestPlaybackQueue: parseJsonSafe<Record<string, unknown> | null>(
+                existing.playbackQueueJson,
+                null
+              ),
+              latestPlaylistSortPrefs: parseJsonSafe<Record<string, unknown>>(
+                existing.playlistSortPrefsJson,
+                {}
+              ),
             };
           }
 
@@ -605,6 +677,10 @@ export function registerUserDataRoutes(
             ? queueValidation.json
             : existing?.playbackQueueJson ?? null;
 
+          const playlistSortPrefsJson = sortPrefsValidation.provided
+            ? sortPrefsValidation.json
+            : existing?.playlistSortPrefsJson ?? null;
+
           const nextVersion = currentVersion + 1;
 
           if (!existing) {
@@ -618,6 +694,7 @@ export function registerUserDataRoutes(
               metadataOverridesJson,
               trackCacheJson: mergedTrackCache,
               playbackQueueJson,
+              playlistSortPrefsJson,
               stateVersion: nextVersion,
               updatedAt: now,
             });
@@ -633,6 +710,7 @@ export function registerUserDataRoutes(
                 metadataOverridesJson,
                 trackCacheJson: mergedTrackCache,
                 playbackQueueJson,
+                playlistSortPrefsJson,
                 stateVersion: nextVersion,
                 updatedAt: now,
               })
@@ -648,6 +726,14 @@ export function registerUserDataRoutes(
               return {
                 conflict: true as const,
                 currentStateVersion: currentVersion,
+                latestPlaybackQueue: parseJsonSafe<Record<string, unknown> | null>(
+                  existing.playbackQueueJson,
+                  null
+                ),
+                latestPlaylistSortPrefs: parseJsonSafe<Record<string, unknown>>(
+                  existing.playlistSortPrefsJson,
+                  {}
+                ),
               };
             }
           }
@@ -663,6 +749,8 @@ export function registerUserDataRoutes(
             error: 'STALE_STATE_WRITE',
             message: 'A newer saved state already exists on the server.',
             currentStateVersion: txOutcome.currentStateVersion,
+            latestPlaybackQueue: txOutcome.latestPlaybackQueue,
+            latestPlaylistSortPrefs: txOutcome.latestPlaylistSortPrefs,
             serverUpdatedAt: now,
             clientWriteSeq:
               typeof body.clientWriteSeq === 'number' &&
@@ -696,6 +784,160 @@ export function registerUserDataRoutes(
     }
   );
 
+  // Lightweight playback-only checkpoint endpoint so seeking/playback progress
+  // never rewrites settings, playlists, favorites, or overrides, and respects
+  // stateVersion conflicts cleanly across multiple devices.
+  app.put(
+    '/api/user/playback-state',
+    largeJson,
+    handleBodyParserError,
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res.status(403).json({
+          error: 'FORBIDDEN_ORIGIN',
+          message: 'Request origin is not permitted.',
+        });
+        return;
+      }
+
+      const authUser = getReqAuthUser(req)!;
+      const body = (req.body || {}) as {
+        playbackQueue?: unknown;
+        expectedStateVersion?: unknown;
+        clientWriteSeq?: unknown;
+      };
+
+      const queueValidation = validatePlaybackQueuePayload(body.playbackQueue);
+      if (!queueValidation.ok || !queueValidation.provided) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: !queueValidation.ok
+            ? queueValidation.message
+            : 'Playback queue payload is required.',
+        });
+        return;
+      }
+
+      const expectedStateVersion =
+        typeof body.expectedStateVersion === 'number' &&
+        Number.isFinite(body.expectedStateVersion) &&
+        body.expectedStateVersion >= 0
+          ? Math.trunc(body.expectedStateVersion)
+          : null;
+
+      try {
+        const now = Date.now();
+        const txOutcome = await db.transaction(async (tx) => {
+          const existingRows = await tx
+            .select({
+              userId: userState.userId,
+              playbackQueueJson: userState.playbackQueueJson,
+              stateVersion: userState.stateVersion,
+            })
+            .from(userState)
+            .where(eq(userState.userId, authUser.id))
+            .limit(1);
+          const existing = existingRows[0];
+          const currentVersion = Number(existing?.stateVersion ?? 0);
+
+          if (
+            expectedStateVersion !== null &&
+            existing &&
+            expectedStateVersion < currentVersion
+          ) {
+            return {
+              conflict: true as const,
+              currentStateVersion: currentVersion,
+              latestPlaybackQueue: parseJsonSafe<Record<string, unknown> | null>(
+                existing.playbackQueueJson,
+                null
+              ),
+            };
+          }
+
+          const nextVersion = currentVersion + 1;
+          if (!existing) {
+            await tx.insert(userState).values({
+              userId: authUser.id,
+              playbackQueueJson: queueValidation.json,
+              stateVersion: nextVersion,
+              updatedAt: now,
+            });
+          } else {
+            const updatedRows = await tx
+              .update(userState)
+              .set({
+                playbackQueueJson: queueValidation.json,
+                stateVersion: nextVersion,
+                updatedAt: now,
+              })
+              .where(
+                and(
+                  eq(userState.userId, authUser.id),
+                  eq(userState.stateVersion, currentVersion)
+                )
+              )
+              .returning({ stateVersion: userState.stateVersion });
+
+            if (updatedRows.length === 0) {
+              return {
+                conflict: true as const,
+                currentStateVersion: currentVersion,
+                latestPlaybackQueue: parseJsonSafe<Record<string, unknown> | null>(
+                  existing.playbackQueueJson,
+                  null
+                ),
+              };
+            }
+          }
+
+          return {
+            conflict: false as const,
+            stateVersion: nextVersion,
+          };
+        });
+
+        if (txOutcome.conflict) {
+          res.status(409).json({
+            error: 'STALE_STATE_WRITE',
+            message: 'A newer playback state already exists on the server.',
+            currentStateVersion: txOutcome.currentStateVersion,
+            latestPlaybackQueue: txOutcome.latestPlaybackQueue,
+            serverUpdatedAt: now,
+            clientWriteSeq:
+              typeof body.clientWriteSeq === 'number' &&
+              Number.isFinite(body.clientWriteSeq)
+                ? body.clientWriteSeq
+                : undefined,
+          });
+          return;
+        }
+
+        res.json({
+          ok: true,
+          updatedAt: now,
+          stateVersion: txOutcome.stateVersion,
+          clientWriteSeq:
+            typeof body.clientWriteSeq === 'number' &&
+            Number.isFinite(body.clientWriteSeq)
+              ? body.clientWriteSeq
+              : undefined,
+        });
+      } catch (err) {
+        console.error(
+          `[VYBE UserData] PUT /api/user/playback-state failed for user=${authUser.id}:`,
+          formatSafeDbError(err)
+        );
+        res.status(500).json({
+          error: 'DATABASE_ERROR',
+          message: 'Failed to persist playback state.',
+        });
+      }
+    }
+  );
+
   app.post(
     '/api/user/data/import',
     largeJson,
@@ -721,6 +963,7 @@ export function registerUserDataRoutes(
         metadataOverrides?: unknown;
         trackCache?: unknown;
         playbackQueue?: unknown;
+        playlistSortPrefs?: unknown;
         includeSettings?: boolean;
       };
 
@@ -743,6 +986,17 @@ export function registerUserDataRoutes(
         res.status(400).json({
           error: 'VALIDATION_ERROR',
           message: queueValidation.message,
+        });
+        return;
+      }
+
+      const sortPrefsValidation = validatePlaylistSortPrefsPayload(
+        body.playlistSortPrefs
+      );
+      if (!sortPrefsValidation.ok) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: sortPrefsValidation.message,
         });
         return;
       }
@@ -812,6 +1066,16 @@ export function registerUserDataRoutes(
           );
           const mergedCache = Object.fromEntries(mergedCacheEntries);
 
+          const curSortPrefs = parseJsonSafe<Record<string, unknown>>(
+            existing?.playlistSortPrefsJson,
+            {}
+          );
+          const incSortPrefs = sortPrefsValidation.provided
+            ? parseJsonSafe<Record<string, unknown>>(sortPrefsValidation.json, {})
+            : {};
+          const mergedSortPrefs = { ...incSortPrefs, ...curSortPrefs };
+          const mergedSortPrefsJson = JSON.stringify(mergedSortPrefs);
+
           const settingsJson = settingsValidation.provided
             ? settingsValidation.json
             : existing?.settingsJson ?? null;
@@ -832,6 +1096,7 @@ export function registerUserDataRoutes(
               metadataOverridesJson: JSON.stringify(mergedMetaOv),
               trackCacheJson: JSON.stringify(mergedCache),
               playbackQueueJson,
+              playlistSortPrefsJson: mergedSortPrefsJson,
               stateVersion: nextVersion,
               updatedAt: now,
             })
@@ -846,6 +1111,7 @@ export function registerUserDataRoutes(
                 metadataOverridesJson: JSON.stringify(mergedMetaOv),
                 trackCacheJson: JSON.stringify(mergedCache),
                 playbackQueueJson,
+                playlistSortPrefsJson: mergedSortPrefsJson,
                 stateVersion: nextVersion,
                 updatedAt: now,
               },
@@ -859,6 +1125,7 @@ export function registerUserDataRoutes(
             mergedLyricsOv,
             mergedMetaOv,
             mergedCache,
+            mergedSortPrefs,
             playbackQueueJson: existing?.playbackQueueJson ?? null,
             stateVersion: nextVersion,
           };
@@ -873,6 +1140,7 @@ export function registerUserDataRoutes(
           lyricsOverrides: result.mergedLyricsOv,
           metadataOverrides: result.mergedMetaOv,
           trackCache: result.mergedCache,
+          playlistSortPrefs: result.mergedSortPrefs,
           playbackQueue: parseJsonSafe(result.playbackQueueJson, null),
           stateVersion: result.stateVersion,
           updatedAt: now,

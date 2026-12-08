@@ -505,6 +505,8 @@ export function PlaybackControlsCapsule({
     refreshSpotifyDevices,
     transferToConnectDevice,
     playOnConnectDevice,
+    playbackOwnership,
+    takeOverPlaybackHere,
     setMenuInteracting,
   } = useVybe();
   const { t, language } = useTranslation();
@@ -1028,14 +1030,22 @@ export function PlaybackControlsCapsule({
           aria-label={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
           title={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
           aria-pressed={shuffle}
-          className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
+          data-testid="playback-shuffle-btn"
+          className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} relative items-center justify-center p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
             shuffle
-              ? 'bg-white/14'
+              ? 'bg-white/16 ring-1 ring-white/20'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
           }`}
           style={shuffle ? { color: `rgb(${rgb.accent})` } : undefined}
         >
           <Shuffle className="w-3.5 h-3.5" />
+          {shuffle && (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
+              style={{ backgroundColor: `rgb(${rgb.accent})` }}
+            />
+          )}
         </button>
 
         <button
@@ -1081,6 +1091,8 @@ export function PlaybackControlsCapsule({
         <button
           type="button"
           onClick={cycleRepeat}
+          data-testid="playback-repeat-btn"
+          data-repeat-mode={repeat}
           aria-label={
             repeat === 'one'
               ? t('player.repeatOne')
@@ -1095,9 +1107,9 @@ export function PlaybackControlsCapsule({
                 ? t('player.repeatAll')
                 : t('player.repeatOff')
           }
-          className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
+          className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} relative items-center justify-center p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
             repeat !== 'off'
-              ? 'bg-white/14'
+              ? 'bg-white/16 ring-1 ring-white/20'
               : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
           }`}
           style={repeat !== 'off' ? { color: `rgb(${rgb.accent})` } : undefined}
@@ -1106,6 +1118,13 @@ export function PlaybackControlsCapsule({
             <Repeat1 className="w-3.5 h-3.5" />
           ) : (
             <Repeat className="w-3.5 h-3.5" />
+          )}
+          {repeat !== 'off' && (
+            <span
+              aria-hidden="true"
+              className="absolute bottom-0.5 left-1/2 -translate-x-1/2 w-1 h-1 rounded-full"
+              style={{ backgroundColor: `rgb(${rgb.accent})` }}
+            />
           )}
         </button>
       </div>
@@ -1268,6 +1287,34 @@ export function PlaybackControlsCapsule({
                   </button>
                 </div>
 
+                {playbackOwnership.hasOtherActiveOwner &&
+                  playbackOwnership.ownerDeviceLabel && (
+                    <div className="rounded-xl bg-sky-500/12 border border-sky-400/25 p-2.5 space-y-1.5">
+                      <div className="flex items-center justify-between gap-2">
+                        <span className="text-[11px] font-medium text-sky-100 truncate">
+                          {t(
+                            playbackOwnership.remoteIsPlaying
+                              ? 'sync.playingElsewhere'
+                              : 'sync.pausedElsewhere',
+                            {
+                              device: playbackOwnership.ownerDeviceLabel,
+                            }
+                          )}
+                        </span>
+                      </div>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void takeOverPlaybackHere();
+                          setConnectOpen(false);
+                        }}
+                        className="w-full px-2.5 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-white transition-colors"
+                      >
+                        {t('sync.takeOverHere')}
+                      </button>
+                    </div>
+                  )}
+
                 {!spotifyCompatibility.drmSupported && (
                   <p className="text-[11px] text-amber-200/90 leading-snug">
                     {t('settings.drmFallbackDesc', {
@@ -1381,6 +1428,13 @@ export function PlaybackControlsCapsule({
             }`}
           >
             <MoreHorizontal className="w-4 h-4 sm:w-3.5 sm:h-3.5" />
+            {!layoutPlan.showFullTransport && (shuffle || repeat !== 'off') && (
+              <span
+                aria-hidden="true"
+                className="absolute top-1 right-1 sm:top-0.5 sm:right-0.5 w-1.5 h-1.5 rounded-full"
+                style={{ backgroundColor: `rgb(${rgb.accent})` }}
+              />
+            )}
           </button>
         )}
 
@@ -1614,35 +1668,79 @@ export function PlaybackControlsCapsule({
                   </div>
                 )}
 
+                {playbackOwnership.hasOtherActiveOwner &&
+                  playbackOwnership.ownerDeviceLabel && (
+                    <div className="col-span-2 rounded-2xl bg-sky-500/12 border border-sky-400/25 p-2.5 flex items-center justify-between gap-2">
+                      <span className="text-[11px] font-medium text-sky-100 truncate">
+                        {t(
+                          playbackOwnership.remoteIsPlaying
+                            ? 'sync.playingElsewhere'
+                            : 'sync.pausedElsewhere',
+                          {
+                            device: playbackOwnership.ownerDeviceLabel,
+                          }
+                        )}
+                      </span>
+                      <button
+                        type="button"
+                        onClick={() => {
+                          void takeOverPlaybackHere();
+                          setMobileMoreOpen(false);
+                        }}
+                        className="px-2.5 py-1.5 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-white shrink-0"
+                      >
+                        {t('sync.takeOverHere')}
+                      </button>
+                    </div>
+                  )}
+
                 <button
                   type="button"
                   onClick={toggleShuffle}
                   aria-pressed={shuffle}
+                  style={
+                    shuffle
+                      ? {
+                          color: `rgb(${rgb.accent})`,
+                          borderColor: `rgba(${rgb.accent}, 0.42)`,
+                          backgroundColor: `rgba(${rgb.accent}, 0.14)`,
+                        }
+                      : undefined
+                  }
                   className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors ${
                     shuffle
-                      ? 'bg-white/18 border-white/25 text-white'
+                      ? ''
                       : 'bg-white/[0.06] border-white/10 text-zinc-200'
                   }`}
                 >
-                  <Shuffle className="w-4 h-4" />
-                  <span>{shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}</span>
+                  <Shuffle className="w-4 h-4 shrink-0" />
+                  <span className="truncate">{shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}</span>
                 </button>
 
                 <button
                   type="button"
                   onClick={cycleRepeat}
+                  style={
+                    repeat !== 'off'
+                      ? {
+                          color: `rgb(${rgb.accent})`,
+                          borderColor: `rgba(${rgb.accent}, 0.42)`,
+                          backgroundColor: `rgba(${rgb.accent}, 0.14)`,
+                        }
+                      : undefined
+                  }
                   className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors ${
                     repeat !== 'off'
-                      ? 'bg-white/18 border-white/25 text-white'
+                      ? ''
                       : 'bg-white/[0.06] border-white/10 text-zinc-200'
                   }`}
                 >
                   {repeat === 'one' ? (
-                    <Repeat1 className="w-4 h-4" />
+                    <Repeat1 className="w-4 h-4 shrink-0" />
                   ) : (
-                    <Repeat className="w-4 h-4" />
+                    <Repeat className="w-4 h-4 shrink-0" />
                   )}
-                  <span>
+                  <span className="truncate">
                     {repeat === 'one'
                       ? t('player.repeatOne')
                       : repeat === 'all'

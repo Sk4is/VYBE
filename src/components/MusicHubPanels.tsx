@@ -13,6 +13,7 @@ import {
   Play,
   Plus,
   Search,
+  Share2,
   SkipForward,
   Upload,
   User,
@@ -89,6 +90,7 @@ export function MusicHubPanels() {
     playLocalMediaFile,
     navigateTo,
     showQueueNotice,
+    openShareTrack,
   } = useVybe();
   const { t, locale } = useTranslation();
 
@@ -860,6 +862,15 @@ export function MusicHubPanels() {
                             trackObj={currentTrack}
                             compact
                           />
+                          <button
+                            type="button"
+                            onClick={() => openShareTrack(currentTrack)}
+                            aria-label={t('songMenu.shareTrack')}
+                            title={t('songMenu.shareTrack')}
+                            className="p-1.5 rounded-full bg-white/[0.08] text-zinc-200 hover:text-white hover:bg-white/16 transition-colors shrink-0"
+                          >
+                            <Share2 className="w-3.5 h-3.5" />
+                          </button>
                         </div>
                       </div>
                     </div>

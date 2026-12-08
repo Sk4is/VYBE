@@ -16,6 +16,7 @@ import { LargeClock } from './components/LargeClock';
 import { LayoutEditorStage } from './components/LayoutEditor';
 import { LyricsEngine } from './components/LyricsEngine';
 import { MobileNowPlaying } from './components/MobileNowPlaying';
+import { MobileShareSheet } from './components/MobileShareSheet';
 import { MusicHubPanels } from './components/MusicHubPanels';
 import { MusicSourceSelector } from './components/MusicSourceSelector';
 import { NocturneStage } from './components/NocturneStage';
@@ -772,6 +773,9 @@ function VybeRoot() {
     pendingLocalMigration,
     importLocalDataToAccount,
     dismissLocalMigration,
+    shareModalTrack,
+    shareModalCanvasUrl,
+    closeShareModal,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -807,6 +811,14 @@ function VybeRoot() {
       <AuthModal />
       <AccountModal />
       <UnsavedSettingsDialog />
+      {shareModalTrack && (
+        <MobileShareSheet
+          open={Boolean(shareModalTrack)}
+          onClose={closeShareModal}
+          track={shareModalTrack}
+          canvasVideoUrl={shareModalCanvasUrl}
+        />
+      )}
       {pendingLocalMigration && (
         <div
           role="dialog"

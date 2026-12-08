@@ -94,6 +94,7 @@ export const userState = pgTable('user_state', {
   metadataOverridesJson: text('metadata_overrides_json'),
   trackCacheJson: text('track_cache_json'),
   playbackQueueJson: text('playback_queue_json'),
+  playlistSortPrefsJson: text('playlist_sort_prefs_json'),
   stateVersion: bigint('state_version', { mode: 'number' }).notNull().default(0),
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });

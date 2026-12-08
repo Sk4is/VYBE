@@ -19,6 +19,7 @@ import {
   Radio,
   Repeat,
   Search,
+  Share2,
   SkipForward,
   Sparkles,
   Trash2,
@@ -53,9 +54,15 @@ import {
   SpotifyPlaylistDetailData,
   Track,
 } from '../types/music';
+import {
+  matchesPlaylistTrackSearch,
+  PlaylistSortPreference,
+  sortPlaylistEntries,
+} from '../utils/playlistSort';
 import { ArtworkImage } from './ArtworkImage';
 import { PlaylistArtwork } from './PlaylistArtwork';
 import { PlaylistSelector, PlaylistSelectorItem } from './PlaylistSelector';
+import { PlaylistSortControl } from './PlaylistSortControl';
 import {
   useMenuCoordination,
   usePortalDismissal,
@@ -176,7 +183,6 @@ export function QueuePanel({
     isPlaying,
     playTrack,
     playTrackList,
-    playPlaylist,
     playQueueIndex,
     playManualQueueItem,
     togglePlay,
@@ -197,6 +203,12 @@ export function QueuePanel({
     playlists,
     lastPlaylistContext,
     setLastPlaylistContext,
+    recordPlaylistPlay,
+    getPlaylistSortPreference,
+    setPlaylistSortPreference,
+    playbackOwnership,
+    takeOverPlaybackHere,
+    openShareTrack,
     carouselEntries,
     carouselIndex,
     spotifyStatus,
@@ -255,6 +267,7 @@ export function QueuePanel({
   const [spPlaylistLoadingId, setSpPlaylistLoadingId] = useState<string | null>(
     null
   );
+  const [playlistSearchQuery, setPlaylistSearchQuery] = useState('');
 
   const activeMode: LeftPanelMode = settings.leftPanelMode;
   const collapsed = embedded && !compactOverlay && settings.leftPanelCollapsed;
@@ -465,6 +478,18 @@ export function QueuePanel({
     }
     return null;
   }, [lastPlaylistContext, playlists, homeFeed?.playlists]);
+
+  const activePlaylistSortPref = useMemo<PlaylistSortPreference>(
+    () =>
+      resolvedPlaylistCtx
+        ? getPlaylistSortPreference(resolvedPlaylistCtx.id)
+        : { field: 'custom', direction: 'asc' },
+    [resolvedPlaylistCtx, getPlaylistSortPreference]
+  );
+
+  useEffect(() => {
+    setPlaylistSearchQuery('');
+  }, [resolvedPlaylistCtx?.id]);
 
   // Fetch Spotify Playlist Tracks when Playlist tab is active on a Spotify playlist
   useEffect(() => {
@@ -930,6 +955,36 @@ export function QueuePanel({
         {/* ======================== TAB: QUEUE ======================== */}
         {activeMode === 'queue' && (
           <>
+            {playbackOwnership.hasOtherActiveOwner &&
+              playbackOwnership.ownerDeviceLabel && (
+                <div className="rounded-2xl bg-sky-500/12 border border-sky-400/25 p-2.5 flex items-center justify-between gap-2">
+                  <div className="min-w-0">
+                    <p className="text-[11px] font-semibold text-sky-100 truncate">
+                      {t(
+                        playbackOwnership.remoteIsPlaying
+                          ? 'sync.playingElsewhere'
+                          : 'sync.pausedElsewhere',
+                        {
+                          device: playbackOwnership.ownerDeviceLabel,
+                        }
+                      )}
+                    </p>
+                    <p className="text-[10px] text-sky-200/75 truncate">
+                      {t('sync.otherDevicePlayingNotice', {
+                        device: playbackOwnership.ownerDeviceLabel,
+                      })}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => void takeOverPlaybackHere()}
+                    className="px-2.5 py-1.5 rounded-xl bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-white shrink-0 transition-colors"
+                  >
+                    {t('sync.takeOverHere')}
+                  </button>
+                </div>
+              )}
+
             {/* Now Playing Card (hidden in Floating Studio when NowPlayingCard is stacked above QueuePanel) */}
             {currentTrack && !hideInlineNowPlayingCard && (() => {
               const currentUnavailable = isQueueTrackUnavailable(currentTrack);
@@ -1896,6 +1951,22 @@ export function QueuePanel({
                 const tracksInPl = activeLocalPlaylist.trackIds
                   .map((id) => getTrackById(id))
                   .filter((tr): tr is Track => Boolean(tr));
+                const sortedEntries = sortPlaylistEntries(
+                  tracksInPl,
+                  activePlaylistSortPref
+                );
+                const isFiltering = playlistSearchQuery.trim().length > 0;
+                const filteredEntries = isFiltering
+                  ? sortedEntries.filter((entry) =>
+                      matchesPlaylistTrackSearch(
+                        entry.track,
+                        playlistSearchQuery
+                      )
+                    )
+                  : sortedEntries;
+                const displayedTracks = filteredEntries.map(
+                  (entry) => entry.track
+                );
                 return (
                   <>
                     <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10 min-w-0">
@@ -1923,10 +1994,23 @@ export function QueuePanel({
                           {t('common.songsCount', { count: tracksInPl.length })}
                         </p>
                       </div>
-                      {tracksInPl.length > 0 && (
+                      {displayedTracks.length > 0 && (
                         <button
                           type="button"
-                          onClick={() => playPlaylist(activeLocalPlaylist.id, 0)}
+                          onClick={() => {
+                            setLastPlaylistContext({
+                              kind: 'local',
+                              id: activeLocalPlaylist.id,
+                              title: activeLocalPlaylist.name,
+                            });
+                            recordPlaylistPlay(activeLocalPlaylist.id, 'local');
+                            playTrackList(
+                              displayedTracks,
+                              0,
+                              false,
+                              activeLocalPlaylist.name
+                            );
+                          }}
                           aria-label={`${t('common.play')} ${activeLocalPlaylist.name}`}
                           className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                         >
@@ -1935,24 +2019,113 @@ export function QueuePanel({
                       )}
                     </div>
 
+                    {tracksInPl.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="relative flex items-center rounded-xl bg-white/[0.06] border border-white/10 focus-within:border-white/30 transition-colors">
+                          <Search className="w-3.5 h-3.5 text-zinc-400 ml-2.5 shrink-0 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={playlistSearchQuery}
+                            onChange={(e) =>
+                              setPlaylistSearchQuery(e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape' && playlistSearchQuery) {
+                                e.preventDefault();
+                                setPlaylistSearchQuery('');
+                              }
+                            }}
+                            placeholder={t('playlist.searchInPlaylist')}
+                            aria-label={t('playlist.searchInPlaylist')}
+                            data-testid="queue-playlist-search-input"
+                            className="w-full min-h-[34px] bg-transparent px-2 py-1 text-xs text-white placeholder:text-zinc-400 focus:outline-none"
+                          />
+                          {playlistSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setPlaylistSearchQuery('')}
+                              aria-label={t('playlist.clearSearchAria')}
+                              className="p-1 mr-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          {isFiltering ? (
+                            <span className="text-[10px] text-zinc-400 tabular-nums truncate">
+                              {t('playlist.searchMatchCount', {
+                                count: filteredEntries.length,
+                                total: sortedEntries.length,
+                              })}
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          <PlaylistSortControl
+                            compact
+                            preference={activePlaylistSortPref}
+                            onChange={(next) =>
+                              setPlaylistSortPreference(
+                                activeLocalPlaylist.id,
+                                next
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
                     <div className="space-y-0.5">
                       {tracksInPl.length === 0 ? (
                         <p className="py-5 text-center text-[11px] text-zinc-400">
                           {t('playlist.emptyTitle')}
                         </p>
+                      ) : displayedTracks.length === 0 ? (
+                        <div className="py-5 px-2 text-center space-y-2">
+                          <p className="text-[11px] text-zinc-300">
+                            {t('playlist.noSearchMatches', {
+                              query: playlistSearchQuery.trim(),
+                            })}
+                          </p>
+                          <button
+                            type="button"
+                            onClick={() => setPlaylistSearchQuery('')}
+                            className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-medium text-white"
+                          >
+                            {t('search.clearQuery')}
+                          </button>
+                        </div>
                       ) : (
-                        tracksInPl.map((tr, idx) => {
+                        filteredEntries.map((entry, idx) => {
+                          const tr = entry.track;
                           const isActive = currentTrack?.id === tr.id;
-                          const menuKey = `pl-local-${tr.id}-${idx}`;
+                          const menuKey = `pl-local-${tr.id}-${entry.originalIndex}`;
                           const menuOpen = menuTarget?.key === menuKey;
                           return (
                             <div
-                              key={`${tr.id}-${idx}`}
-                              onClick={() =>
-                                isActive
-                                  ? togglePlay()
-                                  : playPlaylist(activeLocalPlaylist.id, idx)
-                              }
+                              key={`${tr.id}-${entry.originalIndex}`}
+                              onClick={() => {
+                                if (isActive) {
+                                  togglePlay();
+                                } else {
+                                  setLastPlaylistContext({
+                                    kind: 'local',
+                                    id: activeLocalPlaylist.id,
+                                    title: activeLocalPlaylist.name,
+                                  });
+                                  recordPlaylistPlay(
+                                    activeLocalPlaylist.id,
+                                    'local'
+                                  );
+                                  playTrackList(
+                                    displayedTracks,
+                                    idx,
+                                    false,
+                                    activeLocalPlaylist.name
+                                  );
+                                }
+                              }}
                               style={
                                 isActive
                                   ? {
@@ -2002,11 +2175,23 @@ export function QueuePanel({
                                       key: menuKey,
                                       kind: 'track',
                                       track: tr,
-                                      onPlayNow: () =>
-                                        playPlaylist(
+                                      onPlayNow: () => {
+                                        setLastPlaylistContext({
+                                          kind: 'local',
+                                          id: activeLocalPlaylist.id,
+                                          title: activeLocalPlaylist.name,
+                                        });
+                                        recordPlaylistPlay(
                                           activeLocalPlaylist.id,
-                                          idx
-                                        ),
+                                          'local'
+                                        );
+                                        playTrackList(
+                                          displayedTracks,
+                                          idx,
+                                          false,
+                                          activeLocalPlaylist.name
+                                        );
+                                      },
                                     })
                                   }
                                   aria-label={`${t('queue.itemActions')}: ${tr.title}`}
@@ -2035,161 +2220,269 @@ export function QueuePanel({
                 <span>{t('playlist.loading')}</span>
               </div>
             ) : activeSpotifyPlaylist ? (
-              <>
-                <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10 min-w-0">
-                  <ArtworkImage
-                    src={activeSpotifyPlaylist.artwork}
-                    alt={activeSpotifyPlaylist.title}
-                    className="w-10 h-10 rounded-xl object-cover shrink-0"
-                  />
-                  <div className="min-w-0 flex-1">
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigateTo('playlist', {
-                          playlistId: activeSpotifyPlaylist.id,
-                        })
-                      }
-                      className="text-xs font-semibold text-white hover:underline truncate block max-w-full text-left"
-                    >
-                      {activeSpotifyPlaylist.title}
-                    </button>
-                    <p className="text-[11px] text-zinc-400 truncate tabular-nums">
-                      {activeSpotifyPlaylist.ownerName} ·{' '}
-                      {t('common.songsCount', {
-                        count: activeSpotifyPlaylist.tracks.length,
-                      })}
-                    </p>
-                  </div>
-                  {activeSpotifyPlaylist.tracks.length > 0 && (
-                    <button
-                      type="button"
-                      onClick={() => {
-                        setLastPlaylistContext({
-                          kind: 'spotify',
-                          id: activeSpotifyPlaylist.id,
-                          title: activeSpotifyPlaylist.title,
-                        });
-                        playTrackList(
-                          activeSpotifyPlaylist.tracks,
-                          0,
-                          false,
-                          activeSpotifyPlaylist.title
-                        );
-                      }}
-                      aria-label={`${t('common.play')} ${activeSpotifyPlaylist.title}`}
-                      className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
-                    >
-                      <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
-                    </button>
-                  )}
-                </div>
-
-                <div className="space-y-0.5">
-                  {activeSpotifyPlaylist.tracks.map((tr, idx) => {
-                    const isActive = currentTrack?.id === tr.id;
-                    const menuKey = `pl-sp-${tr.id}-${idx}`;
-                    const menuOpen = menuTarget?.key === menuKey;
-                    return (
-                      <div
-                        key={`${tr.id}-${idx}`}
-                        onClick={() => {
-                          if (isActive) {
-                            togglePlay();
-                          } else {
+              (() => {
+                const sortedEntries = sortPlaylistEntries(
+                  activeSpotifyPlaylist.tracks,
+                  activePlaylistSortPref
+                );
+                const isFiltering = playlistSearchQuery.trim().length > 0;
+                const filteredEntries = isFiltering
+                  ? sortedEntries.filter((entry) =>
+                      matchesPlaylistTrackSearch(
+                        entry.track,
+                        playlistSearchQuery
+                      )
+                    )
+                  : sortedEntries;
+                const displayedTracks = filteredEntries.map(
+                  (entry) => entry.track
+                );
+                return (
+                  <>
+                    <div className="flex items-center gap-2.5 p-2 rounded-2xl bg-white/[0.06] border border-white/10 min-w-0">
+                      <ArtworkImage
+                        src={activeSpotifyPlaylist.artwork}
+                        alt={activeSpotifyPlaylist.title}
+                        className="w-10 h-10 rounded-xl object-cover shrink-0"
+                      />
+                      <div className="min-w-0 flex-1">
+                        <button
+                          type="button"
+                          onClick={() =>
+                            navigateTo('playlist', {
+                              playlistId: activeSpotifyPlaylist.id,
+                            })
+                          }
+                          className="text-xs font-semibold text-white hover:underline truncate block max-w-full text-left"
+                        >
+                          {activeSpotifyPlaylist.title}
+                        </button>
+                        <p className="text-[11px] text-zinc-400 truncate tabular-nums">
+                          {activeSpotifyPlaylist.ownerName} ·{' '}
+                          {t('common.songsCount', {
+                            count: activeSpotifyPlaylist.tracks.length,
+                          })}
+                        </p>
+                      </div>
+                      {displayedTracks.length > 0 && (
+                        <button
+                          type="button"
+                          onClick={() => {
                             setLastPlaylistContext({
                               kind: 'spotify',
                               id: activeSpotifyPlaylist.id,
                               title: activeSpotifyPlaylist.title,
                             });
+                            recordPlaylistPlay(
+                              activeSpotifyPlaylist.id,
+                              'spotify'
+                            );
                             playTrackList(
-                              activeSpotifyPlaylist.tracks,
-                              idx,
+                              displayedTracks,
+                              0,
                               false,
                               activeSpotifyPlaylist.title
                             );
-                          }
-                        }}
-                        style={
-                          isActive
-                            ? {
-                                background:
-                                  'rgba(var(--music-accent-rgb), 0.14)',
-                                boxShadow:
-                                  'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.30)',
-                              }
-                            : undefined
-                        }
-                        className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
-                          isActive
-                            ? ''
-                            : menuOpen
-                              ? 'bg-white/10'
-                              : 'hover:bg-white/[0.08]'
-                        }`}
-                      >
-                        <ArtworkImage
-                          src={tr.artwork}
-                          alt={tr.title}
-                          className="w-8 h-8 rounded-lg object-cover shrink-0"
-                        />
-                        <div className="min-w-0 flex-1">
-                          <p
-                            className="text-xs font-medium text-white truncate"
-                            style={
-                              isActive
-                                ? { color: 'var(--music-accent)' }
-                                : undefined
-                            }
-                          >
-                            {tr.title}
-                          </p>
-                          <p className="text-[10px] text-zinc-400 truncate">
-                            {tr.artistName}
-                          </p>
-                        </div>
-                        <div
-                          className="flex items-center gap-0.5 shrink-0"
-                          onClick={(e) => e.stopPropagation()}
+                          }}
+                          aria-label={`${t('common.play')} ${activeSpotifyPlaylist.title}`}
+                          className="w-7 h-7 rounded-full flex items-center justify-center bg-white/15 hover:bg-white/25 text-white shrink-0"
                         >
+                          <Play className="w-3.5 h-3.5 fill-white ml-0.5" />
+                        </button>
+                      )}
+                    </div>
+
+                    {activeSpotifyPlaylist.tracks.length > 0 && (
+                      <div className="space-y-1.5">
+                        <div className="relative flex items-center rounded-xl bg-white/[0.06] border border-white/10 focus-within:border-white/30 transition-colors">
+                          <Search className="w-3.5 h-3.5 text-zinc-400 ml-2.5 shrink-0 pointer-events-none" />
+                          <input
+                            type="text"
+                            value={playlistSearchQuery}
+                            onChange={(e) =>
+                              setPlaylistSearchQuery(e.target.value)
+                            }
+                            onKeyDown={(e) => {
+                              if (e.key === 'Escape' && playlistSearchQuery) {
+                                e.preventDefault();
+                                setPlaylistSearchQuery('');
+                              }
+                            }}
+                            placeholder={t('playlist.searchInPlaylist')}
+                            aria-label={t('playlist.searchInPlaylist')}
+                            data-testid="queue-playlist-search-input"
+                            className="w-full min-h-[34px] bg-transparent px-2 py-1 text-xs text-white placeholder:text-zinc-400 focus:outline-none"
+                          />
+                          {playlistSearchQuery && (
+                            <button
+                              type="button"
+                              onClick={() => setPlaylistSearchQuery('')}
+                              aria-label={t('playlist.clearSearchAria')}
+                              className="p-1 mr-1 rounded-lg text-zinc-400 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+                            >
+                              <X className="w-3 h-3" />
+                            </button>
+                          )}
+                        </div>
+                        <div className="flex items-center justify-between gap-2">
+                          {isFiltering ? (
+                            <span className="text-[10px] text-zinc-400 tabular-nums truncate">
+                              {t('playlist.searchMatchCount', {
+                                count: filteredEntries.length,
+                                total: sortedEntries.length,
+                              })}
+                            </span>
+                          ) : (
+                            <span />
+                          )}
+                          <PlaylistSortControl
+                            compact
+                            preference={activePlaylistSortPref}
+                            onChange={(next) =>
+                              setPlaylistSortPreference(
+                                activeSpotifyPlaylist.id,
+                                next
+                              )
+                            }
+                          />
+                        </div>
+                      </div>
+                    )}
+
+                    <div className="space-y-0.5">
+                      {displayedTracks.length === 0 &&
+                      activeSpotifyPlaylist.tracks.length > 0 ? (
+                        <div className="py-5 px-2 text-center space-y-2">
+                          <p className="text-[11px] text-zinc-300">
+                            {t('playlist.noSearchMatches', {
+                              query: playlistSearchQuery.trim(),
+                            })}
+                          </p>
                           <button
                             type="button"
-                            onClick={(e) =>
-                              openTrackMenu(e, {
-                                key: menuKey,
-                                kind: 'track',
-                                track: tr,
-                                onPlayNow: () => {
+                            onClick={() => setPlaylistSearchQuery('')}
+                            className="px-2.5 py-1 rounded-lg bg-white/15 hover:bg-white/25 text-[11px] font-medium text-white"
+                          >
+                            {t('search.clearQuery')}
+                          </button>
+                        </div>
+                      ) : (
+                        filteredEntries.map((entry, idx) => {
+                          const tr = entry.track;
+                          const isActive = currentTrack?.id === tr.id;
+                          const menuKey = `pl-sp-${tr.id}-${entry.originalIndex}`;
+                          const menuOpen = menuTarget?.key === menuKey;
+                          return (
+                            <div
+                              key={`${tr.id}-${entry.originalIndex}`}
+                              onClick={() => {
+                                if (isActive) {
+                                  togglePlay();
+                                } else {
                                   setLastPlaylistContext({
                                     kind: 'spotify',
                                     id: activeSpotifyPlaylist.id,
                                     title: activeSpotifyPlaylist.title,
                                   });
+                                  recordPlaylistPlay(
+                                    activeSpotifyPlaylist.id,
+                                    'spotify'
+                                  );
                                   playTrackList(
-                                    activeSpotifyPlaylist.tracks,
+                                    displayedTracks,
                                     idx,
                                     false,
                                     activeSpotifyPlaylist.title
                                   );
-                                },
-                              })
-                            }
-                            aria-label={`${t('queue.itemActions')}: ${tr.title}`}
-                            aria-expanded={menuOpen}
-                            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
-                              menuOpen
-                                ? 'bg-white/18 text-white'
-                                : 'text-zinc-400 hover:text-white hover:bg-white/15'
-                            }`}
-                          >
-                            <MoreHorizontal className="w-3.5 h-3.5" />
-                          </button>
-                        </div>
-                      </div>
-                    );
-                  })}
-                </div>
-              </>
+                                }
+                              }}
+                              style={
+                                isActive
+                                  ? {
+                                      background:
+                                        'rgba(var(--music-accent-rgb), 0.14)',
+                                      boxShadow:
+                                        'inset 0 0 0 1px rgba(var(--music-accent-rgb), 0.30)',
+                                    }
+                                  : undefined
+                              }
+                              className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                                isActive
+                                  ? ''
+                                  : menuOpen
+                                    ? 'bg-white/10'
+                                    : 'hover:bg-white/[0.08]'
+                              }`}
+                            >
+                              <ArtworkImage
+                                src={tr.artwork}
+                                alt={tr.title}
+                                className="w-8 h-8 rounded-lg object-cover shrink-0"
+                              />
+                              <div className="min-w-0 flex-1">
+                                <p
+                                  className="text-xs font-medium text-white truncate"
+                                  style={
+                                    isActive
+                                      ? { color: 'var(--music-accent)' }
+                                      : undefined
+                                  }
+                                >
+                                  {tr.title}
+                                </p>
+                                <p className="text-[10px] text-zinc-400 truncate">
+                                  {tr.artistName}
+                                </p>
+                              </div>
+                              <div
+                                className="flex items-center gap-0.5 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <button
+                                  type="button"
+                                  onClick={(e) =>
+                                    openTrackMenu(e, {
+                                      key: menuKey,
+                                      kind: 'track',
+                                      track: tr,
+                                      onPlayNow: () => {
+                                        setLastPlaylistContext({
+                                          kind: 'spotify',
+                                          id: activeSpotifyPlaylist.id,
+                                          title: activeSpotifyPlaylist.title,
+                                        });
+                                        recordPlaylistPlay(
+                                          activeSpotifyPlaylist.id,
+                                          'spotify'
+                                        );
+                                        playTrackList(
+                                          displayedTracks,
+                                          idx,
+                                          false,
+                                          activeSpotifyPlaylist.title
+                                        );
+                                      },
+                                    })
+                                  }
+                                  aria-label={`${t('queue.itemActions')}: ${tr.title}`}
+                                  aria-expanded={menuOpen}
+                                  className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
+                                    menuOpen
+                                      ? 'bg-white/18 text-white'
+                                      : 'text-zinc-400 hover:text-white hover:bg-white/15'
+                                  }`}
+                                >
+                                  <MoreHorizontal className="w-3.5 h-3.5" />
+                                </button>
+                              </div>
+                            </div>
+                          );
+                        })
+                      )}
+                    </div>
+                  </>
+                );
+              })()
             ) : null}
           </div>
         )}
@@ -2573,6 +2866,20 @@ export function QueuePanel({
             >
               <User className="w-3.5 h-3.5 shrink-0" />
               <span className="truncate">{t('queue.goToArtist')}</span>
+            </button>
+
+            <button
+              type="button"
+              role="menuitem"
+              onClick={() => {
+                const trackToShare = menuTarget.track;
+                closeContextMenu();
+                openShareTrack(trackToShare);
+              }}
+              className="w-full flex items-center gap-2.5 px-2.5 py-2 rounded-xl text-zinc-200 hover:text-white hover:bg-white/12 text-left transition-colors"
+            >
+              <Share2 className="w-3.5 h-3.5 shrink-0" />
+              <span className="truncate">{t('songMenu.shareTrack')}</span>
             </button>
 
             {/* Queue Removal Section */}

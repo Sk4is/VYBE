@@ -31,9 +31,8 @@ import {
 } from '../../services/spotifyProvider';
 import { SpotifyPlaylistDetailData, Track } from '../../types/music';
 import {
-  loadPlaylistSortPreference,
+  matchesPlaylistTrackSearch,
   PlaylistSortPreference,
-  savePlaylistSortPreference,
   sortPlaylistEntries,
 } from '../../utils/playlistSort';
 import { ArtworkImage } from '../ArtworkImage';
@@ -42,14 +41,6 @@ import { PlaylistEditorModal } from '../PlaylistEditorModal';
 import { PlaylistSongSearch } from '../PlaylistSongSearch';
 import { PlaylistSortControl } from '../PlaylistSortControl';
 import { SongRowContextMenu } from '../SongRowContextMenu';
-
-function normalizePlaylistSearchText(value: string): string {
-  return (value || '')
-    .normalize('NFD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .toLowerCase()
-    .trim();
-}
 
 export function PlaylistView() {
   const {
@@ -78,6 +69,8 @@ export function PlaylistView() {
     addTracksToPlaylist,
     removeTrackFromPlaylist,
     movePlaylistTrack,
+    getPlaylistSortPreference,
+    setPlaylistSortPreference,
     navigateTo,
     settings,
   } = useVybe();
@@ -171,12 +164,15 @@ export function PlaylistView() {
     ? selectedPlaylistId || ''
     : localPlaylist?.id || '';
 
-  const [sortPreference, setSortPreference] = useState<PlaylistSortPreference>(
-    () => loadPlaylistSortPreference(activeSortPlaylistId)
+  const sortPreference = useMemo<PlaylistSortPreference>(
+    () =>
+      activeSortPlaylistId
+        ? getPlaylistSortPreference(activeSortPlaylistId)
+        : { field: 'custom', direction: 'asc' },
+    [activeSortPlaylistId, getPlaylistSortPreference]
   );
 
   useEffect(() => {
-    setSortPreference(loadPlaylistSortPreference(activeSortPlaylistId));
     setPlaylistSearchQuery('');
     setDragIdx(null);
     setDragOverIdx(null);
@@ -184,35 +180,20 @@ export function PlaylistView() {
 
   const handleSortChange = useCallback(
     (next: PlaylistSortPreference) => {
-      setSortPreference(next);
       if (activeSortPlaylistId) {
-        savePlaylistSortPreference(activeSortPlaylistId, next);
+        setPlaylistSortPreference(activeSortPlaylistId, next);
       }
       setDragIdx(null);
       setDragOverIdx(null);
     },
-    [activeSortPlaylistId]
+    [activeSortPlaylistId, setPlaylistSortPreference]
   );
 
-  const normalizedPlaylistQuery = useMemo(
-    () => normalizePlaylistSearchText(playlistSearchQuery),
-    [playlistSearchQuery]
-  );
-  const isFilteringPlaylist = normalizedPlaylistQuery.length > 0;
+  const isFilteringPlaylist = playlistSearchQuery.trim().length > 0;
 
   const matchesPlaylistSearch = useCallback(
-    (track: Track) => {
-      if (!normalizedPlaylistQuery) return true;
-      const artistList =
-        track.artists && track.artists.length > 0
-          ? track.artists.map((a) => a.name).join(' ')
-          : '';
-      const haystack = normalizePlaylistSearchText(
-        `${track.title} ${track.artistName} ${artistList} ${track.albumTitle || ''}`
-      );
-      return haystack.includes(normalizedPlaylistQuery);
-    },
-    [normalizedPlaylistQuery]
+    (track: Track) => matchesPlaylistTrackSearch(track, playlistSearchQuery),
+    [playlistSearchQuery]
   );
 
   const spSortedEntries = useMemo(

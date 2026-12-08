@@ -1879,6 +1879,44 @@ export const EN_TRANSLATIONS = {
   'rooms.emptyQueue': 'Queue is empty. Search tracks or pick a Mood suggestion below.',
   'rooms.reactionsLabel': 'Live reactions',
   'rooms.permissionsTitle': 'Room permissions',
+
+  // Multi-device Playback Sync & Takeover
+  'sync.playingElsewhere': 'Active on {device}',
+  'sync.pausedElsewhere': 'Ready from {device}',
+  'sync.takeOverHere': 'Play on this device',
+  'sync.transferringHere': 'Switching...',
+  'sync.playbackTransferred': 'Playback moved to this device.',
+  'sync.playbackTransferFailed': 'Could not transfer playback to this device.',
+  'sync.autoplayBlocked': 'Tap Play to start audio on this device.',
+  'sync.releasedToOther': 'Playback transferred to {device}.',
+  'sync.otherDevicePlayingNotice': 'Listening on {device}. Tap Play here to take over without losing your queue.',
+
+  // Playlist Sorting & Search Extensions
+  'playlist.sortNewestAdded': 'Recently Added',
+  'playlist.sortOldestAdded': 'Oldest Added',
+  'playlist.sortArtistAZ': 'Artist (A–Z)',
+  'playlist.sortArtistZA': 'Artist (Z–A)',
+  'playlist.sortTitleAZ': 'Title (A–Z)',
+  'playlist.sortTitleZA': 'Title (Z–A)',
+  'playlist.sortAlbumAZ': 'Album (A–Z)',
+  'playlist.sortAlbumZA': 'Album (Z–A)',
+  'playlist.sortDurationShortest': 'Shortest Duration',
+  'playlist.sortDurationLongest': 'Longest Duration',
+  'playlist.clearSearchAria': 'Clear playlist search',
+
+  // Replay Hourly & Weekday Polish
+  'replay.hourlyPeakLabel': 'Peak at {hour}',
+  'replay.hourlyActiveHours': '{count} active hours',
+  'replay.dayShare': '{pct}% of listening',
+
+  // Song Sharing & Playback Bar Overflow
+  'songMenu.shareTrack': 'Share song',
+  'mobileShare.downloadPngCard': 'Download PNG card',
+  'player.shuffleLabel': 'Shuffle',
+  'player.repeatLabel': 'Repeat',
+  'player.repeatModeOneBadge': 'One',
+  'player.repeatModeAllBadge': 'All',
+  'player.repeatModeOffBadge': 'Off',
 } as const;
 
 export type TranslationKey = keyof typeof EN_TRANSLATIONS;
@@ -3768,6 +3806,44 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'rooms.emptyQueue': 'La cola está vacía. Busca canciones o añade una sugerencia de estado de ánimo.',
   'rooms.reactionsLabel': 'Reacciones en vivo',
   'rooms.permissionsTitle': 'Permisos de la sala',
+
+  // Sincronización Multidispositivo
+  'sync.playingElsewhere': 'Sonando en {device}',
+  'sync.pausedElsewhere': 'Listo desde {device}',
+  'sync.takeOverHere': 'Reproducir aquí',
+  'sync.transferringHere': 'Transfiriendo...',
+  'sync.playbackTransferred': 'Reproducción movida a este dispositivo.',
+  'sync.playbackTransferFailed': 'No se pudo transferir la reproducción a este dispositivo.',
+  'sync.autoplayBlocked': 'Pulsa Reproducir para iniciar el audio en este dispositivo.',
+  'sync.releasedToOther': 'Reproducción transferida a {device}.',
+  'sync.otherDevicePlayingNotice': 'Escuchando en {device}. Pulsa Reproducir aquí para continuar en este dispositivo sin perder tu cola.',
+
+  // Ordenación y búsqueda en playlists
+  'playlist.sortNewestAdded': 'Añadidas recientemente',
+  'playlist.sortOldestAdded': 'Más antiguas primero',
+  'playlist.sortArtistAZ': 'Artista (A–Z)',
+  'playlist.sortArtistZA': 'Artista (Z–A)',
+  'playlist.sortTitleAZ': 'Título (A–Z)',
+  'playlist.sortTitleZA': 'Título (Z–A)',
+  'playlist.sortAlbumAZ': 'Álbum (A–Z)',
+  'playlist.sortAlbumZA': 'Álbum (Z–A)',
+  'playlist.sortDurationShortest': 'Duración (menor)',
+  'playlist.sortDurationLongest': 'Duración (mayor)',
+  'playlist.clearSearchAria': 'Borrar búsqueda en la playlist',
+
+  // Replay por hora y día
+  'replay.hourlyPeakLabel': 'Pico a las {hour}',
+  'replay.hourlyActiveHours': '{count} horas activas',
+  'replay.dayShare': '{pct}% de escucha',
+
+  // Compartir canción y barra
+  'songMenu.shareTrack': 'Compartir canción',
+  'mobileShare.downloadPngCard': 'Descargar tarjeta PNG',
+  'player.shuffleLabel': 'Aleatorio',
+  'player.repeatLabel': 'Repetir',
+  'player.repeatModeOneBadge': 'Una',
+  'player.repeatModeAllBadge': 'Todo',
+  'player.repeatModeOffBadge': 'No',
 } as const;
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {

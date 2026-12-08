@@ -848,6 +848,56 @@ export interface PersistedPlaybackQueueState {
   [key: string]: unknown;
 }
 
+export interface PlaylistSortPreferenceRecord {
+  field:
+    | 'custom'
+    | 'title'
+    | 'artist'
+    | 'album'
+    | 'addedAt'
+    | 'duration'
+    | 'releaseDate';
+  direction: 'asc' | 'desc';
+}
+
+export type PlaylistSortPrefsMap = Record<string, PlaylistSortPreferenceRecord>;
+
+export type PlaybackDevicePlatform = 'desktop' | 'mobile' | 'tablet';
+
+export interface ConnectedPlaybackDevice {
+  deviceId: string;
+  deviceLabel: string;
+  platform: PlaybackDevicePlatform;
+  isPlayingHere: boolean;
+  lastSeenAt: number;
+}
+
+export interface PlaybackOwnershipState {
+  deviceId: string;
+  deviceLabel: string;
+  platform: PlaybackDevicePlatform;
+  ownerDeviceId: string | null;
+  ownerDeviceLabel: string | null;
+  ownerPlatform: PlaybackDevicePlatform | null;
+  isOwnerHere: boolean;
+  hasOtherActiveOwner: boolean;
+  remoteIsPlaying: boolean;
+  canTransferPlayback: boolean;
+  connectedDevices: ConnectedPlaybackDevice[];
+  wsConnected: boolean;
+  syncVersion: number;
+}
+
+export interface DevicePlaybackState {
+  deviceId: string;
+  deviceLabel: string;
+  platform: PlaybackDevicePlatform;
+  isPlayingLocally: boolean;
+  audioOutputMode: 'local' | 'spotify-sdk' | 'spotify-connect' | 'spotify-preview' | 'none';
+  autoplayBlocked: boolean;
+  deviceError: string | null;
+}
+
 export interface UserAccountDataPayload {
   settings?: VybeSettings;
   favorites?: string[];
@@ -857,6 +907,7 @@ export interface UserAccountDataPayload {
   metadataOverrides?: Record<string, TrackMetadataOverride>;
   trackCache?: Record<string, Track>;
   playlistUsage?: Record<string, PlaylistUsageRecord>;
+  playlistSortPrefs?: PlaylistSortPrefsMap;
   playbackQueue?: PersistedPlaybackQueueState | null;
   stateVersion?: number;
   expectedStateVersion?: number;

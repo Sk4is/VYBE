@@ -83,6 +83,12 @@ import {
   useResponsiveViewport,
 } from '../utils/responsiveLayout';
 import { computeCanvasLyricsQueueGeometry } from '../utils/canvasLyricsLayout';
+import {
+  DEFAULT_PLAYLIST_SORT,
+  loadAllPlaylistSortPreferences,
+  PlaylistSortPreference,
+  savePlaylistSortPreference,
+} from '../utils/playlistSort';
 import { translate } from '../i18n/translations';
 import {
   createDefaultClockConfig,
@@ -108,6 +114,8 @@ import {
   CanvasLayout,
   CarouselDiscoveryMode,
   ClockConfig,
+  ConnectedPlaybackDevice,
+  DevicePlaybackState,
   HomeSurfaceMode,
   LayoutModuleId,
   LayoutPresetId,
@@ -138,7 +146,10 @@ import {
   PlaybackBarProgressStyle,
   PlaybackBarSpacing,
   PlaybackBarTypography,
+  PlaybackDevicePlatform,
+  PlaybackOwnershipState,
   Playlist,
+  PlaylistSortPrefsMap,
   PlaylistUsageRecord,
   QueueActionResult,
   QueueNotice,
@@ -1237,6 +1248,59 @@ export interface PlaylistContextRef {
   title?: string;
 }
 
+function getOrCreateClientDeviceIdentity(): {
+  deviceId: string;
+  deviceLabel: string;
+  platform: PlaybackDevicePlatform;
+} {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      deviceId: 'vybe-ssr',
+      deviceLabel: 'Desktop browser',
+      platform: 'desktop',
+    };
+  }
+  const ua = navigator.userAgent || '';
+  const platform: PlaybackDevicePlatform = /iPad|Tablet/i.test(ua)
+    ? 'tablet'
+    : /Mobi|Android|iPhone|iPod/i.test(ua) ||
+        (window.innerWidth <= 820 && 'ontouchstart' in window)
+      ? 'mobile'
+      : 'desktop';
+
+  let osLabel = 'Browser';
+  if (/iPhone/i.test(ua)) osLabel = 'iPhone';
+  else if (/iPad/i.test(ua)) osLabel = 'iPad';
+  else if (/Android/i.test(ua)) osLabel = 'Android';
+  else if (/Mac OS X|Macintosh/i.test(ua)) osLabel = 'Mac';
+  else if (/Windows/i.test(ua)) osLabel = 'Windows';
+  else if (/Linux/i.test(ua)) osLabel = 'Linux';
+
+  let browserLabel = 'Web';
+  if (/Edg\//i.test(ua)) browserLabel = 'Edge';
+  else if (/Chrome|CriOS/i.test(ua)) browserLabel = 'Chrome';
+  else if (/Firefox|FxiOS/i.test(ua)) browserLabel = 'Firefox';
+  else if (/Safari/i.test(ua)) browserLabel = 'Safari';
+
+  const deviceLabel = `${osLabel} · ${browserLabel}`;
+  let deviceId = '';
+  try {
+    deviceId = window.sessionStorage.getItem('vybe_playback_device_id') || '';
+    if (!deviceId) {
+      const rand =
+        typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function'
+          ? crypto.randomUUID().slice(0, 12)
+          : `${Date.now().toString(36)}-${Math.random().toString(36).slice(2, 8)}`;
+      deviceId = `${platform}-${rand}`;
+      window.sessionStorage.setItem('vybe_playback_device_id', deviceId);
+    }
+  } catch {
+    deviceId = `${platform}-${Math.random().toString(36).slice(2, 10)}`;
+  }
+
+  return { deviceId, deviceLabel, platform };
+}
+
 interface VybeContextValue {
   // Catalog & Spotify Discovery
   tracks: Track[];
@@ -1315,6 +1379,14 @@ interface VybeContextValue {
   responsiveProfile: ResponsiveViewportProfile;
   playbackError: string | null;
   clearPlaybackError: () => void;
+  playbackOwnership: PlaybackOwnershipState;
+  devicePlaybackState: DevicePlaybackState;
+  takeOverPlaybackHere: () => Promise<boolean>;
+  releasePlaybackOwnership: () => void;
+  shareModalTrack: Track | null;
+  shareModalCanvasUrl: string | null;
+  openShareTrack: (track: Track, canvasVideoUrl?: string | null) => void;
+  closeShareModal: () => void;
 
   // Playback actions
   togglePlay: () => void;
@@ -1390,6 +1462,12 @@ interface VybeContextValue {
   savedAlbums: string[];
   playlists: Playlist[];
   playlistUsage: Record<string, PlaylistUsageRecord>;
+  playlistSortPrefs: PlaylistSortPrefsMap;
+  getPlaylistSortPreference: (playlistId?: string | null) => PlaylistSortPreference;
+  setPlaylistSortPreference: (
+    playlistId: string,
+    pref: PlaylistSortPreference
+  ) => void;
   recordPlaylistPlay: (playlistId: string, kind: 'local' | 'spotify') => void;
   lastPlaylistContext: PlaylistContextRef | null;
   setLastPlaylistContext: (ctx: PlaylistContextRef | null) => void;
@@ -1690,6 +1768,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [playlistUsage, setPlaylistUsage] = useState<
     Record<string, PlaylistUsageRecord>
   >({});
+  const [playlistSortPrefs, setPlaylistSortPrefs] = useState<PlaylistSortPrefsMap>(
+    () => loadAllPlaylistSortPreferences()
+  );
+  const [shareModalTrack, setShareModalTrack] = useState<Track | null>(null);
+  const [shareModalCanvasUrl, setShareModalCanvasUrl] = useState<string | null>(
+    null
+  );
+  const openShareTrack = useCallback(
+    (track: Track, canvasVideoUrl?: string | null) => {
+      setShareModalTrack(track);
+      setShareModalCanvasUrl(canvasVideoUrl ?? null);
+    },
+    []
+  );
+  const closeShareModal = useCallback(() => {
+    setShareModalTrack(null);
+    setShareModalCanvasUrl(null);
+  }, []);
   const [savedTrackMap, setSavedTrackMap] = useState<Record<string, Track>>({});
   const [lyricsOverrides, setLyricsOverrides] = useState<
     Record<string, TrackLyricsOverride>
@@ -1839,6 +1935,40 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [playbackError, setPlaybackError] = useState<string | null>(null);
   const [lastPlaylistContext, setLastPlaylistContext] =
     useState<PlaylistContextRef | null>(null);
+
+  // Multi-device playback ownership & synchronization state
+  const deviceIdentity = useMemo(() => getOrCreateClientDeviceIdentity(), []);
+  const wsPlaybackRef = useRef<WebSocket | null>(null);
+  const wsSyncVersionRef = useRef<number>(0);
+  const applyingRemoteSyncRef = useRef<boolean>(false);
+  const [autoplayBlocked, setAutoplayBlocked] = useState<boolean>(false);
+  const [wsPlaybackConnected, setWsPlaybackConnected] = useState<boolean>(false);
+  const [connectedPlaybackDevices, setConnectedPlaybackDevices] = useState<
+    ConnectedPlaybackDevice[]
+  >([]);
+  const [playbackOwnershipMeta, setPlaybackOwnershipMeta] = useState<{
+    ownerDeviceId: string | null;
+    ownerDeviceLabel: string | null;
+    ownerPlatform: PlaybackDevicePlatform | null;
+    remoteIsPlaying: boolean;
+    syncVersion: number;
+  }>({
+    ownerDeviceId: null,
+    ownerDeviceLabel: null,
+    ownerPlatform: null,
+    remoteIsPlaying: false,
+    syncVersion: 0,
+  });
+  const playbackOwnershipMetaRef = useRef(playbackOwnershipMeta);
+  playbackOwnershipMetaRef.current = playbackOwnershipMeta;
+  const hasOtherActiveOwnerRef = useRef<boolean>(false);
+  hasOtherActiveOwnerRef.current = Boolean(
+    playbackOwnershipMeta.ownerDeviceId &&
+      playbackOwnershipMeta.ownerDeviceId !== deviceIdentity.deviceId &&
+      playbackOwnershipMeta.remoteIsPlaying
+  );
+  const takeOverPlaybackHereRef = useRef<() => Promise<boolean>>(async () => false);
+  const pausePlaybackLocallyRef = useRef<() => void>(() => {});
 
   // Lyrics state
   const [lyricsState, setLyricsState] = useState<LyricsState>({
@@ -2665,6 +2795,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setCurrentTimeRef.current(0);
     setDuration(0);
     setPlaybackError(null);
+    setAutoplayBlocked(false);
+    wsSyncVersionRef.current = 0;
+    setWsPlaybackConnected(false);
+    setConnectedPlaybackDevices([]);
+    setPlaybackOwnershipMeta({
+      ownerDeviceId: null,
+      ownerDeviceLabel: null,
+      ownerPlatform: null,
+      remoteIsPlaying: false,
+      syncVersion: 0,
+    });
+    if (wsPlaybackRef.current) {
+      try {
+        wsPlaybackRef.current.close();
+      } catch {
+        // Ignore WS close failure
+      }
+      wsPlaybackRef.current = null;
+    }
     setSpotifyStatus(null);
     setSpotifyDevices([]);
     setSelectedConnectDeviceId(null);
@@ -2698,6 +2847,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSavedAlbums([]);
     setPlaylists([]);
     setPlaylistUsage({});
+    setPlaylistSortPrefs(loadAllPlaylistSortPreferences());
+    setShareModalTrack(null);
+    setShareModalCanvasUrl(null);
     setSavedTrackMap({});
     setLyricsOverrides({});
     setMetadataOverrides({});
@@ -2788,6 +2940,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                   lyricsOverrides: payloadToSend.lyricsOverrides ?? {},
                   metadataOverrides: payloadToSend.metadataOverrides ?? {},
                   trackCache: payloadToSend.trackCache ?? {},
+                  playlistSortPrefs: payloadToSend.playlistSortPrefs ?? {},
                   playbackQueue: payloadToSend.playbackQueue,
                 })
               : pendingSnapshot.restSig
@@ -2805,7 +2958,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setAccountSaveStatus('saving');
         setAccountSaveError(null);
 
-        const performPut = async (expectedVersion: number) => {
+        const performPut = async (
+          expectedVersion: number,
+          overridePayload?: UserAccountDataPayload
+        ) => {
           const seq = ++clientWriteSeqRef.current;
           return fetch('/api/user/data', {
             method: 'PUT',
@@ -2815,7 +2971,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             },
             credentials: 'include',
             body: JSON.stringify({
-              ...payloadToSend,
+              ...(overridePayload ?? payloadToSend),
               expectedStateVersion: expectedVersion,
               clientWriteSeq: seq,
             }),
@@ -2823,50 +2979,93 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         };
 
         try {
-          let res = await performPut(serverStateVersionRef.current);
+          let effectivePayload = payloadToSend;
+          let res = await performPut(serverStateVersionRef.current, effectivePayload);
           let body = (await res.json().catch(() => ({}))) as {
             ok?: boolean;
             stateVersion?: number;
             currentStateVersion?: number;
+            latestPlaybackQueue?: PersistedPlaybackQueueState | null;
+            latestPlaylistSortPrefs?: PlaylistSortPrefsMap;
             error?: string;
             message?: string;
           };
 
-          // Deterministic 409 STALE_STATE_WRITE recovery: refresh server stateVersion and retry once cleanly
+          // Conflict-safe 409 STALE_STATE_WRITE recovery: never blindly overwrite another active
+          // device's newer playback state! Adopt authoritative playback if another device owns playback.
           if (res.status === 409 || body.error === 'STALE_STATE_WRITE') {
             let refreshedVersion =
               typeof body.currentStateVersion === 'number' &&
               Number.isFinite(body.currentStateVersion)
                 ? body.currentStateVersion
                 : serverStateVersionRef.current;
-            try {
-              const latestRes = await fetch('/api/user/data', {
-                credentials: 'include',
-                cache: 'no-store',
-              });
-              if (latestRes.ok) {
-                const latestData = (await latestRes.json().catch(() => ({}))) as {
-                  stateVersion?: number;
-                };
-                if (
-                  typeof latestData.stateVersion === 'number' &&
-                  Number.isFinite(latestData.stateVersion)
-                ) {
-                  refreshedVersion = latestData.stateVersion;
+            let serverLatestPlayback = body.latestPlaybackQueue;
+            let serverLatestSortPrefs = body.latestPlaylistSortPrefs;
+
+            if (serverLatestPlayback === undefined) {
+              try {
+                const latestRes = await fetch('/api/user/data', {
+                  credentials: 'include',
+                  cache: 'no-store',
+                });
+                if (latestRes.ok) {
+                  const latestData = (await latestRes.json().catch(() => ({}))) as {
+                    stateVersion?: number;
+                    playbackQueue?: PersistedPlaybackQueueState | null;
+                    playlistSortPrefs?: PlaylistSortPrefsMap;
+                  };
+                  if (
+                    typeof latestData.stateVersion === 'number' &&
+                    Number.isFinite(latestData.stateVersion)
+                  ) {
+                    refreshedVersion = latestData.stateVersion;
+                  }
+                  serverLatestPlayback = latestData.playbackQueue;
+                  serverLatestSortPrefs = latestData.playlistSortPrefs;
                 }
+              } catch {
+                // Fall back to currentStateVersion returned in 409 body
               }
-            } catch {
-              // Fall back to currentStateVersion returned in 409 body
             }
+
             serverStateVersionRef.current = Math.max(
               serverStateVersionRef.current,
               refreshedVersion
             );
-            res = await performPut(serverStateVersionRef.current);
+
+            // Protect another active device's newer playback state from stale overwrites
+            if (
+              hasOtherActiveOwnerRef.current &&
+              serverLatestPlayback &&
+              !isPlayingRef.current
+            ) {
+              const { playbackQueue: _omitQueue, ...restWithoutPlayback } =
+                effectivePayload;
+              effectivePayload = restWithoutPlayback;
+            }
+            if (serverLatestSortPrefs && effectivePayload.playlistSortPrefs) {
+              effectivePayload = {
+                ...effectivePayload,
+                playlistSortPrefs: {
+                  ...serverLatestSortPrefs,
+                  ...effectivePayload.playlistSortPrefs,
+                },
+              };
+            }
+
+            if (Object.keys(effectivePayload).length === 0) {
+              setAccountSaveStatus('saved');
+              setAccountSaveError(null);
+              return { ok: true };
+            }
+
+            res = await performPut(serverStateVersionRef.current, effectivePayload);
             body = (await res.json().catch(() => ({}))) as {
               ok?: boolean;
               stateVersion?: number;
               currentStateVersion?: number;
+              latestPlaybackQueue?: PersistedPlaybackQueueState | null;
+              latestPlaylistSortPrefs?: PlaylistSortPrefsMap;
               error?: string;
               message?: string;
             };
@@ -2904,8 +3103,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               body.stateVersion
             );
           }
-          if (payloadToSend.settings) {
-            writeUserScopedStorage(activeUser.id, 'settings', payloadToSend.settings);
+          if (effectivePayload.settings) {
+            writeUserScopedStorage(activeUser.id, 'settings', effectivePayload.settings);
           }
           if (sentSettingsJson !== null) {
             lastSyncedSettingsJsonRef.current = sentSettingsJson;
@@ -2981,6 +3180,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       let resolvedMetadataOverrides: Record<string, TrackMetadataOverride> = {};
       let resolvedTrackCache: Record<string, Track> = {};
       let resolvedPlaylistUsage: Record<string, PlaylistUsageRecord> = {};
+      let resolvedPlaylistSortPrefs: PlaylistSortPrefsMap = {};
       let resolvedPlaybackQueue: PersistedPlaybackQueueState | null = null;
 
       // Retry transient 502/503/504/network errors while Preview/DB restarts before giving up
@@ -3032,6 +3232,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                 data.trackCache && typeof data.trackCache === 'object'
                   ? data.trackCache
                   : {};
+              if (
+                data.playlistSortPrefs &&
+                typeof data.playlistSortPrefs === 'object'
+              ) {
+                resolvedPlaylistSortPrefs = data.playlistSortPrefs;
+              }
               if (data.playbackQueue && typeof data.playbackQueue === 'object') {
                 resolvedPlaybackQueue = data.playbackQueue;
               }
@@ -3101,6 +3307,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           resolvedPlaylistUsage = readUserScopedStorage<
             Record<string, PlaylistUsageRecord>
           >(nextUser.id, 'playlistUsage', {});
+          resolvedPlaylistSortPrefs = readUserScopedStorage<PlaylistSortPrefsMap>(
+            nextUser.id,
+            'playlistSortPrefs',
+            {}
+          );
           resolvedPlaybackQueue = cachedQueue;
 
           setSettings(resolvedSettings);
@@ -3111,6 +3322,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           setMetadataOverrides(resolvedMetadataOverrides);
           setSavedTrackMap(resolvedTrackCache);
           setPlaylistUsage(resolvedPlaylistUsage);
+          setPlaylistSortPrefs(resolvedPlaylistSortPrefs);
           if (resolvedPlaybackQueue?.homeSurfaceMode === 'feed' || resolvedPlaybackQueue?.homeSurfaceMode === 'stage') {
             setHomeSurfaceMode(resolvedPlaybackQueue.homeSurfaceMode);
           }
@@ -3335,6 +3547,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setMetadataOverrides(resolvedMetadataOverrides);
         setSavedTrackMap(hydratedTrackCache);
         setPlaylistUsage(resolvedPlaylistUsage);
+        setPlaylistSortPrefs(resolvedPlaylistSortPrefs);
         setPendingLocalMigration(null);
 
         // Seed synced refs from hydrated DB state so mount never triggers a redundant PUT
@@ -3356,6 +3569,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           lyricsOverrides: resolvedLyricsOverrides,
           metadataOverrides: resolvedMetadataOverrides,
           trackCache: prunedInitTracks,
+          playlistSortPrefs: resolvedPlaylistSortPrefs,
           playbackQueue: normalizedPersistedQueueSnapshot,
         });
       } else {
@@ -3367,6 +3581,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setMetadataOverrides({});
         setSavedTrackMap(hydratedTrackCache);
         setPlaylistUsage(resolvedPlaylistUsage);
+        setPlaylistSortPrefs({});
         lastSyncedSettingsJsonRef.current = null;
         lastSyncedRestSigRef.current = null;
 
@@ -3616,8 +3831,86 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [effectiveSettings.language]);
 
-  // Periodically checkpoint playback position while playing & on pause so resume survives reloads cleanly
+  // Periodically checkpoint playback position via lightweight /api/user/playback-state
+  // (avoids rewriting settings/playlists/favorites and respects active device ownership).
   const prevIsPlayingForCheckpointRef = useRef<boolean>(false);
+  const savePlaybackCheckpointOnly = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (
+      !activeUser ||
+      hydratedUserIdRef.current !== activeUser.id ||
+      accountHydrationStatusRef.current !== 'READY'
+    ) {
+      return;
+    }
+    if (hasOtherActiveOwnerRef.current && !isPlayingRef.current) {
+      return;
+    }
+    const localManualQueue = manualQueueRef.current.filter((m) => !m.syncedRemote);
+    const livePos = currentTrackIdRef.current
+      ? Number(Math.max(0, playbackTimeRef.current).toFixed(2))
+      : 0;
+    persistedPlaybackPosRef.current = livePos;
+    const playbackQueuePayload: PersistedPlaybackQueueState = {
+      manualQueue: localManualQueue,
+      queue: queueRef.current,
+      queueIndex: queueIndexRef.current,
+      activeManualUid: activeManualUidRef.current,
+      activeManualIdxFallback: activeManualIdxFallbackRef.current,
+      currentTrackId: currentTrackIdRef.current,
+      queueContextLabel: null,
+      playbackPositionSec: livePos,
+      shuffle,
+      repeat,
+      lastPlaylistContext,
+      isQueueOpen,
+      homeSurfaceMode,
+      updatedAt: Date.now(),
+    };
+    const pendingSnap = syncUserPayloadRef.current?.payload?.playbackQueue;
+    if (pendingSnap) {
+      playbackQueuePayload.queueContextLabel = pendingSnap.queueContextLabel;
+    }
+    writeUserScopedStorage(activeUser.id, 'playbackQueue', playbackQueuePayload);
+
+    try {
+      const res = await fetch('/api/user/playback-state', {
+        method: 'PUT',
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
+        credentials: 'include',
+        body: JSON.stringify({
+          playbackQueue: playbackQueuePayload,
+          expectedStateVersion: serverStateVersionRef.current,
+          clientWriteSeq: ++clientWriteSeqRef.current,
+        }),
+      });
+      const body = (await res.json().catch(() => ({}))) as {
+        ok?: boolean;
+        stateVersion?: number;
+        currentStateVersion?: number;
+      };
+      if (res.ok && typeof body.stateVersion === 'number') {
+        serverStateVersionRef.current = Math.max(
+          serverStateVersionRef.current,
+          body.stateVersion
+        );
+      } else if (
+        res.status === 409 &&
+        typeof body.currentStateVersion === 'number'
+      ) {
+        serverStateVersionRef.current = Math.max(
+          serverStateVersionRef.current,
+          body.currentStateVersion
+        );
+      }
+    } catch {
+      // Transient checkpoint network errors do not disrupt active playback
+    }
+  }, [shuffle, repeat, lastPlaylistContext, isQueueOpen, homeSurfaceMode]);
+
   useEffect(() => {
     if (
       !user ||
@@ -3631,23 +3924,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     prevIsPlayingForCheckpointRef.current = isPlaying;
 
     if (wasPlaying && !isPlaying && currentTrackIdRef.current) {
-      persistedPlaybackPosRef.current = Number(
-        Math.max(0, playbackTimeRef.current).toFixed(2)
-      );
-      setQueuePositionCommitTick((t) => t + 1);
+      void savePlaybackCheckpointOnly();
     }
 
     if (!isPlaying) return;
     const timer = window.setInterval(() => {
       if (currentTrackIdRef.current) {
-        persistedPlaybackPosRef.current = Number(
-          Math.max(0, playbackTimeRef.current).toFixed(2)
-        );
-        setQueuePositionCommitTick((t) => t + 1);
+        void savePlaybackCheckpointOnly();
       }
     }, 15000);
     return () => window.clearInterval(timer);
-  }, [user, accountHydrationStatus, isPlaying]);
+  }, [user, accountHydrationStatus, isPlaying, savePlaybackCheckpointOnly]);
 
   // Persist user's manual queue locally per authenticated account for offline fallback
   useEffect(() => {
@@ -3672,6 +3959,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       hydratedUserIdRef.current !== user.id ||
       accountHydrationStatus !== 'READY'
     ) {
+      return;
+    }
+    if (applyingRemoteSyncRef.current) {
       return;
     }
 
@@ -3707,6 +3997,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     writeUserScopedStorage(user.id, 'lyricsOverrides', lyricsOverrides);
     writeUserScopedStorage(user.id, 'metadataOverrides', metadataOverrides);
     writeUserScopedStorage(user.id, 'trackCache', prunedTracks);
+    writeUserScopedStorage(user.id, 'playlistSortPrefs', playlistSortPrefs);
     writeUserScopedStorage(user.id, 'playbackQueue', playbackQueueSnapshot);
 
     const payload: UserAccountDataPayload = {
@@ -3717,7 +4008,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       lyricsOverrides,
       metadataOverrides,
       trackCache: prunedTracks,
-      playbackQueue: playbackQueueSnapshot,
+      playlistSortPrefs,
+      // Only write playbackQueue when another device is NOT actively owning playback
+      ...(!hasOtherActiveOwnerRef.current || isPlayingRef.current
+        ? { playbackQueue: playbackQueueSnapshot }
+        : {}),
     };
 
     const settingsJson = JSON.stringify(settings);
@@ -3728,6 +4023,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       lyricsOverrides,
       metadataOverrides,
       trackCache: prunedTracks,
+      playlistSortPrefs,
       playbackQueue: playbackQueueSnapshot,
     });
     const fullSig = `${settingsJson}::${restSig}`;
@@ -3792,6 +4088,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     favorites,
     savedAlbums,
     playlists,
+    playlistSortPrefs,
     lyricsOverrides,
     metadataOverrides,
     savedTrackMap,
@@ -7084,6 +7381,668 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setIsPlaying(false);
   }, [clearSdkNearEndTimer]);
 
+  // Pause only this device's local audio engine when playback ownership transfers elsewhere
+  const pausePlaybackLocally = useCallback(() => {
+    const active = currentTrackRef.current;
+    shouldAutoPlaySpotifyRef.current = false;
+    shouldAutoPlayLocalRef.current = false;
+    clearSdkNearEndTimer();
+    if (spotifyActiveModeRef.current === 'sdk') {
+      void spotifySdkRef.current?.pause();
+    }
+    if (previewAudioRef.current && !previewAudioRef.current.paused) {
+      previewAudioRef.current.pause();
+    }
+    if (audioRef.current && !audioRef.current.paused) {
+      audioRef.current.pause();
+    }
+    if (localVideoElRef.current && !localVideoElRef.current.paused) {
+      localVideoElRef.current.pause();
+    }
+    if (active?.sourceType === 'spotify' && spotifyActiveModeRef.current !== 'connect') {
+      setSpotifyModeSynced('none');
+    }
+    setIsPlaying(false);
+  }, [clearSdkNearEndTimer, setSpotifyModeSynced]);
+  pausePlaybackLocallyRef.current = pausePlaybackLocally;
+
+  const buildAccountPlaybackSnapshot = useCallback(
+    () => ({
+      currentTrackId: currentTrackIdRef.current,
+      queue: queueRef.current,
+      queueIndex: queueIndexRef.current,
+      manualQueue: manualQueueRef.current.filter((m) => !m.syncedRemote),
+      activeManualUid: activeManualUidRef.current,
+      activeManualIdxFallback: activeManualIdxFallbackRef.current,
+      queueContextLabel:
+        syncUserPayloadRef.current?.payload?.playbackQueue?.queueContextLabel ??
+        null,
+      shuffle,
+      repeat,
+      playbackPositionSec: currentTrackIdRef.current
+        ? Number(Math.max(0, playbackTimeRef.current).toFixed(2))
+        : 0,
+      lastPlaylistContext,
+      updatedAt: Date.now(),
+    }),
+    [shuffle, repeat, lastPlaylistContext]
+  );
+
+  const emitWsPlaybackUpdate = useCallback(
+    (reason = 'update', explicitIsPlaying?: boolean) => {
+      const ws = wsPlaybackRef.current;
+      if (
+        !ws ||
+        ws.readyState !== WebSocket.OPEN ||
+        applyingRemoteSyncRef.current
+      ) {
+        return;
+      }
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'playback:update',
+            deviceId: deviceIdentity.deviceId,
+            deviceLabel: deviceIdentity.deviceLabel,
+            platform: deviceIdentity.platform,
+            baseSyncVersion: wsSyncVersionRef.current,
+            isPlayingHere: explicitIsPlaying ?? isPlayingRef.current,
+            accountState: buildAccountPlaybackSnapshot(),
+            reason,
+          })
+        );
+      } catch {
+        // Ignore transient socket write error
+      }
+    },
+    [buildAccountPlaybackSnapshot, deviceIdentity]
+  );
+
+  const applyRemotePlaybackSnapshot = useCallback(
+    (
+      remoteState: Partial<PersistedPlaybackQueueState> | null | undefined,
+      options?: { ownershipTakenAway?: boolean; ownerLabel?: string | null }
+    ) => {
+      if (!remoteState || typeof remoteState !== 'object') return;
+      applyingRemoteSyncRef.current = true;
+      try {
+        if (options?.ownershipTakenAway && isPlayingRef.current) {
+          pausePlaybackLocallyRef.current();
+          if (options.ownerLabel) {
+            showQueueNotice(
+              'info',
+              translate(languageRef.current, 'sync.releasedToOther', {
+                device: options.ownerLabel,
+              })
+            );
+          }
+        }
+
+        const nextManual = Array.isArray(remoteState.manualQueue)
+          ? remoteState.manualQueue
+              .filter(
+                (m) =>
+                  m &&
+                  typeof m.uid === 'string' &&
+                  typeof m.trackId === 'string' &&
+                  !m.syncedRemote
+              )
+              .map((m) => ({
+                uid: m.uid,
+                trackId: m.trackId,
+                addedAt:
+                  typeof m.addedAt === 'number' && Number.isFinite(m.addedAt)
+                    ? m.addedAt
+                    : Date.now(),
+              }))
+          : manualQueueRef.current;
+
+        const nextQueue = Array.isArray(remoteState.queue)
+          ? remoteState.queue.filter(
+              (id): id is string => typeof id === 'string' && id.trim().length > 0
+            )
+          : queueRef.current;
+
+        const rawIdx =
+          typeof remoteState.queueIndex === 'number' &&
+          Number.isFinite(remoteState.queueIndex)
+            ? Math.trunc(remoteState.queueIndex)
+            : queueIndexRef.current;
+        const nextIdx =
+          nextQueue.length === 0
+            ? -1
+            : Math.max(-1, Math.min(rawIdx, nextQueue.length - 1));
+
+        const nextTrackId =
+          remoteState.currentTrackId === null
+            ? null
+            : typeof remoteState.currentTrackId === 'string' &&
+                remoteState.currentTrackId.trim()
+              ? remoteState.currentTrackId.trim()
+              : currentTrackIdRef.current;
+
+        const nextPos =
+          typeof remoteState.playbackPositionSec === 'number' &&
+          Number.isFinite(remoteState.playbackPositionSec) &&
+          remoteState.playbackPositionSec >= 0
+            ? Number(remoteState.playbackPositionSec.toFixed(2))
+            : 0;
+
+        // Ensure referenced track IDs resolve safely
+        const neededIds = new Set<string>([
+          ...nextManual.map((m) => m.trackId),
+          ...nextQueue,
+          ...(nextTrackId ? [nextTrackId] : []),
+        ]);
+        for (const id of neededIds) {
+          if (
+            !liveRegisteredTracksRef.current.has(id) &&
+            !allTracksMapRef.current.has(id)
+          ) {
+            liveRegisteredTracksRef.current.set(
+              id,
+              createUnavailableFallbackTrack(id)
+            );
+          }
+        }
+
+        // Never auto-start audio when syncing from another active device
+        shouldAutoPlaySpotifyRef.current = false;
+        shouldAutoPlayLocalRef.current = false;
+
+        manualQueueRef.current = nextManual;
+        setManualQueue(nextManual);
+        const nextActiveManual =
+          typeof remoteState.activeManualUid === 'string' &&
+          nextManual.some((m) => m.uid === remoteState.activeManualUid)
+            ? remoteState.activeManualUid
+            : null;
+        activeManualUidRef.current = nextActiveManual;
+        setActiveManualUid(nextActiveManual);
+        if (typeof remoteState.activeManualIdxFallback === 'number') {
+          activeManualIdxFallbackRef.current = Math.max(
+            0,
+            Math.trunc(remoteState.activeManualIdxFallback)
+          );
+        }
+
+        queueRef.current = nextQueue;
+        setQueue(nextQueue);
+        queueIndexRef.current = nextIdx;
+        setQueueIndex(nextIdx);
+        if (remoteState.queueContextLabel !== undefined) {
+          setQueueContextLabel(remoteState.queueContextLabel);
+        }
+        if (typeof remoteState.shuffle === 'boolean') {
+          setShuffle(remoteState.shuffle);
+        }
+        if (
+          remoteState.repeat === 'off' ||
+          remoteState.repeat === 'all' ||
+          remoteState.repeat === 'one'
+        ) {
+          setRepeat(remoteState.repeat);
+        }
+        if (remoteState.lastPlaylistContext !== undefined) {
+          setLastPlaylistContext(remoteState.lastPlaylistContext);
+        }
+
+        if (nextTrackId !== currentTrackIdRef.current || !isPlayingRef.current) {
+          persistedPlaybackPosRef.current = nextPos;
+          restoredResumeSeekRef.current =
+            nextTrackId && nextPos > 0.25
+              ? { trackId: nextTrackId, positionSec: nextPos }
+              : null;
+          setCurrentTimeRef.current(nextPos);
+          setCurrentTrackId(nextTrackId);
+          if (!isPlayingRef.current) {
+            setIsPlaying(false);
+          }
+        }
+      } finally {
+        window.setTimeout(() => {
+          applyingRemoteSyncRef.current = false;
+        }, 120);
+      }
+    },
+    [createUnavailableFallbackTrack, showQueueNotice]
+  );
+
+  // Real-time /ws/playback socket for cross-device account/device sync
+  useEffect(() => {
+    if (
+      !user ||
+      hydratedUserIdRef.current !== user.id ||
+      accountHydrationStatus !== 'READY' ||
+      typeof window === 'undefined'
+    ) {
+      return;
+    }
+
+    let cancelled = false;
+    let reconnectTimer: number | null = null;
+    let pingTimer: number | null = null;
+    let attempt = 0;
+
+    const connect = () => {
+      if (cancelled) return;
+      const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
+      const url = `${proto}//${window.location.host}/ws/playback?deviceId=${encodeURIComponent(
+        deviceIdentity.deviceId
+      )}&deviceLabel=${encodeURIComponent(
+        deviceIdentity.deviceLabel
+      )}&platform=${encodeURIComponent(deviceIdentity.platform)}`;
+
+      const ws = new WebSocket(url);
+      wsPlaybackRef.current = ws;
+
+      ws.onopen = () => {
+        if (cancelled) {
+          ws.close();
+          return;
+        }
+        attempt = 0;
+        setWsPlaybackConnected(true);
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'playback:hello',
+              deviceId: deviceIdentity.deviceId,
+              deviceLabel: deviceIdentity.deviceLabel,
+              platform: deviceIdentity.platform,
+              isPlayingHere: isPlayingRef.current,
+              accountState: buildAccountPlaybackSnapshot(),
+            })
+          );
+        } catch {
+          // Ignore send failure
+        }
+        if (pingTimer !== null) window.clearInterval(pingTimer);
+        pingTimer = window.setInterval(() => {
+          if (ws.readyState === WebSocket.OPEN) {
+            try {
+              ws.send(JSON.stringify({ type: 'ping' }));
+            } catch {
+              // Ignore ping error
+            }
+          }
+        }, 25000);
+      };
+
+      ws.onmessage = (evt) => {
+        if (cancelled) return;
+        try {
+          const msg = JSON.parse(String(evt.data || '{}')) as {
+            type?: string;
+            ownerDeviceId?: string | null;
+            ownerDeviceLabel?: string | null;
+            ownerPlatform?: PlaybackDevicePlatform | null;
+            remoteIsPlaying?: boolean;
+            syncVersion?: number;
+            accountState?: Partial<PersistedPlaybackQueueState> | null;
+            devices?: ConnectedPlaybackDevice[];
+            previousOwnerDeviceId?: string | null;
+            fromDeviceId?: string | null;
+          };
+
+          if (msg.type === 'pong') return;
+
+          if (typeof msg.syncVersion === 'number') {
+            wsSyncVersionRef.current = Math.max(
+              wsSyncVersionRef.current,
+              msg.syncVersion
+            );
+          }
+
+          if (Array.isArray(msg.devices)) {
+            setConnectedPlaybackDevices(msg.devices);
+          }
+
+          if (
+            msg.type === 'playback:snapshot' ||
+            msg.type === 'playback:remote_state' ||
+            msg.type === 'playback:ownership_changed' ||
+            msg.type === 'playback:conflict' ||
+            msg.type === 'playback:ack'
+          ) {
+            const nextOwnerId =
+              msg.ownerDeviceId !== undefined
+                ? msg.ownerDeviceId
+                : playbackOwnershipMetaRef.current.ownerDeviceId;
+            const nextOwnerLabel =
+              msg.ownerDeviceLabel !== undefined
+                ? msg.ownerDeviceLabel
+                : playbackOwnershipMetaRef.current.ownerDeviceLabel;
+            const nextOwnerPlat =
+              msg.ownerPlatform !== undefined
+                ? msg.ownerPlatform
+                : playbackOwnershipMetaRef.current.ownerPlatform;
+            const nextRemotePlaying =
+              typeof msg.remoteIsPlaying === 'boolean'
+                ? msg.remoteIsPlaying
+                : playbackOwnershipMetaRef.current.remoteIsPlaying;
+
+            setPlaybackOwnershipMeta({
+              ownerDeviceId: nextOwnerId ?? null,
+              ownerDeviceLabel: nextOwnerLabel ?? null,
+              ownerPlatform: nextOwnerPlat ?? null,
+              remoteIsPlaying: nextRemotePlaying,
+              syncVersion: wsSyncVersionRef.current,
+            });
+
+            if (msg.type === 'playback:ack') {
+              return;
+            }
+
+            const ownedElsewhere = Boolean(
+              nextOwnerId && nextOwnerId !== deviceIdentity.deviceId
+            );
+            const takenAwayFromHere = Boolean(
+              msg.type === 'playback:ownership_changed' &&
+                ownedElsewhere &&
+                msg.previousOwnerDeviceId === deviceIdentity.deviceId
+            );
+
+            // Apply remote account state if another device owns playback or pushed an authoritative conflict/update
+            if (
+              msg.accountState &&
+              (ownedElsewhere ||
+                msg.type === 'playback:conflict' ||
+                (msg.fromDeviceId && msg.fromDeviceId !== deviceIdentity.deviceId)) &&
+              !isPlayingRef.current
+            ) {
+              applyRemotePlaybackSnapshot(msg.accountState, {
+                ownershipTakenAway: takenAwayFromHere,
+                ownerLabel: nextOwnerLabel,
+              });
+            } else if (takenAwayFromHere) {
+              pausePlaybackLocallyRef.current();
+              if (nextOwnerLabel) {
+                showQueueNotice(
+                  'info',
+                  translate(languageRef.current, 'sync.releasedToOther', {
+                    device: nextOwnerLabel,
+                  })
+                );
+              }
+            }
+          } else if (msg.type === 'playback:devices' && Array.isArray(msg.devices)) {
+            setConnectedPlaybackDevices(msg.devices);
+          }
+        } catch {
+          // Ignore malformed server WS message
+        }
+      };
+
+      ws.onclose = () => {
+        if (wsPlaybackRef.current === ws) {
+          wsPlaybackRef.current = null;
+        }
+        setWsPlaybackConnected(false);
+        if (pingTimer !== null) {
+          window.clearInterval(pingTimer);
+          pingTimer = null;
+        }
+        if (!cancelled) {
+          const delay = Math.min(12000, 1000 * Math.pow(1.7, attempt++));
+          reconnectTimer = window.setTimeout(connect, delay);
+        }
+      };
+
+      ws.onerror = () => {
+        // Error handler delegates cleanup to onclose
+      };
+    };
+
+    connect();
+
+    return () => {
+      cancelled = true;
+      if (reconnectTimer !== null) window.clearTimeout(reconnectTimer);
+      if (pingTimer !== null) window.clearInterval(pingTimer);
+      if (wsPlaybackRef.current) {
+        try {
+          wsPlaybackRef.current.close();
+        } catch {
+          // Ignore close error
+        }
+        wsPlaybackRef.current = null;
+      }
+      setWsPlaybackConnected(false);
+    };
+  }, [
+    user,
+    accountHydrationStatus,
+    deviceIdentity,
+    applyRemotePlaybackSnapshot,
+    showQueueNotice,
+  ]);
+
+  // Emit real-time WebSocket updates when playback queue/track/mode/playing state changes locally
+  useEffect(() => {
+    if (
+      !user ||
+      hydratedUserIdRef.current !== user.id ||
+      accountHydrationStatus !== 'READY' ||
+      applyingRemoteSyncRef.current
+    ) {
+      return;
+    }
+    if (hasOtherActiveOwnerRef.current && !isPlaying) {
+      return;
+    }
+    emitWsPlaybackUpdate('state_change', isPlaying);
+  }, [
+    user,
+    accountHydrationStatus,
+    currentTrackId,
+    queue,
+    queueIndex,
+    manualQueue,
+    shuffle,
+    repeat,
+    isPlaying,
+    emitWsPlaybackUpdate,
+  ]);
+
+  const releasePlaybackOwnership = useCallback(() => {
+    pausePlaybackLocally();
+    const ws = wsPlaybackRef.current;
+    if (ws && ws.readyState === WebSocket.OPEN) {
+      try {
+        ws.send(
+          JSON.stringify({
+            type: 'playback:release',
+            deviceId: deviceIdentity.deviceId,
+          })
+        );
+      } catch {
+        // Ignore WS error
+      }
+    }
+  }, [deviceIdentity.deviceId, pausePlaybackLocally]);
+
+  const takeOverPlaybackHere = useCallback(async (): Promise<boolean> => {
+    const active = currentTrackRef.current;
+    if (!active) return false;
+    setPlaybackError(null);
+    setAutoplayBlocked(false);
+
+    const approxPosSec = Number(Math.max(0, playbackTimeRef.current).toFixed(2));
+    restoredResumeSeekRef.current =
+      approxPosSec > 0.25 ? { trackId: active.id, positionSec: approxPosSec } : null;
+
+    const sendTakeoverSignal = () => {
+      const ws = wsPlaybackRef.current;
+      if (ws && ws.readyState === WebSocket.OPEN) {
+        try {
+          ws.send(
+            JSON.stringify({
+              type: 'playback:takeover',
+              deviceId: deviceIdentity.deviceId,
+              deviceLabel: deviceIdentity.deviceLabel,
+              platform: deviceIdentity.platform,
+              isPlayingHere: true,
+              accountState: buildAccountPlaybackSnapshot(),
+            })
+          );
+        } catch {
+          // Ignore transient WS failure
+        }
+      }
+    };
+
+    if (active.sourceType === 'spotify') {
+      const spAuth = spotifyStatusRef.current;
+      if (!spAuth?.authenticated) {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errConnectRequired')
+        );
+        return false;
+      }
+
+      const compat = await refreshSpotifyCompatibility();
+      const drmBlocked = !compat.drmSupported || compat.sdkFailureCode === 'EME_UNSUPPORTED';
+
+      if (!drmBlocked && spAuth.product === 'premium' && active.spotifyUri) {
+        const sdk = ensureSpotifySdkController();
+        const ready = await sdk.init(
+          toPerceptualGain(isMutedRef.current ? 0 : clampVolume01(volumeRef.current))
+        );
+        const sdkDevId = sdk.getDeviceId();
+        if (ready && sdkDevId) {
+          const played = await sdk.playUri(active.spotifyUri);
+          if (played) {
+            if (approxPosSec > 0.5) {
+              void sdk.seek(approxPosSec);
+            }
+            setSpotifyModeSynced('sdk');
+            loadedSpotifyTrackIdRef.current = active.id;
+            setIsPlaying(true);
+            sendTakeoverSignal();
+            showQueueNotice(
+              'success',
+              translate(languageRef.current, 'sync.playbackTransferred')
+            );
+            return true;
+          }
+        }
+      }
+
+      // Fallback when browser lacks DRM or SDK failed: check explicit Spotify Connect target or 30s preview
+      if (spAuth.product === 'premium' && selectedConnectDeviceIdRef.current) {
+        const ok = await transferToConnectDevice(
+          selectedConnectDeviceIdRef.current,
+          true
+        );
+        if (ok) {
+          setSpotifyModeSynced('connect');
+          setIsPlaying(true);
+          sendTakeoverSignal();
+          showQueueNotice(
+            'success',
+            translate(languageRef.current, 'sync.playbackTransferred')
+          );
+          return true;
+        }
+        return false;
+      }
+
+      if (active.previewUrl && previewAudioRef.current) {
+        try {
+          const pAudio = previewAudioRef.current;
+          if (!pAudio.src || pAudio.src !== active.previewUrl) {
+            pAudio.src = active.previewUrl;
+            pAudio.load();
+          }
+          await pAudio.play();
+          setSpotifyModeSynced('preview');
+          setIsPlaying(true);
+          sendTakeoverSignal();
+          showQueueNotice(
+            'success',
+            translate(languageRef.current, 'sync.playbackTransferred')
+          );
+          return true;
+        } catch (err) {
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            setAutoplayBlocked(true);
+            setPlaybackError(
+              translate(languageRef.current, 'sync.autoplayBlocked')
+            );
+          } else {
+            setPlaybackError(
+              translate(languageRef.current, 'sync.playbackTransferFailed')
+            );
+          }
+          return false;
+        }
+      }
+
+      setPlaybackError(
+        drmBlocked
+          ? translate(languageRef.current, 'playback.errDrmUnsupported', {
+              browser: compat.browserName,
+            })
+          : spAuth.product !== 'premium'
+            ? translate(languageRef.current, 'playback.errPremiumRequired')
+            : translate(languageRef.current, 'sync.playbackTransferFailed')
+      );
+      return false;
+    }
+
+    if (!active.videoUrl && !active.audioUrl) {
+      setPlaybackError(
+        translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+          title: active.title,
+        })
+      );
+      return false;
+    }
+
+    const mediaEl: HTMLMediaElement | null = active.videoUrl
+      ? localVideoElRef.current
+      : audioRef.current;
+    if (!mediaEl) return false;
+    try {
+      ensureAudioAnalyser();
+      if (approxPosSec > 0.25 && mediaEl.readyState >= 1) {
+        mediaEl.currentTime = approxPosSec;
+      }
+      shouldAutoPlayLocalRef.current = true;
+      await mediaEl.play();
+      setIsPlaying(true);
+      sendTakeoverSignal();
+      showQueueNotice(
+        'success',
+        translate(languageRef.current, 'sync.playbackTransferred')
+      );
+      return true;
+    } catch (err) {
+      if (err instanceof DOMException && err.name === 'NotAllowedError') {
+        setAutoplayBlocked(true);
+        setPlaybackError(
+          translate(languageRef.current, 'sync.autoplayBlocked')
+        );
+      } else {
+        setPlaybackError(
+          translate(languageRef.current, 'sync.playbackTransferFailed')
+        );
+      }
+      return false;
+    }
+  }, [
+    buildAccountPlaybackSnapshot,
+    deviceIdentity,
+    ensureAudioAnalyser,
+    refreshSpotifyCompatibility,
+    ensureSpotifySdkController,
+    setSpotifyModeSynced,
+    showQueueNotice,
+    transferToConnectDevice,
+  ]);
+  takeOverPlaybackHereRef.current = takeOverPlaybackHere;
+
   const playTrack = useCallback(
     (
       trackId: string,
@@ -7621,8 +8580,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (mediaEl) mediaEl.currentTime = clamped;
       }
       setQueuePositionCommitTick((t) => t + 1);
+      emitWsPlaybackUpdate('seek', isPlayingRef.current);
     },
-    [clearSdkNearEndTimer, currentTrack, duration]
+    [clearSdkNearEndTimer, currentTrack, duration, emitWsPlaybackUpdate]
   );
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
@@ -10788,6 +11748,104 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     isCanvasVideoCoveringStage,
   ]);
 
+  const getPlaylistSortPreference = useCallback(
+    (playlistId?: string | null): PlaylistSortPreference => {
+      if (!playlistId) return DEFAULT_PLAYLIST_SORT;
+      const saved = playlistSortPrefs[playlistId];
+      if (saved) {
+        return {
+          field: saved.field,
+          direction: saved.direction,
+        };
+      }
+      return DEFAULT_PLAYLIST_SORT;
+    },
+    [playlistSortPrefs]
+  );
+
+  const setPlaylistSortPreference = useCallback(
+    (playlistId: string, pref: PlaylistSortPreference) => {
+      if (!playlistId) return;
+      savePlaylistSortPreference(playlistId, pref);
+      setPlaylistSortPrefs((prev) => {
+        const next: PlaylistSortPrefsMap = {
+          ...prev,
+          [playlistId]: { field: pref.field, direction: pref.direction },
+        };
+        if (userRef.current) {
+          writeUserScopedStorage(userRef.current.id, 'playlistSortPrefs', next);
+        }
+        return next;
+      });
+    },
+    []
+  );
+
+  const playbackOwnership: PlaybackOwnershipState = useMemo(
+    () => ({
+      deviceId: deviceIdentity.deviceId,
+      deviceLabel: deviceIdentity.deviceLabel,
+      platform: deviceIdentity.platform,
+      ownerDeviceId: playbackOwnershipMeta.ownerDeviceId,
+      ownerDeviceLabel: playbackOwnershipMeta.ownerDeviceLabel,
+      ownerPlatform: playbackOwnershipMeta.ownerPlatform,
+      isOwnerHere:
+        !playbackOwnershipMeta.ownerDeviceId ||
+        playbackOwnershipMeta.ownerDeviceId === deviceIdentity.deviceId,
+      hasOtherActiveOwner: Boolean(
+        playbackOwnershipMeta.ownerDeviceId &&
+          playbackOwnershipMeta.ownerDeviceId !== deviceIdentity.deviceId
+      ),
+      remoteIsPlaying: playbackOwnershipMeta.remoteIsPlaying,
+      canTransferPlayback: Boolean(
+        currentTrack &&
+          (currentTrack.sourceType === 'local'
+            ? currentTrack.audioUrl || currentTrack.videoUrl
+            : spotifyStatus?.authenticated)
+      ),
+      connectedDevices: connectedPlaybackDevices,
+      wsConnected: wsPlaybackConnected,
+      syncVersion: playbackOwnershipMeta.syncVersion,
+    }),
+    [
+      connectedPlaybackDevices,
+      currentTrack,
+      deviceIdentity,
+      playbackOwnershipMeta,
+      spotifyStatus?.authenticated,
+      wsPlaybackConnected,
+    ]
+  );
+
+  const devicePlaybackState: DevicePlaybackState = useMemo(
+    () => ({
+      deviceId: deviceIdentity.deviceId,
+      deviceLabel: deviceIdentity.deviceLabel,
+      platform: deviceIdentity.platform,
+      isPlayingLocally: isPlaying,
+      audioOutputMode:
+        spotifyActiveModeState === 'sdk'
+          ? 'spotify-sdk'
+          : spotifyActiveModeState === 'connect'
+            ? 'spotify-connect'
+            : spotifyActiveModeState === 'preview'
+              ? 'spotify-preview'
+              : currentTrack?.sourceType === 'local'
+                ? 'local'
+                : 'none',
+      autoplayBlocked,
+      deviceError: playbackError,
+    }),
+    [
+      autoplayBlocked,
+      currentTrack?.sourceType,
+      deviceIdentity,
+      isPlaying,
+      playbackError,
+      spotifyActiveModeState,
+    ]
+  );
+
   const value: VybeContextValue = {
     tracks,
     albums,
@@ -10859,6 +11917,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     responsiveProfile,
     playbackError,
     clearPlaybackError,
+    playbackOwnership,
+    devicePlaybackState,
+    takeOverPlaybackHere,
+    releasePlaybackOwnership,
+    shareModalTrack,
+    shareModalCanvasUrl,
+    openShareTrack,
+    closeShareModal,
     togglePlay,
     playTrack,
     playTrackList,
@@ -10903,6 +11969,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     savedAlbums,
     playlists,
     playlistUsage,
+    playlistSortPrefs,
+    getPlaylistSortPreference,
+    setPlaylistSortPreference,
     recordPlaylistPlay,
     lastPlaylistContext,
     setLastPlaylistContext,

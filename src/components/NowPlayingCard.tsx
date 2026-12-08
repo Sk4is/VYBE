@@ -1,4 +1,4 @@
-import { Disc3, Heart, Minus, Pause, Play, Plus, Search } from 'lucide-react';
+import { Disc3, Heart, Minus, Pause, Play, Plus, Search, Share2 } from 'lucide-react';
 import { useEffect, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
@@ -19,6 +19,7 @@ export function NowPlayingCard() {
     getPlaybackTimingSnapshot,
     subscribePlaybackTiming,
     duration,
+    openShareTrack,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -144,18 +145,29 @@ export function NowPlayingCard() {
           </div>
         </div>
 
-        <button
-          type="button"
-          onClick={() => toggleFavoriteTrack(currentTrack.id, currentTrack)}
-          aria-label={liked ? t('common.removeFavorite') : t('common.favorite')}
-          className={`p-2 rounded-xl transition-colors shrink-0 ${
-            liked
-              ? 'text-rose-400 bg-white/10'
-              : 'text-zinc-300 hover:text-white hover:bg-white/10'
-          }`}
-        >
-          <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
-        </button>
+        <div className="flex items-center gap-1 shrink-0">
+          <button
+            type="button"
+            onClick={() => openShareTrack(currentTrack)}
+            aria-label={t('songMenu.shareTrack')}
+            title={t('songMenu.shareTrack')}
+            className="p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+          >
+            <Share2 className="w-4 h-4" />
+          </button>
+          <button
+            type="button"
+            onClick={() => toggleFavoriteTrack(currentTrack.id, currentTrack)}
+            aria-label={liked ? t('common.removeFavorite') : t('common.favorite')}
+            className={`p-2 rounded-xl transition-colors shrink-0 ${
+              liked
+                ? 'text-rose-400 bg-white/10'
+                : 'text-zinc-300 hover:text-white hover:bg-white/10'
+            }`}
+          >
+            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+          </button>
+        </div>
       </div>
 
       {/* Live Hairline Progress & Footer Metadata */}

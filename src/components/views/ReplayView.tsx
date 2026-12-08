@@ -129,6 +129,8 @@ export function ReplayView() {
   const [storiesOpen, setStoriesOpen] = useState(false);
   const [shareOpen, setShareOpen] = useState(false);
   const [selectedHour, setSelectedHour] = useState<number | null>(null);
+  const [hoveredHour, setHoveredHour] = useState<number | null>(null);
+  const [selectedWeekday, setSelectedWeekday] = useState<number | null>(null);
   const [identityExplainOpen, setIdentityExplainOpen] = useState(false);
   const [statsVisible, setStatsVisible] = useState(true);
   const statsGridRef = useRef<HTMLDivElement | null>(null);
@@ -310,6 +312,11 @@ export function ReplayView() {
     return Math.max(1, ...summary.patterns.hourlyMs);
   }, [summary]);
 
+  const hourlyActiveCount = useMemo(() => {
+    if (!summary?.patterns.hourlyMs) return 0;
+    return summary.patterns.hourlyMs.filter((ms) => ms > 0).length;
+  }, [summary]);
+
   const weekdayLabels = useMemo(
     () =>
       language === 'es'
@@ -321,6 +328,11 @@ export function ReplayView() {
   const maxWeekdayMs = useMemo(() => {
     if (!summary?.patterns.weekdayMs?.length) return 1;
     return Math.max(1, ...summary.patterns.weekdayMs);
+  }, [summary?.patterns.weekdayMs]);
+
+  const totalWeekdayMs = useMemo(() => {
+    if (!summary?.patterns.weekdayMs?.length) return 0;
+    return summary.patterns.weekdayMs.reduce((acc, v) => acc + v, 0);
   }, [summary?.patterns.weekdayMs]);
 
   const maxMonthlyMs = useMemo(() => {
@@ -955,161 +967,232 @@ export function ReplayView() {
               </section>
             )}
 
-            {/* Hourly Pattern Chart + Top Genres */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
+            {/* Full-Width Redesigned Hourly Activity Pattern */}
+            <section
+              data-testid="replay-hourly-chart"
+              className="rounded-2xl vybe-glass-subtle p-4 sm:p-6 space-y-4"
+              style={{ borderColor: theme.cardBorderColor }}
+            >
+              {(() => {
+                const activeHour = hoveredHour ?? selectedHour;
+                const activeHourMs =
+                  activeHour !== null ? summary.patterns.hourlyMs[activeHour] || 0 : 0;
+                const peakHour = summary.patterns.peakHour;
+                const peakMs =
+                  peakHour !== null ? summary.patterns.hourlyMs[peakHour] || 0 : 0;
+                return (
+                  <>
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <div className="space-y-0.5">
+                        <h2 className="font-display text-sm sm:text-base font-semibold text-white">
+                          {t('replay.hourlyChartTitle')}
+                        </h2>
+                        <p className="text-[11px] text-zinc-400 font-mono-tabular">
+                          {t('replay.hourlyActiveHours', { count: hourlyActiveCount })}
+                        </p>
+                      </div>
+
+                      <div className="flex flex-wrap items-center gap-2">
+                        {activeHour !== null ? (
+                          <span
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono-tabular font-semibold border border-white/15 bg-white/[0.06]"
+                            style={{ color: theme.accentHex }}
+                          >
+                            <Clock className="w-3.5 h-3.5" />
+                            <span>
+                              {String(activeHour).padStart(2, '0')}:00 –{' '}
+                              {String(activeHour).padStart(2, '0')}:59 ·{' '}
+                              {formatReplayDuration(activeHourMs, t)}
+                            </span>
+                          </span>
+                        ) : (
+                          <span
+                            className="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-mono-tabular font-semibold border border-white/15 bg-white/[0.06]"
+                            style={{ color: theme.accentHex }}
+                          >
+                            <Flame className="w-3.5 h-3.5" />
+                            <span>
+                              {t('replay.hourlyPeakLabel')}: {peakWindowLabel}
+                              {peakHour !== null
+                                ? ` · ${String(peakHour).padStart(2, '0')}:00 (${formatReplayDuration(peakMs, t)})`
+                                : ''}
+                            </span>
+                          </span>
+                        )}
+                      </div>
+                    </div>
+
+                    <div className="relative pt-3">
+                      {/* Reference horizontal guide lines */}
+                      <div
+                        aria-hidden="true"
+                        className="pointer-events-none absolute inset-x-0 top-3 bottom-7 flex flex-col justify-between"
+                      >
+                        <div className="border-t border-dashed border-white/[0.07]" />
+                        <div className="border-t border-dashed border-white/[0.07]" />
+                        <div className="border-t border-white/[0.12]" />
+                      </div>
+
+                      {/* 24-hour bars plot */}
+                      <div
+                        className="relative h-36 sm:h-44 flex items-end gap-1 sm:gap-1.5"
+                        aria-label={t('replay.hourlyChartTitle')}
+                      >
+                        {summary.patterns.hourlyMs.map((ms, hr) => {
+                          const ratio = ms > 0 ? ms / maxHourlyMs : 0;
+                          const heightPct = ms > 0 ? Math.max(9, Math.round(ratio * 100)) : 3;
+                          const isPeak = peakHour === hr && ms > 0;
+                          const isSelected = selectedHour === hr;
+                          const isHovered = hoveredHour === hr;
+                          const isHighlighted = isSelected || isHovered;
+                          return (
+                            <button
+                              key={hr}
+                              type="button"
+                              onClick={() =>
+                                setSelectedHour((cur) => (cur === hr ? null : hr))
+                              }
+                              onMouseEnter={() => setHoveredHour(hr)}
+                              onMouseLeave={() => setHoveredHour(null)}
+                              aria-label={`${String(hr).padStart(2, '0')}:00 · ${formatReplayDuration(ms, t)}`}
+                              title={`${String(hr).padStart(2, '0')}:00 · ${formatReplayDuration(ms, t)}`}
+                              className="group relative flex-1 h-full flex items-end justify-center focus:outline-none"
+                            >
+                              <div
+                                className="w-full max-w-[26px] rounded-t-md transition-[height,transform,filter,opacity] duration-300 group-hover:brightness-115"
+                                style={{
+                                  height: `${heightPct}%`,
+                                  background: isHighlighted
+                                    ? '#FFFFFF'
+                                    : isPeak
+                                      ? theme.accentHex
+                                      : ms > 0
+                                        ? theme.barVerticalGradient
+                                        : 'rgba(255, 255, 255, 0.06)',
+                                  boxShadow:
+                                    isHighlighted || isPeak
+                                      ? `0 0 14px -2px rgba(${theme.accentStr}, 0.55)`
+                                      : undefined,
+                                }}
+                              />
+                            </button>
+                          );
+                        })}
+                      </div>
+
+                      {/* Dedicated Hour Axis Labels separated cleanly below baseline */}
+                      <div className="grid grid-cols-24 gap-1 sm:gap-1.5 pt-2">
+                        {summary.patterns.hourlyMs.map((_, hr) => {
+                          const showLabel = hr % 3 === 0 || hr === 23;
+                          return (
+                            <span
+                              key={`lbl-${hr}`}
+                              className={`text-center text-[9px] sm:text-[10px] font-mono-tabular ${
+                                selectedHour === hr || hoveredHour === hr
+                                  ? 'text-white font-semibold'
+                                  : showLabel
+                                    ? 'text-zinc-400'
+                                    : 'text-transparent select-none'
+                              }`}
+                            >
+                              {showLabel ? String(hr).padStart(2, '0') : '·'}
+                            </span>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  </>
+                );
+              })()}
+            </section>
+
+            {/* Weekday Rhythm + Activity Heatmap */}
+            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4 items-start">
               <div
-                className="lg:col-span-8 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                data-testid="replay-weekday-card"
+                className="lg:col-span-5 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
                 style={{ borderColor: theme.cardBorderColor }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
                   <h2 className="font-display text-sm font-semibold text-white">
-                    {t('replay.hourlyChartTitle')}
+                    {t('replay.weekdayChartTitle')}
                   </h2>
-                  <span
-                    className="text-[11px] font-medium flex items-center gap-1 font-mono-tabular"
-                    style={{ color: theme.accentHex }}
-                  >
-                    <Flame className="w-3.5 h-3.5" />
-                    {selectedHour !== null
-                      ? `${String(selectedHour).padStart(2, '0')}:00 · ${formatReplayDuration(
-                          summary.patterns.hourlyMs[selectedHour] || 0,
-                          t
-                        )}`
-                      : `${peakWindowLabel}${
-                          summary.patterns.peakHour !== null
-                            ? ` · ${String(summary.patterns.peakHour).padStart(2, '0')}:00`
-                            : ''
-                        }`}
-                  </span>
-                </div>
-
-                <div
-                  className="h-32 flex items-end gap-1 pt-2"
-                  aria-label={t('replay.hourlyChartTitle')}
-                >
-                  {summary.patterns.hourlyMs.map((ms, hr) => {
-                    const pct = ms > 0 ? Math.max(8, Math.round((ms / maxHourlyMs) * 100)) : 4;
-                    const isPeak = summary.patterns.peakHour === hr;
-                    const isSelected = selectedHour === hr;
+                  {(() => {
+                    const wdSeries = summary.patterns.weekdayMs || new Array(7).fill(0);
+                    let focusIdx = selectedWeekday;
+                    if (focusIdx === null) {
+                      let bestIdx = 0;
+                      for (let i = 1; i < wdSeries.length; i += 1) {
+                        if (wdSeries[i] > wdSeries[bestIdx]) bestIdx = i;
+                      }
+                      focusIdx = wdSeries[bestIdx] > 0 ? bestIdx : null;
+                    }
+                    if (focusIdx === null) return null;
+                    const wdMs = wdSeries[focusIdx] || 0;
+                    const wdPct =
+                      totalWeekdayMs > 0 ? Math.round((wdMs / totalWeekdayMs) * 100) : 0;
                     return (
-                      <button
-                        key={hr}
-                        type="button"
-                        onClick={() => setSelectedHour((cur) => (cur === hr ? null : hr))}
-                        className="flex-1 h-full flex flex-col items-center justify-end gap-1 group focus:outline-none"
-                        title={`${String(hr).padStart(2, '0')}:00 · ${formatReplayDuration(ms, t)}`}
+                      <span
+                        className="text-[11px] font-mono-tabular"
+                        style={{ color: theme.accentHex }}
                       >
-                        <div
-                          className="w-full rounded-t-md transition-all"
-                          style={{
-                            height: `${pct}%`,
-                            backgroundColor: isSelected
-                              ? '#FFFFFF'
-                              : isPeak
-                                ? theme.accentHex
-                                : ms > 0
-                                  ? `rgba(${theme.primaryStr}, 0.72)`
-                                  : 'rgba(255, 255, 255, 0.06)',
-                          }}
-                        />
-                        {hr % 4 === 0 && (
-                          <span className="text-[9px] font-mono-tabular text-zinc-500">
-                            {String(hr).padStart(2, '0')}
-                          </span>
-                        )}
-                      </button>
+                        {weekdayLabels[focusIdx]} · {formatReplayDuration(wdMs, t)} (
+                        {t('replay.dayShare', { pct: wdPct })})
+                      </span>
                     );
-                  })}
+                  })()}
                 </div>
-              </div>
 
-              <div
-                className="lg:col-span-4 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
-                style={{ borderColor: theme.cardBorderColor }}
-              >
-                <h2 className="font-display text-sm font-semibold text-white">
-                  {t('replay.topGenresTitle')}
-                </h2>
-                {summary.topGenres.length === 0 ? (
-                  <p className="text-xs text-zinc-400 leading-relaxed">
-                    {t('replay.genresEmptyNote')}
-                  </p>
-                ) : (
-                  <div className="space-y-2.5">
-                    {summary.topGenres.slice(0, 5).map((g) => {
-                      const pct = Math.max(
-                        12,
-                        Math.round(
-                          (g.listenedMs / Math.max(1, summary.topGenres[0].listenedMs)) *
-                            100
-                        )
-                      );
+                <div className="pt-1">
+                  <div className="h-32 flex items-end gap-2 border-b border-white/10 pb-0.5">
+                    {(summary.patterns.weekdayMs || new Array(7).fill(0)).map((ms, idx) => {
+                      const pct =
+                        ms > 0 ? Math.max(10, Math.round((ms / maxWeekdayMs) * 100)) : 5;
+                      const activeDay = selectedWeekday === idx;
                       return (
-                        <div key={g.genre} className="space-y-1">
-                          <div className="flex justify-between text-xs">
-                            <span className="text-zinc-200 capitalize truncate">
-                              {g.genre}
-                            </span>
-                            <span className="text-zinc-400 font-mono-tabular">
-                              {formatReplayDuration(g.listenedMs, t)}
-                            </span>
-                          </div>
-                          <div className="h-1.5 rounded-full bg-white/[0.07] overflow-hidden">
-                            <div
-                              className="h-full rounded-full transition-[width] duration-700"
-                              style={{
-                                width: `${pct}%`,
-                                background: theme.barGradient,
-                              }}
-                            />
-                          </div>
-                        </div>
+                        <button
+                          key={weekdayLabels[idx]}
+                          type="button"
+                          onClick={() =>
+                            setSelectedWeekday((cur) => (cur === idx ? null : idx))
+                          }
+                          aria-label={`${weekdayLabels[idx]} · ${formatReplayDuration(ms, t)}`}
+                          title={`${weekdayLabels[idx]} · ${formatReplayDuration(ms, t)}`}
+                          className="flex-1 h-full flex flex-col items-center justify-end focus:outline-none group"
+                        >
+                          <div
+                            className="w-full rounded-t-lg transition-all group-hover:brightness-115"
+                            style={{
+                              height: `${pct}%`,
+                              background: activeDay
+                                ? '#FFFFFF'
+                                : ms > 0
+                                  ? theme.barVerticalGradient
+                                  : 'rgba(255, 255, 255, 0.06)',
+                            }}
+                          />
+                        </button>
                       );
                     })}
                   </div>
-                )}
-              </div>
-            </div>
-
-            {/* Weekday Rhythm + Activity Heatmap */}
-            <div className="grid grid-cols-1 lg:grid-cols-12 gap-4">
-              <div
-                className="lg:col-span-5 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
-                style={{ borderColor: theme.cardBorderColor }}
-              >
-                <h2 className="font-display text-sm font-semibold text-white">
-                  {t('replay.weekdayChartTitle')}
-                </h2>
-                <div className="h-28 flex items-end gap-2 pt-2">
-                  {(summary.patterns.weekdayMs || new Array(7).fill(0)).map((ms, idx) => {
-                    const pct = ms > 0 ? Math.max(10, Math.round((ms / maxWeekdayMs) * 100)) : 6;
-                    return (
-                      <div
-                        key={weekdayLabels[idx]}
-                        className="flex-1 h-full flex flex-col items-center justify-end gap-1.5"
-                        title={`${weekdayLabels[idx]} · ${formatReplayDuration(ms, t)}`}
+                  <div className="grid grid-cols-7 gap-2 pt-2">
+                    {weekdayLabels.map((lbl, idx) => (
+                      <span
+                        key={lbl}
+                        className={`text-center text-[10px] font-medium ${
+                          selectedWeekday === idx ? 'text-white font-semibold' : 'text-zinc-400'
+                        }`}
                       >
-                        <div
-                          className="w-full rounded-t-lg transition-all"
-                          style={{
-                            height: `${pct}%`,
-                            background:
-                              ms > 0
-                                ? theme.barVerticalGradient
-                                : 'rgba(255, 255, 255, 0.06)',
-                          }}
-                        />
-                        <span className="text-[10px] font-medium text-zinc-400">
-                          {weekdayLabels[idx]}
-                        </span>
-                      </div>
-                    );
-                  })}
+                        {lbl}
+                      </span>
+                    ))}
+                  </div>
                 </div>
               </div>
 
               <div
-                className="lg:col-span-7 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
+                data-testid="replay-heatmap-card"
+                className="lg:col-span-7 rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3 min-w-0"
                 style={{ borderColor: theme.cardBorderColor }}
               >
                 <div className="flex flex-wrap items-center justify-between gap-2">
@@ -1130,7 +1213,10 @@ export function ReplayView() {
                   </span>
                 </div>
 
-                <div className="grid grid-cols-16 gap-1 overflow-x-auto pb-1">
+                <div
+                  className="grid gap-[3px] sm:gap-1 w-full"
+                  style={{ gridTemplateColumns: 'repeat(16, minmax(0, 1fr))' }}
+                >
                   {heatmapGrid.cells.map((cell) => {
                     const ratio = cell.listenedMs / heatmapGrid.maxMs;
                     const bgColor =
@@ -1150,7 +1236,7 @@ export function ReplayView() {
                         onClick={() => setSelectedHeatmapDay(cell)}
                         title={`${cell.dayKey} · ${formatReplayDuration(cell.listenedMs, t)}`}
                         aria-label={`${cell.dayKey} · ${formatReplayDuration(cell.listenedMs, t)}`}
-                        className="aspect-square w-full min-w-[10px] rounded-[3px] transition-transform hover:scale-125"
+                        className="aspect-square w-full rounded-[3px] transition-transform hover:scale-125"
                         style={{ backgroundColor: bgColor }}
                       />
                     );

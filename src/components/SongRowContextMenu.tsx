@@ -9,6 +9,7 @@ import {
   MoreVertical,
   Play,
   Plus,
+  Share2,
   Trash2,
   UserRound,
   X,
@@ -47,6 +48,7 @@ export function SongRowContextMenu({
     navigateTo,
     showQueueNotice,
     setMenuInteracting,
+    openShareTrack,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -315,6 +317,18 @@ export function SongRowContextMenu({
               <span>{t('songMenu.viewArtist')}</span>
             </button>
           )}
+
+          <button
+            type="button"
+            onClick={() => {
+              closeMenu();
+              openShareTrack(track);
+            }}
+            className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-[#F8F7FF] hover:bg-[#4A3BD1]/25 transition-colors text-left"
+          >
+            <Share2 className="w-3.5 h-3.5 text-[#B9AEFF] shrink-0" />
+            <span>{t('songMenu.shareTrack')}</span>
+          </button>
 
           {onRemoveFromPlaylist && (
             <div className="pt-1 mt-1 border-t border-[#B9AEFF]/12">
