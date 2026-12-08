@@ -36,6 +36,7 @@ import {
   getFallbackShareColors,
   ShareColorOption,
 } from '../../utils/artworkPalette';
+import { formatCompactCount } from '../../utils/musicHubData';
 import { ArtworkImage } from '../ArtworkImage';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
@@ -58,7 +59,7 @@ export function ArtistProfileView() {
     settings,
     activePalette,
   } = useVybe();
-  const { t, formatNumber } = useTranslation();
+  const { t, locale, formatNumber } = useTranslation();
 
   const targetArtistId =
     selectedArtistId?.trim() ||
@@ -113,15 +114,9 @@ export function ArtistProfileView() {
 
   const formatFollowers = (count: number | null): string | null => {
     if (count === null || !Number.isFinite(count) || count <= 0) return null;
-    if (count >= 1_000_000) {
-      const compact = `${(count / 1_000_000).toFixed(1).replace(/\.0$/, '')}M`;
-      return t('common.followersCount', { count: compact });
-    }
-    if (count >= 1_000) {
-      const compact = `${(count / 1_000).toFixed(1).replace(/\.0$/, '')}K`;
-      return t('common.followersCount', { count: compact });
-    }
-    return t('common.followersCount', { count: formatNumber(count) });
+    return t('common.followersCount', {
+      count: formatCompactCount(count, locale),
+    });
   };
 
   const translatePrimaryType = (type: SpotifyAlbumSummary['primaryType']) => {
@@ -561,15 +556,6 @@ export function ArtistProfileView() {
 
   const isSearchingArtist = artistSearchInput.trim().length > 0;
   const followersLabel = profile ? formatFollowers(profile.followers) : null;
-  const monthlyListenersLabel = profile
-    ? typeof profile.monthlyListeners === 'number' &&
-      Number.isFinite(profile.monthlyListeners) &&
-      profile.monthlyListeners > 0
-      ? t('artist.monthlyListenersCount', {
-          count: formatNumber(profile.monthlyListeners),
-        })
-      : t('artist.monthlyListenersUnavailable')
-    : null;
 
   return (
     <motion.div
@@ -733,11 +719,9 @@ export function ArtistProfileView() {
                   {profile.name}
                 </h1>
 
-                {(monthlyListenersLabel || followersLabel) && (
+                {followersLabel && (
                   <p className="mt-1.5 text-sm text-zinc-300 tabular-nums">
-                    {[monthlyListenersLabel, followersLabel]
-                      .filter(Boolean)
-                      .join(' · ')}
+                    {followersLabel}
                   </p>
                 )}
 

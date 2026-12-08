@@ -938,8 +938,6 @@ export const EN_TRANSLATIONS = {
   'hub.albumQueued': 'Queued',
   'hub.openAlbum': 'Open album',
   'hub.followersCount': '{count} followers',
-  'hub.monthlyListenersCount': '{count} monthly listeners',
-  'hub.monthlyListenersUnavailable': 'Monthly listeners unavailable',
   'hub.localArtistNote': 'Local audio library',
   'hub.noAlbumTracks': 'Play a Spotify album track to explore its full tracklist.',
   'hub.upNextEmpty': 'Your queue is clear. Play or queue tracks to build what comes next.',
@@ -1619,13 +1617,11 @@ export const EN_TRANSLATIONS = {
   'mobileShare.cardSaved': 'Card image saved',
   'mobileShare.exportError': 'Could not generate share image.',
 
-  // Session, Playlist Search & Verified Artist Stats
+  // Session & Playlist Search
   'auth.restoringSession': 'Restoring session...',
   'playlist.searchInPlaylist': 'Search in this playlist...',
   'playlist.searchMatchCount': '{count} of {total} songs',
   'playlist.noSearchMatches': 'No songs matching “{query}” in this playlist.',
-  'artist.monthlyListenersCount': '{count} monthly listeners',
-  'artist.monthlyListenersUnavailable': 'Monthly listeners unavailable',
 
   // Navigation & Player Modes (Cinema, Replay, Moods, Rooms)
   'nav.cinema': 'Cinema',
@@ -2862,8 +2858,6 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'hub.albumQueued': 'En cola',
   'hub.openAlbum': 'Ver álbum',
   'hub.followersCount': '{count} seguidores',
-  'hub.monthlyListenersCount': '{count} oyentes mensuales',
-  'hub.monthlyListenersUnavailable': 'Oyentes mensuales no disponibles',
   'hub.localArtistNote': 'Biblioteca de audio local',
   'hub.noAlbumTracks': 'Reproduce una canción de Spotify para explorar todo el álbum.',
   'hub.upNextEmpty': 'La cola está vacía. Reproduce o añade canciones para ver qué sigue.',
@@ -3546,13 +3540,11 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'mobileShare.cardSaved': 'Tarjeta guardada',
   'mobileShare.exportError': 'No se pudo generar la imagen para compartir.',
 
-  // Session, Playlist Search & Verified Artist Stats
+  // Sesión y búsqueda en playlists
   'auth.restoringSession': 'Restaurando sesión...',
   'playlist.searchInPlaylist': 'Buscar en esta playlist...',
   'playlist.searchMatchCount': '{count} de {total} canciones',
   'playlist.noSearchMatches': 'No hay canciones que coincidan con “{query}” en esta playlist.',
-  'artist.monthlyListenersCount': '{count} oyentes mensuales',
-  'artist.monthlyListenersUnavailable': 'Oyentes mensuales no disponibles',
 
   // Navegación y modos del reproductor (Cine, Replay, Estados de ánimo, Salas)
   'nav.cinema': 'Cine',

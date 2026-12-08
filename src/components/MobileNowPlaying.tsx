@@ -48,6 +48,7 @@ import {
   SpotifyArtistProfileData,
   Track,
 } from '../types/music';
+import { formatCompactCount } from '../utils/musicHubData';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 import { LyricsEngine } from './LyricsEngine';
@@ -156,7 +157,7 @@ export function MobileNowPlaying() {
     openShareTrack,
     closeShareModal,
   } = useVybe();
-  const { t } = useTranslation();
+  const { t, locale } = useTranslation();
 
   const [controlsHidden, setControlsHidden] = useState(false);
   const [scrolledDown, setScrolledDown] = useState(false);
@@ -1289,30 +1290,34 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     </div>
 
                     <div className="p-4 space-y-3">
-                      <p
-                        className="text-xs leading-relaxed"
-                        style={{ color: 'var(--music-text-secondary)' }}
-                      >
-                        {[
-                          typeof artistProfile.monthlyListeners === 'number' &&
-                          Number.isFinite(artistProfile.monthlyListeners) &&
-                          artistProfile.monthlyListeners > 0
-                            ? t('artist.monthlyListenersCount', {
-                                count: artistProfile.monthlyListeners.toLocaleString(),
-                              })
-                            : t('artist.monthlyListenersUnavailable'),
-                          artistProfile.followers !== null
+                      {(() => {
+                        const followersText =
+                          typeof artistProfile.followers === 'number' &&
+                          Number.isFinite(artistProfile.followers) &&
+                          artistProfile.followers > 0
                             ? t('mobilePlayer.followersCount', {
-                                count: artistProfile.followers.toLocaleString(),
+                                count: formatCompactCount(
+                                  artistProfile.followers,
+                                  locale
+                                ),
                               })
-                            : null,
+                            : null;
+                        const genresText =
                           artistProfile.genres.length > 0
                             ? artistProfile.genres.slice(0, 3).join(' · ')
-                            : null,
-                        ]
+                            : null;
+                        const summary = [followersText, genresText]
                           .filter(Boolean)
-                          .join(' · ')}
-                      </p>
+                          .join(' · ');
+                        return summary ? (
+                          <p
+                            className="text-xs leading-relaxed"
+                            style={{ color: 'var(--music-text-secondary)' }}
+                          >
+                            {summary}
+                          </p>
+                        ) : null;
+                      })()}
 
                       <button
                         type="button"

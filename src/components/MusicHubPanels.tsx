@@ -1003,36 +1003,18 @@ export function MusicHubPanels() {
                           <p className="text-[11px] text-zinc-400 truncate mt-0.5">
                             {t('hub.localArtistNote')}
                           </p>
-                        ) : (
-                          <div className="text-[11px] text-zinc-300/85 tabular-nums space-y-0.5 mt-0.5">
-                            {typeof artistProfile?.monthlyListeners === 'number' &&
-                            Number.isFinite(artistProfile.monthlyListeners) &&
-                            artistProfile.monthlyListeners > 0 ? (
-                              <p className="truncate text-zinc-200">
-                                {t('hub.monthlyListenersCount', {
-                                  count: formatCompactCount(
-                                    artistProfile.monthlyListeners,
-                                    locale
-                                  ),
-                                })}
-                              </p>
-                            ) : (
-                              <p className="truncate text-zinc-400">
-                                {t('hub.monthlyListenersUnavailable')}
-                              </p>
-                            )}
-                            {typeof artistProfile?.followers === 'number' && (
-                              <p className="truncate text-zinc-400">
-                                {t('hub.followersCount', {
-                                  count: formatCompactCount(
-                                    artistProfile.followers,
-                                    locale
-                                  ),
-                                })}
-                              </p>
-                            )}
-                          </div>
-                        )}
+                        ) : typeof artistProfile?.followers === 'number' &&
+                          Number.isFinite(artistProfile.followers) &&
+                          artistProfile.followers > 0 ? (
+                          <p className="text-[11px] text-zinc-300/85 tabular-nums truncate mt-0.5">
+                            {t('hub.followersCount', {
+                              count: formatCompactCount(
+                                artistProfile.followers,
+                                locale
+                              ),
+                            })}
+                          </p>
+                        ) : null}
                       </div>
                     </div>
 

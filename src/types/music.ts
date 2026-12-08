@@ -291,7 +291,6 @@ export interface SpotifyArtistSummary {
   artwork: string;
   genres: string[];
   followers: number | null;
-  monthlyListeners?: number | null;
   externalUrl: string | null;
 }
 

@@ -32,7 +32,6 @@ import {
 } from './server/moods.ts';
 import { registerReplayRoutes, sanitizeGenres } from './server/replay.ts';
 import { fetchProxiedImage } from './server/imageProxy.ts';
-import { lookupVerifiedSpotifyMonthlyListeners } from './server/monthlyListeners.ts';
 import { attachPlaybackSyncWebSocketServer } from './server/playbackSync.ts';
 import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
 import {
@@ -4083,28 +4082,21 @@ async function createServer() {
         };
       });
 
-      const [isFollowing, monthlyStats] = await Promise.all([
-        (async (): Promise<boolean | null> => {
-          if (!scopeSet.has('user-follow-read')) return null;
-          try {
-            const followCheck = await fetchSpotifyWithAuth<boolean[]>(
-              req,
-              `https://api.spotify.com/v1/me/following/contains?type=artist&ids=${encodeURIComponent(spotifyArtistId)}`
-            );
-            return Array.isArray(followCheck) ? Boolean(followCheck[0]) : null;
-          } catch {
-            return null;
-          }
-        })(),
-        lookupVerifiedSpotifyMonthlyListeners(spotifyArtistId).catch(() => ({
-          monthlyListeners: null,
-          source: null,
-        })),
-      ]);
+      const isFollowing = await (async (): Promise<boolean | null> => {
+        if (!scopeSet.has('user-follow-read')) return null;
+        try {
+          const followCheck = await fetchSpotifyWithAuth<boolean[]>(
+            req,
+            `https://api.spotify.com/v1/me/following/contains?type=artist&ids=${encodeURIComponent(spotifyArtistId)}`
+          );
+          return Array.isArray(followCheck) ? Boolean(followCheck[0]) : null;
+        } catch {
+          return null;
+        }
+      })();
 
       res.json({
         ...profileCore,
-        monthlyListeners: monthlyStats.monthlyListeners,
         isFollowing,
         followSupported,
       });

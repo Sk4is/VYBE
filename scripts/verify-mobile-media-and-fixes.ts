@@ -14,11 +14,8 @@ import {
   computeValidPositionState,
   getMediaSessionCapabilities,
 } from '../src/services/mediaSessionService';
-import {
-  lookupVerifiedSpotifyMonthlyListeners,
-  parsePositiveIntCount,
-  resetMonthlyListenersCacheForTests,
-} from '../server/monthlyListeners';
+import { formatCompactCount } from '../src/utils/musicHubData';
+import { translate } from '../src/i18n/translations';
 
 function makeTrack(
   id: string,
@@ -162,70 +159,44 @@ function testContextMenuAndMobileDragGuardsInSource() {
   );
 }
 
-async function testMonthlyListenersResolutionAndHonestFallback() {
-  resetMonthlyListenersCacheForTests();
-  assert.equal(parsePositiveIntCount('14,250,000'), 14250000);
-  assert.equal(parsePositiveIntCount(0), null);
-  assert.equal(parsePositiveIntCount(-5), null);
+function testArtistFollowersOnlyAndLanguageFormatting() {
+  // 1. Spanish & English compact follower formatting matches requested locale conventions
+  const esFormatted = translate('es', 'common.followersCount', {
+    count: formatCompactCount(5_400_000, 'es-ES'),
+  }).replace(/\u00a0/g, ' ');
+  assert.equal(esFormatted, '5,4 M seguidores');
 
-  // 1. Without configured credentials -> must return null (NEVER fabricate or substitute followers)
-  const unconfigured = await lookupVerifiedSpotifyMonthlyListeners('1234567890abcd', {
-    env: {},
-    bypassCache: true,
+  const enFormatted = translate('en', 'common.followersCount', {
+    count: formatCompactCount(5_400_000, 'en-US'),
   });
-  assert.equal(unconfigured.monthlyListeners, null);
-  assert.equal(unconfigured.source, null);
+  assert.equal(enFormatted, '5.4M followers');
 
-  // 2. With valid custom/provider endpoint -> caches verified positive integer
-  let callCount = 0;
-  const mockFetch = (async () => {
-    callCount += 1;
-    return new Response(JSON.stringify({ monthlyListeners: 18420911 }), {
-      status: 200,
-      headers: { 'Content-Type': 'application/json' },
-    });
-  }) as unknown as typeof fetch;
+  // 2. Legacy monthly-listeners service module must be removed
+  assert.equal(
+    fs.existsSync(path.resolve(process.cwd(), 'server/monthlyListeners.ts')),
+    false,
+    'server/monthlyListeners.ts should be removed'
+  );
 
-  const first = await lookupVerifiedSpotifyMonthlyListeners('4NHQUGzhtTLFvgF5SZesLK', {
-    env: { VYBE_MONTHLY_LISTENERS_LOOKUP_URL: 'https://stats.example.com/artist' },
-    fetchImpl: mockFetch,
-  });
-  assert.equal(first.monthlyListeners, 18420911);
-  assert.equal(first.source, 'custom');
-
-  // Cached hit should avoid extra network request
-  const second = await lookupVerifiedSpotifyMonthlyListeners('4NHQUGzhtTLFvgF5SZesLK', {
-    env: { VYBE_MONTHLY_LISTENERS_LOOKUP_URL: 'https://stats.example.com/artist' },
-    fetchImpl: mockFetch,
-  });
-  assert.equal(second.monthlyListeners, 18420911);
-  assert.equal(callCount, 1);
-
-  // 3. Rate limit 429 cooldown returns null gracefully without throwing
-  resetMonthlyListenersCacheForTests();
-  let limitedCalls = 0;
-  const rateLimitedFetch = (async () => {
-    limitedCalls += 1;
-    return new Response('Too Many Requests', { status: 429 });
-  }) as unknown as typeof fetch;
-
-  const limited = await lookupVerifiedSpotifyMonthlyListeners('3TVXtAsR1Inumwj472S9r4', {
-    env: { SONGSTATS_API_KEY: 'test-key' },
-    fetchImpl: rateLimitedFetch,
-  });
-  assert.equal(limited.monthlyListeners, null);
-  assert.equal(limitedCalls, 1);
-
-  // UI check: ArtistProfileView & MusicHubPanels & MobileNowPlaying reference monthlyListenersUnavailable
+  // 3. Artist profile & hub & mobile views + server must not reference monthlyListeners
   for (const rel of [
+    'server.ts',
+    'src/types/music.ts',
+    'src/i18n/translations.ts',
     'src/components/views/ArtistProfileView.tsx',
     'src/components/MusicHubPanels.tsx',
     'src/components/MobileNowPlaying.tsx',
   ]) {
     const content = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
-    assert.ok(
-      content.includes('monthlyListenersUnavailable'),
-      `${rel} must render honest fallback key when monthlyListeners is unavailable`
+    assert.equal(
+      content.includes('monthlyListeners'),
+      false,
+      `${rel} must not contain monthlyListeners references`
+    );
+    assert.equal(
+      content.toLowerCase().includes('oyentes mensuales'),
+      false,
+      `${rel} must not contain "Oyentes mensuales" copy`
     );
   }
 }
@@ -346,10 +317,10 @@ async function runAll() {
   testDuplicateTrackOccurrencesInPlaylist();
   testSortedPlaylistSelectionAlignment();
   testContextMenuAndMobileDragGuardsInSource();
-  await testMonthlyListenersResolutionAndHonestFallback();
+  testArtistFollowersOnlyAndLanguageFormatting();
   testMobileDrawerDarkerGlassScopedOnlyToMobileSidebar();
   testMediaSessionMetadataCapabilitiesAndArtworkSafety();
-  console.log('ALL MOBILE TRACK SELECTION, MONTHLY LISTENERS, DRAWER & MEDIA SESSION CHECKS PASSED');
+  console.log('ALL MOBILE TRACK SELECTION, FOLLOWERS-ONLY, DRAWER & MEDIA SESSION CHECKS PASSED');
 }
 
 void runAll();
