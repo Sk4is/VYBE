@@ -41,6 +41,8 @@ export async function getUserStateSummary(userId: string) {
     rawLyricsOverrides: row?.lyricsOverridesJson ?? null,
     rawMetadataOverrides: row?.metadataOverridesJson ?? null,
     rawTrackCache: row?.trackCacheJson ?? null,
+    rawPlaybackQueue: row?.playbackQueueJson ?? null,
+    stateVersion: Number(row?.stateVersion ?? 0),
     updatedAt: row?.updatedAt ?? 0,
   };
 }
@@ -168,6 +170,15 @@ function validateSettingsPayload(raw: unknown):
   ) {
     return { ok: false, message: 'Invalid language preference in settings.' };
   }
+  if (
+    candidate.customLayouts !== undefined &&
+    !Array.isArray(candidate.customLayouts)
+  ) {
+    return {
+      ok: false,
+      message: 'Custom layouts in settings must be an array.',
+    };
+  }
   let serialized: string;
   try {
     serialized = JSON.stringify(candidate);
@@ -178,6 +189,184 @@ function validateSettingsPayload(raw: unknown):
     return {
       ok: false,
       message: 'Settings payload exceeds the maximum allowed size.',
+    };
+  }
+  return { ok: true, provided: true, json: serialized };
+}
+
+const MAX_PLAYBACK_QUEUE_JSON_BYTES = 512 * 1024;
+
+function validatePlaybackQueuePayload(raw: unknown):
+  | { ok: true; provided: false }
+  | { ok: true; provided: true; json: string | null }
+  | { ok: false; message: string } {
+  if (raw === undefined) {
+    return { ok: true, provided: false };
+  }
+  if (raw === null) {
+    return { ok: true, provided: true, json: null };
+  }
+  if (typeof raw !== 'object' || Array.isArray(raw)) {
+    return { ok: false, message: 'Playback queue payload must be a JSON object.' };
+  }
+
+  const obj = raw as Record<string, unknown>;
+  const now = Date.now();
+
+  const rawManual = Array.isArray(obj.manualQueue) ? obj.manualQueue : [];
+  const manualQueue: Array<{
+    uid: string;
+    trackId: string;
+    addedAt: number;
+  }> = [];
+  const seenUids = new Set<string>();
+  for (const item of rawManual) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const rec = item as Record<string, unknown>;
+    if (rec.syncedRemote === true) continue;
+    const uid = typeof rec.uid === 'string' ? rec.uid.trim() : '';
+    const trackId = typeof rec.trackId === 'string' ? rec.trackId.trim() : '';
+    if (!uid || uid.length > 160 || !trackId || trackId.length > 160) continue;
+    if (seenUids.has(uid)) continue;
+    seenUids.add(uid);
+    const addedAt =
+      typeof rec.addedAt === 'number' && Number.isFinite(rec.addedAt) && rec.addedAt >= 0
+        ? Math.floor(rec.addedAt)
+        : now;
+    manualQueue.push({ uid, trackId, addedAt });
+    if (manualQueue.length >= 500) break;
+  }
+
+  const rawQueue = Array.isArray(obj.queue) ? obj.queue : [];
+  const queue: string[] = [];
+  for (const id of rawQueue) {
+    if (typeof id === 'string') {
+      const clean = id.trim();
+      if (clean && clean.length <= 160) {
+        queue.push(clean);
+        if (queue.length >= 1000) break;
+      }
+    }
+  }
+
+  const rawQueueIdx =
+    typeof obj.queueIndex === 'number' && Number.isFinite(obj.queueIndex)
+      ? Math.trunc(obj.queueIndex)
+      : -1;
+  const queueIndex =
+    queue.length === 0
+      ? -1
+      : Math.max(-1, Math.min(rawQueueIdx, queue.length - 1));
+
+  const activeManualUid =
+    typeof obj.activeManualUid === 'string' &&
+    obj.activeManualUid.trim() &&
+    obj.activeManualUid.trim().length <= 160 &&
+    seenUids.has(obj.activeManualUid.trim())
+      ? obj.activeManualUid.trim()
+      : null;
+
+  const activeManualIdxFallback =
+    typeof obj.activeManualIdxFallback === 'number' &&
+    Number.isFinite(obj.activeManualIdxFallback)
+      ? Math.max(0, Math.min(Math.trunc(obj.activeManualIdxFallback), Math.max(0, manualQueue.length - 1)))
+      : 0;
+
+  const currentTrackId =
+    typeof obj.currentTrackId === 'string' &&
+    obj.currentTrackId.trim() &&
+    obj.currentTrackId.trim().length <= 160
+      ? obj.currentTrackId.trim()
+      : null;
+
+  const queueContextLabel =
+    typeof obj.queueContextLabel === 'string' && obj.queueContextLabel.trim()
+      ? obj.queueContextLabel.trim().slice(0, 240)
+      : null;
+
+  const playbackPositionSec =
+    typeof obj.playbackPositionSec === 'number' &&
+    Number.isFinite(obj.playbackPositionSec) &&
+    obj.playbackPositionSec >= 0
+      ? Math.min(86400, Number(obj.playbackPositionSec.toFixed(2)))
+      : 0;
+
+  const shuffle = obj.shuffle === true;
+  const repeat =
+    obj.repeat === 'all' || obj.repeat === 'one' ? obj.repeat : 'off';
+
+  const updatedAt =
+    typeof obj.updatedAt === 'number' && Number.isFinite(obj.updatedAt) && obj.updatedAt > 0
+      ? Math.floor(obj.updatedAt)
+      : now;
+
+  let lastPlaylistContext: Record<string, unknown> | null | undefined = undefined;
+  if (obj.lastPlaylistContext === null) {
+    lastPlaylistContext = null;
+  } else if (
+    obj.lastPlaylistContext &&
+    typeof obj.lastPlaylistContext === 'object' &&
+    !Array.isArray(obj.lastPlaylistContext)
+  ) {
+    const rawCtx = obj.lastPlaylistContext as Record<string, unknown>;
+    const ctxId = typeof rawCtx.id === 'string' ? rawCtx.id.trim() : '';
+    const ctxKind =
+      rawCtx.kind === 'local' ? 'local' : rawCtx.kind === 'spotify' ? 'spotify' : null;
+    if (ctxId && ctxId.length <= 160 && ctxKind) {
+      lastPlaylistContext = {
+        ...rawCtx,
+        kind: ctxKind,
+        id: ctxId,
+        ...(typeof rawCtx.title === 'string' && rawCtx.title.trim()
+          ? { title: rawCtx.title.trim().slice(0, 200) }
+          : {}),
+      };
+    }
+  }
+
+  const homeSurfaceMode =
+    obj.homeSurfaceMode === 'feed' || obj.homeSurfaceMode === 'stage'
+      ? obj.homeSurfaceMode
+      : undefined;
+
+  const isQueueOpen =
+    typeof obj.isQueueOpen === 'boolean' ? obj.isQueueOpen : undefined;
+
+  // Spread original object first so unknown forward-compatible fields survive updates cleanly
+  const sanitized: Record<string, unknown> = {
+    ...obj,
+    manualQueue,
+    queue,
+    queueIndex,
+    activeManualUid,
+    activeManualIdxFallback,
+    currentTrackId,
+    queueContextLabel,
+    playbackPositionSec,
+    shuffle,
+    repeat,
+    updatedAt,
+  };
+  if (lastPlaylistContext !== undefined) {
+    sanitized.lastPlaylistContext = lastPlaylistContext;
+  }
+  if (homeSurfaceMode !== undefined) {
+    sanitized.homeSurfaceMode = homeSurfaceMode;
+  }
+  if (isQueueOpen !== undefined) {
+    sanitized.isQueueOpen = isQueueOpen;
+  }
+
+  let serialized: string;
+  try {
+    serialized = JSON.stringify(sanitized);
+  } catch {
+    return { ok: false, message: 'Playback queue payload could not be serialized.' };
+  }
+  if (!serialized || Buffer.byteLength(serialized, 'utf8') > MAX_PLAYBACK_QUEUE_JSON_BYTES) {
+    return {
+      ok: false,
+      message: 'Playback queue payload exceeds the maximum allowed size.',
     };
   }
   return { ok: true, provided: true, json: serialized };
@@ -237,7 +426,8 @@ export function registerUserDataRoutes(
             row.savedAlbumsJson ||
             row.playlistsJson ||
             row.lyricsOverridesJson ||
-            row.metadataOverridesJson)) ||
+            row.metadataOverridesJson ||
+            row.playbackQueueJson)) ||
           Object.keys(playlistUsageMap).length > 0
       );
 
@@ -256,7 +446,12 @@ export function registerUserDataRoutes(
           {}
         ),
         trackCache: parseJsonSafe<Record<string, unknown>>(row?.trackCacheJson, {}),
+        playbackQueue: parseJsonSafe<Record<string, unknown> | null>(
+          row?.playbackQueueJson,
+          null
+        ),
         playlistUsage: playlistUsageMap,
+        stateVersion: Number(row?.stateVersion ?? 0),
         updatedAt: row?.updatedAt ?? 0,
       });
     } catch (err) {
@@ -295,6 +490,8 @@ export function registerUserDataRoutes(
         lyricsOverrides?: unknown;
         metadataOverrides?: unknown;
         trackCache?: unknown;
+        playbackQueue?: unknown;
+        expectedStateVersion?: unknown;
         clientWriteSeq?: unknown;
       };
 
@@ -303,6 +500,15 @@ export function registerUserDataRoutes(
         res.status(400).json({
           error: 'VALIDATION_ERROR',
           message: settingsValidation.message,
+        });
+        return;
+      }
+
+      const queueValidation = validatePlaybackQueuePayload(body.playbackQueue);
+      if (!queueValidation.ok) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: queueValidation.message,
         });
         return;
       }
@@ -329,15 +535,34 @@ export function registerUserDataRoutes(
         return;
       }
 
+      const expectedStateVersion =
+        typeof body.expectedStateVersion === 'number' &&
+        Number.isFinite(body.expectedStateVersion) &&
+        body.expectedStateVersion >= 0
+          ? Math.trunc(body.expectedStateVersion)
+          : null;
+
       try {
         const now = Date.now();
-        await db.transaction(async (tx) => {
+        const txOutcome = await db.transaction(async (tx) => {
           const existingRows = await tx
             .select()
             .from(userState)
             .where(eq(userState.userId, authUser.id))
             .limit(1);
           const existing = existingRows[0];
+          const currentVersion = Number(existing?.stateVersion ?? 0);
+
+          if (
+            expectedStateVersion !== null &&
+            existing &&
+            expectedStateVersion < currentVersion
+          ) {
+            return {
+              conflict: true as const,
+              currentStateVersion: currentVersion,
+            };
+          }
 
           const settingsJson = settingsValidation.provided
             ? settingsValidation.json
@@ -367,14 +592,23 @@ export function registerUserDataRoutes(
             ? JSON.stringify(metaOv)
             : existing?.metadataOverridesJson ?? null;
 
-          const trackCache = sanitizePlainRecord(body.trackCache, 400);
-          const trackCacheJson = trackCache
-            ? JSON.stringify(trackCache)
+          const incomingTrackCache = sanitizePlainRecord(body.trackCache, 600);
+          const mergedTrackCache = incomingTrackCache
+            ? (() => {
+                // Keep caller's pruned trackCache and preserve existing cached entries referenced if still present
+                const entries = Object.entries(incomingTrackCache).slice(0, 600);
+                return JSON.stringify(Object.fromEntries(entries));
+              })()
             : existing?.trackCacheJson ?? null;
 
-          await tx
-            .insert(userState)
-            .values({
+          const playbackQueueJson = queueValidation.provided
+            ? queueValidation.json
+            : existing?.playbackQueueJson ?? null;
+
+          const nextVersion = currentVersion + 1;
+
+          if (!existing) {
+            await tx.insert(userState).values({
               userId: authUser.id,
               settingsJson,
               favoritesJson,
@@ -382,27 +616,67 @@ export function registerUserDataRoutes(
               playlistsJson,
               lyricsOverridesJson,
               metadataOverridesJson,
-              trackCacheJson,
+              trackCacheJson: mergedTrackCache,
+              playbackQueueJson,
+              stateVersion: nextVersion,
               updatedAt: now,
-            })
-            .onConflictDoUpdate({
-              target: userState.userId,
-              set: {
+            });
+          } else {
+            const updatedRows = await tx
+              .update(userState)
+              .set({
                 settingsJson,
                 favoritesJson,
                 savedAlbumsJson,
                 playlistsJson,
                 lyricsOverridesJson,
                 metadataOverridesJson,
-                trackCacheJson,
+                trackCacheJson: mergedTrackCache,
+                playbackQueueJson,
+                stateVersion: nextVersion,
                 updatedAt: now,
-              },
-            });
+              })
+              .where(
+                and(
+                  eq(userState.userId, authUser.id),
+                  eq(userState.stateVersion, currentVersion)
+                )
+              )
+              .returning({ stateVersion: userState.stateVersion });
+
+            if (updatedRows.length === 0) {
+              return {
+                conflict: true as const,
+                currentStateVersion: currentVersion,
+              };
+            }
+          }
+
+          return {
+            conflict: false as const,
+            stateVersion: nextVersion,
+          };
         });
+
+        if (txOutcome.conflict) {
+          res.status(409).json({
+            error: 'STALE_STATE_WRITE',
+            message: 'A newer saved state already exists on the server.',
+            currentStateVersion: txOutcome.currentStateVersion,
+            serverUpdatedAt: now,
+            clientWriteSeq:
+              typeof body.clientWriteSeq === 'number' &&
+              Number.isFinite(body.clientWriteSeq)
+                ? body.clientWriteSeq
+                : undefined,
+          });
+          return;
+        }
 
         res.json({
           ok: true,
           updatedAt: now,
+          stateVersion: txOutcome.stateVersion,
           clientWriteSeq:
             typeof body.clientWriteSeq === 'number' &&
             Number.isFinite(body.clientWriteSeq)
@@ -446,6 +720,7 @@ export function registerUserDataRoutes(
         lyricsOverrides?: unknown;
         metadataOverrides?: unknown;
         trackCache?: unknown;
+        playbackQueue?: unknown;
         includeSettings?: boolean;
       };
 
@@ -456,6 +731,18 @@ export function registerUserDataRoutes(
         res.status(400).json({
           error: 'VALIDATION_ERROR',
           message: settingsValidation.message,
+        });
+        return;
+      }
+
+      const queueValidation =
+        body.playbackQueue !== undefined
+          ? validatePlaybackQueuePayload(body.playbackQueue)
+          : ({ ok: true, provided: false } as const);
+      if (!queueValidation.ok) {
+        res.status(400).json({
+          error: 'VALIDATION_ERROR',
+          message: queueValidation.message,
         });
         return;
       }
@@ -528,6 +815,10 @@ export function registerUserDataRoutes(
           const settingsJson = settingsValidation.provided
             ? settingsValidation.json
             : existing?.settingsJson ?? null;
+          const playbackQueueJson =
+            existing?.playbackQueueJson ??
+            (queueValidation.provided ? queueValidation.json : null);
+          const nextVersion = Number(existing?.stateVersion ?? 0) + 1;
 
           await tx
             .insert(userState)
@@ -540,6 +831,8 @@ export function registerUserDataRoutes(
               lyricsOverridesJson: JSON.stringify(mergedLyricsOv),
               metadataOverridesJson: JSON.stringify(mergedMetaOv),
               trackCacheJson: JSON.stringify(mergedCache),
+              playbackQueueJson,
+              stateVersion: nextVersion,
               updatedAt: now,
             })
             .onConflictDoUpdate({
@@ -552,6 +845,8 @@ export function registerUserDataRoutes(
                 lyricsOverridesJson: JSON.stringify(mergedLyricsOv),
                 metadataOverridesJson: JSON.stringify(mergedMetaOv),
                 trackCacheJson: JSON.stringify(mergedCache),
+                playbackQueueJson,
+                stateVersion: nextVersion,
                 updatedAt: now,
               },
             });
@@ -564,6 +859,8 @@ export function registerUserDataRoutes(
             mergedLyricsOv,
             mergedMetaOv,
             mergedCache,
+            playbackQueueJson: existing?.playbackQueueJson ?? null,
+            stateVersion: nextVersion,
           };
         });
 
@@ -576,6 +873,8 @@ export function registerUserDataRoutes(
           lyricsOverrides: result.mergedLyricsOv,
           metadataOverrides: result.mergedMetaOv,
           trackCache: result.mergedCache,
+          playbackQueue: parseJsonSafe(result.playbackQueueJson, null),
+          stateVersion: result.stateVersion,
           updatedAt: now,
         });
       } catch (err) {

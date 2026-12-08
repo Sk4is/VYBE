@@ -30,7 +30,7 @@ export function AuthorizedHtml5VideoBackground() {
   return (
     <div
       data-authorized-video-bg={showFullscreenVideoBg ? 'active' : 'hidden'}
-      className={`fixed inset-0 z-[1] pointer-events-none select-none overflow-hidden transition-opacity duration-500 ${
+      className={`fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh] z-[1] pointer-events-none select-none overflow-hidden transition-opacity duration-500 ${
         showFullscreenVideoBg ? 'opacity-100' : 'opacity-0'
       }`}
       aria-hidden={!showFullscreenVideoBg}

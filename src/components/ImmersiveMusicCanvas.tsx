@@ -659,13 +659,25 @@ export function ImmersiveMusicCanvas({
     return () => window.removeEventListener('pointermove', onMove);
   }, [motionEnabled, previewMode, isOccluded]);
 
-  // Ref to wake up suspended rAF loop immediately when occlusion clears
+  // Ref to wake up suspended rAF loop or sync canvas dimensions on mode/fullscreen transitions
   const resumeLoopRef = useRef<(() => void) | null>(null);
+  const resizeNowRef = useRef<(() => void) | null>(null);
   useEffect(() => {
     if (!isOccluded) {
       resumeLoopRef.current?.();
     }
   }, [isOccluded]);
+
+  useEffect(() => {
+    if (!isVisualizerActive) return;
+    resizeNowRef.current?.();
+    const raf = requestAnimationFrame(() => resizeNowRef.current?.());
+    const settleTimer = window.setTimeout(() => resizeNowRef.current?.(), 540);
+    return () => {
+      cancelAnimationFrame(raf);
+      window.clearTimeout(settleTimer);
+    };
+  }, [isVisualizerActive, isCinemaMode, isCanvasLyricsMode, settings.visualMode, isMobileViewport]);
 
   useEffect(() => {
     if (!isVisualizerActive) return;
@@ -724,15 +736,21 @@ export function ImmersiveMusicCanvas({
         ctx.setTransform(dpr, 0, 0, dpr, 0, 0);
       };
 
+      resizeNowRef.current = resize2d;
       resize2d();
       const ro =
         typeof ResizeObserver !== 'undefined'
           ? new ResizeObserver(() => resize2d())
           : null;
       ro?.observe(container);
+      if (!previewMode && typeof document !== 'undefined') {
+        ro?.observe(document.documentElement);
+      }
       window.addEventListener('resize', resize2d);
       window.addEventListener('orientationchange', resize2d);
       window.visualViewport?.addEventListener('resize', resize2d);
+      document.addEventListener('fullscreenchange', resize2d);
+      document.addEventListener('webkitfullscreenchange', resize2d);
 
       const draw2d = (now: number) => {
         raf = 0;
@@ -878,11 +896,14 @@ export function ImmersiveMusicCanvas({
       return () => {
         disposed = true;
         resumeLoopRef.current = null;
+        resizeNowRef.current = null;
         if (raf) cancelAnimationFrame(raf);
         ro?.disconnect();
         window.removeEventListener('resize', resize2d);
         window.removeEventListener('orientationchange', resize2d);
         window.visualViewport?.removeEventListener('resize', resize2d);
+        document.removeEventListener('fullscreenchange', resize2d);
+        document.removeEventListener('webkitfullscreenchange', resize2d);
         document.removeEventListener('visibilitychange', start2dLoop);
       };
     }
@@ -984,15 +1005,21 @@ export function ImmersiveMusicCanvas({
       gl.viewport(0, 0, w, h);
     };
 
+    resizeNowRef.current = applyResize;
     applyResize();
     const ro =
       typeof ResizeObserver !== 'undefined'
         ? new ResizeObserver(() => applyResize())
         : null;
     ro?.observe(container);
+    if (!previewMode && typeof document !== 'undefined') {
+      ro?.observe(document.documentElement);
+    }
     window.addEventListener('resize', applyResize);
     window.addEventListener('orientationchange', applyResize);
     window.visualViewport?.addEventListener('resize', applyResize);
+    document.addEventListener('fullscreenchange', applyResize);
+    document.addEventListener('webkitfullscreenchange', applyResize);
 
     let rafId = 0;
     let disposed = false;
@@ -1275,11 +1302,14 @@ export function ImmersiveMusicCanvas({
     return () => {
       disposed = true;
       resumeLoopRef.current = null;
+      resizeNowRef.current = null;
       if (rafId) cancelAnimationFrame(rafId);
       ro?.disconnect();
       window.removeEventListener('resize', applyResize);
       window.removeEventListener('orientationchange', applyResize);
       window.visualViewport?.removeEventListener('resize', applyResize);
+      document.removeEventListener('fullscreenchange', applyResize);
+      document.removeEventListener('webkitfullscreenchange', applyResize);
       document.removeEventListener('visibilitychange', handleVisibility);
       canvas.removeEventListener('webglcontextlost', handleContextLost);
       canvas.removeEventListener('webglcontextrestored', handleContextRestored);
@@ -1303,7 +1333,9 @@ export function ImmersiveMusicCanvas({
     return (
       <div
         data-testid="static-artwork-backdrop"
-        className={`${previewMode ? 'absolute' : 'fixed'} inset-0 z-0 overflow-hidden bg-[#040509] pointer-events-none select-none`}
+        className={`${
+          previewMode ? 'absolute inset-0' : 'fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh]'
+        } z-0 overflow-hidden bg-[#040509] pointer-events-none select-none`}
         aria-hidden="true"
       >
         {staticArtworkSrc && (
@@ -1328,7 +1360,9 @@ export function ImmersiveMusicCanvas({
   if (!isVisualizerActive) {
     return (
       <div
-        className={`${previewMode ? 'absolute' : 'fixed'} inset-0 z-0 bg-[#040509] pointer-events-none select-none`}
+        className={`${
+          previewMode ? 'absolute inset-0' : 'fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh]'
+        } z-0 bg-[#040509] pointer-events-none select-none`}
         aria-hidden="true"
       />
     );
@@ -1346,7 +1380,9 @@ export function ImmersiveMusicCanvas({
       data-testid={previewMode ? 'visualizer-preview-stage' : 'visualizer-stage'}
       data-visualizer-presentation={visConfig.presentation}
       data-visualizer-suspended={isOccluded ? 'true' : 'false'}
-      className={`${previewMode ? 'absolute' : 'fixed'} inset-0 z-0 overflow-hidden bg-[#040509] pointer-events-none select-none flex items-center justify-center transition-all duration-500`}
+      className={`${
+        previewMode ? 'absolute inset-0' : 'fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh]'
+      } z-0 overflow-hidden bg-[#040509] pointer-events-none select-none flex items-center justify-center`}
       style={
         !previewMode && isCenteredMode
           ? {
@@ -1370,8 +1406,10 @@ export function ImmersiveMusicCanvas({
 
       <div
         ref={containerRef}
-        className={`relative overflow-hidden transition-all duration-500 ${
-          isCenteredMode ? 'aspect-square shrink-0' : 'w-full h-full'
+        className={`relative overflow-hidden ${
+          isCenteredMode
+            ? 'aspect-square shrink-0 transition-all duration-500'
+            : 'w-full h-full'
         }`}
         style={
           isCenteredMode
@@ -1396,7 +1434,11 @@ export function ImmersiveMusicCanvas({
           className="absolute inset-0 w-full h-full block transition-[filter] duration-300"
           style={
             applyCssBlur
-              ? { filter: `blur(${visConfig.blurPx}px) scale(1.06)` }
+              ? {
+                  filter: `blur(${visConfig.blurPx}px)`,
+                  transform: 'scale(1.06)',
+                  transformOrigin: 'center center',
+                }
               : undefined
           }
         />

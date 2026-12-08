@@ -204,7 +204,10 @@ export function isHttpsRequest(req: Request): boolean {
     .split(',')[0]
     .trim()
     .toLowerCase();
-  return req.secure || fwdProto === 'https';
+  const fwdSsl = String(req.headers['x-forwarded-ssl'] || '')
+    .trim()
+    .toLowerCase();
+  return req.secure || fwdProto === 'https' || fwdSsl === 'on';
 }
 
 export function parseCookieHeader(req: Request): Record<string, string> {
@@ -259,8 +262,11 @@ export function buildAuthCookie(
 ): string {
   const encoded = encodeURIComponent(token);
   if (isHttpsRequest(req)) {
-    const usePartitioned =
-      options?.forcePartitioned ?? isCrossSiteIframeRequest(req);
+    // Same-origin fetch() calls inside an embedded cross-site iframe (such as AI Studio Preview)
+    // send sec-fetch-dest: empty and sec-fetch-site: same-origin, so Partitioned must not be
+    // gated on sec-fetch-* headers. SameSite=None; Secure; Partitioned works in both iframes
+    // and top-level HTTPS contexts.
+    const usePartitioned = options?.forcePartitioned ?? true;
     if (usePartitioned) {
       return `${SESSION_COOKIE_NAME}=${encoded}; Path=/; HttpOnly; Secure; SameSite=None; Partitioned; Max-Age=${maxAgeSec}`;
     }
@@ -279,7 +285,32 @@ export function clearAuthCookies(req: Request, res: Response): void {
       'Set-Cookie',
       buildAuthCookie('', req, 0, { forcePartitioned: true })
     );
+    res.append(
+      'Set-Cookie',
+      `${SESSION_COOKIE_NAME}=; Path=/; HttpOnly; Secure; SameSite=None; Max-Age=0`
+    );
   }
+}
+
+export function setAuthSessionCookie(
+  token: string,
+  req: Request,
+  res: Response,
+  maxAgeSec: number
+): void {
+  // If the client already carried an older unpartitioned SameSite=Lax cookie on HTTPS,
+  // expire that legacy variant before writing the Partitioned session cookie so top-level
+  // tabs do not retain duplicate vybe_sid cookies.
+  if (
+    isHttpsRequest(req) &&
+    parseCookieValuesByName(req, SESSION_COOKIE_NAME).length > 0
+  ) {
+    res.append(
+      'Set-Cookie',
+      buildAuthCookie('', req, 0, { forcePartitioned: false })
+    );
+  }
+  res.append('Set-Cookie', buildAuthCookie(token, req, maxAgeSec));
 }
 
 async function createSessionForUser(
@@ -608,13 +639,11 @@ export function registerAuthAndAccountRoutes(
         return;
       }
       if (sessionInfo.refreshed && sessionInfo.rawToken) {
-        res.setHeader(
-          'Set-Cookie',
-          buildAuthCookie(
-            sessionInfo.rawToken,
-            req,
-            Math.floor(SESSION_TTL_MS / 1000)
-          )
+        setAuthSessionCookie(
+          sessionInfo.rawToken,
+          req,
+          res,
+          Math.floor(SESSION_TTL_MS / 1000)
         );
       }
       res.json({ authenticated: true, user: sessionInfo.user });
@@ -1142,10 +1171,7 @@ export function registerAuthAndAccountRoutes(
         }
 
         const { token } = await createSessionForUser(userRow.id);
-        res.setHeader(
-          'Set-Cookie',
-          buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-        );
+        setAuthSessionCookie(token, req, res, Math.floor(SESSION_TTL_MS / 1000));
         clearLegacySpotifyCookie(req, res);
         res.json({
           authenticated: true,
@@ -1242,10 +1268,7 @@ export function registerAuthAndAccountRoutes(
 
         const finalUser = linkedUser || userRow;
         const { token } = await createSessionForUser(finalUser.id);
-        res.setHeader(
-          'Set-Cookie',
-          buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-        );
+        setAuthSessionCookie(token, req, res, Math.floor(SESSION_TTL_MS / 1000));
         clearLegacySpotifyCookie(req, res);
         res.json({
           authenticated: true,
@@ -1362,10 +1385,7 @@ export function registerAuthAndAccountRoutes(
       });
 
       const { token } = await createSessionForUser(userId);
-      res.setHeader(
-        'Set-Cookie',
-        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-      );
+      setAuthSessionCookie(token, req, res, Math.floor(SESSION_TTL_MS / 1000));
       clearLegacySpotifyCookie(req, res);
 
       res.status(201).json({
@@ -1452,10 +1472,7 @@ export function registerAuthAndAccountRoutes(
       }
 
       const { token } = await createSessionForUser(row.id);
-      res.setHeader(
-        'Set-Cookie',
-        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-      );
+      setAuthSessionCookie(token, req, res, Math.floor(SESSION_TTL_MS / 1000));
       clearLegacySpotifyCookie(req, res);
 
       res.json({
@@ -1731,10 +1748,7 @@ export function registerAuthAndAccountRoutes(
       });
 
       const { token } = await createSessionForUser(targetUser.id);
-      res.setHeader(
-        'Set-Cookie',
-        buildAuthCookie(token, req, Math.floor(SESSION_TTL_MS / 1000))
-      );
+      setAuthSessionCookie(token, req, res, Math.floor(SESSION_TTL_MS / 1000));
 
       res.json({
         ok: true,
@@ -2158,6 +2172,7 @@ export function registerAuthAndAccountRoutes(
           playlists: parseJsonSafe(dataSummary.rawPlaylists, []),
           lyricsOverrides: parseJsonSafe(dataSummary.rawLyricsOverrides, {}),
           metadataOverrides: parseJsonSafe(dataSummary.rawMetadataOverrides, {}),
+          playbackQueue: parseJsonSafe(dataSummary.rawPlaybackQueue, null),
           playlistUsage: playlistUsageMap,
           moodPreferences: moodPrefs,
         },

@@ -1,4 +1,5 @@
 import {
+  AlertCircle,
   ArrowUpToLine,
   Check,
   ChevronDown,
@@ -18,6 +19,7 @@ import {
   Radio,
   Repeat,
   Search,
+  SkipForward,
   Sparkles,
   Trash2,
   User,
@@ -138,6 +140,13 @@ interface ContextMenuTarget {
   onPlayNow?: () => void;
 }
 
+function isQueueTrackUnavailable(track: Track): boolean {
+  return (
+    track.isPlayable === false ||
+    (track.sourceType === 'local' && !track.audioUrl && !track.videoUrl)
+  );
+}
+
 function formatArtistNames(track: Track): string {
   if (
     track.featuredArtists &&
@@ -171,6 +180,7 @@ export function QueuePanel({
     playQueueIndex,
     playManualQueueItem,
     togglePlay,
+    nextTrack,
     playNext,
     addToQueue,
     removeManualQueueItem,
@@ -904,59 +914,94 @@ export function QueuePanel({
         {activeMode === 'queue' && (
           <>
             {/* Now Playing Card */}
-            {currentTrack && (
-              <div className="space-y-1">
-                <p className="px-1.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
-                  {t('queue.nowPlaying')}
-                </p>
-                <div
-                  onClick={togglePlay}
-                  className="group flex items-center gap-2.5 px-2.5 py-2 rounded-2xl cursor-pointer ring-1 ring-white/15 transition-all min-w-0"
-                  style={{
-                    background:
-                      'linear-gradient(135deg, rgba(var(--vybe-primary), 0.22) 0%, rgba(var(--vybe-secondary), 0.16) 100%)',
-                  }}
-                >
-                  <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-zinc-900">
-                    <ArtworkImage
-                      src={currentTrack.artwork}
-                      alt={currentTrack.title}
-                      className="w-full h-full object-cover"
-                    />
-                    <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
-                      {isPlaying ? (
-                        <Pause className="w-3.5 h-3.5 text-white fill-white" />
-                      ) : (
-                        <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
-                      )}
-                    </div>
-                  </div>
-                  <div className="min-w-0 flex-1">
-                    <p className="text-xs font-semibold text-white truncate">
-                      {currentTrack.title}
-                    </p>
-                    <p className="text-[11px] text-zinc-200/80 truncate">
-                      {formatArtistNames(currentTrack)}
-                    </p>
-                  </div>
-                  <button
-                    type="button"
-                    onClick={(e) =>
-                      openTrackMenu(e, {
-                        key: `now-${currentTrack.id}`,
-                        kind: 'track',
-                        track: currentTrack,
-                        onPlayNow: togglePlay,
-                      })
-                    }
-                    aria-label={`${t('queue.itemActions')}: ${currentTrack.title}`}
-                    className="p-1.5 rounded-lg text-zinc-200/85 hover:text-white hover:bg-white/15 transition-colors shrink-0"
+            {currentTrack && (() => {
+              const currentUnavailable = isQueueTrackUnavailable(currentTrack);
+              const unavailableTooltip =
+                currentTrack.sourceType === 'local'
+                  ? t('queue.localReattachHint')
+                  : t('playback.errTrackUnplayable', { title: currentTrack.title });
+              return (
+                <div className="space-y-1">
+                  <p className="px-1.5 pt-0.5 text-[10px] font-semibold uppercase tracking-wider text-zinc-400">
+                    {t('queue.nowPlaying')}
+                  </p>
+                  <div
+                    onClick={togglePlay}
+                    className={`group flex items-center gap-2.5 px-2.5 py-2 rounded-2xl cursor-pointer ring-1 transition-all min-w-0 ${
+                      currentUnavailable ? 'ring-amber-400/35' : 'ring-white/15'
+                    }`}
+                    style={{
+                      background:
+                        'linear-gradient(135deg, rgba(var(--vybe-primary), 0.22) 0%, rgba(var(--vybe-secondary), 0.16) 100%)',
+                    }}
                   >
-                    <MoreHorizontal className="w-3.5 h-3.5" />
-                  </button>
+                    <div className="relative w-10 h-10 rounded-xl overflow-hidden shrink-0 bg-zinc-900">
+                      <ArtworkImage
+                        src={currentTrack.artwork}
+                        alt={currentTrack.title}
+                        className={`w-full h-full object-cover ${currentUnavailable ? 'opacity-65' : ''}`}
+                      />
+                      <div className="absolute inset-0 bg-black/40 flex items-center justify-center">
+                        {currentUnavailable ? (
+                          <AlertCircle className="w-4 h-4 text-amber-300" />
+                        ) : isPlaying ? (
+                          <Pause className="w-3.5 h-3.5 text-white fill-white" />
+                        ) : (
+                          <Play className="w-3.5 h-3.5 text-white fill-white ml-0.5" />
+                        )}
+                      </div>
+                    </div>
+                    <div className="min-w-0 flex-1">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {currentTrack.title}
+                        </p>
+                        {currentUnavailable && (
+                          <span
+                            title={unavailableTooltip}
+                            className="inline-flex items-center gap-0.5 px-1.5 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/35 text-[9px] font-semibold text-amber-200 shrink-0"
+                          >
+                            {t('queue.unavailableBadge')}
+                          </span>
+                        )}
+                      </div>
+                      <p className="text-[11px] text-zinc-200/80 truncate">
+                        {currentUnavailable ? unavailableTooltip : formatArtistNames(currentTrack)}
+                      </p>
+                    </div>
+                    {currentUnavailable && totalUpcomingCount > 0 && (
+                      <button
+                        type="button"
+                        onClick={(e) => {
+                          e.stopPropagation();
+                          nextTrack();
+                        }}
+                        title={t('queue.skipToNext')}
+                        aria-label={t('queue.skipToNext')}
+                        className="p-1.5 rounded-lg text-amber-200 hover:text-white hover:bg-white/15 transition-colors shrink-0"
+                      >
+                        <SkipForward className="w-3.5 h-3.5" />
+                      </button>
+                    )}
+                    <button
+                      type="button"
+                      onClick={(e) =>
+                        openTrackMenu(e, {
+                          key: `now-${currentTrack.id}`,
+                          kind: 'track',
+                          track: currentTrack,
+                          onPlayNow: togglePlay,
+                        })
+                      }
+                      aria-label={`${t('queue.itemActions')}: ${currentTrack.title}`}
+                      className="p-1.5 rounded-lg text-zinc-200/85 hover:text-white hover:bg-white/15 transition-colors shrink-0"
+                    >
+                      <MoreHorizontal className="w-3.5 h-3.5" />
+                    </button>
+                  </div>
                 </div>
-              </div>
-            )}
+              );
+            })()}
 
             {/* Section 1: Manually Queued Tracks (Never Auto-Polluted) */}
             <div className="space-y-1">
@@ -1047,6 +1092,11 @@ export function QueuePanel({
                 ) : (
                   manualEntries.map(({ item, manualIdx, track }) => {
                     const isRemote = Boolean(item.syncedRemote);
+                    const isUnavailable = isQueueTrackUnavailable(track);
+                    const unavailableTitle =
+                      track.sourceType === 'local'
+                        ? t('queue.localReattachHint')
+                        : t('playback.errTrackUnplayable', { title: track.title });
                     const isDragging = dragManualIdx === manualIdx;
                     const isDragOver =
                       dragOverManualIdx === manualIdx &&
@@ -1105,6 +1155,8 @@ export function QueuePanel({
                             : undefined
                         }
                         className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-all min-w-0 ${
+                          isUnavailable ? 'opacity-75' : ''
+                        } ${
                           isDragging
                             ? 'opacity-45 bg-white/10'
                             : isDragOver
@@ -1138,16 +1190,20 @@ export function QueuePanel({
                           <ArtworkImage
                             src={track.artwork}
                             alt={track.title}
-                            className="w-full h-full object-cover"
+                            className={`w-full h-full object-cover ${isUnavailable ? 'opacity-65' : ''}`}
                           />
                           <div
                             className={`absolute inset-0 flex items-center justify-center bg-black/45 transition-opacity ${
-                              isLoopActive
+                              isUnavailable
                                 ? 'opacity-100'
-                                : 'opacity-0 group-hover:opacity-100'
+                                : isLoopActive
+                                  ? 'opacity-100'
+                                  : 'opacity-0 group-hover:opacity-100'
                             }`}
                           >
-                            {isLoopActive && isPlaying ? (
+                            {isUnavailable ? (
+                              <AlertCircle className="w-3.5 h-3.5 text-amber-300" />
+                            ) : isLoopActive && isPlaying ? (
                               <Pause className="w-3 h-3 text-white fill-white" />
                             ) : (
                               <Play className="w-3 h-3 text-white fill-white ml-0.5" />
@@ -1156,16 +1212,26 @@ export function QueuePanel({
                         </div>
 
                         <div className="flex-1 min-w-0">
-                          <p
-                            className="text-xs font-medium text-white truncate"
-                            style={
-                              isLoopActive
-                                ? { color: 'var(--music-accent)' }
-                                : undefined
-                            }
-                          >
-                            {track.title}
-                          </p>
+                          <div className="flex items-center gap-1.5 min-w-0">
+                            <p
+                              className="text-xs font-medium text-white truncate"
+                              style={
+                                isLoopActive
+                                  ? { color: 'var(--music-accent)' }
+                                  : undefined
+                              }
+                            >
+                              {track.title}
+                            </p>
+                            {isUnavailable && (
+                              <span
+                                title={unavailableTitle}
+                                className="inline-flex items-center px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-[9px] font-medium text-amber-200 shrink-0"
+                              >
+                                {t('queue.unavailableBadge')}
+                              </span>
+                            )}
+                          </div>
                           <p className="text-[11px] text-zinc-200/75 truncate">
                             {formatArtistNames(track)}
                           </p>
@@ -1229,12 +1295,19 @@ export function QueuePanel({
                   const menuOpen = menuTarget?.key === menuKey;
                   const isFirst = queueIdx <= minMovableContextIdx;
                   const isLast = offsetIdx === upcomingEntries.length - 1;
+                  const isUnavailable = isQueueTrackUnavailable(track);
+                  const unavailableTitle =
+                    track.sourceType === 'local'
+                      ? t('queue.localReattachHint')
+                      : t('playback.errTrackUnplayable', { title: track.title });
 
                   return (
                     <div
                       key={`${track.id}-${queueIdx}`}
                       onClick={() => playQueueIndex(queueIdx)}
                       className={`group flex items-center gap-2 px-2 py-1.5 rounded-xl cursor-pointer transition-colors min-w-0 ${
+                        isUnavailable ? 'opacity-75' : ''
+                      } ${
                         menuOpen
                           ? 'bg-white/12 ring-1 ring-white/20'
                           : 'hover:bg-white/[0.08]'
@@ -1244,17 +1317,37 @@ export function QueuePanel({
                         <ArtworkImage
                           src={track.artwork}
                           alt={track.title}
-                          className="w-full h-full object-cover"
+                          className={`w-full h-full object-cover ${isUnavailable ? 'opacity-65' : ''}`}
                         />
-                        <div className="absolute inset-0 flex items-center justify-center bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity">
-                          <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+                        <div
+                          className={`absolute inset-0 flex items-center justify-center bg-black/45 transition-opacity ${
+                            isUnavailable
+                              ? 'opacity-100'
+                              : 'opacity-0 group-hover:opacity-100'
+                          }`}
+                        >
+                          {isUnavailable ? (
+                            <AlertCircle className="w-3.5 h-3.5 text-amber-300" />
+                          ) : (
+                            <Play className="w-3 h-3 text-white fill-white ml-0.5" />
+                          )}
                         </div>
                       </div>
 
                       <div className="flex-1 min-w-0">
-                        <p className="text-xs font-medium text-white/95 truncate">
-                          {track.title}
-                        </p>
+                        <div className="flex items-center gap-1.5 min-w-0">
+                          <p className="text-xs font-medium text-white/95 truncate">
+                            {track.title}
+                          </p>
+                          {isUnavailable && (
+                            <span
+                              title={unavailableTitle}
+                              className="inline-flex items-center px-1 py-0.5 rounded bg-amber-500/20 border border-amber-400/30 text-[9px] font-medium text-amber-200 shrink-0"
+                            >
+                              {t('queue.unavailableBadge')}
+                            </span>
+                          )}
+                        </div>
                         <p className="text-[11px] text-zinc-200/75 truncate">
                           {formatArtistNames(track)}
                         </p>
@@ -2120,7 +2213,7 @@ export function QueuePanel({
               </div>
             </div>
 
-            {menuTarget.onPlayNow && (
+            {menuTarget.onPlayNow && !isQueueTrackUnavailable(menuTarget.track) && (
               <button
                 type="button"
                 role="menuitem"
@@ -2134,6 +2227,16 @@ export function QueuePanel({
                 <Play className="w-3.5 h-3.5 shrink-0" />
                 <span className="truncate">{t('queue.playThisTrack')}</span>
               </button>
+            )}
+            {isQueueTrackUnavailable(menuTarget.track) && (
+              <div className="px-2.5 py-1.5 rounded-xl bg-amber-500/12 border border-amber-400/25 text-[11px] text-amber-200 flex items-start gap-2 mb-1">
+                <AlertCircle className="w-3.5 h-3.5 shrink-0 mt-0.5 text-amber-300" />
+                <span className="leading-snug">
+                  {menuTarget.track.sourceType === 'local'
+                    ? t('queue.localReattachHint')
+                    : t('playback.errTrackUnplayable', { title: menuTarget.track.title })}
+                </span>
+              </div>
             )}
 
             {/* Queue Ordering & Insertion Actions */}

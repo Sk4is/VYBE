@@ -1,12 +1,16 @@
 import {
   AlertTriangle,
+  BookmarkPlus,
   Check,
   Grid,
+  Loader2,
   Move,
+  RefreshCw,
   RotateCcw,
   ShieldAlert,
   SlidersHorizontal,
   Trash2,
+  X,
 } from 'lucide-react';
 import React, { createContext, useCallback, useContext, useMemo, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
@@ -84,6 +88,12 @@ export function LayoutEditorStage({
     resetSelectedModule,
     resetCurrentLayout,
     resetAllLayouts,
+    customLayouts,
+    activeCustomLayoutId,
+    saveCustomLayout,
+    accountSaveStatus,
+    accountSaveError,
+    flushUserDataNow,
     navigateTo,
   } = useVybe();
   const { t, moduleLabel, presetCopy } = useTranslation();
@@ -94,6 +104,14 @@ export function LayoutEditorStage({
     equalSpacingHint: null,
   });
   const [confirmResetAll, setConfirmResetAll] = useState(false);
+  const [saveCustomOpen, setSaveCustomOpen] = useState(false);
+  const [customNameInput, setCustomNameInput] = useState('');
+  const [customSaveBusy, setCustomSaveBusy] = useState(false);
+  const [customSaveFeedback, setCustomSaveFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [doneBusy, setDoneBusy] = useState(false);
 
   const clearGuides = useCallback(() => {
     setGuides({
@@ -340,6 +358,51 @@ export function LayoutEditorStage({
     LAYOUT_PRESETS.find((p) => p.id === settings.layoutPreset) ??
     LAYOUT_PRESETS[0];
   const localizedPreset = presetCopy(activePresetMeta.id);
+  const activeCustomLayout = useMemo(
+    () =>
+      activeCustomLayoutId
+        ? customLayouts.find((item) => item.id === activeCustomLayoutId) ?? null
+        : null,
+    [activeCustomLayoutId, customLayouts]
+  );
+
+  const handleSaveCustomOnStage = async () => {
+    if (customSaveBusy) return;
+    setCustomSaveBusy(true);
+    setCustomSaveFeedback(null);
+    try {
+      const res = await saveCustomLayout(customNameInput);
+      if (!res.ok) {
+        setCustomSaveFeedback({
+          ok: false,
+          text: res.error || t('settings.unsavedSaveError'),
+        });
+        return;
+      }
+      setCustomNameInput('');
+      setSaveCustomOpen(false);
+      setCustomSaveFeedback({
+        ok: true,
+        text: t('layout.customSavedNotice', {
+          name: res.layout?.name || customNameInput.trim(),
+        }),
+      });
+    } finally {
+      setCustomSaveBusy(false);
+    }
+  };
+
+  const handleDoneEditing = async () => {
+    if (doneBusy) return;
+    setDoneBusy(true);
+    setConfirmResetAll(false);
+    try {
+      await flushUserDataNow();
+    } finally {
+      setDoneBusy(false);
+      setIsEditingLayout(false);
+    }
+  };
 
   return (
     <LayoutEditorContext.Provider
@@ -430,6 +493,7 @@ export function LayoutEditorStage({
               <Move className="w-3.5 h-3.5 text-amber-300 shrink-0" />
               <span className="text-xs font-semibold text-white whitespace-nowrap">
                 {t('nav.editLayout')} · {localizedPreset.name}
+                {activeCustomLayout ? ` (${activeCustomLayout.name})` : ''}
               </span>
               {selectedLayoutModule && (
                 <span className="text-[11px] text-zinc-300 whitespace-nowrap">
@@ -437,6 +501,36 @@ export function LayoutEditorStage({
                 </span>
               )}
             </div>
+
+            {accountSaveStatus === 'saving' && (
+              <span
+                role="status"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-white/10 text-[11px] text-zinc-200 whitespace-nowrap"
+              >
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>{t('persistence.statusSaving')}</span>
+              </span>
+            )}
+            {accountSaveStatus === 'saved' && (
+              <span
+                role="status"
+                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-emerald-500/15 border border-emerald-400/30 text-[11px] text-emerald-200 whitespace-nowrap"
+              >
+                <Check className="w-3 h-3" />
+                <span>{t('persistence.statusSaved')}</span>
+              </span>
+            )}
+            {accountSaveStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => void flushUserDataNow()}
+                title={accountSaveError || undefined}
+                className="flex items-center gap-1 px-2 py-0.5 rounded-lg bg-rose-500/20 border border-rose-400/40 text-[11px] font-medium text-rose-100 hover:bg-rose-500/30 whitespace-nowrap"
+              >
+                <RefreshCw className="w-3 h-3" />
+                <span>{t('persistence.retrySave')}</span>
+              </button>
+            )}
 
             {collisionCount > 0 && (
               <div
@@ -537,6 +631,24 @@ export function LayoutEditorStage({
             <button
               type="button"
               onClick={() => {
+                setCustomSaveFeedback(null);
+                setSaveCustomOpen((prev) => !prev);
+              }}
+              aria-expanded={saveCustomOpen}
+              className={`flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] font-medium transition-colors ${
+                saveCustomOpen
+                  ? 'bg-[#4A3BD1]/35 text-white border border-[#7969F5]/60'
+                  : 'text-zinc-200 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <BookmarkPlus className="w-3 h-3" />
+              <span>{t('layout.saveAsCustom')}</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={async () => {
+                await flushUserDataNow();
                 setIsEditingLayout(false);
                 navigateTo('settings');
               }}
@@ -548,15 +660,67 @@ export function LayoutEditorStage({
 
             <button
               type="button"
-              onClick={() => {
-                setConfirmResetAll(false);
-                setIsEditingLayout(false);
-              }}
-              className="flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] font-semibold text-zinc-950 bg-white hover:bg-zinc-200 transition-colors"
+              disabled={doneBusy}
+              onClick={() => void handleDoneEditing()}
+              className="flex items-center gap-1 px-3 py-1 rounded-xl text-[11px] font-semibold text-zinc-950 bg-white hover:bg-zinc-200 disabled:opacity-60 transition-colors"
             >
-              <Check className="w-3.5 h-3.5" />
+              {doneBusy ? (
+                <Loader2 className="w-3.5 h-3.5 animate-spin" />
+              ) : (
+                <Check className="w-3.5 h-3.5" />
+              )}
               <span>{t('layout.doneEditing')}</span>
             </button>
+
+            {saveCustomOpen && (
+              <div className="w-full pt-1.5 mt-0.5 border-t border-white/15 flex flex-wrap items-center justify-center gap-1.5">
+                <input
+                  type="text"
+                  value={customNameInput}
+                  onChange={(e) => setCustomNameInput(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter') {
+                      e.preventDefault();
+                      void handleSaveCustomOnStage();
+                    } else if (e.key === 'Escape') {
+                      setSaveCustomOpen(false);
+                    }
+                  }}
+                  maxLength={80}
+                  placeholder={t('layout.customNamePlaceholder')}
+                  className="min-w-[200px] flex-1 max-w-xs px-2.5 py-1 rounded-lg bg-black/45 border border-white/20 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-[#7969F5]"
+                />
+                <button
+                  type="button"
+                  disabled={customSaveBusy || !customNameInput.trim()}
+                  onClick={() => void handleSaveCustomOnStage()}
+                  className="px-2.5 py-1 rounded-lg bg-[#4A3BD1] hover:bg-[#5E4FE3] disabled:opacity-45 text-white text-[11px] font-semibold transition-colors"
+                >
+                  {customSaveBusy
+                    ? t('persistence.statusSaving')
+                    : t('layout.saveCurrentCustom')}
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setSaveCustomOpen(false)}
+                  aria-label={t('common.close')}
+                  className="p-1 rounded-lg text-zinc-300 hover:text-white hover:bg-white/10"
+                >
+                  <X className="w-3.5 h-3.5" />
+                </button>
+              </div>
+            )}
+
+            {customSaveFeedback && (
+              <div
+                role={customSaveFeedback.ok ? 'status' : 'alert'}
+                className={`w-full text-center text-[11px] pt-0.5 ${
+                  customSaveFeedback.ok ? 'text-emerald-200' : 'text-rose-200'
+                }`}
+              >
+                {customSaveFeedback.text}
+              </div>
+            )}
           </div>
         )}
       </div>

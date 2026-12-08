@@ -302,6 +302,9 @@ export const EN_TRANSLATIONS = {
   'queue.repeatQueue': 'Repeat queue',
   'queue.repeatQueueOn': 'Repeat queue enabled',
   'queue.repeatQueueOff': 'Repeat queue disabled',
+  'queue.unavailableBadge': 'Unavailable',
+  'queue.localReattachHint': 'Local file unavailable after reload — remove or re-add from device',
+  'queue.skipToNext': 'Skip',
 
   // Lyrics Engine
   'lyrics.synced': 'Synced Lyrics',
@@ -561,6 +564,34 @@ export const EN_TRANSLATIONS = {
   'layout.applyPreset': 'Apply Layout',
   'layout.cancelPreview': 'Cancel Preview',
   'layout.inspectFullStage': 'Inspect Full Stage',
+  'layout.saveCustomTitle': 'Saved Custom Layouts',
+  'layout.saveCustomSubtitle':
+    'Save your active panel arrangement, clock, visualizer, and playback bar styling as a reusable preset in your cloud account.',
+  'layout.customNamePlaceholder': 'Custom layout name (e.g. Studio Night)',
+  'layout.saveAsCustom': 'Save Layout As',
+  'layout.saveCurrentCustom': 'Save Current',
+  'layout.updateCustom': 'Overwrite',
+  'layout.renameCustom': 'Rename',
+  'layout.deleteCustom': 'Delete',
+  'layout.noCustomLayouts': 'No custom layouts saved yet.',
+  'layout.customSavedNotice': 'Saved "{name}" to your account.',
+  'layout.customAppliedNotice': 'Applied "{name}" and saved to your account.',
+  'layout.customRenamedNotice': 'Custom layout renamed.',
+  'layout.customDeletedNotice': 'Custom layout deleted.',
+  'layout.customNameRequired': 'Please enter a name for the custom layout.',
+  'layout.customNotFound': 'Custom layout could not be found.',
+  'layout.customBaseLabel': 'Based on {preset}',
+  'persistence.hydrationNotReady':
+    'Waiting for your cloud account data to finish loading before saving.',
+  'persistence.loadFailedRetry':
+    'Could not load your saved cloud account state. Auto-save is paused to protect your data.',
+  'persistence.hydrationErrorBanner':
+    'Cloud sync paused: could not load your saved layouts and queue. Click Retry to sync without overwriting your saved state.',
+  'persistence.retryLoad': 'Retry Sync',
+  'persistence.statusSaving': 'Saving...',
+  'persistence.statusSaved': 'Saved to account',
+  'persistence.statusError': 'Save failed',
+  'persistence.retrySave': 'Retry Save',
 
   'panel.clock': 'Clock',
   'panel.queue': 'Playback Queue',
@@ -1265,6 +1296,8 @@ export const EN_TRANSLATIONS = {
   'auth.errDeleteNetwork': 'Network error deleting account.',
   'playback.errConnectDevices': 'Open Spotify on your desktop or phone once, then refresh Spotify Connect devices.',
   'playback.errTrackUnplayable': '“{title}” is currently unplayable in your Spotify market.',
+  'playback.errLocalFileUnavailable':
+    'Local media file for “{title}” is unavailable after reload. Re-add the file from your device or skip to the next track.',
   'playback.errConnectRequired': 'Connect your Spotify account in Settings to play Spotify tracks.',
   'playback.errPremiumRequired': 'Full Spotify Web Playback requires Spotify Premium, and Spotify did not provide a 30-second preview for this track.',
   'playback.errDrmUnsupported': '{browser} lacks Widevine DRM for embedded Spotify playback. Use Spotify Connect, Open in Spotify, or Google Chrome / Edge.',
@@ -2091,6 +2124,9 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'queue.repeatQueue': 'Repetir cola',
   'queue.repeatQueueOn': 'Repetición de cola activada',
   'queue.repeatQueueOff': 'Repetición de cola desactivada',
+  'queue.unavailableBadge': 'No disponible',
+  'queue.localReattachHint': 'Archivo local no disponible tras recargar — quítalo o vuelve a seleccionarlo',
+  'queue.skipToNext': 'Saltar',
 
   // Lyrics Engine
   'lyrics.synced': 'Letras sincronizadas',
@@ -2350,6 +2386,34 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'layout.applyPreset': 'Aplicar diseño',
   'layout.cancelPreview': 'Cancelar vista previa',
   'layout.inspectFullStage': 'Ver escenario completo',
+  'layout.saveCustomTitle': 'Diseños personalizados guardados',
+  'layout.saveCustomSubtitle':
+    'Guarda tu disposición actual de paneles, reloj, visualizador y barra como un ajuste reutilizable en tu cuenta.',
+  'layout.customNamePlaceholder': 'Nombre del diseño (ej. Estudio Noche)',
+  'layout.saveAsCustom': 'Guardar diseño',
+  'layout.saveCurrentCustom': 'Guardar actual',
+  'layout.updateCustom': 'Sobrescribir',
+  'layout.renameCustom': 'Renombrar',
+  'layout.deleteCustom': 'Eliminar',
+  'layout.noCustomLayouts': 'Aún no tienes diseños personalizados guardados.',
+  'layout.customSavedNotice': '«{name}» guardado en tu cuenta.',
+  'layout.customAppliedNotice': '«{name}» aplicado y guardado en tu cuenta.',
+  'layout.customRenamedNotice': 'Diseño personalizado renombrado.',
+  'layout.customDeletedNotice': 'Diseño personalizado eliminado.',
+  'layout.customNameRequired': 'Introduce un nombre para el diseño personalizado.',
+  'layout.customNotFound': 'No se encontró el diseño personalizado.',
+  'layout.customBaseLabel': 'Basado en {preset}',
+  'persistence.hydrationNotReady':
+    'Esperando a cargar tus datos en la nube antes de guardar.',
+  'persistence.loadFailedRetry':
+    'No se pudo cargar tu estado guardado en la nube. El autoguardado está pausado para proteger tus datos.',
+  'persistence.hydrationErrorBanner':
+    'Sincronización pausada: no pudimos cargar tus diseños y cola guardados. Pulsa Reintentar para sincronizar sin sobrescribir tu cuenta.',
+  'persistence.retryLoad': 'Reintentar',
+  'persistence.statusSaving': 'Guardando...',
+  'persistence.statusSaved': 'Guardado en cuenta',
+  'persistence.statusError': 'Error al guardar',
+  'persistence.retrySave': 'Reintentar guardado',
 
   'panel.clock': 'Reloj',
   'panel.queue': 'Cola de reproducción',
@@ -3067,6 +3131,8 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'auth.errDeleteNetwork': 'Error de red al eliminar la cuenta.',
   'playback.errConnectDevices': 'Abre Spotify en tu ordenador o móvil una vez y actualiza los dispositivos de Spotify Connect.',
   'playback.errTrackUnplayable': '«{title}» no está disponible para reproducir en tu región de Spotify.',
+  'playback.errLocalFileUnavailable':
+    'El archivo local de «{title}» no está disponible tras recargar. Vuelve a seleccionarlo desde tu dispositivo o salta a la siguiente canción.',
   'playback.errConnectRequired': 'Conecta tu cuenta de Spotify en Ajustes para reproducir canciones.',
   'playback.errPremiumRequired': 'La reproducción completa en el navegador requiere Spotify Premium y Spotify no ofreció avance de 30 s para esta pista.',
   'playback.errDrmUnsupported': '{browser} no dispone de Widevine DRM para reproducir Spotify integrado. Usa Spotify Connect, Abrir en Spotify o Chrome / Edge.',

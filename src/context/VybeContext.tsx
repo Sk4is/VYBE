@@ -93,6 +93,8 @@ import {
 } from '../data/layoutPresets';
 import { clearAllPersistentCache } from '../services/persistentCache';
 import {
+  AccountHydrationStatus,
+  AccountSaveStatus,
   Album,
   AppLanguage,
   AppView,
@@ -122,6 +124,7 @@ import {
   MoodAtmosphereOverride,
   MusicSourceFilter,
   PanelGeometry,
+  PersistedPlaybackQueueState,
   PlaybackBarAccentSource,
   PlaybackBarArtworkSize,
   PlaybackBarButtonStyle,
@@ -138,6 +141,7 @@ import {
   QueueNotice,
   RepeatMode,
   RGBTuple,
+  SavedCustomLayout,
   SpotifyAlbumSummary,
   SpotifyCarouselPool,
   SpotifyConnectDevice,
@@ -274,16 +278,20 @@ export function normalizeMobileCanvasLyricsConfig(
       : DEFAULT_MOBILE_CANVAS_LYRICS.position;
 
   return {
+    ...(raw as Record<string, unknown>),
     fontSizeScale,
     lineSpacing,
     animationStyle,
     animationSpeed,
     emphasis,
     position,
-  };
+  } as MobileCanvasLyricsConfig;
 }
 
+const CURRENT_SETTINGS_SCHEMA_VERSION = 2;
+
 const DEFAULT_SETTINGS: VybeSettings = {
+  schemaVersion: CURRENT_SETTINGS_SCHEMA_VERSION,
   language: 'es',
   visualMode: 'normal',
   canvasLayout: 'original',
@@ -292,6 +300,10 @@ const DEFAULT_SETTINGS: VybeSettings = {
   backgroundMode: 'visualizer',
   visibilityMode: 'always',
   layoutPreset: 'cinematic-minimal',
+  activeCustomLayoutId: null,
+  customLayouts: [],
+  snapToGrid: false,
+  preventLayoutOverlap: false,
   layoutsByPreset: {},
   mobileLayoutsByPreset: {},
   clockByPreset: {},
@@ -413,6 +425,7 @@ function normalizePlaybackBarConfig(
       : base.cornerRadius;
 
   return {
+    ...(raw as Record<string, unknown>),
     preset: barPreset,
     transparency: clampNum(raw.transparency, 0, 100, base.transparency),
     glassIntensity: clampNum(raw.glassIntensity, 0, 100, base.glassIntensity),
@@ -430,7 +443,7 @@ function normalizePlaybackBarConfig(
     shadowIntensity: clampNum(raw.shadowIntensity, 0, 100, base.shadowIntensity),
     glowIntensity: clampNum(raw.glowIntensity, 0, 100, base.glowIntensity),
     density,
-  };
+  } as PlaybackBarConfig;
 }
 
 function normalizeVisualizerConfig(
@@ -465,6 +478,7 @@ function normalizeVisualizerConfig(
       : base.reducedMotionMode;
 
   return {
+    ...(raw as Record<string, unknown>),
     enabled: typeof raw.enabled === 'boolean' ? raw.enabled : base.enabled,
     presentation,
     centeredSizePx: clampNum(raw.centeredSizePx, 240, 560, base.centeredSizePx),
@@ -485,7 +499,7 @@ function normalizeVisualizerConfig(
         ? raw.artworkColorAdaptation
         : base.artworkColorAdaptation,
     reducedMotionMode,
-  };
+  } as VisualizerConfig;
 }
 
 function clampVideoWindow(
@@ -548,6 +562,7 @@ function clampVideoWindow(
   );
 
   return {
+    ...(raw && typeof raw === 'object' ? (raw as Record<string, unknown>) : {}),
     xPct,
     yPct,
     widthPx,
@@ -558,7 +573,7 @@ function clampVideoWindow(
     hidden: Boolean(merged.hidden),
     hasCustomPosition: Boolean(merged.hasCustomPosition),
     showSongInfo: merged.showSongInfo !== false,
-  };
+  } as VideoWindowState;
 }
 
 function clampGeometry(
@@ -582,12 +597,120 @@ function clampGeometry(
   const xPct = Math.max(halfW + 0.5, Math.min(99.5 - halfW, rawX));
   const yPct = Math.max(halfH + 6.5, Math.min(99.2 - halfH, rawY));
   return {
+    ...(geom as unknown as Record<string, unknown>),
     xPct: Number(xPct.toFixed(2)),
     yPct: Number(yPct.toFixed(2)),
     wPct: Number(wPct.toFixed(2)),
     hPct: Number(hPct.toFixed(2)),
     visible: geom.visible !== false,
-  };
+  } as PanelGeometry;
+}
+
+function normalizeModuleGeometryMap(
+  rawMap: unknown,
+  isMobile: boolean
+): Partial<Record<LayoutModuleId, PanelGeometry>> {
+  const safeModMap: Partial<Record<LayoutModuleId, PanelGeometry>> = {};
+  if (!rawMap || typeof rawMap !== 'object' || Array.isArray(rawMap)) {
+    return safeModMap;
+  }
+  for (const [modKey, geom] of Object.entries(rawMap)) {
+    if (!geom || typeof geom !== 'object' || Array.isArray(geom)) continue;
+    const g = geom as Record<string, unknown>;
+    if (
+      modKey in MODULE_CONSTRAINTS &&
+      typeof g.xPct === 'number' &&
+      typeof g.yPct === 'number'
+    ) {
+      safeModMap[modKey as LayoutModuleId] = clampGeometry(
+        modKey as LayoutModuleId,
+        g as unknown as PanelGeometry,
+        isMobile
+      );
+    } else {
+      // Preserve unknown future module entries without stripping
+      (safeModMap as Record<string, unknown>)[modKey] = geom;
+    }
+  }
+  return safeModMap;
+}
+
+function normalizeSavedCustomLayouts(rawList: unknown): SavedCustomLayout[] {
+  if (!Array.isArray(rawList)) return [];
+  const out: SavedCustomLayout[] = [];
+  const seenIds = new Set<string>();
+  const now = Date.now();
+  for (const item of rawList) {
+    if (!item || typeof item !== 'object' || Array.isArray(item)) continue;
+    const raw = item as Record<string, unknown>;
+    const id = typeof raw.id === 'string' && raw.id.trim() ? raw.id.trim() : '';
+    const name =
+      typeof raw.name === 'string' && raw.name.trim()
+        ? raw.name.trim().slice(0, 80)
+        : '';
+    if (!id || !name || seenIds.has(id)) continue;
+    seenIds.add(id);
+
+    const rawBase = typeof raw.basePreset === 'string' ? raw.basePreset : '';
+    const basePreset: LayoutPresetId = VALID_LAYOUT_PRESETS.has(
+      rawBase as LayoutPresetId
+    )
+      ? (rawBase as LayoutPresetId)
+      : 'cinematic-minimal';
+
+    const layouts = normalizeModuleGeometryMap(raw.layouts, false);
+    const mobileLayouts = raw.mobileLayouts
+      ? normalizeModuleGeometryMap(raw.mobileLayouts, true)
+      : undefined;
+
+    const clockConfig =
+      raw.clockConfig && typeof raw.clockConfig === 'object'
+        ? {
+            ...createDefaultClockConfig(basePreset),
+            ...(raw.clockConfig as Partial<ClockConfig>),
+          }
+        : undefined;
+    const playbackBarConfig =
+      raw.playbackBarConfig && typeof raw.playbackBarConfig === 'object'
+        ? normalizePlaybackBarConfig(
+            basePreset,
+            raw.playbackBarConfig as Partial<PlaybackBarConfig>
+          )
+        : undefined;
+    const visualizerConfig =
+      raw.visualizerConfig && typeof raw.visualizerConfig === 'object'
+        ? normalizeVisualizerConfig(
+            basePreset,
+            raw.visualizerConfig as Partial<VisualizerConfig>
+          )
+        : undefined;
+
+    out.push({
+      ...raw,
+      id,
+      name,
+      basePreset,
+      layouts,
+      ...(mobileLayouts ? { mobileLayouts } : {}),
+      ...(clockConfig ? { clockConfig } : {}),
+      ...(playbackBarConfig ? { playbackBarConfig } : {}),
+      ...(visualizerConfig ? { visualizerConfig } : {}),
+      ...(typeof raw.snapToGrid === 'boolean' ? { snapToGrid: raw.snapToGrid } : {}),
+      ...(typeof raw.preventLayoutOverlap === 'boolean'
+        ? { preventLayoutOverlap: raw.preventLayoutOverlap }
+        : {}),
+      createdAt:
+        typeof raw.createdAt === 'number' && Number.isFinite(raw.createdAt)
+          ? raw.createdAt
+          : now,
+      updatedAt:
+        typeof raw.updatedAt === 'number' && Number.isFinite(raw.updatedAt)
+          ? raw.updatedAt
+          : now,
+    } as SavedCustomLayout);
+    if (out.length >= 50) break;
+  }
+  return out;
 }
 
 function readPreferredLanguage(): AppLanguage {
@@ -633,26 +756,12 @@ function normalizeVybeSettings(
       visibilityMode = 'auto-5s';
     }
 
-    let backgroundMode: BackgroundMode =
+    const backgroundMode: BackgroundMode =
       parsed.backgroundMode === 'video'
         ? 'video'
         : parsed.backgroundMode === 'static-artwork'
           ? 'static-artwork'
           : 'visualizer';
-    try {
-      const hadForcedVideo = localStorage.getItem('vybe_video_stage_default_v2');
-      const didAmbientRestore = localStorage.getItem(
-        STORAGE_KEYS.ambientDefaultMigration
-      );
-      if (hadForcedVideo && !didAmbientRestore) {
-        backgroundMode = 'visualizer';
-        localStorage.setItem(STORAGE_KEYS.ambientDefaultMigration, '1');
-      } else if (!didAmbientRestore) {
-        localStorage.setItem(STORAGE_KEYS.ambientDefaultMigration, '1');
-      }
-    } catch {
-      // Ignore storage errors
-    }
 
     const validLyricsStyle =
       parsed.lyricsStyle === 'cinematic-3d' ||
@@ -713,58 +822,38 @@ function normalizeVybeSettings(
     const layoutsByPreset: VybeSettings['layoutsByPreset'] = {};
     if (parsed.layoutsByPreset && typeof parsed.layoutsByPreset === 'object') {
       for (const [presetKey, modMap] of Object.entries(parsed.layoutsByPreset)) {
-        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !modMap) {
+        if (!modMap || typeof modMap !== 'object') continue;
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId)) {
+          // Preserve unknown preset layouts across updates
+          (layoutsByPreset as Record<string, unknown>)[presetKey] = modMap;
           continue;
         }
-        const safeModMap: Partial<Record<LayoutModuleId, PanelGeometry>> = {};
-        for (const [modKey, geom] of Object.entries(modMap)) {
-          if (
-            geom &&
-            typeof geom === 'object' &&
-            typeof geom.xPct === 'number' &&
-            typeof geom.yPct === 'number' &&
-            modKey in MODULE_CONSTRAINTS
-          ) {
-            safeModMap[modKey as LayoutModuleId] = clampGeometry(
-              modKey as LayoutModuleId,
-              geom
-            );
-          }
-        }
-        layoutsByPreset[presetKey as LayoutPresetId] = safeModMap;
+        layoutsByPreset[presetKey as LayoutPresetId] = normalizeModuleGeometryMap(
+          modMap,
+          false
+        );
       }
     }
 
     const mobileLayoutsByPreset: NonNullable<VybeSettings['mobileLayoutsByPreset']> = {};
     if (parsed.mobileLayoutsByPreset && typeof parsed.mobileLayoutsByPreset === 'object') {
       for (const [presetKey, modMap] of Object.entries(parsed.mobileLayoutsByPreset)) {
-        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !modMap) {
+        if (!modMap || typeof modMap !== 'object') continue;
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId)) {
+          (mobileLayoutsByPreset as Record<string, unknown>)[presetKey] = modMap;
           continue;
         }
-        const safeModMap: Partial<Record<LayoutModuleId, PanelGeometry>> = {};
-        for (const [modKey, geom] of Object.entries(modMap)) {
-          if (
-            geom &&
-            typeof geom === 'object' &&
-            typeof geom.xPct === 'number' &&
-            typeof geom.yPct === 'number' &&
-            modKey in MODULE_CONSTRAINTS
-          ) {
-            safeModMap[modKey as LayoutModuleId] = clampGeometry(
-              modKey as LayoutModuleId,
-              geom,
-              true
-            );
-          }
-        }
-        mobileLayoutsByPreset[presetKey as LayoutPresetId] = safeModMap;
+        mobileLayoutsByPreset[presetKey as LayoutPresetId] =
+          normalizeModuleGeometryMap(modMap, true);
       }
     }
 
     const clockByPreset: VybeSettings['clockByPreset'] = {};
     if (parsed.clockByPreset && typeof parsed.clockByPreset === 'object') {
       for (const [presetKey, cfg] of Object.entries(parsed.clockByPreset)) {
-        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !cfg) {
+        if (!cfg || typeof cfg !== 'object') continue;
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId)) {
+          (clockByPreset as Record<string, unknown>)[presetKey] = cfg;
           continue;
         }
         const base = createDefaultClockConfig(presetKey as LayoutPresetId);
@@ -783,39 +872,14 @@ function normalizeVybeSettings(
       for (const [presetKey, barCfg] of Object.entries(
         parsed.playbackBarByPreset
       )) {
-        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !barCfg) {
+        if (!barCfg || typeof barCfg !== 'object') continue;
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId)) {
+          (playbackBarByPreset as Record<string, unknown>)[presetKey] = barCfg;
           continue;
         }
         playbackBarByPreset[presetKey as LayoutPresetId] =
           normalizePlaybackBarConfig(presetKey as LayoutPresetId, barCfg);
       }
-    }
-
-    try {
-      const didCenterMigration = localStorage.getItem(
-        STORAGE_KEYS.layoutCenterMigration
-      );
-      if (!didCenterMigration) {
-        const cmLayout = layoutsByPreset['cinematic-minimal'];
-        if (cmLayout?.carousel) {
-          const { xPct, wPct = 68 } = cmLayout.carousel;
-          if (Math.abs(xPct - 58.5) < 0.35 && Math.abs(wPct - 68) < 1) {
-            delete cmLayout.carousel;
-          }
-        }
-        for (const presetKey of Object.keys(clockByPreset) as LayoutPresetId[]) {
-          const cfg = clockByPreset[presetKey];
-          if (cfg && cfg.backdropContrast === 24) {
-            clockByPreset[presetKey] = {
-              ...cfg,
-              backdropContrast: 0,
-            };
-          }
-        }
-        localStorage.setItem(STORAGE_KEYS.layoutCenterMigration, '1');
-      }
-    } catch {
-      // Ignore storage access errors
     }
 
     const visualizerByPreset: VybeSettings['visualizerByPreset'] = {};
@@ -826,7 +890,9 @@ function normalizeVybeSettings(
       for (const [presetKey, visCfg] of Object.entries(
         parsed.visualizerByPreset
       )) {
-        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId) || !visCfg) {
+        if (!visCfg || typeof visCfg !== 'object') continue;
+        if (!VALID_LAYOUT_PRESETS.has(presetKey as LayoutPresetId)) {
+          (visualizerByPreset as Record<string, unknown>)[presetKey] = visCfg;
           continue;
         }
         visualizerByPreset[presetKey as LayoutPresetId] =
@@ -892,9 +958,21 @@ function normalizeVybeSettings(
         ? parsed.libraryPlaylistSort
         : 'recently-played';
 
+    const customLayouts = normalizeSavedCustomLayouts(parsed.customLayouts);
+    const activeCustomLayoutId =
+      typeof parsed.activeCustomLayoutId === 'string' &&
+      customLayouts.some((l) => l.id === parsed.activeCustomLayoutId)
+        ? parsed.activeCustomLayoutId
+        : null;
+
     return {
       ...DEFAULT_SETTINGS,
       ...parsed,
+      schemaVersion:
+        typeof parsed.schemaVersion === 'number' &&
+        Number.isFinite(parsed.schemaVersion)
+          ? Math.max(CURRENT_SETTINGS_SCHEMA_VERSION, parsed.schemaVersion)
+          : CURRENT_SETTINGS_SCHEMA_VERSION,
       language: validLanguage,
       canvasLayout: validCanvasLayout,
       canvasBackgroundMode: validCanvasBackgroundMode,
@@ -905,6 +983,14 @@ function normalizeVybeSettings(
       visibilityMode,
       backgroundMode,
       layoutPreset: validPreset,
+      activeCustomLayoutId,
+      customLayouts,
+      snapToGrid:
+        typeof parsed.snapToGrid === 'boolean' ? parsed.snapToGrid : false,
+      preventLayoutOverlap:
+        typeof parsed.preventLayoutOverlap === 'boolean'
+          ? parsed.preventLayoutOverlap
+          : false,
       layoutsByPreset,
       mobileLayoutsByPreset,
       clockByPreset,
@@ -1442,6 +1528,22 @@ interface VybeContextValue {
   resetSelectedModule: () => void;
   resetCurrentLayout: () => void;
   resetAllLayouts: () => void;
+  customLayouts: SavedCustomLayout[];
+  activeCustomLayoutId: string | null;
+  saveCustomLayout: (
+    name: string,
+    options?: { overwriteId?: string | null; sourceSettings?: VybeSettings }
+  ) => Promise<{ ok: boolean; layout?: SavedCustomLayout; error?: string }>;
+  applyCustomLayout: (
+    layoutId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  renameCustomLayout: (
+    layoutId: string,
+    newName: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  deleteCustomLayout: (
+    layoutId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
   activeClockConfig: ClockConfig;
   updateClockConfig: (patch: Partial<ClockConfig>) => void;
   resetClockForPreset: () => void;
@@ -1470,6 +1572,12 @@ interface VybeContextValue {
   // Multi-User Account, Session & Migration
   user: VybeUserProfile | null;
   authLoading: boolean;
+  accountHydrationStatus: AccountHydrationStatus;
+  accountHydrationError: string | null;
+  retryAccountHydration: () => Promise<void>;
+  accountSaveStatus: AccountSaveStatus;
+  accountSaveError: string | null;
+  flushUserDataNow: () => Promise<{ ok: boolean; error?: string }>;
   authModalOpen: 'login' | 'signup' | 'forgot' | null;
   setAuthModalOpen: (mode: 'login' | 'signup' | 'forgot' | null) => void;
   accountModalOpen: boolean;
@@ -1538,7 +1646,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, []);
 
   const [user, setUser] = useState<VybeUserProfile | null>(null);
+  const userRef = useRef<VybeUserProfile | null>(null);
+  userRef.current = user;
   const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [accountHydrationStatus, setAccountHydrationStatus] =
+    useState<AccountHydrationStatus>('AUTHENTICATING');
+  const accountHydrationStatusRef =
+    useRef<AccountHydrationStatus>('AUTHENTICATING');
+  accountHydrationStatusRef.current = accountHydrationStatus;
+  const [accountHydrationError, setAccountHydrationError] = useState<string | null>(
+    null
+  );
+  const [accountSaveStatus, setAccountSaveStatus] =
+    useState<AccountSaveStatus>('idle');
+  const [accountSaveError, setAccountSaveError] = useState<string | null>(null);
   const [authModalOpen, setAuthModalOpen] = useState<
     'login' | 'signup' | 'forgot' | null
   >(null);
@@ -1674,6 +1795,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   queueRef.current = queue;
   queueIndexRef.current = queueIndex;
   const [currentTrackId, setCurrentTrackId] = useState<string | null>(null);
+  const currentTrackIdRef = useRef<string | null>(currentTrackId);
+  currentTrackIdRef.current = currentTrackId;
   const [isPlaying, setIsPlaying] = useState<boolean>(false);
   const isPlayingRef = useRef<boolean>(false);
   isPlayingRef.current = isPlaying;
@@ -1777,9 +1900,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     useState<LayoutModuleId | null>(null);
   const [previewLayoutPreset, setPreviewLayoutPreset] =
     useState<LayoutPresetId | null>(null);
-  const [snapToGrid, setSnapToGrid] = useState<boolean>(false);
-  const [preventLayoutOverlap, setPreventLayoutOverlap] =
-    useState<boolean>(false);
+  const snapToGrid = Boolean(effectiveSettings.snapToGrid);
+  const preventLayoutOverlap = Boolean(effectiveSettings.preventLayoutOverlap);
+  const setSnapToGrid = useCallback((snap: boolean) => {
+    setSettings((prev) => ({ ...prev, snapToGrid: Boolean(snap) }));
+  }, []);
+  const setPreventLayoutOverlap = useCallback((prevent: boolean) => {
+    setSettings((prev) => ({
+      ...prev,
+      preventLayoutOverlap: Boolean(prevent),
+    }));
+  }, []);
 
   // Palette state
   const [activePalette, setActivePalette] = useState<ThemePalette>(
@@ -1891,10 +2022,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     for (const [id, tr] of liveRegisteredTracksRef.current.entries()) {
       map.set(id, tr);
     }
-    for (const t of localAudioTracks) map.set(t.id, t);
     for (const t of Object.values(savedTrackMap)) {
       map.set(t.id, t);
     }
+    for (const t of localAudioTracks) map.set(t.id, t);
 
     for (const [id, ov] of Object.entries(metadataOverrides)) {
       const existing = map.get(id);
@@ -2349,31 +2480,135 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [refreshDiscover, refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
 
+  const sanitizeTrackForPersistence = useCallback((tr: Track): Track => {
+    const cleanAudio =
+      tr.audioUrl && !tr.audioUrl.startsWith('blob:') ? tr.audioUrl : undefined;
+    const cleanVideo =
+      tr.videoUrl && !tr.videoUrl.startsWith('blob:') ? tr.videoUrl : undefined;
+    const cleanArtwork =
+      tr.artwork && !tr.artwork.startsWith('blob:') ? tr.artwork : '';
+    const cleanOfficialArtwork =
+      tr.officialArtwork && !tr.officialArtwork.startsWith('blob:')
+        ? tr.officialArtwork
+        : null;
+    return {
+      ...tr,
+      audioUrl: cleanAudio,
+      videoUrl: cleanVideo,
+      artwork: cleanArtwork,
+      officialArtwork: cleanOfficialArtwork,
+      lyrics: null,
+    };
+  }, []);
+
+  const createUnavailableFallbackTrack = useCallback((trackId: string): Track => {
+    const isSpotify = trackId.startsWith('sp-trk-');
+    const spId = isSpotify ? trackId.replace(/^sp-trk-/, '') : undefined;
+    return {
+      id: trackId,
+      sourceType: isSpotify ? 'spotify' : 'local',
+      spotifyId: spId,
+      spotifyUri: spId ? `spotify:track:${spId}` : undefined,
+      isPlayable: false,
+      title: isSpotify ? 'Spotify Track' : 'Local Track',
+      artistId: '',
+      artistName: 'Unavailable',
+      albumId: '',
+      albumTitle: '',
+      trackNumber: 0,
+      duration: 0,
+      artwork: '',
+      genre: '',
+      sourceLabel: isSpotify ? 'Spotify' : 'Local',
+      lyrics: null,
+    };
+  }, []);
+
   const pruneTrackMapForPersistence = useCallback(
     (
       trackMap: Record<string, Track>,
       favIds: string[],
-      plList: Playlist[]
+      plList: Playlist[],
+      queueIdsOverride?: {
+        manualQueue?: ManualQueueItem[];
+        queue?: string[];
+        currentTrackId?: string | null;
+      }
     ): Record<string, Track> => {
+      const mQueue = queueIdsOverride?.manualQueue ?? manualQueueRef.current;
+      const ctxQueue = queueIdsOverride?.queue ?? queueRef.current;
+      const curId =
+        queueIdsOverride?.currentTrackId !== undefined
+          ? queueIdsOverride.currentTrackId
+          : currentTrackIdRef.current;
       const keepIds = new Set<string>([
+        ...mQueue.map((m) => m.trackId),
+        ...ctxQueue,
+        ...(curId ? [curId] : []),
         ...favIds,
-        ...manualQueue.map((m) => m.trackId),
-        ...queue,
-        ...(currentTrackId ? [currentTrackId] : []),
         ...plList.flatMap((p) => p.trackIds),
       ]);
       const pruned: Record<string, Track> = {};
       for (const id of keepIds) {
-        const tr = trackMap[id];
-        if (tr) pruned[id] = tr;
+        const tr =
+          trackMap[id] ??
+          liveRegisteredTracksRef.current.get(id) ??
+          allTracksMapRef.current.get(id);
+        if (tr) pruned[id] = sanitizeTrackForPersistence(tr);
       }
       return pruned;
     },
-    [manualQueue, queue, currentTrackId]
+    [sanitizeTrackForPersistence]
   );
 
+  const serverStateVersionRef = useRef<number>(0);
+  const restoredResumeSeekRef = useRef<{
+    trackId: string;
+    positionSec: number;
+  } | null>(null);
+  const persistedPlaybackPosRef = useRef<number>(0);
+  const setCurrentTimeRef = useRef<
+    (nextOrUpdater: number | ((prev: number) => number)) => void
+  >(() => {});
+  const [queuePositionCommitTick, setQueuePositionCommitTick] = useState<number>(0);
+  const saveMutexRef = useRef<Promise<void>>(Promise.resolve());
+  const autoSaveRetryAttemptRef = useRef<number>(0);
+  const autoSaveRetryTimerRef = useRef<number | null>(null);
+  const hydrationSeqRef = useRef<number>(0);
+
+  const syncUserPayloadRef = useRef<{
+    userId: string;
+    payload: UserAccountDataPayload;
+    signature: string;
+    settingsJson: string;
+    restSig: string;
+  } | null>(null);
+  const autoSaveTimerRef = useRef<number | null>(null);
+  const lastSyncedSettingsJsonRef = useRef<string | null>(null);
+  const lastSyncedRestSigRef = useRef<string | null>(null);
+  const clientWriteSeqRef = useRef<number>(0);
+  const bootAuthPendingRetryRef = useRef<boolean>(false);
+
   const resetClientSessionState = useCallback((preserveLanguage = true) => {
+    hydrationSeqRef.current += 1;
     hydratedUserIdRef.current = null;
+    accountHydrationStatusRef.current = 'UNAUTHENTICATED';
+    setAccountHydrationStatus('UNAUTHENTICATED');
+    setAccountHydrationError(null);
+    setAccountSaveStatus('idle');
+    setAccountSaveError(null);
+    serverStateVersionRef.current = 0;
+    restoredResumeSeekRef.current = null;
+    persistedPlaybackPosRef.current = 0;
+    autoSaveRetryAttemptRef.current = 0;
+    if (autoSaveRetryTimerRef.current !== null) {
+      window.clearTimeout(autoSaveRetryTimerRef.current);
+      autoSaveRetryTimerRef.current = null;
+    }
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
     try {
       if (spotifySdkRef.current) {
         spotifySdkRef.current.destroy();
@@ -2391,19 +2626,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
     spotifyActiveModeRef.current = 'none';
     loadedSpotifyTrackIdRef.current = null;
+    loadedLocalTrackIdRef.current = null;
     liveRegisteredTracksRef.current.clear();
     queueRef.current = [];
     queueIndexRef.current = -1;
     setQueue([]);
     setQueueIndex(-1);
+    setQueueContextLabel(null);
     manualQueueRef.current = [];
     setManualQueue([]);
     activeManualUidRef.current = null;
     setActiveManualUid(null);
     activeManualIdxFallbackRef.current = 0;
+    setShuffle(false);
+    setRepeat('off');
+    setLastPlaylistContext(null);
     setCurrentTrackId(null);
     setIsPlaying(false);
-    setCurrentTime(0);
+    setCurrentTimeRef.current(0);
     setDuration(0);
     setPlaybackError(null);
     setSpotifyStatus(null);
@@ -2449,25 +2689,268 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }));
   }, []);
 
-  const syncUserPayloadRef = useRef<{
-    userId: string;
-    payload: UserAccountDataPayload;
-    signature: string;
-  } | null>(null);
-  const autoSaveTimerRef = useRef<number | null>(null);
-  const lastSyncedSettingsJsonRef = useRef<string | null>(null);
-  const lastSyncedRestSigRef = useRef<string | null>(null);
-  const clientWriteSeqRef = useRef<number>(0);
-  const settingsSaveInFlightRef = useRef<boolean>(false);
-  const bootAuthPendingRetryRef = useRef<boolean>(false);
+  // Single serialized account save queue: coordinates debounced edits, immediate explicit saves,
+  // logout flushes, and deterministic 409 STALE_STATE_WRITE recovery without losing local changes.
+  const runSerializedAccountSave = useCallback(
+    (options?: {
+      overrideSettings?: VybeSettings;
+      includeLivePosition?: boolean;
+      forceIfUnsynced?: boolean;
+    }): Promise<{ ok: boolean; error?: string }> => {
+      const execute = async (): Promise<{ ok: boolean; error?: string }> => {
+        const activeUser = userRef.current;
+        const normalizedOverride = options?.overrideSettings
+          ? normalizeVybeSettings(options.overrideSettings)
+          : undefined;
+        const errLang: AppLanguage =
+          normalizedOverride?.language === 'en' ||
+          normalizedOverride?.language === 'es'
+            ? normalizedOverride.language
+            : languageRef.current;
+
+        if (!activeUser) {
+          return { ok: true };
+        }
+
+        // Strict safety invariant: NEVER persist defaults or state before server hydration succeeds
+        if (
+          hydratedUserIdRef.current !== activeUser.id ||
+          accountHydrationStatusRef.current !== 'READY'
+        ) {
+          const msg = translate(errLang, 'persistence.hydrationNotReady');
+          setAccountSaveStatus('error');
+          setAccountSaveError(msg);
+          return { ok: false, error: msg };
+        }
+
+        const pendingSnapshot = syncUserPayloadRef.current;
+        const payloadToSend: UserAccountDataPayload =
+          pendingSnapshot && pendingSnapshot.userId === activeUser.id
+            ? {
+                ...pendingSnapshot.payload,
+                ...(normalizedOverride ? { settings: normalizedOverride } : {}),
+              }
+            : normalizedOverride
+              ? { settings: normalizedOverride }
+              : {};
+
+        if (
+          options?.includeLivePosition &&
+          payloadToSend.playbackQueue &&
+          currentTrackIdRef.current
+        ) {
+          const livePos = Number(
+            Math.max(0, playbackTimeRef.current).toFixed(2)
+          );
+          persistedPlaybackPosRef.current = livePos;
+          payloadToSend.playbackQueue = {
+            ...payloadToSend.playbackQueue,
+            playbackPositionSec: livePos,
+            updatedAt: Date.now(),
+          };
+        }
+
+        if (Object.keys(payloadToSend).length === 0) {
+          return { ok: true };
+        }
+
+        const sentSettingsJson =
+          payloadToSend.settings !== undefined
+            ? JSON.stringify(payloadToSend.settings)
+            : lastSyncedSettingsJsonRef.current;
+
+        const sentRestSig =
+          pendingSnapshot && pendingSnapshot.userId === activeUser.id
+            ? options?.includeLivePosition && payloadToSend.playbackQueue
+              ? JSON.stringify({
+                  favorites: payloadToSend.favorites ?? [],
+                  savedAlbums: payloadToSend.savedAlbums ?? [],
+                  playlists: payloadToSend.playlists ?? [],
+                  lyricsOverrides: payloadToSend.lyricsOverrides ?? {},
+                  metadataOverrides: payloadToSend.metadataOverrides ?? {},
+                  trackCache: payloadToSend.trackCache ?? {},
+                  playbackQueue: payloadToSend.playbackQueue,
+                })
+              : pendingSnapshot.restSig
+            : lastSyncedRestSigRef.current;
+
+        if (
+          !options?.forceIfUnsynced &&
+          !normalizedOverride &&
+          sentSettingsJson === lastSyncedSettingsJsonRef.current &&
+          sentRestSig === lastSyncedRestSigRef.current
+        ) {
+          return { ok: true };
+        }
+
+        setAccountSaveStatus('saving');
+        setAccountSaveError(null);
+
+        const performPut = async (expectedVersion: number) => {
+          const seq = ++clientWriteSeqRef.current;
+          return fetch('/api/user/data', {
+            method: 'PUT',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            credentials: 'include',
+            body: JSON.stringify({
+              ...payloadToSend,
+              expectedStateVersion: expectedVersion,
+              clientWriteSeq: seq,
+            }),
+          });
+        };
+
+        try {
+          let res = await performPut(serverStateVersionRef.current);
+          let body = (await res.json().catch(() => ({}))) as {
+            ok?: boolean;
+            stateVersion?: number;
+            currentStateVersion?: number;
+            error?: string;
+            message?: string;
+          };
+
+          // Deterministic 409 STALE_STATE_WRITE recovery: refresh server stateVersion and retry once cleanly
+          if (res.status === 409 || body.error === 'STALE_STATE_WRITE') {
+            let refreshedVersion =
+              typeof body.currentStateVersion === 'number' &&
+              Number.isFinite(body.currentStateVersion)
+                ? body.currentStateVersion
+                : serverStateVersionRef.current;
+            try {
+              const latestRes = await fetch('/api/user/data', {
+                credentials: 'include',
+                cache: 'no-store',
+              });
+              if (latestRes.ok) {
+                const latestData = (await latestRes.json().catch(() => ({}))) as {
+                  stateVersion?: number;
+                };
+                if (
+                  typeof latestData.stateVersion === 'number' &&
+                  Number.isFinite(latestData.stateVersion)
+                ) {
+                  refreshedVersion = latestData.stateVersion;
+                }
+              }
+            } catch {
+              // Fall back to currentStateVersion returned in 409 body
+            }
+            serverStateVersionRef.current = Math.max(
+              serverStateVersionRef.current,
+              refreshedVersion
+            );
+            res = await performPut(serverStateVersionRef.current);
+            body = (await res.json().catch(() => ({}))) as {
+              ok?: boolean;
+              stateVersion?: number;
+              currentStateVersion?: number;
+              error?: string;
+              message?: string;
+            };
+          }
+
+          if (!res.ok) {
+            const code = body.error || '';
+            let errMsg = translate(errLang, 'settings.unsavedSaveError');
+            if (res.status === 401 || code === 'AUTH_REQUIRED') {
+              errMsg = translate(errLang, 'settings.saveErrorAuth');
+            } else if (res.status === 403 || code === 'FORBIDDEN_ORIGIN') {
+              errMsg = translate(errLang, 'settings.saveErrorOrigin');
+            } else if (res.status === 413 || code === 'PAYLOAD_TOO_LARGE') {
+              errMsg = translate(errLang, 'settings.saveErrorPayload');
+            } else if (
+              res.status === 400 ||
+              code === 'VALIDATION_ERROR' ||
+              code === 'INVALID_JSON'
+            ) {
+              errMsg =
+                body.message || translate(errLang, 'settings.saveErrorValidation');
+            } else if (res.status >= 500 || code === 'DATABASE_ERROR') {
+              errMsg = translate(errLang, 'settings.saveErrorDatabase');
+            } else if (body.message) {
+              errMsg = body.message;
+            }
+            setAccountSaveStatus('error');
+            setAccountSaveError(errMsg);
+            return { ok: false, error: errMsg };
+          }
+
+          if (typeof body.stateVersion === 'number') {
+            serverStateVersionRef.current = Math.max(
+              serverStateVersionRef.current,
+              body.stateVersion
+            );
+          }
+          if (payloadToSend.settings) {
+            writeUserScopedStorage(activeUser.id, 'settings', payloadToSend.settings);
+          }
+          if (sentSettingsJson !== null) {
+            lastSyncedSettingsJsonRef.current = sentSettingsJson;
+          }
+          if (sentRestSig !== null) {
+            lastSyncedRestSigRef.current = sentRestSig;
+          }
+          autoSaveRetryAttemptRef.current = 0;
+          if (autoSaveRetryTimerRef.current !== null) {
+            window.clearTimeout(autoSaveRetryTimerRef.current);
+            autoSaveRetryTimerRef.current = null;
+          }
+          setAccountSaveStatus('saved');
+          setAccountSaveError(null);
+          return { ok: true };
+        } catch {
+          const errMsg = translate(errLang, 'settings.saveErrorNetwork');
+          setAccountSaveStatus('error');
+          setAccountSaveError(errMsg);
+          return { ok: false, error: errMsg };
+        }
+      };
+
+      const queued = saveMutexRef.current.then(execute, execute);
+      saveMutexRef.current = queued.then(
+        () => undefined,
+        () => undefined
+      );
+      return queued;
+    },
+    []
+  );
+
+  const flushUserDataNow = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    if (autoSaveTimerRef.current !== null) {
+      window.clearTimeout(autoSaveTimerRef.current);
+      autoSaveTimerRef.current = null;
+    }
+    return runSerializedAccountSave({ includeLivePosition: true });
+  }, [runSerializedAccountSave]);
 
   const hydrateUserAccount = useCallback(
     async (nextUser: VybeUserProfile) => {
+      const seq = ++hydrationSeqRef.current;
       hydratedUserIdRef.current = null;
+      accountHydrationStatusRef.current = 'LOADING_ACCOUNT_DATA';
+      setAccountHydrationStatus('LOADING_ACCOUNT_DATA');
+      setAccountHydrationError(null);
+      setAccountSaveStatus('idle');
+      setAccountSaveError(null);
+      serverStateVersionRef.current = 0;
+      restoredResumeSeekRef.current = null;
+      persistedPlaybackPosRef.current = 0;
       await clearAllPersistentCache();
 
+      if (seq !== hydrationSeqRef.current) return;
+
       const preferredLang = readPreferredLanguage();
+      let loadedFromServer = false;
       let appliedServerState = false;
+      let loadFailedError: string | null = null;
       let resolvedSettings = normalizeVybeSettings({
         ...DEFAULT_SETTINGS,
         language: preferredLang,
@@ -2479,53 +2962,97 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       let resolvedMetadataOverrides: Record<string, TrackMetadataOverride> = {};
       let resolvedTrackCache: Record<string, Track> = {};
       let resolvedPlaylistUsage: Record<string, PlaylistUsageRecord> = {};
+      let resolvedPlaybackQueue: PersistedPlaybackQueueState | null = null;
 
-      try {
-        const res = await fetch('/api/user/data', {
-          credentials: 'include',
-          cache: 'no-store',
-        });
-        if (res.ok) {
-          const data = (await res.json()) as UserAccountDataPayload & {
-            hasSavedState?: boolean;
-          };
-          if (data.playlistUsage && typeof data.playlistUsage === 'object') {
-            resolvedPlaylistUsage = data.playlistUsage;
-          }
-          if (data.hasSavedState) {
-            appliedServerState = true;
-            resolvedSettings = normalizeVybeSettings(
-              data.settings ?? { ...DEFAULT_SETTINGS, language: preferredLang }
-            );
-            resolvedFavorites = Array.isArray(data.favorites) ? data.favorites : [];
-            resolvedSavedAlbums = Array.isArray(data.savedAlbums)
-              ? data.savedAlbums
-              : [];
-            resolvedPlaylists = Array.isArray(data.playlists) ? data.playlists : [];
-            resolvedLyricsOverrides =
-              data.lyricsOverrides && typeof data.lyricsOverrides === 'object'
-                ? data.lyricsOverrides
-                : {};
-            resolvedMetadataOverrides =
-              data.metadataOverrides && typeof data.metadataOverrides === 'object'
-                ? data.metadataOverrides
-                : {};
-            resolvedTrackCache =
-              data.trackCache && typeof data.trackCache === 'object'
-                ? data.trackCache
-                : {};
-          }
+      // Retry transient 502/503/504/network errors while Preview/DB restarts before giving up
+      const retryDelays = [0, 600, 1400];
+      for (let i = 0; i < retryDelays.length; i++) {
+        if (retryDelays[i] > 0) {
+          await new Promise((r) => window.setTimeout(r, retryDelays[i]));
         }
-      } catch {
-        // Fallback to user-scoped offline cache if server transiently unavailable
+        if (seq !== hydrationSeqRef.current) return;
+        try {
+          const res = await fetch('/api/user/data', {
+            credentials: 'include',
+            cache: 'no-store',
+          });
+          if (res.ok) {
+            const data = (await res.json()) as UserAccountDataPayload & {
+              hasSavedState?: boolean;
+            };
+            serverStateVersionRef.current =
+              typeof data.stateVersion === 'number' &&
+              Number.isFinite(data.stateVersion)
+                ? data.stateVersion
+                : 0;
+            if (data.playlistUsage && typeof data.playlistUsage === 'object') {
+              resolvedPlaylistUsage = data.playlistUsage;
+            }
+            loadedFromServer = true;
+            loadFailedError = null;
+            if (data.hasSavedState) {
+              appliedServerState = true;
+              resolvedSettings = normalizeVybeSettings(
+                data.settings ?? { ...DEFAULT_SETTINGS, language: preferredLang }
+              );
+              resolvedFavorites = Array.isArray(data.favorites) ? data.favorites : [];
+              resolvedSavedAlbums = Array.isArray(data.savedAlbums)
+                ? data.savedAlbums
+                : [];
+              resolvedPlaylists = Array.isArray(data.playlists) ? data.playlists : [];
+              resolvedLyricsOverrides =
+                data.lyricsOverrides && typeof data.lyricsOverrides === 'object'
+                  ? data.lyricsOverrides
+                  : {};
+              resolvedMetadataOverrides =
+                data.metadataOverrides &&
+                typeof data.metadataOverrides === 'object'
+                  ? data.metadataOverrides
+                  : {};
+              resolvedTrackCache =
+                data.trackCache && typeof data.trackCache === 'object'
+                  ? data.trackCache
+                  : {};
+              if (data.playbackQueue && typeof data.playbackQueue === 'object') {
+                resolvedPlaybackQueue = data.playbackQueue;
+              }
+            }
+            break;
+          }
+          if (res.status === 401) {
+            // Session expired/invalid — do not hydrate
+            resetClientSessionState(true);
+            setUser(null);
+            return;
+          }
+          loadFailedError = translate(preferredLang, 'persistence.loadFailedRetry');
+          if (res.status < 500 && res.status !== 429) {
+            break;
+          }
+        } catch {
+          loadFailedError = translate(preferredLang, 'persistence.loadFailedRetry');
+        }
+      }
+
+      if (seq !== hydrationSeqRef.current) return;
+
+      // CRITICAL PROTECTION: If server failed to answer HTTP 200, NEVER allow auto-save of defaults!
+      // Optionally render cached read-only state if available locally while staying in ERROR state.
+      if (!loadedFromServer) {
         const cachedSettings = readUserScopedStorage<VybeSettings | null>(
           nextUser.id,
           'settings',
           null
         );
-        if (cachedSettings) {
-          appliedServerState = true;
-          resolvedSettings = normalizeVybeSettings(cachedSettings);
+        const cachedQueue = readUserScopedStorage<PersistedPlaybackQueueState | null>(
+          nextUser.id,
+          'playbackQueue',
+          null
+        );
+        if (cachedSettings || cachedQueue) {
+          resolvedSettings = normalizeVybeSettings(
+            cachedSettings ?? { ...DEFAULT_SETTINGS, language: preferredLang }
+          );
           resolvedFavorites = readUserScopedStorage<string[]>(
             nextUser.id,
             'favorites',
@@ -2555,8 +3082,230 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           resolvedPlaylistUsage = readUserScopedStorage<
             Record<string, PlaylistUsageRecord>
           >(nextUser.id, 'playlistUsage', {});
+          resolvedPlaybackQueue = cachedQueue;
+
+          setSettings(resolvedSettings);
+          setFavorites(resolvedFavorites);
+          setSavedAlbums(resolvedSavedAlbums);
+          setPlaylists(resolvedPlaylists);
+          setLyricsOverrides(resolvedLyricsOverrides);
+          setMetadataOverrides(resolvedMetadataOverrides);
+          setSavedTrackMap(resolvedTrackCache);
+          setPlaylistUsage(resolvedPlaylistUsage);
+          if (resolvedPlaybackQueue?.homeSurfaceMode === 'feed' || resolvedPlaybackQueue?.homeSurfaceMode === 'stage') {
+            setHomeSurfaceMode(resolvedPlaybackQueue.homeSurfaceMode);
+          }
+          if (typeof resolvedPlaybackQueue?.isQueueOpen === 'boolean') {
+            setIsQueueOpen(resolvedPlaybackQueue.isQueueOpen);
+          }
+          if (resolvedPlaybackQueue?.lastPlaylistContext) {
+            setLastPlaylistContext(resolvedPlaybackQueue.lastPlaylistContext);
+          }
+        }
+        hydratedUserIdRef.current = null;
+        accountHydrationStatusRef.current = 'ERROR';
+        setAccountHydrationStatus('ERROR');
+        setAccountHydrationError(
+          loadFailedError || translate(preferredLang, 'persistence.loadFailedRetry')
+        );
+        bootAuthPendingRetryRef.current = false;
+        setUser(nextUser);
+        return;
+      }
+
+      // Normalize playbackQueue state (never auto-play on restore; preserve unavailable tracks)
+      const legacyManualFallback = !resolvedPlaybackQueue
+        ? readUserScopedStorage<ManualQueueItem[]>(nextUser.id, 'manualQueue', [])
+        : [];
+      const rawManual = resolvedPlaybackQueue?.manualQueue ?? legacyManualFallback;
+      const restoredManualQueue = Array.isArray(rawManual)
+        ? rawManual
+            .filter(
+              (m) =>
+                m &&
+                typeof m.uid === 'string' &&
+                typeof m.trackId === 'string' &&
+                !m.syncedRemote
+            )
+            .map((m) => ({
+              uid: m.uid,
+              trackId: m.trackId,
+              addedAt:
+                typeof m.addedAt === 'number' && Number.isFinite(m.addedAt)
+                  ? m.addedAt
+                  : Date.now(),
+            }))
+        : [];
+
+      const restoredQueue = Array.isArray(resolvedPlaybackQueue?.queue)
+        ? resolvedPlaybackQueue.queue.filter(
+            (id): id is string => typeof id === 'string' && id.trim().length > 0
+          )
+        : [];
+
+      const rawRestoredIdx =
+        typeof resolvedPlaybackQueue?.queueIndex === 'number' &&
+        Number.isFinite(resolvedPlaybackQueue.queueIndex)
+          ? Math.trunc(resolvedPlaybackQueue.queueIndex)
+          : -1;
+      const restoredQueueIndex =
+        restoredQueue.length === 0
+          ? -1
+          : Math.max(-1, Math.min(rawRestoredIdx, restoredQueue.length - 1));
+
+      const restoredActiveManualUid =
+        typeof resolvedPlaybackQueue?.activeManualUid === 'string' &&
+        restoredManualQueue.some(
+          (m) => m.uid === resolvedPlaybackQueue.activeManualUid
+        )
+          ? resolvedPlaybackQueue.activeManualUid
+          : null;
+
+      const restoredActiveManualIdxFallback =
+        typeof resolvedPlaybackQueue?.activeManualIdxFallback === 'number' &&
+        Number.isFinite(resolvedPlaybackQueue.activeManualIdxFallback)
+          ? Math.max(
+              0,
+              Math.min(
+                Math.trunc(resolvedPlaybackQueue.activeManualIdxFallback),
+                Math.max(0, restoredManualQueue.length - 1)
+              )
+            )
+          : 0;
+
+      const restoredCurrentTrackId =
+        typeof resolvedPlaybackQueue?.currentTrackId === 'string' &&
+        resolvedPlaybackQueue.currentTrackId.trim()
+          ? resolvedPlaybackQueue.currentTrackId.trim()
+          : null;
+
+      const restoredQueueContextLabel =
+        typeof resolvedPlaybackQueue?.queueContextLabel === 'string' &&
+        resolvedPlaybackQueue.queueContextLabel.trim()
+          ? resolvedPlaybackQueue.queueContextLabel.trim()
+          : null;
+
+      const restoredShuffle = resolvedPlaybackQueue?.shuffle === true;
+      const restoredRepeat: RepeatMode =
+        resolvedPlaybackQueue?.repeat === 'all' ||
+        resolvedPlaybackQueue?.repeat === 'one'
+          ? resolvedPlaybackQueue.repeat
+          : 'off';
+
+      const restoredPosSec =
+        restoredCurrentTrackId &&
+        typeof resolvedPlaybackQueue?.playbackPositionSec === 'number' &&
+        Number.isFinite(resolvedPlaybackQueue.playbackPositionSec) &&
+        resolvedPlaybackQueue.playbackPositionSec >= 0
+          ? Number(resolvedPlaybackQueue.playbackPositionSec.toFixed(2))
+          : 0;
+
+      const restoredHomeSurfaceMode: HomeSurfaceMode =
+        resolvedPlaybackQueue?.homeSurfaceMode === 'feed' ? 'feed' : 'stage';
+      const restoredIsQueueOpen: boolean =
+        typeof resolvedPlaybackQueue?.isQueueOpen === 'boolean'
+          ? resolvedPlaybackQueue.isQueueOpen
+          : !responsiveProfile.isMobileViewport;
+      const restoredPlaylistCtx: PlaylistContextRef | null =
+        resolvedPlaybackQueue?.lastPlaylistContext &&
+        typeof resolvedPlaybackQueue.lastPlaylistContext === 'object' &&
+        typeof resolvedPlaybackQueue.lastPlaylistContext.id === 'string' &&
+        (resolvedPlaybackQueue.lastPlaylistContext.kind === 'local' ||
+          resolvedPlaybackQueue.lastPlaylistContext.kind === 'spotify')
+          ? {
+              kind: resolvedPlaybackQueue.lastPlaylistContext.kind,
+              id: resolvedPlaybackQueue.lastPlaylistContext.id,
+              ...(typeof resolvedPlaybackQueue.lastPlaylistContext.title === 'string'
+                ? { title: resolvedPlaybackQueue.lastPlaylistContext.title }
+                : {}),
+            }
+          : null;
+
+      // Mark restored local tracks that lost ephemeral blob URLs as unavailable (without deleting them!)
+      const hydratedTrackCache: Record<string, Track> = {};
+      for (const [id, rawTr] of Object.entries(resolvedTrackCache)) {
+        if (!rawTr || typeof rawTr !== 'object') continue;
+        const tr: Track = { ...rawTr };
+        if (tr.audioUrl?.startsWith('blob:')) delete tr.audioUrl;
+        if (tr.videoUrl?.startsWith('blob:')) delete tr.videoUrl;
+        if (tr.artwork?.startsWith('blob:')) tr.artwork = '';
+        if (tr.officialArtwork?.startsWith('blob:')) tr.officialArtwork = null;
+        if (tr.sourceType === 'local' && !tr.audioUrl && !tr.videoUrl) {
+          tr.isPlayable = false;
+        }
+        hydratedTrackCache[id] = tr;
+        liveRegisteredTracksRef.current.set(id, tr);
+      }
+
+      // Ensure every queued/active track ID always has a resolvable Track object so none are dropped silently
+      const neededQueueTrackIds = new Set<string>([
+        ...restoredManualQueue.map((m) => m.trackId),
+        ...restoredQueue,
+        ...(restoredCurrentTrackId ? [restoredCurrentTrackId] : []),
+      ]);
+      for (const qId of neededQueueTrackIds) {
+        if (
+          !hydratedTrackCache[qId] &&
+          !liveRegisteredTracksRef.current.has(qId) &&
+          !allTracksMapRef.current.has(qId)
+        ) {
+          const fallbackTr = createUnavailableFallbackTrack(qId);
+          hydratedTrackCache[qId] = fallbackTr;
+          liveRegisteredTracksRef.current.set(qId, fallbackTr);
         }
       }
+
+      const normalizedPersistedQueueSnapshot: PersistedPlaybackQueueState = {
+        manualQueue: restoredManualQueue,
+        queue: restoredQueue,
+        queueIndex: restoredQueueIndex,
+        activeManualUid: restoredActiveManualUid,
+        activeManualIdxFallback: restoredActiveManualIdxFallback,
+        currentTrackId: restoredCurrentTrackId,
+        queueContextLabel: restoredQueueContextLabel,
+        playbackPositionSec: restoredPosSec,
+        shuffle: restoredShuffle,
+        repeat: restoredRepeat,
+        lastPlaylistContext: restoredPlaylistCtx,
+        isQueueOpen: restoredIsQueueOpen,
+        homeSurfaceMode: restoredHomeSurfaceMode,
+      };
+
+      // Strictly block auto-play on restore
+      shouldAutoPlaySpotifyRef.current = false;
+      shouldAutoPlayLocalRef.current = false;
+      loadedSpotifyTrackIdRef.current = null;
+      loadedLocalTrackIdRef.current = null;
+      persistedPlaybackPosRef.current = restoredPosSec;
+      restoredResumeSeekRef.current =
+        restoredCurrentTrackId && restoredPosSec > 0
+          ? { trackId: restoredCurrentTrackId, positionSec: restoredPosSec }
+          : null;
+
+      manualQueueRef.current = restoredManualQueue;
+      setManualQueue(restoredManualQueue);
+      activeManualUidRef.current = restoredActiveManualUid;
+      setActiveManualUid(restoredActiveManualUid);
+      activeManualIdxFallbackRef.current = restoredActiveManualIdxFallback;
+      queueRef.current = restoredQueue;
+      setQueue(restoredQueue);
+      queueIndexRef.current = restoredQueueIndex;
+      setQueueIndex(restoredQueueIndex);
+      setQueueContextLabel(restoredQueueContextLabel);
+      setShuffle(restoredShuffle);
+      setRepeat(restoredRepeat);
+      setHomeSurfaceMode(restoredHomeSurfaceMode);
+      setIsQueueOpen(restoredIsQueueOpen);
+      setLastPlaylistContext(restoredPlaylistCtx);
+      setIsPlaying(false);
+      setCurrentTimeRef.current(restoredPosSec);
+      const restoredTrackMeta = restoredCurrentTrackId
+        ? hydratedTrackCache[restoredCurrentTrackId] ??
+          liveRegisteredTracksRef.current.get(restoredCurrentTrackId) ??
+          allTracksMapRef.current.get(restoredCurrentTrackId)
+        : null;
+      setDuration(restoredTrackMeta?.duration || 0);
+      setCurrentTrackId(restoredCurrentTrackId);
 
       if (appliedServerState) {
         setSettings(resolvedSettings);
@@ -2565,16 +3314,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setPlaylists(resolvedPlaylists);
         setLyricsOverrides(resolvedLyricsOverrides);
         setMetadataOverrides(resolvedMetadataOverrides);
-        setSavedTrackMap(resolvedTrackCache);
+        setSavedTrackMap(hydratedTrackCache);
         setPlaylistUsage(resolvedPlaylistUsage);
         setPendingLocalMigration(null);
 
         // Seed synced refs from hydrated DB state so mount never triggers a redundant PUT
         lastSyncedSettingsJsonRef.current = JSON.stringify(resolvedSettings);
         const prunedInitTracks = pruneTrackMapForPersistence(
-          resolvedTrackCache,
+          hydratedTrackCache,
           resolvedFavorites,
-          resolvedPlaylists
+          resolvedPlaylists,
+          {
+            manualQueue: restoredManualQueue,
+            queue: restoredQueue,
+            currentTrackId: restoredCurrentTrackId,
+          }
         );
         lastSyncedRestSigRef.current = JSON.stringify({
           favorites: resolvedFavorites,
@@ -2583,6 +3337,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           lyricsOverrides: resolvedLyricsOverrides,
           metadataOverrides: resolvedMetadataOverrides,
           trackCache: prunedInitTracks,
+          playbackQueue: normalizedPersistedQueueSnapshot,
         });
       } else {
         setSettings(resolvedSettings);
@@ -2591,7 +3346,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setPlaylists([]);
         setLyricsOverrides({});
         setMetadataOverrides({});
-        setSavedTrackMap({});
+        setSavedTrackMap(hydratedTrackCache);
         setPlaylistUsage(resolvedPlaylistUsage);
         lastSyncedSettingsJsonRef.current = null;
         lastSyncedRestSigRef.current = null;
@@ -2613,38 +3368,42 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      const rawCachedManualQueue = readUserScopedStorage<ManualQueueItem[]>(
-        nextUser.id,
-        'manualQueue',
-        []
-      );
-      const restoredManualQueue = Array.isArray(rawCachedManualQueue)
-        ? rawCachedManualQueue.filter(
-            (m) =>
-              m &&
-              typeof m.uid === 'string' &&
-              typeof m.trackId === 'string' &&
-              !m.syncedRemote
-          )
-        : [];
-      manualQueueRef.current = restoredManualQueue;
-      setManualQueue(restoredManualQueue);
-      activeManualUidRef.current = null;
-      setActiveManualUid(null);
-      activeManualIdxFallbackRef.current = 0;
-
+      bootAuthPendingRetryRef.current = false;
       hydratedUserIdRef.current = nextUser.id;
+      accountHydrationStatusRef.current = 'READY';
+      setAccountHydrationStatus('READY');
+      setAccountHydrationError(null);
+      setAccountSaveStatus('saved');
       setUser(nextUser);
       await refreshSpotifyStatus();
     },
-    [pruneTrackMapForPersistence, refreshSpotifyStatus]
+    [
+      createUnavailableFallbackTrack,
+      pruneTrackMapForPersistence,
+      refreshSpotifyStatus,
+      resetClientSessionState,
+      responsiveProfile.isMobileViewport,
+    ]
   );
+
+  const retryAccountHydration = useCallback(async () => {
+    const activeUser = userRef.current;
+    if (!activeUser) return;
+    await hydrateUserAccount(activeUser);
+  }, [hydrateUserAccount]);
+
+  const hydrateUserAccountRef = useRef(hydrateUserAccount);
+  hydrateUserAccountRef.current = hydrateUserAccount;
+  const refreshSpotifyCompatibilityRef = useRef(refreshSpotifyCompatibility);
+  refreshSpotifyCompatibilityRef.current = refreshSpotifyCompatibility;
+  const resetClientSessionStateRef = useRef(resetClientSessionState);
+  resetClientSessionStateRef.current = resetClientSessionState;
 
   // Initial auth bootstrap, DRM capability probe & resilient session revalidation
   useEffect(() => {
     let active = true;
     const controller = new AbortController();
-    void refreshSpotifyCompatibility();
+    void refreshSpotifyCompatibilityRef.current();
 
     let retryTimer: number | null = null;
     const scheduleTransientRetry = (attempt: number) => {
@@ -2750,7 +3509,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
         if (body.authenticated && body.user) {
           if (hydratedUserIdRef.current !== body.user.id) {
-            await hydrateUserAccount(body.user);
+            await hydrateUserAccountRef.current(body.user);
           } else {
             setUser(body.user);
           }
@@ -2763,8 +3522,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             );
           }
         } else if (body.authenticated === false) {
-          if (hydratedUserIdRef.current !== null) {
-            resetClientSessionState(true);
+          if (hydratedUserIdRef.current !== null || userRef.current !== null) {
+            resetClientSessionStateRef.current(true);
+          } else {
+            accountHydrationStatusRef.current = 'UNAUTHENTICATED';
+            setAccountHydrationStatus('UNAUTHENTICATED');
           }
           setUser(null);
         }
@@ -2780,13 +3542,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     void checkAuthSession(true);
 
     const onReconnectCheck = () => {
-      if (document.visibilityState === 'visible' && bootAuthPendingRetryRef.current) {
-        void checkAuthSession(false);
+      if (document.visibilityState === 'visible') {
+        if (bootAuthPendingRetryRef.current) {
+          void checkAuthSession(false);
+        } else if (
+          userRef.current &&
+          accountHydrationStatusRef.current === 'ERROR'
+        ) {
+          void hydrateUserAccountRef.current(userRef.current);
+        }
       }
     };
     const onOnline = () => {
       if (bootAuthPendingRetryRef.current) {
         void checkAuthSession(false);
+      } else if (
+        userRef.current &&
+        accountHydrationStatusRef.current === 'ERROR'
+      ) {
+        void hydrateUserAccountRef.current(userRef.current);
+      } else if (
+        userRef.current &&
+        hydratedUserIdRef.current === userRef.current.id &&
+        accountHydrationStatusRef.current === 'READY'
+      ) {
+        void flushUserDataNow();
       }
     };
     // Gentle keep-alive sliding cookie check while app remains open
@@ -2807,7 +3587,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       document.removeEventListener('visibilitychange', onReconnectCheck);
       window.removeEventListener('online', onOnline);
     };
-  }, [hydrateUserAccount, refreshSpotifyCompatibility, resetClientSessionState]);
+  }, [flushUserDataNow]);
 
   // Keep <html lang="..."> synced with active language
   useEffect(() => {
@@ -2817,19 +3597,83 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [effectiveSettings.language]);
 
-  // Persist user's manual queue locally per authenticated account so looping queues survive reloads cleanly
+  // Periodically checkpoint playback position while playing & on pause so resume survives reloads cleanly
+  const prevIsPlayingForCheckpointRef = useRef<boolean>(false);
   useEffect(() => {
-    if (!user || hydratedUserIdRef.current !== user.id) return;
+    if (
+      !user ||
+      hydratedUserIdRef.current !== user.id ||
+      accountHydrationStatus !== 'READY'
+    ) {
+      prevIsPlayingForCheckpointRef.current = false;
+      return;
+    }
+    const wasPlaying = prevIsPlayingForCheckpointRef.current;
+    prevIsPlayingForCheckpointRef.current = isPlaying;
+
+    if (wasPlaying && !isPlaying && currentTrackIdRef.current) {
+      persistedPlaybackPosRef.current = Number(
+        Math.max(0, playbackTimeRef.current).toFixed(2)
+      );
+      setQueuePositionCommitTick((t) => t + 1);
+    }
+
+    if (!isPlaying) return;
+    const timer = window.setInterval(() => {
+      if (currentTrackIdRef.current) {
+        persistedPlaybackPosRef.current = Number(
+          Math.max(0, playbackTimeRef.current).toFixed(2)
+        );
+        setQueuePositionCommitTick((t) => t + 1);
+      }
+    }, 15000);
+    return () => window.clearInterval(timer);
+  }, [user, accountHydrationStatus, isPlaying]);
+
+  // Persist user's manual queue locally per authenticated account for offline fallback
+  useEffect(() => {
+    if (
+      !user ||
+      hydratedUserIdRef.current !== user.id ||
+      accountHydrationStatus !== 'READY'
+    ) {
+      return;
+    }
     writeUserScopedStorage(
       user.id,
       'manualQueue',
       manualQueue.filter((item) => !item.syncedRemote)
     );
-  }, [user, manualQueue]);
+  }, [user, accountHydrationStatus, manualQueue]);
 
-  // Auto-save authenticated user preferences & library to DB + user-scoped offline backup
+  // Auto-save authenticated user preferences, library & permanent playback queue to Neon PostgreSQL
   useEffect(() => {
-    if (!user || hydratedUserIdRef.current !== user.id) return;
+    if (
+      !user ||
+      hydratedUserIdRef.current !== user.id ||
+      accountHydrationStatus !== 'READY'
+    ) {
+      return;
+    }
+
+    const localManualQueue = manualQueue.filter((m) => !m.syncedRemote);
+    const playbackQueueSnapshot: PersistedPlaybackQueueState = {
+      manualQueue: localManualQueue,
+      queue,
+      queueIndex,
+      activeManualUid,
+      activeManualIdxFallback: activeManualIdxFallbackRef.current,
+      currentTrackId,
+      queueContextLabel,
+      playbackPositionSec: currentTrackId
+        ? Number(Math.max(0, persistedPlaybackPosRef.current).toFixed(2))
+        : 0,
+      shuffle,
+      repeat,
+      lastPlaylistContext,
+      isQueueOpen,
+      homeSurfaceMode,
+    };
 
     const prunedTracks = pruneTrackMapForPersistence(
       savedTrackMap,
@@ -2844,6 +3688,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     writeUserScopedStorage(user.id, 'lyricsOverrides', lyricsOverrides);
     writeUserScopedStorage(user.id, 'metadataOverrides', metadataOverrides);
     writeUserScopedStorage(user.id, 'trackCache', prunedTracks);
+    writeUserScopedStorage(user.id, 'playbackQueue', playbackQueueSnapshot);
 
     const payload: UserAccountDataPayload = {
       settings,
@@ -2853,6 +3698,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       lyricsOverrides,
       metadataOverrides,
       trackCache: prunedTracks,
+      playbackQueue: playbackQueueSnapshot,
     };
 
     const settingsJson = JSON.stringify(settings);
@@ -2863,10 +3709,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       lyricsOverrides,
       metadataOverrides,
       trackCache: prunedTracks,
+      playbackQueue: playbackQueueSnapshot,
     });
     const fullSig = `${settingsJson}::${restSig}`;
 
-    syncUserPayloadRef.current = { userId: user.id, payload, signature: fullSig };
+    syncUserPayloadRef.current = {
+      userId: user.id,
+      payload,
+      signature: fullSig,
+      settingsJson,
+      restSig,
+    };
 
     if (
       settingsJson === lastSyncedSettingsJsonRef.current &&
@@ -2879,39 +3732,33 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    const triggerSave = async () => {
+      autoSaveTimerRef.current = null;
+      const result = await runSerializedAccountSave();
+      if (!result.ok) {
+        // Schedule bounded backoff retry so unsaved edits survive transient restarts/network blips
+        const attempt = autoSaveRetryAttemptRef.current;
+        if (attempt < 5 && hydratedUserIdRef.current === user.id) {
+          autoSaveRetryAttemptRef.current = attempt + 1;
+          const delayMs = Math.min(20000, 1800 * Math.pow(2, attempt));
+          if (autoSaveRetryTimerRef.current !== null) {
+            window.clearTimeout(autoSaveRetryTimerRef.current);
+          }
+          autoSaveRetryTimerRef.current = window.setTimeout(() => {
+            autoSaveRetryTimerRef.current = null;
+            void triggerSave();
+          }, delayMs);
+        }
+      }
+    };
+
     if (autoSaveTimerRef.current !== null) {
       window.clearTimeout(autoSaveTimerRef.current);
     }
 
     autoSaveTimerRef.current = window.setTimeout(() => {
-      autoSaveTimerRef.current = null;
-      if (
-        !syncUserPayloadRef.current ||
-        syncUserPayloadRef.current.userId !== user.id ||
-        settingsSaveInFlightRef.current
-      ) {
-        return;
-      }
-      const seq = ++clientWriteSeqRef.current;
-      void fetch('/api/user/data', {
-        method: 'PUT',
-        headers: {
-          'Content-Type': 'application/json',
-          'X-Requested-With': 'XMLHttpRequest',
-        },
-        credentials: 'include',
-        body: JSON.stringify({ ...payload, clientWriteSeq: seq }),
-      })
-        .then((res) => {
-          if (res.ok) {
-            lastSyncedSettingsJsonRef.current = settingsJson;
-            lastSyncedRestSigRef.current = restSig;
-          }
-        })
-        .catch(() => {
-          // Offline resilient; retry on next edit or tab close
-        });
-    }, 850);
+      void triggerSave();
+    }, 350);
 
     return () => {
       if (autoSaveTimerRef.current !== null) {
@@ -2921,6 +3768,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [
     user,
+    accountHydrationStatus,
     settings,
     favorites,
     savedAlbums,
@@ -2928,20 +3776,82 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     lyricsOverrides,
     metadataOverrides,
     savedTrackMap,
+    manualQueue,
+    queue,
+    queueIndex,
+    activeManualUid,
+    currentTrackId,
+    queueContextLabel,
+    shuffle,
+    repeat,
+    lastPlaylistContext,
+    isQueueOpen,
+    homeSurfaceMode,
+    queuePositionCommitTick,
     pruneTrackMapForPersistence,
+    runSerializedAccountSave,
   ]);
 
-  // Flush pending preferences reliably when page hides/closes
+  // Flush pending preferences & playback queue reliably when page hides/closes
   useEffect(() => {
     const flushNow = () => {
       const pending = syncUserPayloadRef.current;
-      if (!pending || hydratedUserIdRef.current !== pending.userId) return;
+      if (
+        !pending ||
+        hydratedUserIdRef.current !== pending.userId ||
+        accountHydrationStatusRef.current !== 'READY'
+      ) {
+        return;
+      }
+      const livePosSec = currentTrackIdRef.current
+        ? Number(Math.max(0, playbackTimeRef.current).toFixed(2))
+        : 0;
+      const livePayload: UserAccountDataPayload & { clientWriteSeq?: number } = {
+        ...pending.payload,
+        playbackQueue: pending.payload.playbackQueue
+          ? {
+              ...pending.payload.playbackQueue,
+              playbackPositionSec: livePosSec,
+              updatedAt: Date.now(),
+            }
+          : pending.payload.playbackQueue,
+        expectedStateVersion: serverStateVersionRef.current,
+        clientWriteSeq: ++clientWriteSeqRef.current,
+      };
       const currentSyncedSig =
         lastSyncedSettingsJsonRef.current !== null &&
         lastSyncedRestSigRef.current !== null
           ? `${lastSyncedSettingsJsonRef.current}::${lastSyncedRestSigRef.current}`
           : null;
-      if (pending.signature === currentSyncedSig) return;
+      const posChanged =
+        Boolean(currentTrackIdRef.current) &&
+        Math.abs(livePosSec - (pending.payload.playbackQueue?.playbackPositionSec ?? 0)) >=
+          1;
+      if (pending.signature === currentSyncedSig && !posChanged) return;
+
+      let serialized = JSON.stringify(livePayload);
+      // Respect browser ~64KB keepalive limit without ever dropping settings/layouts
+      if (serialized.length > 56 * 1024 && livePayload.playbackQueue) {
+        const pq = livePayload.playbackQueue;
+        const qIds = new Set<string>([
+          ...pq.manualQueue.map((m) => m.trackId),
+          ...pq.queue,
+          ...(pq.currentTrackId ? [pq.currentTrackId] : []),
+        ]);
+        const compactTrackCache: Record<string, Track> = {};
+        for (const id of qIds) {
+          const tr = livePayload.trackCache?.[id];
+          if (tr) compactTrackCache[id] = tr;
+        }
+        serialized = JSON.stringify({
+          settings: livePayload.settings,
+          playbackQueue: pq,
+          trackCache: compactTrackCache,
+          expectedStateVersion: serverStateVersionRef.current,
+          clientWriteSeq: livePayload.clientWriteSeq,
+        });
+      }
+
       void fetch('/api/user/data', {
         method: 'PUT',
         headers: {
@@ -2949,11 +3859,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           'X-Requested-With': 'XMLHttpRequest',
         },
         credentials: 'include',
-        keepalive: true,
-        body: JSON.stringify({
-          ...pending.payload,
-          clientWriteSeq: ++clientWriteSeqRef.current,
-        }),
+        keepalive: serialized.length <= 60 * 1024,
+        body: serialized,
       }).catch(() => {});
     };
     const onVis = () => {
@@ -3851,6 +4758,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     },
     [notifyTimingListeners]
   );
+  setCurrentTimeRef.current = setCurrentTime;
 
   useEffect(() => {
     notifyTimingListeners();
@@ -4993,24 +5901,42 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       endedCycleKeyRef.current = null;
       try {
         await playSpotifyOnDevice(uri, targetDevice);
+        const pendingResume =
+          restoredResumeSeekRef.current?.trackId === track.id &&
+          restoredResumeSeekRef.current.positionSec > 0.5
+            ? Math.min(
+                restoredResumeSeekRef.current.positionSec,
+                Math.max(0, (track.duration || 180) - 1)
+              )
+            : 0;
+        if (restoredResumeSeekRef.current?.trackId === track.id) {
+          restoredResumeSeekRef.current = null;
+        }
         spotifyActiveModeRef.current = 'connect';
         loadedSpotifyTrackIdRef.current = track.id;
         spLastStateRef.current = {
           trackId: track.id,
-          pos: 0,
+          pos: pendingResume,
           dur: track.duration || 180,
           wasPlaying: true,
           hasStartedPlayback: false,
-          maxPos: 0,
+          maxPos: pendingResume,
           lastPlayingWallMs: Date.now(),
           nearEndPausedAtMs: null,
           endedTrackId: null,
         };
+        persistedPlaybackPosRef.current = pendingResume;
         setCurrentTrackId(track.id);
         setDuration(track.duration || 180);
-        setCurrentTime(0);
+        setCurrentTime(pendingResume);
         setIsPlaying(true);
         setPlaybackError(null);
+        if (pendingResume > 0.5) {
+          void seekSpotifyRemote(
+            Math.round(pendingResume * 1000),
+            targetDevice
+          ).catch(() => {});
+        }
         const deviceMeta = spotifyDevicesRef.current.find(
           (d) => (targetDevice ? d.id === targetDevice : d.isActive)
         );
@@ -5132,6 +6058,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               return;
             }
             if (played) {
+              const pendingResume =
+                restoredResumeSeekRef.current?.trackId === target.id &&
+                restoredResumeSeekRef.current.positionSec > 0.5
+                  ? Math.min(
+                      restoredResumeSeekRef.current.positionSec,
+                      Math.max(0, (target.duration || 180) - 1)
+                    )
+                  : 0;
+              if (restoredResumeSeekRef.current?.trackId === target.id) {
+                restoredResumeSeekRef.current = null;
+              }
               spotifyActiveModeRef.current = 'sdk';
               setSpotifyRemoteQueue([]);
               void sdk.setVolume(
@@ -5139,17 +6076,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                   isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
                 )
               );
+              persistedPlaybackPosRef.current = pendingResume;
               spLastStateRef.current = {
                 trackId: target.id,
-                pos: 0,
+                pos: pendingResume,
                 dur: target.duration || 180,
                 wasPlaying: true,
                 hasStartedPlayback: false,
-                maxPos: 0,
+                maxPos: pendingResume,
                 lastPlayingWallMs: Date.now(),
                 nearEndPausedAtMs: null,
                 endedTrackId: null,
               };
+              if (pendingResume > 0.5) {
+                setCurrentTime(pendingResume);
+                void sdk.seek(pendingResume);
+              }
               setIsPlaying(true);
               setPlaybackError(null);
               return;
@@ -5183,18 +6125,37 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             ) {
               return;
             }
+            const pendingResume =
+              restoredResumeSeekRef.current?.trackId === target.id &&
+              restoredResumeSeekRef.current.positionSec > 0.5
+                ? Math.min(
+                    restoredResumeSeekRef.current.positionSec,
+                    Math.max(0, (target.duration || 180) - 1)
+                  )
+                : 0;
+            if (restoredResumeSeekRef.current?.trackId === target.id) {
+              restoredResumeSeekRef.current = null;
+            }
             spotifyActiveModeRef.current = 'connect';
+            persistedPlaybackPosRef.current = pendingResume;
             spLastStateRef.current = {
               trackId: target.id,
-              pos: 0,
+              pos: pendingResume,
               dur: target.duration || 180,
               wasPlaying: true,
               hasStartedPlayback: false,
-              maxPos: 0,
+              maxPos: pendingResume,
               lastPlayingWallMs: Date.now(),
               nearEndPausedAtMs: null,
               endedTrackId: null,
             };
+            if (pendingResume > 0.5) {
+              setCurrentTime(pendingResume);
+              void seekSpotifyRemote(
+                Math.round(pendingResume * 1000),
+                availableDevice
+              ).catch(() => {});
+            }
             setIsPlaying(true);
             setPlaybackError(null);
             const deviceMeta = spotifyDevicesRef.current.find(
@@ -5234,6 +6195,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           ) {
             pAudio.pause();
             return;
+          }
+          if (
+            restoredResumeSeekRef.current?.trackId === target.id &&
+            restoredResumeSeekRef.current.positionSec > 0.25 &&
+            pAudio.readyState >= 1
+          ) {
+            const previewDur =
+              Number.isFinite(pAudio.duration) && pAudio.duration > 0
+                ? pAudio.duration
+                : 30;
+            const clampedPreviewPos = Math.min(
+              restoredResumeSeekRef.current.positionSec,
+              Math.max(0, previewDur - 0.25)
+            );
+            restoredResumeSeekRef.current = null;
+            pAudio.currentTime = clampedPreviewPos;
+            persistedPlaybackPosRef.current = clampedPreviewPos;
+            setCurrentTime(clampedPreviewPos);
           }
           pendingSpotifyTargetRef.current = null;
           setIsPlaying(true);
@@ -5332,11 +6311,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSpotifyRemoteQueue([]);
     }
 
+    const pendingResumeSec =
+      restoredResumeSeekRef.current?.trackId === currentTrack.id
+        ? restoredResumeSeekRef.current.positionSec
+        : 0;
+
     if (currentTrack.sourceType === 'spotify') {
       if (!audio.paused) audio.pause();
       if (videoEl && !videoEl.paused) videoEl.pause();
       if (!isSameTrack) {
-        setCurrentTime(0);
+        setCurrentTime(pendingResumeSec);
         setDuration(currentTrack.duration || 180);
       }
       if (
@@ -5354,7 +6338,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (!audio.paused) audio.pause();
       if (loadedLocalTrackIdRef.current !== currentTrack.id) {
         loadedLocalTrackIdRef.current = currentTrack.id;
-        setCurrentTime(0);
+        setCurrentTime(pendingResumeSec);
         setDuration(currentTrack.duration || 0);
         if (videoEl) {
           videoEl.src = currentTrack.videoUrl;
@@ -5378,7 +6362,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (loadedLocalTrackIdRef.current !== currentTrack.id) {
       loadedLocalTrackIdRef.current = currentTrack.id;
       const url = currentTrack.audioUrl || null;
-      setCurrentTime(0);
+      setCurrentTime(pendingResumeSec);
       setDuration(currentTrack.duration || 0);
 
       if (url) {
@@ -5485,10 +6469,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           active.id,
         ];
       }
+      restoredResumeSeekRef.current = null;
+      persistedPlaybackPosRef.current = 0;
       verifiedSyncedTrackRef.current = null;
       endedCycleKeyRef.current = null;
       userPausedRef.current = null;
       setPlaybackError(null);
+
+      if (target.sourceType === 'local' && !target.videoUrl && !target.audioUrl) {
+        setCurrentTrackId(target.id);
+        setIsPlaying(false);
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+            title: target.title,
+          })
+        );
+        return;
+      }
 
       if (
         spotifyActiveModeRef.current === 'connect' &&
@@ -5544,7 +6541,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const tr =
         allTracksMapRef.current.get(trackId) ??
         liveRegisteredTracksRef.current.get(trackId);
-      return Boolean(tr && tr.isPlayable !== false);
+      return Boolean(
+        tr &&
+          tr.isPlayable !== false &&
+          (tr.sourceType !== 'local' || Boolean(tr.audioUrl || tr.videoUrl))
+      );
     };
 
     const step = computeDualQueueNextStep({
@@ -5561,6 +6562,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
 
     if (step.action === 'stop' || !step.nextTrackId) {
+      restoredResumeSeekRef.current = null;
+      persistedPlaybackPosRef.current = 0;
       activeManualUidRef.current = null;
       setActiveManualUid(null);
       activeManualIdxFallbackRef.current = 0;
@@ -5641,12 +6644,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const handleLoadedMetadata = () => {
+      const active = currentTrackRef.current;
       if (
-        currentTrackRef.current?.sourceType === 'local' &&
+        active?.sourceType === 'local' &&
         Number.isFinite(mediaEl.duration) &&
         mediaEl.duration > 0
       ) {
         setDuration(mediaEl.duration);
+        if (
+          restoredResumeSeekRef.current?.trackId === active.id &&
+          restoredResumeSeekRef.current.positionSec > 0.25
+        ) {
+          const clampedPos = Math.min(
+            restoredResumeSeekRef.current.positionSec,
+            Math.max(0, mediaEl.duration - 0.25)
+          );
+          restoredResumeSeekRef.current = null;
+          mediaEl.currentTime = clampedPos;
+          persistedPlaybackPosRef.current = clampedPos;
+          setCurrentTime(clampedPos);
+        }
       }
     };
     const handleEnded = () => {
@@ -5700,13 +6717,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const onLoadedMetadata = () => {
+      const active = currentTrackRef.current;
       if (
-        currentTrackRef.current?.sourceType === 'spotify' &&
+        active?.sourceType === 'spotify' &&
         spotifyActiveModeRef.current === 'preview' &&
         Number.isFinite(pAudio.duration) &&
         pAudio.duration > 0
       ) {
         setDuration(pAudio.duration);
+        if (
+          restoredResumeSeekRef.current?.trackId === active.id &&
+          restoredResumeSeekRef.current.positionSec > 0.25
+        ) {
+          const clampedPos = Math.min(
+            restoredResumeSeekRef.current.positionSec,
+            Math.max(0, pAudio.duration - 0.25)
+          );
+          restoredResumeSeekRef.current = null;
+          pAudio.currentTime = clampedPos;
+          persistedPlaybackPosRef.current = clampedPos;
+          setCurrentTime(clampedPos);
+        }
       }
     };
     const onEnded = () => {
@@ -5823,12 +6854,40 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (!currentTrack.videoUrl && !currentTrack.audioUrl) {
+      setIsPlaying(false);
+      setPlaybackError(
+        translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+          title: currentTrack.title,
+        })
+      );
+      return;
+    }
+
     const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
       ? localVideoElRef.current
       : audioRef.current;
     if (!mediaEl) return;
     if (mediaEl.paused) {
       ensureAudioAnalyser();
+      if (
+        restoredResumeSeekRef.current?.trackId === currentTrack.id &&
+        restoredResumeSeekRef.current.positionSec > 0.25 &&
+        mediaEl.readyState >= 1
+      ) {
+        const dur =
+          Number.isFinite(mediaEl.duration) && mediaEl.duration > 0
+            ? mediaEl.duration
+            : currentTrack.duration || 0;
+        const clampedPos =
+          dur > 0
+            ? Math.min(restoredResumeSeekRef.current.positionSec, Math.max(0, dur - 0.25))
+            : restoredResumeSeekRef.current.positionSec;
+        restoredResumeSeekRef.current = null;
+        mediaEl.currentTime = clampedPos;
+        persistedPlaybackPosRef.current = clampedPos;
+        setCurrentTime(clampedPos);
+      }
       shouldAutoPlayLocalRef.current = true;
       mediaEl
         .play()
@@ -5892,11 +6951,39 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (!active.videoUrl && !active.audioUrl) {
+      setIsPlaying(false);
+      setPlaybackError(
+        translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+          title: active.title,
+        })
+      );
+      return;
+    }
+
     const mediaEl: HTMLMediaElement | null = active.videoUrl
       ? localVideoElRef.current
       : audioRef.current;
     if (!mediaEl) return;
     ensureAudioAnalyser();
+    if (
+      restoredResumeSeekRef.current?.trackId === active.id &&
+      restoredResumeSeekRef.current.positionSec > 0.25 &&
+      mediaEl.readyState >= 1
+    ) {
+      const dur =
+        Number.isFinite(mediaEl.duration) && mediaEl.duration > 0
+          ? mediaEl.duration
+          : active.duration || 0;
+      const clampedPos =
+        dur > 0
+          ? Math.min(restoredResumeSeekRef.current.positionSec, Math.max(0, dur - 0.25))
+          : restoredResumeSeekRef.current.positionSec;
+      restoredResumeSeekRef.current = null;
+      mediaEl.currentTime = clampedPos;
+      persistedPlaybackPosRef.current = clampedPos;
+      setCurrentTime(clampedPos);
+    }
     shouldAutoPlayLocalRef.current = true;
     if (mediaEl.paused) {
       mediaEl
@@ -5962,6 +7049,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const target = trackObj ?? getTrackById(trackId);
       if (!target) return;
 
+      restoredResumeSeekRef.current = null;
+      persistedPlaybackPosRef.current = 0;
       clearSdkNearEndTimer();
       activeManualUidRef.current = null;
       setActiveManualUid(null);
@@ -6033,6 +7122,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (target.sourceType === 'local' && !target.videoUrl && !target.audioUrl) {
+        setCurrentTrackId(trackId);
+        setIsPlaying(false);
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+            title: target.title,
+          })
+        );
+        return;
+      }
+
       ensureAudioAnalyser();
       const mediaEl: HTMLMediaElement | null = target.videoUrl
         ? localVideoElRef.current
@@ -6068,6 +7168,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const trackId = currentQueue[index];
       const target = getTrackById(trackId);
       if (!target) return;
+      if (target.isPlayable === false) {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errTrackUnplayable', {
+            title: target.title,
+          })
+        );
+        return;
+      }
+      if (target.sourceType === 'local' && !target.audioUrl && !target.videoUrl) {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+            title: target.title,
+          })
+        );
+        return;
+      }
       queueIndexRef.current = index;
       setQueueIndex(index);
       playTrack(trackId, currentQueue, target, index);
@@ -6082,7 +7198,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (idx === -1) return;
       const clicked = list[idx];
       const target = getTrackById(clicked.trackId);
-      if (!target || target.isPlayable === false) return;
+      if (!target) return;
+      if (target.isPlayable === false) {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errTrackUnplayable', {
+            title: target.title,
+          })
+        );
+        return;
+      }
+      if (target.sourceType === 'local' && !target.audioUrl && !target.videoUrl) {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+            title: target.title,
+          })
+        );
+        return;
+      }
       if (effectiveSettings.repeatQueue) {
         activeManualUidRef.current = uid;
         setActiveManualUid(uid);
@@ -6200,6 +7332,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (!active) return;
     clearSdkNearEndTimer();
     if (playbackTimeRef.current > 3) {
+      restoredResumeSeekRef.current = null;
+      persistedPlaybackPosRef.current = 0;
       if (active.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
           void spotifySdkRef.current?.seek(0);
@@ -6229,7 +7363,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const tr =
           allTracksMapRef.current.get(trackId) ??
           liveRegisteredTracksRef.current.get(trackId);
-        return Boolean(tr && tr.isPlayable !== false);
+        return Boolean(
+          tr &&
+            tr.isPlayable !== false &&
+            (tr.sourceType !== 'local' || Boolean(tr.audioUrl || tr.videoUrl))
+        );
       };
       const prevManual = computeDualQueuePrevManualStep({
         manualQueue: manualQueueRef.current,
@@ -6256,7 +7394,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (playedHistoryRef.current.length > 0) {
       const prevId = playedHistoryRef.current[playedHistoryRef.current.length - 1];
       const prevHistTarget = getTrackById(prevId);
-      if (prevHistTarget && prevHistTarget.isPlayable !== false) {
+      if (
+        prevHistTarget &&
+        prevHistTarget.isPlayable !== false &&
+        (prevHistTarget.sourceType !== 'local' ||
+          Boolean(prevHistTarget.audioUrl || prevHistTarget.videoUrl))
+      ) {
+        restoredResumeSeekRef.current = null;
+        persistedPlaybackPosRef.current = 0;
         activeManualUidRef.current = null;
         setActiveManualUid(null);
         playedHistoryRef.current = playedHistoryRef.current.slice(0, -1);
@@ -6304,7 +7449,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const tr =
         allTracksMapRef.current.get(trackId) ??
         liveRegisteredTracksRef.current.get(trackId);
-      return Boolean(tr && tr.isPlayable !== false);
+      return Boolean(
+        tr &&
+          tr.isPlayable !== false &&
+          (tr.sourceType !== 'local' || Boolean(tr.audioUrl || tr.videoUrl))
+      );
     };
     const prevIdx = computePrevPlayableQueueIndex({
       queue: activeQueue,
@@ -6317,6 +7466,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const prevTarget = getTrackById(prevId);
     if (!prevTarget) return;
 
+    restoredResumeSeekRef.current = null;
+    persistedPlaybackPosRef.current = 0;
     verifiedSyncedTrackRef.current = null;
     endedCycleKeyRef.current = null;
     userPausedRef.current = null;
@@ -6375,9 +7526,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     (seconds: number) => {
       if (!currentTrack) return;
       const clamped = Math.max(0, Math.min(seconds, duration || 1));
+      const rounded = Number(clamped.toFixed(2));
       clearSdkNearEndTimer();
+      persistedPlaybackPosRef.current = rounded;
       setCurrentTime(clamped);
       if (currentTrack.sourceType === 'spotify') {
+        if (spotifyActiveModeRef.current === 'none') {
+          restoredResumeSeekRef.current =
+            rounded > 0.25
+              ? { trackId: currentTrack.id, positionSec: rounded }
+              : null;
+        } else {
+          restoredResumeSeekRef.current = null;
+        }
         if (spLastStateRef.current.trackId === currentTrack.id) {
           spLastStateRef.current.pos = clamped;
           spLastStateRef.current.maxPos = clamped;
@@ -6396,11 +7557,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           previewAudioRef.current.currentTime = clamped;
         }
       } else {
+        restoredResumeSeekRef.current = null;
         const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
           ? localVideoElRef.current
           : audioRef.current;
         if (mediaEl) mediaEl.currentTime = clamped;
       }
+      setQueuePositionCommitTick((t) => t + 1);
     },
     [clearSdkNearEndTimer, currentTrack, duration]
   );
@@ -7430,87 +8593,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const commitUserSettingsNow = useCallback(
     async (next: VybeSettings): Promise<{ ok: boolean; error?: string }> => {
       const normalizedNext = normalizeVybeSettings(next);
-      const errLang: AppLanguage =
-        normalizedNext.language === 'en' || normalizedNext.language === 'es'
-          ? normalizedNext.language
-          : languageRef.current;
-
-      if (settingsSaveInFlightRef.current) {
-        return { ok: false, error: translate(errLang, 'settings.saving') };
-      }
 
       if (autoSaveTimerRef.current !== null) {
         window.clearTimeout(autoSaveTimerRef.current);
         autoSaveTimerRef.current = null;
       }
 
-      if (user) {
-        settingsSaveInFlightRef.current = true;
-        try {
-          const seq = ++clientWriteSeqRef.current;
-          const res = await fetch('/api/user/data', {
-            method: 'PUT',
-            headers: {
-              'Content-Type': 'application/json',
-              'X-Requested-With': 'XMLHttpRequest',
-            },
-            credentials: 'include',
-            body: JSON.stringify({
-              settings: normalizedNext,
-              clientWriteSeq: seq,
-            }),
-          });
-
-          if (!res.ok) {
-            const body = (await res.json().catch(() => ({}))) as {
-              error?: string;
-              message?: string;
-            };
-            const code = body.error || '';
-            if (res.status === 401 || code === 'AUTH_REQUIRED') {
-              return { ok: false, error: translate(errLang, 'settings.saveErrorAuth') };
-            }
-            if (res.status === 403 || code === 'FORBIDDEN_ORIGIN') {
-              return { ok: false, error: translate(errLang, 'settings.saveErrorOrigin') };
-            }
-            if (res.status === 413 || code === 'PAYLOAD_TOO_LARGE') {
-              return { ok: false, error: translate(errLang, 'settings.saveErrorPayload') };
-            }
-            if (
-              res.status === 400 ||
-              code === 'VALIDATION_ERROR' ||
-              code === 'INVALID_JSON'
-            ) {
-              return {
-                ok: false,
-                error: body.message || translate(errLang, 'settings.saveErrorValidation'),
-              };
-            }
-            if (res.status >= 500 || code === 'DATABASE_ERROR') {
-              return { ok: false, error: translate(errLang, 'settings.saveErrorDatabase') };
-            }
-            return {
-              ok: false,
-              error: body.message || translate(errLang, 'settings.unsavedSaveError'),
-            };
-          }
-
-          writeUserScopedStorage(user.id, 'settings', normalizedNext);
-          lastSyncedSettingsJsonRef.current = JSON.stringify(normalizedNext);
-        } catch {
-          return {
-            ok: false,
-            error: translate(errLang, 'settings.saveErrorNetwork'),
-          };
-        } finally {
-          settingsSaveInFlightRef.current = false;
+      if (userRef.current) {
+        const res = await runSerializedAccountSave({
+          overrideSettings: normalizedNext,
+          forceIfUnsynced: true,
+        });
+        if (!res.ok) {
+          return res;
         }
       }
 
       replaceSettings(normalizedNext);
       return { ok: true };
     },
-    [user, replaceSettings]
+    [replaceSettings, runSerializedAccountSave]
   );
 
   const resetAllSettings = useCallback(() => {
@@ -7520,6 +8622,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       ...DEFAULT_SETTINGS,
       language: prev.language,
       reducedMotion: prefersReducedMotionOS(),
+      customLayouts: prev.customLayouts,
+      activeCustomLayoutId: null,
     }));
   }, []);
 
@@ -7630,6 +8734,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return {
         ...prev,
         layoutPreset: preset,
+        activeCustomLayoutId: null,
         showClock: presetClock.visible,
         clockFormat: presetClock.format,
         clockOpacity: presetClock.opacity,
@@ -7771,6 +8876,230 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         : { ...prev, layoutsByPreset: {} }
     );
   }, [isMobileViewport]);
+
+  const customLayouts = useMemo(
+    () => effectiveSettings.customLayouts ?? [],
+    [effectiveSettings.customLayouts]
+  );
+
+  const activeCustomLayoutId = effectiveSettings.activeCustomLayoutId ?? null;
+
+  const saveCustomLayout = useCallback(
+    async (
+      name: string,
+      options?: { overwriteId?: string | null; sourceSettings?: VybeSettings }
+    ): Promise<{ ok: boolean; layout?: SavedCustomLayout; error?: string }> => {
+      const trimmed = name.trim().slice(0, 80);
+      if (!trimmed) {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'layout.customNameRequired'),
+        };
+      }
+
+      const base = normalizeVybeSettings(options?.sourceSettings ?? settings);
+      const preset = base.layoutPreset;
+      const now = Date.now();
+      const existingList = Array.isArray(base.customLayouts)
+        ? base.customLayouts
+        : [];
+      const existingTarget = options?.overwriteId
+        ? existingList.find((item) => item.id === options.overwriteId)
+        : undefined;
+
+      const layoutEntry: SavedCustomLayout = {
+        id:
+          existingTarget?.id ??
+          `custom-${now.toString(36)}-${Math.random().toString(36).slice(2, 7)}`,
+        name: trimmed,
+        basePreset: preset,
+        layouts: normalizeModuleGeometryMap(
+          base.layoutsByPreset?.[preset] ?? {},
+          false
+        ),
+        mobileLayouts: normalizeModuleGeometryMap(
+          base.mobileLayoutsByPreset?.[preset] ?? {},
+          true
+        ),
+        clockConfig: base.clockByPreset?.[preset] ?? {
+          ...createDefaultClockConfig(preset),
+          visible: base.showClock,
+          format: base.clockFormat,
+          opacity: base.clockOpacity,
+        },
+        playbackBarConfig: normalizePlaybackBarConfig(
+          preset,
+          base.playbackBarByPreset?.[preset]
+        ),
+        visualizerConfig: normalizeVisualizerConfig(
+          preset,
+          base.visualizerByPreset?.[preset] ?? base.visualizer
+        ),
+        snapToGrid: Boolean(base.snapToGrid),
+        preventLayoutOverlap: Boolean(base.preventLayoutOverlap),
+        createdAt: existingTarget?.createdAt ?? now,
+        updatedAt: now,
+      };
+
+      const nextCustomLayouts = existingTarget
+        ? existingList.map((item) =>
+            item.id === existingTarget.id ? layoutEntry : item
+          )
+        : [layoutEntry, ...existingList].slice(0, 50);
+
+      const nextSettings = normalizeVybeSettings({
+        ...base,
+        customLayouts: nextCustomLayouts,
+        activeCustomLayoutId: layoutEntry.id,
+      });
+
+      const res = await commitUserSettingsNow(nextSettings);
+      if (!res.ok) {
+        return { ok: false, error: res.error };
+      }
+      return { ok: true, layout: layoutEntry };
+    },
+    [settings, commitUserSettingsNow]
+  );
+
+  const applyCustomLayout = useCallback(
+    async (layoutId: string): Promise<{ ok: boolean; error?: string }> => {
+      const target = (settings.customLayouts ?? []).find(
+        (item) => item.id === layoutId
+      );
+      if (!target) {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'layout.customNotFound'),
+        };
+      }
+
+      const preset = target.basePreset;
+      setSelectedLayoutModule(null);
+      setPreviewLayoutPreset(null);
+      if (preset === 'ultra-minimal') {
+        setIsQueueOpen(false);
+      }
+
+      const nextLayoutsByPreset = {
+        ...settings.layoutsByPreset,
+        [preset]: normalizeModuleGeometryMap(target.layouts, false),
+      };
+      const nextMobileLayoutsByPreset = target.mobileLayouts
+        ? {
+            ...(settings.mobileLayoutsByPreset ?? {}),
+            [preset]: normalizeModuleGeometryMap(target.mobileLayouts, true),
+          }
+        : settings.mobileLayoutsByPreset;
+
+      const nextClockByPreset = target.clockConfig
+        ? {
+            ...settings.clockByPreset,
+            [preset]: {
+              ...createDefaultClockConfig(preset),
+              ...target.clockConfig,
+            },
+          }
+        : settings.clockByPreset;
+      const appliedClock =
+        nextClockByPreset[preset] ?? createDefaultClockConfig(preset);
+
+      const nextBarByPreset = target.playbackBarConfig
+        ? {
+            ...settings.playbackBarByPreset,
+            [preset]: normalizePlaybackBarConfig(preset, target.playbackBarConfig),
+          }
+        : settings.playbackBarByPreset;
+
+      const nextVisByPreset = target.visualizerConfig
+        ? {
+            ...settings.visualizerByPreset,
+            [preset]: normalizeVisualizerConfig(preset, target.visualizerConfig),
+          }
+        : settings.visualizerByPreset;
+      const appliedVis = normalizeVisualizerConfig(
+        preset,
+        nextVisByPreset[preset] ?? settings.visualizer
+      );
+
+      const nextSettings = normalizeVybeSettings({
+        ...settings,
+        layoutPreset: preset,
+        activeCustomLayoutId: target.id,
+        layoutsByPreset: nextLayoutsByPreset,
+        mobileLayoutsByPreset: nextMobileLayoutsByPreset,
+        clockByPreset: nextClockByPreset,
+        showClock: appliedClock.visible,
+        clockFormat: appliedClock.format,
+        clockOpacity: appliedClock.opacity,
+        playbackBarByPreset: nextBarByPreset,
+        visualizerByPreset: nextVisByPreset,
+        visualizer: appliedVis,
+        backgroundIntensity: appliedVis.intensity,
+        snapToGrid:
+          typeof target.snapToGrid === 'boolean'
+            ? target.snapToGrid
+            : settings.snapToGrid,
+        preventLayoutOverlap:
+          typeof target.preventLayoutOverlap === 'boolean'
+            ? target.preventLayoutOverlap
+            : settings.preventLayoutOverlap,
+      });
+
+      return commitUserSettingsNow(nextSettings);
+    },
+    [settings, commitUserSettingsNow]
+  );
+
+  const renameCustomLayout = useCallback(
+    async (
+      layoutId: string,
+      newName: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const trimmed = newName.trim().slice(0, 80);
+      if (!trimmed) {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'layout.customNameRequired'),
+        };
+      }
+      const existing = settings.customLayouts ?? [];
+      if (!existing.some((item) => item.id === layoutId)) {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'layout.customNotFound'),
+        };
+      }
+      const nextCustomLayouts = existing.map((item) =>
+        item.id === layoutId
+          ? { ...item, name: trimmed, updatedAt: Date.now() }
+          : item
+      );
+      const nextSettings = normalizeVybeSettings({
+        ...settings,
+        customLayouts: nextCustomLayouts,
+      });
+      return commitUserSettingsNow(nextSettings);
+    },
+    [settings, commitUserSettingsNow]
+  );
+
+  const deleteCustomLayout = useCallback(
+    async (layoutId: string): Promise<{ ok: boolean; error?: string }> => {
+      const existing = settings.customLayouts ?? [];
+      const nextCustomLayouts = existing.filter((item) => item.id !== layoutId);
+      const nextSettings = normalizeVybeSettings({
+        ...settings,
+        customLayouts: nextCustomLayouts,
+        activeCustomLayoutId:
+          settings.activeCustomLayoutId === layoutId
+            ? null
+            : settings.activeCustomLayoutId,
+      });
+      return commitUserSettingsNow(nextSettings);
+    },
+    [settings, commitUserSettingsNow]
+  );
 
   const activeClockConfig: ClockConfig = useMemo(() => {
     const preset = effectiveLayoutPreset;
@@ -8780,29 +10109,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const logout = useCallback(async () => {
     try {
-      const pending = syncUserPayloadRef.current;
-      const syncedSig =
-        lastSyncedSettingsJsonRef.current !== null &&
-        lastSyncedRestSigRef.current !== null
-          ? `${lastSyncedSettingsJsonRef.current}::${lastSyncedRestSigRef.current}`
-          : null;
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (autoSaveRetryTimerRef.current !== null) {
+        window.clearTimeout(autoSaveRetryTimerRef.current);
+        autoSaveRetryTimerRef.current = null;
+      }
       if (
-        pending &&
-        hydratedUserIdRef.current === pending.userId &&
-        pending.signature !== syncedSig
+        userRef.current &&
+        hydratedUserIdRef.current === userRef.current.id &&
+        accountHydrationStatusRef.current === 'READY'
       ) {
-        await fetch('/api/user/data', {
-          method: 'PUT',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          credentials: 'include',
-          body: JSON.stringify({
-            ...pending.payload,
-            clientWriteSeq: ++clientWriteSeqRef.current,
-          }),
-        }).catch(() => {});
+        await flushUserDataNow();
       }
       await fetch('/api/auth/logout', {
         method: 'POST',
@@ -8811,16 +10131,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     } catch {
       // Ignore network errors during logout cleanup
     }
+    hydratedUserIdRef.current = null;
+    accountHydrationStatusRef.current = 'UNAUTHENTICATED';
+    setAccountHydrationStatus('UNAUTHENTICATED');
+    setAccountHydrationError(null);
+    setAccountSaveStatus('idle');
+    setAccountSaveError(null);
     syncUserPayloadRef.current = null;
     lastSyncedSettingsJsonRef.current = null;
     lastSyncedRestSigRef.current = null;
+    serverStateVersionRef.current = 0;
+    restoredResumeSeekRef.current = null;
+    persistedPlaybackPosRef.current = 0;
     await clearAllPersistentCache();
     resetClientSessionState(true);
     setAccountModalOpen(false);
     setPendingRecoveryKey(null);
     setPendingGoogleLink(null);
     setUser(null);
-  }, [resetClientSessionState]);
+  }, [flushUserDataNow, resetClientSessionState]);
 
   const forgotPassword = useCallback(async (email: string) => {
     try {
@@ -9259,6 +10588,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       });
       if (!res.ok) return false;
       const merged = (await res.json()) as UserAccountDataPayload;
+      if (typeof merged.stateVersion === 'number') {
+        serverStateVersionRef.current = Math.max(
+          serverStateVersionRef.current,
+          merged.stateVersion
+        );
+      }
       if (merged.settings) {
         setSettings(normalizeVybeSettings(merged.settings));
       }
@@ -9543,6 +10878,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     resetSelectedModule,
     resetCurrentLayout,
     resetAllLayouts,
+    customLayouts,
+    activeCustomLayoutId,
+    saveCustomLayout,
+    applyCustomLayout,
+    renameCustomLayout,
+    deleteCustomLayout,
     activeClockConfig,
     updateClockConfig,
     resetClockForPreset,
@@ -9565,6 +10906,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setMenuInteracting,
     user,
     authLoading,
+    accountHydrationStatus,
+    accountHydrationError,
+    retryAccountHydration,
+    accountSaveStatus,
+    accountSaveError,
+    flushUserDataNow,
     authModalOpen,
     setAuthModalOpen,
     accountModalOpen,

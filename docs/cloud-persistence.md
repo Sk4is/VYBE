@@ -6,7 +6,8 @@ This document explains how VYBE persists user accounts, profiles, encrypted Spot
 
 ## 1. Database & Authentication Services
 
-- **Primary Managed Database**: **Google Cloud SQL for PostgreSQL** (instance `ai-studio-f1aaf28d` in region `europe-west2`), accessed through **Drizzle ORM** (`drizzle-orm/node-postgres` + `pg` connection pool).
+- **Primary Managed Database**: **PostgreSQL** via **Neon** (`DATABASE_URL` with TLS enabled, preferred) or **Google Cloud SQL for PostgreSQL** (`SQL_HOST`, `SQL_USER`, `SQL_PASSWORD`, `SQL_DB_NAME` fallback when `DATABASE_URL` is unset), accessed through **Drizzle ORM** (`drizzle-orm/node-postgres` + `pg` connection pool).
+- **Production Safety**: In `NODE_ENV=production`, VYBE refuses to silently fall back to local SQLite if PostgreSQL configuration is missing or fails.
 - **Authentication**:
   - **VYBE Native Accounts**: Email + scrypt-hashed password + 256-bit backup recovery key + signed HTTP-only session cookies (`vybe_sid`) stored in the `user_sessions` table.
   - **Direct Google OAuth 2.0 (PKCE)**: Server-side Authorization Code Flow with PKCE, `state`/`nonce` validation, cryptographic Google ID token verification via Google JWKS, and secure linking to existing `users` records (`uid` unique column + `auth_provider`).
@@ -16,9 +17,12 @@ This document explains how VYBE persists user accounts, profiles, encrypted Spot
 
 ## 2. Environment Variables
 
-### Managed automatically by Cloud SQL / AI Studio runtime
-These variables are injected into the Node.js runtime environment and **must not** be added as secrets in `.env.example` or committed to Git:
+### Preferred Managed PostgreSQL (Neon / PostgreSQL)
+| Variable | Purpose |
+| --- | --- |
+| `DATABASE_URL` | Preferred server-only PostgreSQL connection string (used with TLS enabled when present, overriding `SQL_*` variables) |
 
+### Cloud SQL Fallback Variables (used only when `DATABASE_URL` is absent)
 | Variable | Purpose |
 | --- | --- |
 | `SQL_HOST` | Cloud SQL PostgreSQL host / socket address |
@@ -32,6 +36,7 @@ These variables are injected into the Node.js runtime environment and **must not
 | Variable | Purpose |
 | --- | --- |
 | `APP_URL` | Canonical public app origin |
+| `DATABASE_URL` | Optional placeholder for Neon/PostgreSQL connection string (set via Secrets/env, never committed) |
 | `GOOGLE_CLIENT_ID` | Google OAuth 2.0 Web Client ID |
 | `GOOGLE_CLIENT_SECRET` | Google OAuth 2.0 Web Client Secret (server-only) |
 | `GOOGLE_REDIRECT_URI` | Optional explicit Google OAuth callback URL (`https://vybe-music-player.ai.studio/api/auth/google/callback`) |
@@ -47,8 +52,9 @@ These variables are injected into the Node.js runtime environment and **must not
 ## 3. Configuration Files
 
 - `/src/db/schema.ts` — Authoritative PostgreSQL Drizzle schema (17 relational tables with foreign keys, cascade deletes, and query indexes).
-- `/src/db/index.ts` — Singleton lazy `pg.Pool` + Drizzle client bound to `process.env.SQL_*`, with local SQLite fallback when Cloud SQL variables are not attached.
-- `/src/db/drizzle.config.ts` — Drizzle Kit schema configuration targeting PostgreSQL (`public` schema).
+- `/src/db/config.ts` — Shared server-side connection resolver (`DATABASE_URL` over TLS preferred -> `SQL_*` Cloud SQL fallback -> `none`).
+- `/src/db/index.ts` — Singleton lazy `pg.Pool` + Drizzle client using `/src/db/config.ts`, with development-only SQLite fallback (disabled in production).
+- `/src/db/drizzle.config.ts` — Drizzle Kit schema configuration targeting the exact same database selected by `/src/db/config.ts` (`public` schema).
 - `/server/db.ts` — Re-exports Drizzle client/tables and provides `ensureLegacySqliteImportedOnce()`.
 - `/server/googleOAuth.ts` — Direct Google OAuth 2.0 PKCE URL builder, token exchanger, and JWKS cryptographic ID token verifier.
 

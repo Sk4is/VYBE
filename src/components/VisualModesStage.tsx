@@ -193,7 +193,7 @@ export function VisualModesStage() {
         {cinemaSubMode !== 'canvas' && (
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-0 z-[2] transition-opacity duration-500"
+            className="pointer-events-none fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh] z-[2] transition-opacity duration-500"
             style={{
               backgroundColor: `rgba(4, 5, 10, ${Math.min(0.85, Math.max(0.15, cinemaBgDim / 100))})`,
             }}

@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Database, ExternalLink, Eye, Info, MonitorSpeaker, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Database, ExternalLink, Eye, Info, MonitorSpeaker, RefreshCw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef } from 'react';
 import { AccountModal } from './components/AccountModal';
@@ -247,6 +247,10 @@ function VybeShell() {
     isCompactQueueOpen,
     isMobileViewport,
     isMobileNowPlayingOpen,
+    user,
+    accountHydrationStatus,
+    accountHydrationError,
+    retryAccountHydration,
   } = useVybe();
   const stageTapRef = useRef<{
     x: number;
@@ -665,6 +669,27 @@ function VybeShell() {
 
       {/* Subtle Offline Connectivity Notice */}
       <OfflineConnectivityBanner />
+
+      {/* Non-blocking Cloud Hydration Error Banner (prevents accidental overwrite of server state) */}
+      {user && accountHydrationStatus === 'ERROR' && (
+        <div
+          role="alert"
+          className="fixed top-[max(60px,calc(env(safe-area-inset-top,0px)+56px))] left-1/2 -translate-x-1/2 z-[195] max-w-xl w-[calc(100vw-24px)] px-3.5 py-2.5 rounded-2xl vybe-glass-strong border border-amber-400/40 bg-[#18121E]/95 flex flex-wrap items-center gap-2.5 text-xs text-amber-100 shadow-2xl"
+        >
+          <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+          <span className="flex-1 min-w-[180px] leading-snug">
+            {accountHydrationError || t('persistence.hydrationErrorBanner')}
+          </span>
+          <button
+            type="button"
+            onClick={() => void retryAccountHydration()}
+            className="flex items-center gap-1.5 px-3 py-1 rounded-xl bg-amber-400/20 hover:bg-amber-400/30 border border-amber-300/40 text-amber-50 text-[11px] font-semibold transition-colors whitespace-nowrap"
+          >
+            <RefreshCw className="w-3 h-3" />
+            <span>{t('persistence.retryLoad')}</span>
+          </button>
+        </div>
+      )}
 
       {/* Dismissible Playback Notice (e.g. Spotify DRM / Free account / Spotify Connect fallback) */}
       {playbackError && (

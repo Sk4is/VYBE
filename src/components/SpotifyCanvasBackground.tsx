@@ -278,7 +278,7 @@ export function SpotifyCanvasBackground() {
   const visible = Boolean(
     trackId &&
       currentTrack?.sourceType === 'spotify' &&
-      activeView === 'home' &&
+      (activeView === 'home' || settings.visualMode === 'cinema') &&
       canvasModeEnabled &&
       wantsSpotifyCanvas
   );
@@ -307,9 +307,9 @@ export function SpotifyCanvasBackground() {
   const isLateral = layout === 'lateral';
   const isDiffuse = layout === 'diffuse';
   const isStage = layout === 'stage';
-  const showForeground = !isDiffuse;
-
   const cinemaFullscreen = settings.visualMode === 'cinema' && isCinemaCanvas;
+  const showForeground = cinemaFullscreen || !isDiffuse;
+
   const coversStage = Boolean(
     visible &&
       showVideo &&
@@ -562,16 +562,16 @@ export function SpotifyCanvasBackground() {
 
       {wantsSpotifyCanvas && (
         <div
-          className={`fixed inset-0 z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${
+          className={`fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh] z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${
             visible && showVideo ? 'opacity-100' : 'opacity-0'
           }`}
           aria-hidden="true"
           data-spotify-canvas={showVideo && visible ? 'video' : 'hidden'}
-          data-canvas-layout={layout}
+          data-canvas-layout={cinemaFullscreen ? 'cinema-fullscreen' : layout}
         >
           {visible && videoUrl && failedUrl !== videoUrl && (
             <>
-              {!isMobileViewport && (
+              {!isMobileViewport && !cinemaFullscreen && (
                 <div
                   className={`hidden sm:block absolute inset-[-12%] overflow-hidden transition-opacity duration-700 ${
                     showVideo ? 'opacity-100' : 'opacity-0'
@@ -616,23 +616,29 @@ export function SpotifyCanvasBackground() {
               )}
 
               <div
-                className={`absolute inset-0 flex items-center transition-opacity duration-700 ${
-                  isLateral ? 'justify-end pr-[max(3vw,24px)]' : 'justify-center'
-                } ${isStage ? 'pt-[6vh]' : ''} ${
+                className={`absolute inset-0 w-full h-full flex items-center transition-opacity duration-700 ${
+                  cinemaFullscreen
+                    ? 'justify-center p-0'
+                    : `${isLateral ? 'justify-end pr-[max(3vw,24px)]' : 'justify-center'} ${
+                        isStage ? 'pt-[6vh]' : ''
+                      } max-sm:!justify-center max-sm:!p-0`
+                } ${
                   showVideo && showForeground ? 'opacity-100' : 'opacity-0'
-                } max-sm:!justify-center max-sm:!p-0 max-sm:!opacity-100`}
+                } max-sm:!opacity-100`}
               >
                 <div
-                  className={`relative overflow-hidden transition-all duration-700 max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
+                  className={`relative overflow-hidden max-sm:!h-full max-sm:!w-full max-sm:!rounded-none max-sm:!shadow-none max-sm:!transform-none max-sm:!mask-none ${
                     cinemaFullscreen
-                      ? '!h-full !w-full !rounded-none !shadow-none !transform-none !mask-none'
-                      : isOriginal
-                        ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
-                        : isLateral
-                          ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
-                          : isStage
-                            ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
-                            : 'h-full w-full'
+                      ? 'w-full h-full !rounded-none !shadow-none !transform-none !mask-none'
+                      : `transition-all duration-700 ${
+                          isOriginal
+                            ? 'rounded-[42px] shadow-[0_0_110px_35px_rgba(0,0,0,0.28)]'
+                            : isLateral
+                              ? 'rounded-[42px] shadow-[0_0_110px_25px_rgba(0,0,0,0.3)]'
+                              : isStage
+                                ? 'rounded-[36px] shadow-[0_0_110px_35px_rgba(0,0,0,0.35)]'
+                                : 'h-full w-full'
+                        }`
                   }`}
                   style={{
                     ...(cinemaFullscreen ? { width: '100%', height: '100%' } : frameStyle),
@@ -656,9 +662,11 @@ export function SpotifyCanvasBackground() {
                       setFailedUrl(videoUrl);
                       setReadyUrl(null);
                     }}
-                    className="h-full w-full object-cover object-center"
+                    className="h-full w-full min-w-full min-h-full block object-cover object-center"
                   />
-                  {isStage && <div className="hidden sm:block absolute inset-0 bg-black/15" />}
+                  {!cinemaFullscreen && isStage && (
+                    <div className="hidden sm:block absolute inset-0 bg-black/15" />
+                  )}
                 </div>
               </div>
 

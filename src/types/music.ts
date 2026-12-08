@@ -662,7 +662,33 @@ export interface SpotifyPlaybackCompatibility {
 
 export type AppLanguage = 'en' | 'es';
 
+export type AccountHydrationStatus =
+  | 'UNAUTHENTICATED'
+  | 'AUTHENTICATING'
+  | 'LOADING_ACCOUNT_DATA'
+  | 'READY'
+  | 'ERROR';
+
+export type AccountSaveStatus = 'idle' | 'saving' | 'saved' | 'error';
+
+export interface SavedCustomLayout {
+  id: string;
+  name: string;
+  basePreset: LayoutPresetId;
+  layouts: Partial<Record<LayoutModuleId, PanelGeometry>>;
+  mobileLayouts?: Partial<Record<LayoutModuleId, PanelGeometry>>;
+  clockConfig?: ClockConfig;
+  playbackBarConfig?: PlaybackBarConfig;
+  visualizerConfig?: VisualizerConfig;
+  snapToGrid?: boolean;
+  preventLayoutOverlap?: boolean;
+  createdAt: number;
+  updatedAt: number;
+  [key: string]: unknown;
+}
+
 export interface VybeSettings {
+  schemaVersion?: number;
   language: AppLanguage;
   visualMode: VisualMode;
   canvasLayout?: CanvasLayout;
@@ -671,6 +697,10 @@ export interface VybeSettings {
   backgroundMode: BackgroundMode;
   visibilityMode: VisibilityMode;
   layoutPreset: LayoutPresetId;
+  activeCustomLayoutId?: string | null;
+  customLayouts?: SavedCustomLayout[];
+  snapToGrid?: boolean;
+  preventLayoutOverlap?: boolean;
   layoutsByPreset: Partial<
     Record<LayoutPresetId, Partial<Record<LayoutModuleId, PanelGeometry>>>
   >;
@@ -714,6 +744,7 @@ export interface VybeSettings {
   cinemaLyricsSize?: 'medium' | 'large' | 'xlarge';
   cinemaLyricsPosition?: CinemaLyricsPosition;
   cinemaAutoHideDesktop?: boolean;
+  [key: string]: unknown;
 }
 
 export type ProviderId = 'spotify' | 'local';
@@ -795,6 +826,28 @@ export interface VybeUserProfile {
   hasPassword?: boolean;
 }
 
+export interface PersistedPlaybackQueueState {
+  manualQueue: ManualQueueItem[];
+  queue: string[];
+  queueIndex: number;
+  activeManualUid: string | null;
+  activeManualIdxFallback?: number;
+  currentTrackId: string | null;
+  queueContextLabel: string | null;
+  playbackPositionSec?: number;
+  shuffle?: boolean;
+  repeat?: RepeatMode;
+  lastPlaylistContext?: {
+    kind: 'local' | 'spotify';
+    id: string;
+    title?: string;
+  } | null;
+  isQueueOpen?: boolean;
+  homeSurfaceMode?: HomeSurfaceMode;
+  updatedAt?: number;
+  [key: string]: unknown;
+}
+
 export interface UserAccountDataPayload {
   settings?: VybeSettings;
   favorites?: string[];
@@ -804,6 +857,9 @@ export interface UserAccountDataPayload {
   metadataOverrides?: Record<string, TrackMetadataOverride>;
   trackCache?: Record<string, Track>;
   playlistUsage?: Record<string, PlaylistUsageRecord>;
+  playbackQueue?: PersistedPlaybackQueueState | null;
+  stateVersion?: number;
+  expectedStateVersion?: number;
   updatedAt?: number;
 }
 

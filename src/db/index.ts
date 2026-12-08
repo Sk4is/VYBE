@@ -3,20 +3,64 @@ import path from 'node:path';
 import { DatabaseSync, type SQLInputValue } from 'node:sqlite';
 import { drizzle } from 'drizzle-orm/node-postgres';
 import { Pool } from 'pg';
+import {
+  buildPgPoolConfig,
+  resolvePostgresConfig,
+  type DatabaseMode,
+  type PostgresConfigSource,
+  type PostgresProvider,
+} from './config.ts';
 import * as schema from './schema.ts';
 
-export type DatabaseMode = 'postgres' | 'sqlite-fallback';
+export type { DatabaseMode, PostgresConfigSource, PostgresProvider };
 
-export function isPostgresConfigured(): boolean {
-  return Boolean(
-    process.env.SQL_HOST?.trim() &&
-      process.env.SQL_DB_NAME?.trim() &&
-      process.env.SQL_USER?.trim()
-  );
+export function isPostgresConfigured(
+  env: Record<string, string | undefined> = process.env
+): boolean {
+  return resolvePostgresConfig(env).source !== 'none';
 }
 
-export function getDatabaseMode(): DatabaseMode {
-  return isPostgresConfigured() ? 'postgres' : 'sqlite-fallback';
+export function getDatabaseMode(
+  env: Record<string, string | undefined> = process.env
+): DatabaseMode {
+  return isPostgresConfigured(env) ? 'postgres' : 'sqlite-fallback';
+}
+
+export function getDatabaseStatusInfo(
+  env: Record<string, string | undefined> = process.env
+): {
+  mode: DatabaseMode;
+  source: PostgresConfigSource;
+  provider: PostgresProvider;
+  tlsEnabled: boolean;
+  persistentAcrossRedeploys: boolean;
+} {
+  const resolved = resolvePostgresConfig(env);
+  if (resolved.source !== 'none') {
+    return {
+      mode: 'postgres',
+      source: resolved.source,
+      provider: resolved.provider,
+      tlsEnabled: resolved.tlsEnabled,
+      persistentAcrossRedeploys: true,
+    };
+  }
+  if (env.NODE_ENV === 'production') {
+    return {
+      mode: 'postgres',
+      source: 'none',
+      provider: 'unconfigured',
+      tlsEnabled: false,
+      persistentAcrossRedeploys: false,
+    };
+  }
+  return {
+    mode: 'sqlite-fallback',
+    source: 'none',
+    provider: 'sqlite-fallback',
+    tlsEnabled: false,
+    persistentAcrossRedeploys: false,
+  };
 }
 
 function redactSensitiveText(input: string): string {
@@ -464,6 +508,24 @@ class SqliteCompatPool {
   }
 }
 
+class UnconfiguredProductionPool {
+  on(_event: string, _listener: (...args: unknown[]) => void): this {
+    return this;
+  }
+
+  async query(): Promise<never> {
+    throw new Error(
+      'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. SQLite fallback is disabled.'
+    );
+  }
+
+  async connect(): Promise<never> {
+    throw new Error(
+      'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. SQLite fallback is disabled.'
+    );
+  }
+}
+
 declare global {
   var _postgresPool: Pool | undefined;
   var _sqliteFallbackPool: SqliteCompatPool | undefined;
@@ -472,17 +534,13 @@ declare global {
   var _vybeDbModeWarned: boolean | undefined;
 }
 
-export const createPool = (): Pool => {
-  if (isPostgresConfigured()) {
+export const createPool = (
+  env: Record<string, string | undefined> = process.env
+): Pool => {
+  const built = buildPgPoolConfig(env);
+  if (built) {
     if (!global._postgresPool) {
-      global._postgresPool = new Pool({
-        host: process.env.SQL_HOST,
-        user: process.env.SQL_USER,
-        password: process.env.SQL_PASSWORD,
-        database: process.env.SQL_DB_NAME,
-        max: 10,
-        connectionTimeoutMillis: 15000,
-      });
+      global._postgresPool = new Pool(built.poolConfig);
 
       global._postgresPool.on('error', (err) => {
         console.error(
@@ -494,6 +552,16 @@ export const createPool = (): Pool => {
     return global._postgresPool;
   }
 
+  if (env.NODE_ENV === 'production') {
+    if (!global._vybeDbModeWarned) {
+      global._vybeDbModeWarned = true;
+      console.error(
+        '[VYBE DB] PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is missing in production; SQLite fallback is disabled.'
+      );
+    }
+    return new UnconfiguredProductionPool() as unknown as Pool;
+  }
+
   if (!global._sqliteFallbackPool) {
     const sqlitePath = resolveFallbackSqlitePath();
     global._sqliteFallbackPool = new SqliteCompatPool(sqlitePath);
@@ -501,7 +569,7 @@ export const createPool = (): Pool => {
       global._vybeDbModeWarned = true;
       const rel = path.relative(process.cwd(), sqlitePath) || sqlitePath;
       console.warn(
-        `[VYBE DB] Cloud SQL env vars (SQL_HOST, SQL_USER, SQL_DB_NAME) are not configured; using local SQLite fallback at "${rel}". Attach Cloud SQL for managed multi-instance persistence.`
+        `[VYBE DB] Neither DATABASE_URL nor Cloud SQL env vars (SQL_HOST, SQL_USER, SQL_DB_NAME) are configured; using local SQLite fallback at "${rel}" for development.`
       );
     }
   }
@@ -515,7 +583,13 @@ export function getActiveSqliteInstance(): {
   sqlite: DatabaseSync;
   sqlitePath: string;
 } | null {
-  if (isPostgresConfigured() || !global._sqliteFallbackPool) return null;
+  if (
+    isPostgresConfigured() ||
+    process.env.NODE_ENV === 'production' ||
+    !global._sqliteFallbackPool
+  ) {
+    return null;
+  }
   return {
     sqlite: global._sqliteFallbackPool.sqlite,
     sqlitePath: global._sqliteFallbackPool.sqlitePath,
@@ -583,8 +657,12 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
     "lyrics_overrides_json" text,
     "metadata_overrides_json" text,
     "track_cache_json" text,
+    "playback_queue_json" text,
+    "state_version" bigint DEFAULT 0 NOT NULL,
     "updated_at" bigint NOT NULL
   )`,
+  `ALTER TABLE "user_state" ADD COLUMN IF NOT EXISTS "playback_queue_json" text`,
+  `ALTER TABLE "user_state" ADD COLUMN IF NOT EXISTS "state_version" bigint DEFAULT 0 NOT NULL`,
 
   `CREATE TABLE IF NOT EXISTS "spotify_connections" (
     "user_id" text PRIMARY KEY NOT NULL REFERENCES "users"("id") ON DELETE cascade,
@@ -793,6 +871,8 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
     "lyrics_overrides_json" TEXT,
     "metadata_overrides_json" TEXT,
     "track_cache_json" TEXT,
+    "playback_queue_json" TEXT,
+    "state_version" INTEGER NOT NULL DEFAULT 0,
     "updated_at" INTEGER NOT NULL
   )`,
   `CREATE TABLE IF NOT EXISTS "spotify_connections" (
@@ -964,6 +1044,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'created_at',
     'last_seen_at',
   ];
+  const requiredUserStateCols = ['playback_queue_json', 'state_version'];
 
   const colRes = await pool.query<{ table_name: string; column_name: string }>(
     `SELECT table_name, column_name
@@ -1011,14 +1092,18 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
 
   const userCols = byTable.get('users');
   const sessionCols = byTable.get('user_sessions');
+  const userStateCols = byTable.get('user_state');
   const allTablesExist = expectedTables.every((t) => byTable.has(t));
   const usersMatch =
     Boolean(userCols) && requiredUserCols.every((c) => userCols!.has(c));
   const sessionsMatch =
     Boolean(sessionCols) &&
     requiredSessionCols.every((c) => sessionCols!.has(c));
+  const userStateMatch =
+    Boolean(userStateCols) &&
+    requiredUserStateCols.every((c) => userStateCols!.has(c));
 
-  if (allTablesExist && usersMatch && sessionsMatch) {
+  if (allTablesExist && usersMatch && sessionsMatch && userStateMatch) {
     return;
   }
 
@@ -1039,12 +1124,12 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     }
   }
 
-  // Re-verify critical auth tables and columns
+  // Re-verify critical auth and state tables and columns
   const recheck = await pool.query<{ table_name: string; column_name: string }>(
     `SELECT table_name, column_name
      FROM information_schema.columns
      WHERE table_schema = 'public'
-       AND table_name IN ('users', 'user_sessions')`
+       AND table_name IN ('users', 'user_sessions', 'user_state')`
   );
   const recheckMap = new Map<string, Set<string>>();
   for (const r of recheck.rows) {
@@ -1063,6 +1148,11 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   for (const c of requiredSessionCols) {
     if (!recheckMap.get('user_sessions')?.has(c)) {
       missing.push(`user_sessions.${c}`);
+    }
+  }
+  for (const c of requiredUserStateCols) {
+    if (!recheckMap.get('user_state')?.has(c)) {
+      missing.push(`user_state.${c}`);
     }
   }
   if (missing.length > 0) {
@@ -1126,6 +1216,18 @@ function verifyAndEnsureSqliteSchema(): void {
       `ALTER TABLE "user_sessions" ADD COLUMN "last_seen_at" INTEGER NOT NULL DEFAULT 0`
     );
   }
+
+  const userStateCols = getCols('user_state');
+  if (!userStateCols.has('playback_queue_json')) {
+    sqlite.exec(
+      `ALTER TABLE "user_state" ADD COLUMN "playback_queue_json" TEXT`
+    );
+  }
+  if (!userStateCols.has('state_version')) {
+    sqlite.exec(
+      `ALTER TABLE "user_state" ADD COLUMN "state_version" INTEGER NOT NULL DEFAULT 0`
+    );
+  }
 }
 
 export async function ensureDatabaseReady(): Promise<void> {
@@ -1138,6 +1240,10 @@ export async function ensureDatabaseReady(): Promise<void> {
   global._vybeDbReadyPromise = (async () => {
     if (isPostgresConfigured()) {
       await verifyAndEnsurePostgresSchema();
+    } else if (process.env.NODE_ENV === 'production') {
+      throw new Error(
+        'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. SQLite fallback is disabled.'
+      );
     } else {
       verifyAndEnsureSqliteSchema();
     }
@@ -1154,4 +1260,202 @@ export async function ensureDatabaseReady(): Promise<void> {
   await global._vybeDbReadyPromise;
 }
 
+export interface PostgresReadOnlyProbe {
+  checked: boolean;
+  select1Ok: boolean;
+  clientTlsEncrypted: boolean | null;
+  clientTlsAuthorized: boolean | null;
+  clientTlsProtocol: string | null;
+  serverPgStatSsl: boolean | null;
+  existingPublicTables: string[];
+  missingExpectedTables: string[];
+  publicIndexCount: number;
+  publicForeignKeyCount: number;
+  neonProjectId: string | null;
+  neonBranchId: string | null;
+  neonEnvKeysPresent: string[];
+  error: string | null;
+}
+
+const EXPECTED_PUBLIC_TABLES = [
+  'app_config',
+  'google_pending_auth',
+  'listening_events',
+  'mood_feedback',
+  'mood_preferences',
+  'password_resets',
+  'playlist_usage',
+  'room_members',
+  'room_queue',
+  'room_votes',
+  'rooms',
+  'spotify_connections',
+  'spotify_pending_auth',
+  'user_avatars',
+  'user_sessions',
+  'user_state',
+  'users',
+];
+
+/**
+ * Strictly read-only connectivity, TLS, and schema inspection probe.
+ * Performs zero DDL/DML mutations and never logs or returns credentials or hostnames.
+ */
+export async function probePostgresReadOnly(): Promise<PostgresReadOnlyProbe> {
+  const neonEnvKeysPresent = Object.keys(process.env)
+    .filter((k) => /^NEON_/i.test(k) && Boolean(process.env[k]?.trim()))
+    .sort();
+
+  if (!isPostgresConfigured()) {
+    return {
+      checked: false,
+      select1Ok: false,
+      clientTlsEncrypted: null,
+      clientTlsAuthorized: null,
+      clientTlsProtocol: null,
+      serverPgStatSsl: null,
+      existingPublicTables: [],
+      missingExpectedTables: [...EXPECTED_PUBLIC_TABLES],
+      publicIndexCount: 0,
+      publicForeignKeyCount: 0,
+      neonProjectId: null,
+      neonBranchId: null,
+      neonEnvKeysPresent,
+      error: null,
+    };
+  }
+
+  interface ProbeClient {
+    query: <T = Record<string, unknown>>(
+      q: string
+    ) => Promise<{ rows: T[] }>;
+    release: () => void;
+    connection?: {
+      stream?: {
+        encrypted?: boolean;
+        authorized?: boolean;
+        getProtocol?: () => string | null;
+      };
+    };
+  }
+
+  let client: ProbeClient | null = null;
+
+  try {
+    const acquired = (await pool.connect()) as unknown as ProbeClient | null;
+    if (!acquired) {
+      throw new Error('Failed to acquire PostgreSQL client from pool.');
+    }
+    client = acquired;
+
+    const s1 = await client.query<{ ok: number }>('SELECT 1 AS ok');
+    const select1Ok = Number(s1.rows[0]?.ok) === 1;
+
+    const stream = client.connection?.stream;
+    const clientTlsEncrypted =
+      typeof stream?.encrypted === 'boolean' ? stream.encrypted : null;
+    const clientTlsAuthorized =
+      typeof stream?.authorized === 'boolean' ? stream.authorized : null;
+    const clientTlsProtocol =
+      typeof stream?.getProtocol === 'function' ? stream.getProtocol() : null;
+
+    let serverPgStatSsl: boolean | null = null;
+    try {
+      const sslRes = await client.query<{ ssl: boolean }>(
+        'SELECT ssl FROM pg_stat_ssl WHERE pid = pg_backend_pid() LIMIT 1'
+      );
+      if (sslRes.rows[0]) {
+        serverPgStatSsl = Boolean(sslRes.rows[0].ssl);
+      }
+    } catch {
+      // pg_stat_ssl may not be readable in restricted roles
+    }
+
+    const tablesRes = await client.query<{ table_name: string }>(
+      `SELECT table_name
+       FROM information_schema.tables
+       WHERE table_schema = 'public'
+         AND table_type = 'BASE TABLE'
+       ORDER BY table_name`
+    );
+    const existingPublicTables = tablesRes.rows.map((r) => r.table_name);
+    const existingSet = new Set(existingPublicTables);
+    const missingExpectedTables = EXPECTED_PUBLIC_TABLES.filter(
+      (t) => !existingSet.has(t)
+    );
+
+    const idxRes = await client.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+       FROM pg_indexes
+       WHERE schemaname = 'public'`
+    );
+    const publicIndexCount = Number(idxRes.rows[0]?.cnt || 0);
+
+    const fkRes = await client.query<{ cnt: string }>(
+      `SELECT COUNT(*)::text AS cnt
+       FROM information_schema.table_constraints
+       WHERE table_schema = 'public'
+         AND constraint_type = 'FOREIGN KEY'`
+    );
+    const publicForeignKeyCount = Number(fkRes.rows[0]?.cnt || 0);
+
+    let neonProjectId: string | null = null;
+    let neonBranchId: string | null = null;
+    try {
+      const neonRes = await client.query<{ name: string; setting: string }>(
+        `SELECT name, setting
+         FROM pg_settings
+         WHERE name IN ('neon.project_id', 'neon.branch_id')`
+      );
+      for (const row of neonRes.rows) {
+        if (row.name === 'neon.project_id') neonProjectId = row.setting;
+        if (row.name === 'neon.branch_id') neonBranchId = row.setting;
+      }
+    } catch {
+      // Optional
+    }
+
+    return {
+      checked: true,
+      select1Ok,
+      clientTlsEncrypted,
+      clientTlsAuthorized,
+      clientTlsProtocol,
+      serverPgStatSsl,
+      existingPublicTables,
+      missingExpectedTables,
+      publicIndexCount,
+      publicForeignKeyCount,
+      neonProjectId,
+      neonBranchId,
+      neonEnvKeysPresent,
+      error: null,
+    };
+  } catch (err) {
+    return {
+      checked: true,
+      select1Ok: false,
+      clientTlsEncrypted: null,
+      clientTlsAuthorized: null,
+      clientTlsProtocol: null,
+      serverPgStatSsl: null,
+      existingPublicTables: [],
+      missingExpectedTables: [...EXPECTED_PUBLIC_TABLES],
+      publicIndexCount: 0,
+      publicForeignKeyCount: 0,
+      neonProjectId: null,
+      neonBranchId: null,
+      neonEnvKeysPresent,
+      error: formatSafeDbError(err),
+    };
+  } finally {
+    try {
+      client?.release();
+    } catch {
+      // ignore release failure
+    }
+  }
+}
+
+export * from './config.ts';
 export * from './schema.ts';

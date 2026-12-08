@@ -1,6 +1,7 @@
 import {
   Activity,
   ArrowLeftRight,
+  BookmarkPlus,
   Check,
   ChevronDown,
   ChevronUp,
@@ -12,6 +13,7 @@ import {
   LogOut,
   MonitorSpeaker,
   Move,
+  Pencil,
   RefreshCw,
   RotateCcw,
   Save,
@@ -127,9 +129,17 @@ export function SettingsView() {
   const {
     committedSettings,
     setSettingsPreview,
-    replaceSettings,
     commitUserSettingsNow,
     resetAllSettings,
+    customLayouts,
+    activeCustomLayoutId,
+    saveCustomLayout,
+    applyCustomLayout,
+    renameCustomLayout,
+    deleteCustomLayout,
+    accountSaveStatus,
+    accountSaveError,
+    flushUserDataNow,
     setVisualMode,
     setHomeSurfaceMode,
     setPreviewLayoutPreset,
@@ -307,6 +317,16 @@ export function SettingsView() {
 
   const [inspectedLayoutPreset, setInspectedLayoutPreset] =
     useState<LayoutPresetId>(() => draft.layoutPreset);
+  const [newCustomLayoutName, setNewCustomLayoutName] = useState('');
+  const [customLayoutBusyId, setCustomLayoutBusyId] = useState<string | null>(
+    null
+  );
+  const [customLayoutFeedback, setCustomLayoutFeedback] = useState<{
+    ok: boolean;
+    text: string;
+  } | null>(null);
+  const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
+  const [editingCustomName, setEditingCustomName] = useState('');
 
   useEffect(() => {
     setInspectedLayoutPreset(draft.layoutPreset);
@@ -447,6 +467,7 @@ export function SettingsView() {
       return {
         ...prev,
         layoutPreset: preset,
+        activeCustomLayoutId: null,
         showClock: presetClock.visible,
         clockFormat: presetClock.format,
         clockOpacity: presetClock.opacity,
@@ -817,18 +838,39 @@ export function SettingsView() {
                     className={`w-2 h-2 rounded-full shrink-0 ${
                       isDirty
                         ? 'bg-amber-300 animate-pulse'
-                        : 'bg-emerald-400/80'
+                        : accountSaveStatus === 'error'
+                          ? 'bg-rose-400'
+                          : accountSaveStatus === 'saving'
+                            ? 'bg-sky-300 animate-pulse'
+                            : 'bg-emerald-400/80'
                     }`}
                   />
                   <span
                     className={`text-xs font-medium truncate ${
-                      isDirty ? 'text-amber-100' : 'text-zinc-300'
+                      isDirty
+                        ? 'text-amber-100'
+                        : accountSaveStatus === 'error'
+                          ? 'text-rose-200'
+                          : 'text-zinc-300'
                     }`}
                   >
                     {isDirty
                       ? t('settings.unsavedBanner')
-                      : t('settings.savedState')}
+                      : accountSaveStatus === 'saving'
+                        ? t('persistence.statusSaving')
+                        : accountSaveStatus === 'error'
+                          ? accountSaveError || t('persistence.statusError')
+                          : t('settings.savedState')}
                   </span>
+                  {!isDirty && accountSaveStatus === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => void flushUserDataNow()}
+                      className="px-2 py-0.5 rounded-lg text-[11px] font-medium bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/35 text-rose-100 whitespace-nowrap"
+                    >
+                      {t('persistence.retrySave')}
+                    </button>
+                  )}
                 </div>
 
                 <div className="flex flex-wrap items-center gap-1.5 sm:gap-2">
@@ -871,7 +913,7 @@ export function SettingsView() {
                   role="alert"
                   className="mt-2.5 rounded-xl bg-rose-500/15 border border-rose-400/35 px-3 py-2 text-xs text-rose-100"
                 >
-                  {t('settings.unsavedSaveError')}
+                  {saveError}
                 </div>
               )}
 
@@ -1041,18 +1083,32 @@ export function SettingsView() {
               <div className="flex flex-wrap items-center gap-2">
                 <button
                   type="button"
-                  onClick={() => {
+                  disabled={saveBusy}
+                  onClick={async () => {
                     if (isDirty) {
-                      replaceSettings(draft);
-                      lastCommittedRef.current = draft;
-                      isDirtyRef.current = false;
+                      if (saveBusy) return;
+                      setSaveBusy(true);
+                      setSaveError(null);
+                      try {
+                        const res = await commitUserSettingsNow(draft);
+                        if (!res.ok) {
+                          setSaveError(
+                            res.error || t('settings.unsavedSaveError')
+                          );
+                          return;
+                        }
+                        lastCommittedRef.current = draft;
+                        isDirtyRef.current = false;
+                      } finally {
+                        setSaveBusy(false);
+                      }
                     }
                     setVisualMode('normal');
                     setHomeSurfaceMode('stage');
                     setIsEditingLayout(true);
                     navigateTo('home');
                   }}
-                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 transition-colors"
+                  className="flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl text-xs font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50 transition-colors"
                 >
                   <Move className="w-3.5 h-3.5" />
                   <span>{t('settings.editLayoutOnStage')}</span>
@@ -1193,6 +1249,344 @@ export function SettingsView() {
                   </div>
                 );
               })}
+            </div>
+
+            {/* Saved Custom Layouts (Permanent Named Presets in Cloud Account) */}
+            <div className="vybe-glass-subtle rounded-2xl p-4 space-y-3.5 border border-white/10">
+              <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                <div className="flex items-start gap-2.5 min-w-0">
+                  <div className="w-8 h-8 rounded-xl bg-[#4A3BD1]/25 border border-[#7969F5]/35 flex items-center justify-center shrink-0 text-[#C8BFFF]">
+                    <BookmarkPlus className="w-4 h-4" />
+                  </div>
+                  <div className="min-w-0">
+                    <h3 className="font-display text-sm font-semibold text-white">
+                      {t('layout.saveCustomTitle')}
+                    </h3>
+                    <p className="text-xs text-zinc-400 mt-0.5 leading-relaxed">
+                      {t('layout.saveCustomSubtitle')}
+                    </p>
+                  </div>
+                </div>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <input
+                  type="text"
+                  value={newCustomLayoutName}
+                  onChange={(e) => setNewCustomLayoutName(e.target.value)}
+                  onKeyDown={(e) => {
+                    if (e.key === 'Enter' && newCustomLayoutName.trim()) {
+                      e.preventDefault();
+                      void (async () => {
+                        setCustomLayoutBusyId('new');
+                        setCustomLayoutFeedback(null);
+                        forceSyncNextCommitRef.current = true;
+                        try {
+                          const res = await saveCustomLayout(
+                            newCustomLayoutName,
+                            { sourceSettings: draft }
+                          );
+                          if (!res.ok) {
+                            forceSyncNextCommitRef.current = false;
+                            setCustomLayoutFeedback({
+                              ok: false,
+                              text: res.error || t('settings.unsavedSaveError'),
+                            });
+                            return;
+                          }
+                          setNewCustomLayoutName('');
+                          setCustomLayoutFeedback({
+                            ok: true,
+                            text: t('layout.customSavedNotice', {
+                              name:
+                                res.layout?.name || newCustomLayoutName.trim(),
+                            }),
+                          });
+                        } finally {
+                          setCustomLayoutBusyId(null);
+                        }
+                      })();
+                    }
+                  }}
+                  maxLength={80}
+                  placeholder={t('layout.customNamePlaceholder')}
+                  className="flex-1 min-w-[200px] px-3 py-2 rounded-xl bg-black/35 border border-white/15 text-xs text-white placeholder:text-zinc-400 focus:outline-none focus:border-[#7969F5]"
+                />
+                <button
+                  type="button"
+                  disabled={
+                    customLayoutBusyId !== null || !newCustomLayoutName.trim()
+                  }
+                  onClick={async () => {
+                    setCustomLayoutBusyId('new');
+                    setCustomLayoutFeedback(null);
+                    forceSyncNextCommitRef.current = true;
+                    try {
+                      const res = await saveCustomLayout(newCustomLayoutName, {
+                        sourceSettings: draft,
+                      });
+                      if (!res.ok) {
+                        forceSyncNextCommitRef.current = false;
+                        setCustomLayoutFeedback({
+                          ok: false,
+                          text: res.error || t('settings.unsavedSaveError'),
+                        });
+                        return;
+                      }
+                      setNewCustomLayoutName('');
+                      setCustomLayoutFeedback({
+                        ok: true,
+                        text: t('layout.customSavedNotice', {
+                          name: res.layout?.name || newCustomLayoutName.trim(),
+                        }),
+                      });
+                    } finally {
+                      setCustomLayoutBusyId(null);
+                    }
+                  }}
+                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-semibold bg-[#4A3BD1] hover:bg-[#5E4FE3] disabled:opacity-45 text-white transition-colors whitespace-nowrap"
+                >
+                  <Save className="w-3.5 h-3.5" />
+                  <span>
+                    {customLayoutBusyId === 'new'
+                      ? t('persistence.statusSaving')
+                      : t('layout.saveAsCustom')}
+                  </span>
+                </button>
+              </div>
+
+              {customLayoutFeedback && (
+                <div
+                  role={customLayoutFeedback.ok ? 'status' : 'alert'}
+                  className={`rounded-xl px-3 py-2 text-xs border ${
+                    customLayoutFeedback.ok
+                      ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-100'
+                      : 'bg-rose-500/15 border-rose-400/30 text-rose-100'
+                  }`}
+                >
+                  {customLayoutFeedback.text}
+                </div>
+              )}
+
+              {customLayouts.length === 0 ? (
+                <p className="text-xs text-zinc-400">
+                  {t('layout.noCustomLayouts')}
+                </p>
+              ) : (
+                <div className="space-y-2">
+                  {customLayouts.map((item) => {
+                    const isCustomActive = activeCustomLayoutId === item.id;
+                    const isBusy = customLayoutBusyId === item.id;
+                    const isRenaming = editingCustomId === item.id;
+                    return (
+                      <div
+                        key={item.id}
+                        className={`rounded-xl p-3 border flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 ${
+                          isCustomActive
+                            ? 'bg-white/12 border-emerald-400/40'
+                            : 'bg-white/[0.04] border-white/10'
+                        }`}
+                      >
+                        <div className="min-w-0 flex-1">
+                          {isRenaming ? (
+                            <div className="flex items-center gap-1.5">
+                              <input
+                                type="text"
+                                value={editingCustomName}
+                                onChange={(e) =>
+                                  setEditingCustomName(e.target.value)
+                                }
+                                maxLength={80}
+                                className="flex-1 min-w-[140px] px-2.5 py-1 rounded-lg bg-black/45 border border-white/25 text-xs text-white focus:outline-none focus:border-[#7969F5]"
+                              />
+                              <button
+                                type="button"
+                                disabled={isBusy || !editingCustomName.trim()}
+                                onClick={async () => {
+                                  setCustomLayoutBusyId(item.id);
+                                  setCustomLayoutFeedback(null);
+                                  forceSyncNextCommitRef.current = true;
+                                  try {
+                                    const res = await renameCustomLayout(
+                                      item.id,
+                                      editingCustomName
+                                    );
+                                    if (!res.ok) {
+                                      forceSyncNextCommitRef.current = false;
+                                      setCustomLayoutFeedback({
+                                        ok: false,
+                                        text:
+                                          res.error ||
+                                          t('settings.unsavedSaveError'),
+                                      });
+                                      return;
+                                    }
+                                    setEditingCustomId(null);
+                                    setCustomLayoutFeedback({
+                                      ok: true,
+                                      text: t('layout.customRenamedNotice'),
+                                    });
+                                  } finally {
+                                    setCustomLayoutBusyId(null);
+                                  }
+                                }}
+                                className="px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white text-zinc-950"
+                              >
+                                {t('common.save')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setEditingCustomId(null)}
+                                className="px-2 py-1 rounded-lg text-[11px] text-zinc-300 hover:bg-white/10"
+                              >
+                                {t('common.cancel')}
+                              </button>
+                            </div>
+                          ) : (
+                            <div className="flex flex-wrap items-center gap-2">
+                              <span className="text-xs font-semibold text-white truncate">
+                                {item.name}
+                              </span>
+                              <span className="text-[10px] px-2 py-0.5 rounded-md bg-white/10 text-zinc-300">
+                                {t('layout.customBaseLabel', {
+                                  preset: presetCopy(item.basePreset).name,
+                                })}
+                              </span>
+                              {isCustomActive && (
+                                <span className="text-[10px] font-semibold text-emerald-300">
+                                  {t('common.active')}
+                                </span>
+                              )}
+                            </div>
+                          )}
+                        </div>
+
+                        {!isRenaming && (
+                          <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setCustomLayoutBusyId(item.id);
+                                setCustomLayoutFeedback(null);
+                                forceSyncNextCommitRef.current = true;
+                                try {
+                                  const res = await applyCustomLayout(item.id);
+                                  if (!res.ok) {
+                                    forceSyncNextCommitRef.current = false;
+                                    setCustomLayoutFeedback({
+                                      ok: false,
+                                      text:
+                                        res.error ||
+                                        t('settings.unsavedSaveError'),
+                                    });
+                                    return;
+                                  }
+                                  setCustomLayoutFeedback({
+                                    ok: true,
+                                    text: t('layout.customAppliedNotice', {
+                                      name: item.name,
+                                    }),
+                                  });
+                                } finally {
+                                  setCustomLayoutBusyId(null);
+                                }
+                              }}
+                              className="flex items-center gap-1 px-2.5 py-1 rounded-lg text-[11px] font-semibold bg-white text-zinc-950 hover:bg-zinc-200 disabled:opacity-50"
+                            >
+                              <Check className="w-3 h-3" />
+                              <span>{t('common.apply')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setCustomLayoutBusyId(item.id);
+                                setCustomLayoutFeedback(null);
+                                forceSyncNextCommitRef.current = true;
+                                try {
+                                  const res = await saveCustomLayout(
+                                    item.name,
+                                    {
+                                      overwriteId: item.id,
+                                      sourceSettings: draft,
+                                    }
+                                  );
+                                  if (!res.ok) {
+                                    forceSyncNextCommitRef.current = false;
+                                    setCustomLayoutFeedback({
+                                      ok: false,
+                                      text:
+                                        res.error ||
+                                        t('settings.unsavedSaveError'),
+                                    });
+                                    return;
+                                  }
+                                  setCustomLayoutFeedback({
+                                    ok: true,
+                                    text: t('layout.customSavedNotice', {
+                                      name: item.name,
+                                    }),
+                                  });
+                                } finally {
+                                  setCustomLayoutBusyId(null);
+                                }
+                              }}
+                              className="px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/[0.07] hover:bg-white/15 text-zinc-200 disabled:opacity-50"
+                            >
+                              {t('layout.updateCustom')}
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={() => {
+                                setEditingCustomId(item.id);
+                                setEditingCustomName(item.name);
+                              }}
+                              title={t('layout.renameCustom')}
+                              className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-white/15 text-zinc-300 hover:text-white disabled:opacity-50"
+                            >
+                              <Pencil className="w-3 h-3" />
+                            </button>
+                            <button
+                              type="button"
+                              disabled={isBusy}
+                              onClick={async () => {
+                                setCustomLayoutBusyId(item.id);
+                                setCustomLayoutFeedback(null);
+                                forceSyncNextCommitRef.current = true;
+                                try {
+                                  const res = await deleteCustomLayout(item.id);
+                                  if (!res.ok) {
+                                    forceSyncNextCommitRef.current = false;
+                                    setCustomLayoutFeedback({
+                                      ok: false,
+                                      text:
+                                        res.error ||
+                                        t('settings.unsavedSaveError'),
+                                    });
+                                    return;
+                                  }
+                                  setCustomLayoutFeedback({
+                                    ok: true,
+                                    text: t('layout.customDeletedNotice'),
+                                  });
+                                } finally {
+                                  setCustomLayoutBusyId(null);
+                                }
+                              }}
+                              title={t('layout.deleteCustom')}
+                              className="p-1.5 rounded-lg bg-white/[0.06] hover:bg-rose-500/20 text-zinc-300 hover:text-rose-200 disabled:opacity-50"
+                            >
+                              <Trash2 className="w-3 h-3" />
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {(draft.layoutPreset === 'orbit-player' ||

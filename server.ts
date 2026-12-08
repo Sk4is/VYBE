@@ -15,9 +15,10 @@ import {
 import { desc, eq, sql } from 'drizzle-orm';
 import {
   db,
-  getDatabaseMode,
+  getDatabaseStatusInfo,
   isPostgresConfigured,
   listeningEvents,
+  probePostgresReadOnly,
 } from './server/db.ts';
 import { getGoogleOAuthConfig } from './server/googleOAuth.ts';
 import {
@@ -877,6 +878,11 @@ function renderOAuthPopupHtml(payload: {
 }
 
 async function createServer() {
+  if (IS_PROD && !isPostgresConfigured()) {
+    throw new Error(
+      'PostgreSQL configuration (DATABASE_URL or SQL_HOST/SQL_DB_NAME/SQL_USER) is required in production. Refusing to start with SQLite fallback.'
+    );
+  }
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -1075,6 +1081,8 @@ async function createServer() {
   app.get('/api/diagnostics', async (req: Request, res: Response) => {
     try {
       const googleCfg = getGoogleOAuthConfig();
+      const dbStatus = getDatabaseStatusInfo();
+      const readOnlyProbe = await probePostgresReadOnly();
       res.json({
         spotify: await getSpotifyPublicStatus(req),
         googleOAuth: {
@@ -1082,8 +1090,11 @@ async function createServer() {
           missingEnvVars: googleCfg.missingEnvVars,
         },
         database: {
-          mode: getDatabaseMode(),
-          persistentAcrossRedeploys: isPostgresConfigured(),
+          mode: dbStatus.mode,
+          provider: dbStatus.provider,
+          tlsEnabled: dbStatus.tlsEnabled,
+          persistentAcrossRedeploys: dbStatus.persistentAcrossRedeploys,
+          readOnlyProbe,
         },
         cache: {
           memoryEntries: apiCache.size,
