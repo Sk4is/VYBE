@@ -6,6 +6,7 @@ import {
   executeVyboIntent,
   VyboActionContext,
 } from '../../services/vyboActionExecutor';
+import { tryDeterministicParse } from '../../services/vyboDeterministicParser';
 import { playVyboCue, VyboSoundCue } from '../../services/vyboSound';
 import {
   ActiveListeningController,
@@ -696,6 +697,7 @@ export function VyboCompanion() {
       updateSettings: vybe.updateSettings,
       setActiveRoomId: vybe.setActiveRoomId,
       setRequestedReplayRange: vybe.setRequestedReplayRange,
+      awaitPlaybackOutcome: vybe.awaitPlaybackOutcome,
     };
   }, [vybe, language]);
 
@@ -767,10 +769,21 @@ export function VyboCompanion() {
       ];
       setHistory(nextHistory);
 
+      const localFallbackIntent = tryDeterministicParse(
+        utterance,
+        resolvedVoiceLang,
+        pendingClarification
+      );
+
+      let resolvedIntent: VyboStructuredIntent | null = null;
+
       try {
         const res = await fetch('/api/vybo/interpret', {
           method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
           credentials: 'include',
           body: JSON.stringify({
             utterance,
@@ -813,43 +826,113 @@ export function VyboCompanion() {
 
         if (seq !== requestSeqRef.current) return;
 
-        if (!res.ok || !data?.intent) {
+        if (res.ok && data?.intent) {
+          resolvedIntent = data.intent;
+        } else if (
+          localFallbackIntent &&
+          res.status !== 401 &&
+          res.status !== 403
+        ) {
+          // Deterministic client fallback if the backend AI route returned 5xx/503 or an unexpected shape
+          resolvedIntent = localFallbackIntent;
+        } else {
+          let errMsg = data?.message?.trim() || '';
+          let expr: VyboExpression = 'worried';
+
+          if (res.status === 401) {
+            errMsg =
+              errMsg ||
+              (resolvedVoiceLang === 'es'
+                ? 'Tu sesión expiró. Inicia sesión de nuevo para usar VYBO.'
+                : 'Your session expired. Sign in again to use VYBO.');
+          } else if (res.status === 403) {
+            errMsg =
+              errMsg ||
+              (resolvedVoiceLang === 'es'
+                ? 'Petición rechazada por seguridad de origen. Recarga la página e inténtalo otra vez.'
+                : 'Request rejected by origin security check. Reload the page and try again.');
+          } else if (res.status === 429) {
+            errMsg =
+              errMsg ||
+              (resolvedVoiceLang === 'es'
+                ? 'Demasiadas peticiones al asistente. Espera unos segundos o usa un comando directo.'
+                : 'Too many assistant requests. Wait a few seconds or use a direct command.');
+          } else if (
+            data?.error === 'INVALID_AI_RESPONSE' ||
+            data?.error === 'EMPTY_AI_RESPONSE'
+          ) {
+            expr = 'confused';
+            errMsg =
+              errMsg ||
+              (resolvedVoiceLang === 'es'
+                ? 'No pude interpretar esa frase con claridad. Prueba con el título o una orden directa.'
+                : 'I could not interpret that phrase clearly. Try the title or a direct command.');
+          } else if (!errMsg) {
+            errMsg = t('vybo.errorServerUnavailable');
+          }
+
           await handleOutcome(
             seq,
             {
               ok: false,
-              expression: 'worried',
+              expression: expr,
               autoClose: false,
-              message: data?.message || t('vybo.errorServerUnavailable'),
+              message: errMsg,
               pendingClarification: null,
             },
             resolvedVoiceLang
           );
           return;
         }
+      } catch {
+        if (seq !== requestSeqRef.current) return;
+        if (localFallbackIntent) {
+          resolvedIntent = localFallbackIntent;
+        } else {
+          await handleOutcome(
+            seq,
+            {
+              ok: false,
+              expression: 'worried',
+              autoClose: false,
+              message: t('vybo.errorConnection'),
+              pendingClarification: null,
+            },
+            resolvedVoiceLang
+          );
+          return;
+        }
+      }
 
+      if (!resolvedIntent || seq !== requestSeqRef.current) return;
+
+      try {
         const execResult = await executeVyboIntent(
-          data.intent,
+          resolvedIntent,
           buildActionContext(),
           pendingClarification
         );
         await handleOutcome(
           seq,
           execResult,
-          data.intent.language || resolvedVoiceLang
+          resolvedIntent.language || resolvedVoiceLang
         );
-      } catch {
+      } catch (execErr) {
         if (seq !== requestSeqRef.current) return;
+        const execMessage =
+          execErr instanceof Error && execErr.message.trim()
+            ? execErr.message.trim()
+            : t('vybo.errorServerUnavailable');
         await handleOutcome(
           seq,
           {
             ok: false,
             expression: 'worried',
             autoClose: false,
-            message: t('vybo.errorConnection'),
+            message: execMessage,
             pendingClarification: null,
           },
-          resolvedVoiceLang
+          resolvedIntent.language || resolvedVoiceLang
         );
       }
     },
@@ -950,17 +1033,35 @@ export function VyboCompanion() {
       setPromptText(t('vybo.processing'));
       playSfx('processing');
 
-      const execResult = await executeVyboIntent(
-        {
-          action: 'clarify',
-          language: resolvedVoiceLang,
-          confidence: 1,
-          clarificationChoiceIndex: idx,
-        },
-        buildActionContext(),
-        pendingClarification
-      );
-      await handleOutcome(seq, execResult, resolvedVoiceLang);
+      try {
+        const execResult = await executeVyboIntent(
+          {
+            action: 'clarify',
+            language: resolvedVoiceLang,
+            confidence: 1,
+            clarificationChoiceIndex: idx,
+          },
+          buildActionContext(),
+          pendingClarification
+        );
+        await handleOutcome(seq, execResult, resolvedVoiceLang);
+      } catch (err) {
+        if (seq !== requestSeqRef.current) return;
+        await handleOutcome(
+          seq,
+          {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message:
+              err instanceof Error && err.message.trim()
+                ? err.message.trim()
+                : t('vybo.errorServerUnavailable'),
+            pendingClarification: null,
+          },
+          resolvedVoiceLang
+        );
+      }
     },
     [
       buildActionContext,

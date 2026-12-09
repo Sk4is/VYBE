@@ -25,6 +25,7 @@ import {
   fetchSpotifyArtistProfile,
   fetchSpotifyPlaylist,
   searchSpotifyCatalog,
+  SpotifyServiceError,
 } from './spotifyProvider';
 
 export interface VyboActionContext {
@@ -95,10 +96,100 @@ export interface VyboActionContext {
   updateSettings: (patch: Partial<VybeSettings>) => void;
   setActiveRoomId: (roomId: string | null) => void;
   setRequestedReplayRange: (range: ReplayRange | null) => void;
+  awaitPlaybackOutcome?: (
+    expectedTrackId?: string,
+    timeoutMs?: number
+  ) => Promise<{ ok: boolean; error?: string | null }>;
 }
 
 function tx(lang: AppLanguage, es: string, en: string): string {
   return lang === 'en' ? en : es;
+}
+
+function formatMusicProviderError(err: unknown, lang: AppLanguage): string {
+  if (err instanceof SpotifyServiceError) {
+    if (err.status === 401 || err.code === 'SPOTIFY_UNAUTHENTICATED') {
+      return tx(
+        lang,
+        'Tu sesión de Spotify expiró o no está conectada. Reconecta Spotify en Ajustes.',
+        'Your Spotify session expired or is disconnected. Reconnect Spotify in Settings.'
+      );
+    }
+    if (err.status === 403 || err.code === 'SPOTIFY_INSUFFICIENT_SCOPE') {
+      return tx(
+        lang,
+        'Faltan permisos de Spotify para esta acción. Reconecta Spotify en Ajustes.',
+        'Additional Spotify permissions are needed. Reconnect Spotify in Settings.'
+      );
+    }
+    if (err.status === 429 || err.code === 'SPOTIFY_RATE_LIMIT') {
+      return tx(
+        lang,
+        'Spotify alcanzó el límite temporal de peticiones. Espera unos segundos e inténtalo de nuevo.',
+        'Spotify reached a temporary rate limit. Wait a few seconds and try again.'
+      );
+    }
+    if (err.status === 503 || err.code === 'SPOTIFY_NOT_CONFIGURED') {
+      return tx(
+        lang,
+        'La integración con Spotify no está disponible o configurada en el servidor.',
+        'Spotify integration is unavailable or unconfigured on the server.'
+      );
+    }
+    return err.message;
+  }
+  if (err instanceof TypeError) {
+    return tx(
+      lang,
+      'Sin conexión con el catálogo de música. Comprueba tu red e inténtalo otra vez.',
+      'Network error reaching the music catalog. Check your connection and try again.'
+    );
+  }
+  if (err instanceof Error && err.message.trim()) {
+    return err.message.trim();
+  }
+  return tx(
+    lang,
+    'El proveedor de música no respondió correctamente.',
+    'The music provider failed to respond.'
+  );
+}
+
+async function confirmPlaybackStarted(
+  ctx: VyboActionContext,
+  lang: AppLanguage,
+  expectedTrackId: string | undefined,
+  successMessage: string
+): Promise<VyboExecutionResult> {
+  if (!ctx.awaitPlaybackOutcome) {
+    return {
+      ok: true,
+      expression: 'success',
+      autoClose: true,
+      message: successMessage,
+    };
+  }
+  const outcome = await ctx.awaitPlaybackOutcome(expectedTrackId, 5500);
+  if (outcome.ok) {
+    return {
+      ok: true,
+      expression: 'success',
+      autoClose: true,
+      message: successMessage,
+    };
+  }
+  return {
+    ok: false,
+    expression: 'worried',
+    autoClose: false,
+    message:
+      outcome.error ||
+      tx(
+        lang,
+        'No se pudo iniciar la reproducción en este dispositivo.',
+        'Playback could not be started on this device.'
+      ),
+  };
 }
 
 function getLocalTodayKey(): string {
@@ -212,6 +303,7 @@ function pickBestTrackMatch(
     })
     .sort((a, b) => b.s - a.s);
 
+  if (scored[0].s < 0.36) return {};
   if (scored.length === 1 || scored[0].s >= 0.88) {
     return { winner: scored[0].t };
   }
@@ -222,11 +314,14 @@ function pickBestTrackMatch(
     .filter((x) => scored[0].s - x.s < 0.12)
     .slice(0, 3);
   if (
-    wordCount <= 1 &&
+    !artistHint &&
+    wordCount <= 2 &&
     distinctClose.length > 1 &&
-    scored[0].s < 0.82 &&
-    distinctClose[0].t.title.toLowerCase() !==
-      distinctClose[1].t.title.toLowerCase()
+    scored[0].s < 0.8 &&
+    (distinctClose[0].t.title.toLowerCase() !==
+      distinctClose[1].t.title.toLowerCase() ||
+      distinctClose[0].t.artistName.toLowerCase() !==
+        distinctClose[1].t.artistName.toLowerCase())
   ) {
     return { ambiguous: distinctClose.map((d) => d.t) };
   }
@@ -242,7 +337,17 @@ async function resolvePlaylistAndPlay(
   const payload = option.payload || {};
   if (payload.playlistId) {
     if (payload.isSpotifyPlaylist) {
-      const detail = await fetchSpotifyPlaylist(payload.playlistId);
+      let detail;
+      try {
+        detail = await fetchSpotifyPlaylist(payload.playlistId);
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
       const playable = detail.tracks.filter((t) => t.isPlayable !== false);
       if (playable.length === 0) {
         return {
@@ -257,16 +362,16 @@ async function resolvePlaylistAndPlay(
         };
       }
       ctx.playTrackList(playable, 0, Boolean(shuffle), detail.title);
-      return {
-        ok: true,
-        expression: 'success',
-        autoClose: true,
-        message: tx(
+      return confirmPlaybackStarted(
+        ctx,
+        lang,
+        playable[0].id,
+        tx(
           lang,
           `Reproduciendo playlist ${detail.title}.`,
           `Playing playlist ${detail.title}.`
-        ),
-      };
+        )
+      );
     }
     const localPl = ctx.playlists.find((p) => p.id === payload.playlistId);
     if (!localPl || localPl.trackIds.length === 0) {
@@ -285,16 +390,16 @@ async function resolvePlaylistAndPlay(
       ctx.toggleShuffle();
     }
     ctx.playPlaylist(localPl.id, 0);
-    return {
-      ok: true,
-      expression: 'success',
-      autoClose: true,
-      message: tx(
+    return confirmPlaybackStarted(
+      ctx,
+      lang,
+      localPl.trackIds[0],
+      tx(
         lang,
         `Reproduciendo ${localPl.name}.`,
         `Playing ${localPl.name}.`
-      ),
-    };
+      )
+    );
   }
   return {
     ok: false,
@@ -327,22 +432,32 @@ export async function executeVyboIntent(
       if (chosen.payload?.track) {
         const tr = chosen.payload.track;
         ctx.playTrack(tr.id, undefined, tr);
-        return {
-          ok: true,
-          expression: 'success',
-          autoClose: true,
-          message: tx(
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          tr.id,
+          tx(
             lang,
             `Reproduciendo ${tr.title} de ${tr.artistName}.`,
             `Playing ${tr.title} by ${tr.artistName}.`
-          ),
-        };
+          )
+        );
       }
       if (chosen.payload?.artistId || chosen.payload?.artistName) {
-        const profile = await fetchSpotifyArtistProfile({
-          id: chosen.payload.artistId,
-          name: chosen.payload.artistName,
-        });
+        let profile;
+        try {
+          profile = await fetchSpotifyArtistProfile({
+            id: chosen.payload.artistId,
+            name: chosen.payload.artistName,
+          });
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
         const playable = profile.popularTracks.filter((t) => t.isPlayable !== false);
         if (playable.length === 0) {
           return {
@@ -357,19 +472,29 @@ export async function executeVyboIntent(
           };
         }
         ctx.playTrackList(playable, 0, Boolean(intent.shuffle), profile.name);
-        return {
-          ok: true,
-          expression: 'success',
-          autoClose: true,
-          message: tx(
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          playable[0].id,
+          tx(
             lang,
             `Reproduciendo lo mejor de ${profile.name}.`,
             `Playing top tracks by ${profile.name}.`
-          ),
-        };
+          )
+        );
       }
       if (chosen.payload?.albumId) {
-        const album = await fetchSpotifyAlbum(chosen.payload.albumId);
+        let album;
+        try {
+          album = await fetchSpotifyAlbum(chosen.payload.albumId);
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
         const playable = album.tracks.filter((t) => t.isPlayable !== false);
         if (playable.length === 0) {
           return {
@@ -384,16 +509,16 @@ export async function executeVyboIntent(
           };
         }
         ctx.playTrackList(playable, 0, Boolean(intent.shuffle), album.title);
-        return {
-          ok: true,
-          expression: 'success',
-          autoClose: true,
-          message: tx(
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          playable[0].id,
+          tx(
             lang,
             `Reproduciendo ${album.title}.`,
             `Playing ${album.title}.`
-          ),
-        };
+          )
+        );
       }
     }
 
@@ -500,7 +625,15 @@ export async function executeVyboIntent(
       };
     }
     if (cmd === 'resume') {
-      if (!ctx.isPlaying) ctx.togglePlay();
+      if (!ctx.isPlaying) {
+        ctx.togglePlay();
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          ctx.currentTrack?.id,
+          tx(lang, 'Reproducción reanudada.', 'Resuming playback.')
+        );
+      }
       return {
         ok: true,
         expression: 'success',
@@ -511,13 +644,19 @@ export async function executeVyboIntent(
     if (cmd === 'toggle') {
       const nextStatePlaying = !ctx.isPlaying;
       ctx.togglePlay();
+      if (nextStatePlaying) {
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          ctx.currentTrack?.id,
+          tx(lang, 'Reproduciendo.', 'Playing.')
+        );
+      }
       return {
         ok: true,
         expression: 'success',
         autoClose: true,
-        message: nextStatePlaying
-          ? tx(lang, 'Reproduciendo.', 'Playing.')
-          : tx(lang, 'En pausa.', 'Paused.'),
+        message: tx(lang, 'En pausa.', 'Paused.'),
       };
     }
     if (cmd === 'next') {
@@ -790,6 +929,43 @@ export async function executeVyboIntent(
         ? { libraryTab: intent.libraryTab }
         : {}),
     });
+    if (view === 'search' && intent.query) {
+      if (!spConnected) {
+        const localHits = findMatchingLocalTracks(intent.query, ctx.localAudioTracks);
+        if (localHits.length > 0) {
+          return {
+            ok: true,
+            expression: 'success',
+            autoClose: false,
+            message: tx(
+              lang,
+              `Encontré "${localHits[0].title}" en tus archivos locales. Conecta Spotify en Ajustes para buscar también en streaming.`,
+              `Found "${localHits[0].title}" in your local files. Connect Spotify in Settings to search streaming as well.`
+            ),
+          };
+        }
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `Abrí el buscador con "${intent.query}", pero Spotify no está conectado para buscar en el catálogo.`,
+            `Opened Search for "${intent.query}", though Spotify is not connected to search the catalog.`
+          ),
+        };
+      }
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: true,
+        message: tx(
+          lang,
+          `Buscando "${intent.query}" en VYBE.`,
+          `Searching for "${intent.query}" in VYBE.`
+        ),
+      };
+    }
     const labels: Record<AppView, string> = {
       home: tx(lang, 'Inicio', 'Home'),
       discover: tx(lang, 'Para ti', 'Discover'),
@@ -862,24 +1038,33 @@ export async function executeVyboIntent(
     const matches = findMatchingLocalPlaylists(plName, ctx.playlists);
     if (matches.length === 0) {
       if (action === 'play' && spConnected) {
-        const spRes = await searchSpotifyCatalog(plName, 'playlists');
-        const bestPl = spRes.playlists[0];
-        if (bestPl) {
-          const detail = await fetchSpotifyPlaylist(bestPl.id);
-          const playable = detail.tracks.filter((t) => t.isPlayable !== false);
-          if (playable.length > 0) {
-            ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
-            return {
-              ok: true,
-              expression: 'success',
-              autoClose: true,
-              message: tx(
+        try {
+          const spRes = await searchSpotifyCatalog(plName, 'playlists');
+          const bestPl = spRes.playlists[0];
+          if (bestPl) {
+            const detail = await fetchSpotifyPlaylist(bestPl.id);
+            const playable = detail.tracks.filter((t) => t.isPlayable !== false);
+            if (playable.length > 0) {
+              ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
+              return confirmPlaybackStarted(
+                ctx,
                 lang,
-                `Reproduciendo playlist ${detail.title}.`,
-                `Playing playlist ${detail.title}.`
-              ),
-            };
+                playable[0].id,
+                tx(
+                  lang,
+                  `Reproduciendo playlist ${detail.title}.`,
+                  `Playing playlist ${detail.title}.`
+                )
+              );
+            }
           }
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
         }
       }
       return {
@@ -928,8 +1113,17 @@ export async function executeVyboIntent(
       );
       let foundTrack: Track | undefined = localMatches[0];
       if (!foundTrack && spConnected) {
-        const sp = await searchSpotifyCatalog(intent.trackQuery, 'songs');
-        foundTrack = sp.tracks.find((t) => t.isPlayable !== false);
+        try {
+          const sp = await searchSpotifyCatalog(intent.trackQuery, 'songs');
+          foundTrack = sp.tracks.find((t) => t.isPlayable !== false);
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
       }
       if (!foundTrack) {
         return {
@@ -986,16 +1180,16 @@ export async function executeVyboIntent(
     }
     if (intent.shuffle && !ctx.shuffle) ctx.toggleShuffle();
     ctx.playPlaylist(chosenPl.id, 0);
-    return {
-      ok: true,
-      expression: 'success',
-      autoClose: true,
-      message: tx(
+    return confirmPlaybackStarted(
+      ctx,
+      lang,
+      chosenPl.trackIds[0],
+      tx(
         lang,
         `Reproduciendo ${chosenPl.name}.`,
         `Playing ${chosenPl.name}.`
-      ),
-    };
+      )
+    );
   }
 
   // 9. Collaborative Listening Rooms
@@ -1016,12 +1210,25 @@ export async function executeVyboIntent(
       const title =
         (intent.roomTitle || '').trim() ||
         tx(lang, 'Sesión VYBE', 'VYBE Session');
-      const res = await fetch('/api/rooms', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ title }),
-      });
+      let res: Response;
+      try {
+        res = await fetch('/api/rooms', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          credentials: 'include',
+          body: JSON.stringify({ title }),
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
       const data = (await res.json().catch(() => null)) as {
         room?: VybeRoomState;
         message?: string;
@@ -1065,12 +1272,25 @@ export async function executeVyboIntent(
           ),
         };
       }
-      const res = await fetch('/api/rooms/join', {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({ inviteCode: code }),
-      });
+      let res: Response;
+      try {
+        res = await fetch('/api/rooms/join', {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          credentials: 'include',
+          body: JSON.stringify({ inviteCode: code }),
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
       const data = (await res.json().catch(() => null)) as {
         room?: VybeRoomState;
         message?: string;
@@ -1117,12 +1337,25 @@ export async function executeVyboIntent(
           ),
         };
       }
-      const res = await fetch(`/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/leave`, {
-        method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
-        credentials: 'include',
-        body: JSON.stringify({}),
-      });
+      let res: Response;
+      try {
+        res = await fetch(`/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/leave`, {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          credentials: 'include',
+          body: JSON.stringify({}),
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
       if (!res.ok) {
         return {
           ok: false,
@@ -1165,15 +1398,28 @@ export async function executeVyboIntent(
           ),
         };
       }
-      const res = await fetch(
-        `/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/queue`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ track: ctx.currentTrack }),
-        }
-      );
+      let res: Response;
+      try {
+        res = await fetch(
+          `/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/queue`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            credentials: 'include',
+            body: JSON.stringify({ track: ctx.currentTrack }),
+          }
+        );
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
       if (!res.ok) {
         const d = (await res.json().catch(() => null)) as { message?: string } | null;
         return {
@@ -1209,10 +1455,20 @@ export async function executeVyboIntent(
       range,
       todayKey: getLocalTodayKey(),
     });
-    const res = await fetch(`/api/replay/summary?${params.toString()}`, {
-      credentials: 'include',
-      cache: 'no-store',
-    });
+    let res: Response;
+    try {
+      res = await fetch(`/api/replay/summary?${params.toString()}`, {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+    } catch (err) {
+      return {
+        ok: false,
+        expression: 'worried',
+        autoClose: false,
+        message: formatMusicProviderError(err, lang),
+      };
+    }
     if (!res.ok) {
       return {
         ok: false,
@@ -1303,14 +1559,23 @@ export async function executeVyboIntent(
   // 11. Queue Track
   if (intent.action === 'queue_track') {
     const q = (intent.query || intent.trackQuery || '').trim();
-    const targetTrack = q
-      ? findMatchingLocalTracks(q, ctx.localAudioTracks)[0] ||
-        (spConnected
-          ? (await searchSpotifyCatalog(q, 'songs')).tracks.find(
-              (t) => t.isPlayable !== false
-            )
-          : undefined)
+    let targetTrack: Track | undefined = q
+      ? findMatchingLocalTracks(q, ctx.localAudioTracks)[0]
       : ctx.currentTrack || undefined;
+
+    if (!targetTrack && q && spConnected) {
+      try {
+        const sp = await searchSpotifyCatalog(q, 'songs');
+        targetTrack = sp.tracks.find((t) => t.isPlayable !== false);
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+    }
 
     if (!targetTrack) {
       return {
@@ -1344,25 +1609,41 @@ export async function executeVyboIntent(
           ),
         };
       }
-      const res = await fetch(
-        `/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/queue`,
-        {
-          method: 'POST',
-          headers: { 'Content-Type': 'application/json' },
-          credentials: 'include',
-          body: JSON.stringify({ track: targetTrack }),
-        }
-      );
-      if (!res.ok) {
+      let res: Response;
+      try {
+        res = await fetch(
+          `/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/queue`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            credentials: 'include',
+            body: JSON.stringify({ track: targetTrack }),
+          }
+        );
+      } catch (err) {
         return {
           ok: false,
           expression: 'worried',
           autoClose: false,
-          message: tx(
-            lang,
-            'No se pudo añadir la canción a la sala.',
-            'Could not add that track to the room.'
-          ),
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+      if (!res.ok) {
+        const d = (await res.json().catch(() => null)) as { message?: string } | null;
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message:
+            d?.message ||
+            tx(
+              lang,
+              'No se pudo añadir la canción a la sala.',
+              'Could not add that track to the room.'
+            ),
         };
       }
       return {
@@ -1460,31 +1741,40 @@ export async function executeVyboIntent(
         }
         if (intent.shuffle && !ctx.shuffle) ctx.toggleShuffle();
         ctx.playPlaylist(pl.id, 0);
-        return {
-          ok: true,
-          expression: 'success',
-          autoClose: true,
-          message: tx(lang, `Reproduciendo ${pl.name}.`, `Playing ${pl.name}.`),
-        };
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          pl.trackIds[0],
+          tx(lang, `Reproduciendo ${pl.name}.`, `Playing ${pl.name}.`)
+        );
       }
       if (source !== 'local' && spConnected) {
-        const sp = await searchSpotifyCatalog(query, 'playlists');
-        if (sp.playlists.length > 0) {
-          const detail = await fetchSpotifyPlaylist(sp.playlists[0].id);
-          const playable = detail.tracks.filter((t) => t.isPlayable !== false);
-          if (playable.length > 0) {
-            ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
-            return {
-              ok: true,
-              expression: 'success',
-              autoClose: true,
-              message: tx(
+        try {
+          const sp = await searchSpotifyCatalog(query, 'playlists');
+          if (sp.playlists.length > 0) {
+            const detail = await fetchSpotifyPlaylist(sp.playlists[0].id);
+            const playable = detail.tracks.filter((t) => t.isPlayable !== false);
+            if (playable.length > 0) {
+              ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
+              return confirmPlaybackStarted(
+                ctx,
                 lang,
-                `Reproduciendo playlist ${detail.title}.`,
-                `Playing playlist ${detail.title}.`
-              ),
-            };
+                playable[0].id,
+                tx(
+                  lang,
+                  `Reproduciendo playlist ${detail.title}.`,
+                  `Playing playlist ${detail.title}.`
+                )
+              );
+            }
           }
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
         }
       }
       return {
@@ -1519,42 +1809,42 @@ export async function executeVyboIntent(
         Boolean(intent.shuffle),
         tx(lang, 'Archivos locales', 'Local Files')
       );
-      return {
-        ok: true,
-        expression: 'success',
-        autoClose: true,
-        message: tx(
+      return confirmPlaybackStarted(
+        ctx,
+        lang,
+        localMatches[0].id,
+        tx(
           lang,
           `Reproduciendo ${localMatches[0].title} (archivo local).`,
           `Playing ${localMatches[0].title} (local file).`
-        ),
-      };
+        )
+      );
     }
 
-    // Spotify catalog + local merge
+    // Spotify disconnected fallback -> local files & local playlists
     if (!spConnected) {
       if (localMatches.length > 0) {
         ctx.playTrackList(localMatches, 0, Boolean(intent.shuffle), 'Local');
-        return {
-          ok: true,
-          expression: 'success',
-          autoClose: true,
-          message: tx(
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          localMatches[0].id,
+          tx(
             lang,
             `Reproduciendo ${localMatches[0].title}.`,
             `Playing ${localMatches[0].title}.`
-          ),
-        };
+          )
+        );
       }
       if (localPlaylistMatches.length > 0 && localPlaylistMatches[0].playlist.trackIds.length > 0) {
         const pl = localPlaylistMatches[0].playlist;
         ctx.playPlaylist(pl.id, 0);
-        return {
-          ok: true,
-          expression: 'success',
-          autoClose: true,
-          message: tx(lang, `Reproduciendo ${pl.name}.`, `Playing ${pl.name}.`),
-        };
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          pl.trackIds[0],
+          tx(lang, `Reproduciendo ${pl.name}.`, `Playing ${pl.name}.`)
+        );
       }
       return {
         ok: false,
@@ -1562,15 +1852,25 @@ export async function executeVyboIntent(
         autoClose: false,
         message: tx(
           lang,
-          `No encontré "${query}" localmente y Spotify no está conectado.`,
-          `No local match for "${query}" and Spotify is not connected.`
+          `No encontré "${query}" en tus archivos locales y Spotify no está conectado. Conecta Spotify en Ajustes para buscar y reproducir música del catálogo.`,
+          `No local match for "${query}" and Spotify is not connected. Connect Spotify in Settings to search and play catalog tracks.`
         ),
       };
     }
 
     // Artist request
     if (itemType === 'artist') {
-      const sp = await searchSpotifyCatalog(query, 'artists');
+      let sp;
+      try {
+        sp = await searchSpotifyCatalog(query, 'artists');
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
       const { winner, ambiguous } = pickBestArtistMatch(query, sp.artists);
       if (ambiguous && ambiguous.length > 1) {
         return {
@@ -1596,23 +1896,33 @@ export async function executeVyboIntent(
         };
       }
       if (winner) {
-        const profile = await fetchSpotifyArtistProfile({
-          id: winner.id,
-          name: winner.name,
-        });
+        let profile;
+        try {
+          profile = await fetchSpotifyArtistProfile({
+            id: winner.id,
+            name: winner.name,
+          });
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
         const playable = profile.popularTracks.filter((t) => t.isPlayable !== false);
         if (playable.length > 0) {
           ctx.playTrackList(playable, 0, Boolean(intent.shuffle), profile.name);
-          return {
-            ok: true,
-            expression: 'success',
-            autoClose: true,
-            message: tx(
+          return confirmPlaybackStarted(
+            ctx,
+            lang,
+            playable[0].id,
+            tx(
               lang,
               `Reproduciendo a ${profile.name}.`,
               `Playing ${profile.name}.`
-            ),
-          };
+            )
+          );
         }
       }
       return {
@@ -1629,7 +1939,17 @@ export async function executeVyboIntent(
 
     // Album request
     if (itemType === 'album') {
-      const sp = await searchSpotifyCatalog(query, 'albums');
+      let sp;
+      try {
+        sp = await searchSpotifyCatalog(query, 'albums');
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
       const { winner, ambiguous } = pickBestAlbumMatch(query, sp.albums);
       if (ambiguous && ambiguous.length > 1) {
         return {
@@ -1655,20 +1975,30 @@ export async function executeVyboIntent(
         };
       }
       if (winner) {
-        const detail = await fetchSpotifyAlbum(winner.id);
+        let detail;
+        try {
+          detail = await fetchSpotifyAlbum(winner.id);
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
         const playable = detail.tracks.filter((t) => t.isPlayable !== false);
         if (playable.length > 0) {
           ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
-          return {
-            ok: true,
-            expression: 'success',
-            autoClose: true,
-            message: tx(
+          return confirmPlaybackStarted(
+            ctx,
+            lang,
+            playable[0].id,
+            tx(
               lang,
               `Reproduciendo álbum ${detail.title}.`,
               `Playing album ${detail.title}.`
-            ),
-          };
+            )
+          );
         }
       }
       return {
@@ -1683,8 +2013,42 @@ export async function executeVyboIntent(
       };
     }
 
-    // General 'track' or 'any': search Spotify all + local tracks + local playlists
-    const sp = await searchSpotifyCatalog(query, 'all');
+    // General 'track' or 'any': search Spotify all + fallback variant + local tracks + local playlists
+    let sp;
+    try {
+      sp = await searchSpotifyCatalog(query, 'all');
+      if (
+        sp.tracks.filter((t) => t.isPlayable !== false).length === 0 &&
+        intent.trackQuery &&
+        normalizeCompareKey(intent.trackQuery) !== normalizeCompareKey(query)
+      ) {
+        const secondary = await searchSpotifyCatalog(intent.trackQuery, 'songs');
+        if (secondary.tracks.length > 0) {
+          sp = { ...sp, tracks: secondary.tracks };
+        }
+      }
+    } catch (err) {
+      if (localMatches.length > 0) {
+        ctx.playTrackList(localMatches, 0, Boolean(intent.shuffle), 'Local');
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          localMatches[0].id,
+          tx(
+            lang,
+            `Reproduciendo ${localMatches[0].title}.`,
+            `Playing ${localMatches[0].title}.`
+          )
+        );
+      }
+      return {
+        ok: false,
+        expression: 'worried',
+        autoClose: false,
+        message: formatMusicProviderError(err, lang),
+      };
+    }
+
     const combinedTracks = [...localMatches, ...sp.tracks];
 
     // If user didn't specify type and a user playlist matches closely while track matches are weak, play playlist!
@@ -1704,20 +2068,21 @@ export async function executeVyboIntent(
     ) {
       if (intent.shuffle && !ctx.shuffle) ctx.toggleShuffle();
       ctx.playPlaylist(topPl.playlist.id, 0);
-      return {
-        ok: true,
-        expression: 'success',
-        autoClose: true,
-        message: tx(
+      return confirmPlaybackStarted(
+        ctx,
+        lang,
+        topPl.playlist.trackIds[0],
+        tx(
           lang,
           `Reproduciendo tu playlist ${topPl.playlist.name}.`,
           `Playing your playlist ${topPl.playlist.name}.`
-        ),
-      };
+        )
+      );
     }
 
+    const matchQuery = intent.trackQuery || query;
     const { winner, ambiguous } = pickBestTrackMatch(
-      query,
+      matchQuery,
       intent.artistQuery,
       combinedTracks
     );
@@ -1752,38 +2117,47 @@ export async function executeVyboIntent(
         ...combinedTracks.filter((t) => t.id !== winner.id && t.isPlayable !== false).slice(0, 12),
       ];
       ctx.playTrackList(queuePool, 0, Boolean(intent.shuffle), query);
-      return {
-        ok: true,
-        expression: 'success',
-        autoClose: true,
-        message: tx(
+      return confirmPlaybackStarted(
+        ctx,
+        lang,
+        winner.id,
+        tx(
           lang,
           `Reproduciendo "${winner.title}" de ${winner.artistName}.`,
           `Playing "${winner.title}" by ${winner.artistName}.`
-        ),
-      };
+        )
+      );
     }
 
     // Fallback to artist top tracks if query matched an artist cleanly
     if (itemType === 'any' && sp.artists.length > 0) {
       const artistWinner = sp.artists[0];
       if (scoreStringMatch(query, artistWinner.name) >= 0.72) {
-        const profile = await fetchSpotifyArtistProfile({
-          id: artistWinner.id,
-          name: artistWinner.name,
-        });
-        const playable = profile.popularTracks.filter((t) => t.isPlayable !== false);
-        if (playable.length > 0) {
-          ctx.playTrackList(playable, 0, Boolean(intent.shuffle), profile.name);
-          return {
-            ok: true,
-            expression: 'success',
-            autoClose: true,
-            message: tx(
+        try {
+          const profile = await fetchSpotifyArtistProfile({
+            id: artistWinner.id,
+            name: artistWinner.name,
+          });
+          const playable = profile.popularTracks.filter((t) => t.isPlayable !== false);
+          if (playable.length > 0) {
+            ctx.playTrackList(playable, 0, Boolean(intent.shuffle), profile.name);
+            return confirmPlaybackStarted(
+              ctx,
               lang,
-              `Reproduciendo a ${profile.name}.`,
-              `Playing ${profile.name}.`
-            ),
+              playable[0].id,
+              tx(
+                lang,
+                `Reproduciendo a ${profile.name}.`,
+                `Playing ${profile.name}.`
+              )
+            );
+          }
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
           };
         }
       }
@@ -1795,8 +2169,8 @@ export async function executeVyboIntent(
       autoClose: false,
       message: tx(
         lang,
-        `No encontré "${query}" en Spotify ni en tu biblioteca.`,
-        `I could not find "${query}" in Spotify or your library.`
+        `No encontré "${query}" en Spotify ni en tu biblioteca. ¿Quieres probar con otro título o artista?`,
+        `I could not find "${query}" on Spotify or in your library. Want to try another title or artist?`
       ),
     };
   }

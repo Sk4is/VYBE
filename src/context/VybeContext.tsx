@@ -1429,6 +1429,10 @@ interface VybeContextValue {
   responsiveProfile: ResponsiveViewportProfile;
   playbackError: string | null;
   clearPlaybackError: () => void;
+  awaitPlaybackOutcome: (
+    expectedTrackId?: string,
+    timeoutMs?: number
+  ) => Promise<{ ok: boolean; error?: string | null }>;
   playbackOwnership: PlaybackOwnershipState;
   devicePlaybackState: DevicePlaybackState;
   takeOverPlaybackHere: () => Promise<boolean>;
@@ -2075,7 +2079,84 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setManualHidden(false);
   }, []);
   const [carouselIndex, setCarouselIndex] = useState<number>(0);
-  const [playbackError, setPlaybackError] = useState<string | null>(null);
+  const [playbackError, setPlaybackErrorState] = useState<string | null>(null);
+  const playbackErrorRef = useRef<string | null>(null);
+  const playbackOutcomeSeqRef = useRef<number>(0);
+  const playbackOutcomeRef = useRef<{
+    seq: number;
+    trackId: string;
+    status: 'idle' | 'pending' | 'started' | 'failed';
+    errorMessage: string | null;
+  }>({
+    seq: 0,
+    trackId: '',
+    status: 'idle',
+    errorMessage: null,
+  });
+  const setPlaybackError = useCallback((next: string | null) => {
+    playbackErrorRef.current = next;
+    setPlaybackErrorState(next);
+    if (next) {
+      playbackOutcomeRef.current = {
+        ...playbackOutcomeRef.current,
+        status: 'failed',
+        errorMessage: next,
+      };
+    }
+  }, []);
+  const markPlaybackOutcomeStarted = useCallback((trackId?: string) => {
+    const cur = playbackOutcomeRef.current;
+    if (trackId && cur.trackId && cur.trackId !== trackId) return;
+    playbackOutcomeRef.current = {
+      ...cur,
+      trackId: trackId || cur.trackId,
+      status: 'started',
+      errorMessage: null,
+    };
+  }, []);
+  const awaitPlaybackOutcome = useCallback(
+    async (
+      expectedTrackId?: string,
+      timeoutMs = 5500
+    ): Promise<{ ok: boolean; error?: string | null }> => {
+      const startMs = Date.now();
+      while (Date.now() - startMs <= timeoutMs) {
+        const cur = playbackOutcomeRef.current;
+        const matchesTrack =
+          !expectedTrackId || !cur.trackId || cur.trackId === expectedTrackId;
+        if (matchesTrack && cur.status === 'failed') {
+          return {
+            ok: false,
+            error: cur.errorMessage || playbackErrorRef.current || null,
+          };
+        }
+        if (playbackErrorRef.current) {
+          return {
+            ok: false,
+            error: playbackErrorRef.current,
+          };
+        }
+        if (matchesTrack && cur.status === 'started') {
+          return { ok: true };
+        }
+        await new Promise((r) => window.setTimeout(r, 45));
+      }
+      if (playbackErrorRef.current) {
+        return { ok: false, error: playbackErrorRef.current };
+      }
+      if (isPlayingRef.current) {
+        return { ok: true };
+      }
+      return {
+        ok: false,
+        error:
+          playbackOutcomeRef.current.errorMessage ||
+          playbackErrorRef.current ||
+          null,
+      };
+    },
+    []
+  );
   const [lastPlaylistContext, setLastPlaylistContext] =
     useState<PlaylistContextRef | null>(null);
 
@@ -6485,6 +6566,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setIsPlaying(true);
         bumpMediaSessionSync();
         setPlaybackError(null);
+        markPlaybackOutcomeStarted(track.id);
         if (pendingResume > 0.5) {
           void seekSpotifyRemote(
             Math.round(pendingResume * 1000),
@@ -6649,6 +6731,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               setIsPlaying(true);
               bumpMediaSessionSync();
               setPlaybackError(null);
+              markPlaybackOutcomeStarted(target.id);
               return;
             }
           }
@@ -6714,6 +6797,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             setIsPlaying(true);
             bumpMediaSessionSync();
             setPlaybackError(null);
+            markPlaybackOutcomeStarted(target.id);
             const deviceMeta = spotifyDevicesRef.current.find(
               (d) => d.id === availableDevice
             );
@@ -6785,9 +6869,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           setIsPlaying(true);
           bumpMediaSessionSync();
           setPlaybackError(null);
+          markPlaybackOutcomeStarted(target.id);
           return;
-        } catch {
+        } catch (err) {
           setSpotifyModeSynced('none');
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            setAutoplayBlocked(true);
+            setPlaybackError(
+              translate(languageRef.current, 'sync.autoplayBlocked')
+            );
+            return;
+          }
         }
       }
 
@@ -6915,8 +7007,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             ensureAudioAnalyser();
             videoEl
               .play()
-              .then(() => setIsPlaying(true))
-              .catch(() => setIsPlaying(false));
+              .then(() => {
+                setIsPlaying(true);
+                markPlaybackOutcomeStarted(currentTrack.id);
+              })
+              .catch((err) => {
+                setIsPlaying(false);
+                if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                  setAutoplayBlocked(true);
+                  setPlaybackError(
+                    translate(languageRef.current, 'sync.autoplayBlocked')
+                  );
+                } else {
+                  setPlaybackError(
+                    translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                      title: currentTrack.title,
+                    })
+                  );
+                }
+              });
           }
         } else {
           loadedLocalTrackIdRef.current = null;
@@ -6942,14 +7051,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           ensureAudioAnalyser();
           audio
             .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => setIsPlaying(false));
+            .then(() => {
+              setIsPlaying(true);
+              markPlaybackOutcomeStarted(currentTrack.id);
+            })
+            .catch((err) => {
+              setIsPlaying(false);
+              if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                setAutoplayBlocked(true);
+                setPlaybackError(
+                  translate(languageRef.current, 'sync.autoplayBlocked')
+                );
+              } else {
+                setPlaybackError(
+                  translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                    title: currentTrack.title,
+                  })
+                );
+              }
+            });
         }
       } else {
         loadedLocalTrackIdRef.current = null;
       }
     }
-  }, [currentTrack, ensureAudioAnalyser, startSpotifyPlayback]);
+  }, [currentTrack, ensureAudioAnalyser, markPlaybackOutcomeStarted, startSpotifyPlayback]);
 
   const prevEffectiveSettingsVolRef = useRef<number>(effectiveSettings.volume);
 
@@ -7442,7 +7568,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           setIsPlaying(false);
         } else {
           userPausedRef.current = null;
-          void spotifySdkRef.current?.resume();
+          playbackOutcomeRef.current = {
+            seq: ++playbackOutcomeSeqRef.current,
+            trackId: currentTrack.id,
+            status: 'pending',
+            errorMessage: null,
+          };
+          void spotifySdkRef.current?.resume().then(() => {
+            markPlaybackOutcomeStarted(currentTrack.id);
+          });
           setIsPlaying(true);
         }
         return;
@@ -7459,12 +7593,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           void pauseSpotifyRemote(targetDeviceId).catch(() => {});
         } else {
           userPausedRef.current = null;
+          playbackOutcomeRef.current = {
+            seq: ++playbackOutcomeSeqRef.current,
+            trackId: currentTrack.id,
+            status: 'pending',
+            errorMessage: null,
+          };
           spLastStateRef.current.wasPlaying = true;
           spLastStateRef.current.lastPlayingWallMs = Date.now();
           setIsPlaying(true);
-          void resumeSpotifyRemote(targetDeviceId).catch(() => {
-            void startSpotifyPlayback(currentTrack);
-          });
+          void resumeSpotifyRemote(targetDeviceId)
+            .then(() => {
+              markPlaybackOutcomeStarted(currentTrack.id);
+            })
+            .catch(() => {
+              void startSpotifyPlayback(currentTrack);
+            });
         }
         return;
       }
@@ -7472,10 +7616,31 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const pAudio = previewAudioRef.current;
         if (pAudio.paused) {
           userPausedRef.current = null;
+          playbackOutcomeRef.current = {
+            seq: ++playbackOutcomeSeqRef.current,
+            trackId: currentTrack.id,
+            status: 'pending',
+            errorMessage: null,
+          };
           pAudio
             .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => setIsPlaying(false));
+            .then(() => {
+              setIsPlaying(true);
+              markPlaybackOutcomeStarted(currentTrack.id);
+            })
+            .catch((err) => {
+              setIsPlaying(false);
+              if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                setAutoplayBlocked(true);
+                setPlaybackError(
+                  translate(languageRef.current, 'sync.autoplayBlocked')
+                );
+              } else {
+                setPlaybackError(
+                  translate(languageRef.current, 'playback.errSdkUnavailable')
+                );
+              }
+            });
         } else {
           userPausedRef.current = {
             trackId: currentTrack.id,
@@ -7486,6 +7651,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         return;
       }
+      playbackOutcomeRef.current = {
+        seq: ++playbackOutcomeSeqRef.current,
+        trackId: currentTrack.id,
+        status: 'pending',
+        errorMessage: null,
+      };
       loadedSpotifyTrackIdRef.current = currentTrack.id;
       void startSpotifyPlayback(currentTrack);
       return;
@@ -7525,11 +7696,34 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         persistedPlaybackPosRef.current = clampedPos;
         setCurrentTime(clampedPos);
       }
+      playbackOutcomeRef.current = {
+        seq: ++playbackOutcomeSeqRef.current,
+        trackId: currentTrack.id,
+        status: 'pending',
+        errorMessage: null,
+      };
       shouldAutoPlayLocalRef.current = true;
       mediaEl
         .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
+        .then(() => {
+          setIsPlaying(true);
+          markPlaybackOutcomeStarted(currentTrack.id);
+        })
+        .catch((err) => {
+          setIsPlaying(false);
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            setAutoplayBlocked(true);
+            setPlaybackError(
+              translate(languageRef.current, 'sync.autoplayBlocked')
+            );
+          } else {
+            setPlaybackError(
+              translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                title: currentTrack.title,
+              })
+            );
+          }
+        });
     } else {
       shouldAutoPlayLocalRef.current = false;
       mediaEl.pause();
@@ -7540,6 +7734,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     isPlaying,
     clearSdkNearEndTimer,
     ensureAudioAnalyser,
+    markPlaybackOutcomeStarted,
     startSpotifyPlayback,
   ]);
 
@@ -7547,13 +7742,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const active = currentTrackRef.current;
     if (!active) return;
     setPlaybackError(null);
+    playbackOutcomeRef.current = {
+      seq: ++playbackOutcomeSeqRef.current,
+      trackId: active.id,
+      status: 'pending',
+      errorMessage: null,
+    };
 
     if (active.sourceType === 'spotify') {
       if (spotifyActiveModeRef.current === 'sdk') {
         userPausedRef.current = null;
         if (!isPlayingRef.current) {
-          void spotifySdkRef.current?.resume();
+          void spotifySdkRef.current?.resume().then(() => {
+            markPlaybackOutcomeStarted(active.id);
+          });
           setIsPlaying(true);
+        } else {
+          markPlaybackOutcomeStarted(active.id);
         }
         return;
       }
@@ -7564,9 +7769,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           spLastStateRef.current.wasPlaying = true;
           spLastStateRef.current.lastPlayingWallMs = Date.now();
           setIsPlaying(true);
-          void resumeSpotifyRemote(targetDeviceId).catch(() => {
-            void startSpotifyPlayback(active);
-          });
+          void resumeSpotifyRemote(targetDeviceId)
+            .then(() => markPlaybackOutcomeStarted(active.id))
+            .catch(() => {
+              void startSpotifyPlayback(active);
+            });
+        } else {
+          markPlaybackOutcomeStarted(active.id);
         }
         return;
       }
@@ -7576,10 +7785,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (pAudio.paused) {
           pAudio
             .play()
-            .then(() => setIsPlaying(true))
-            .catch(() => setIsPlaying(false));
+            .then(() => {
+              setIsPlaying(true);
+              markPlaybackOutcomeStarted(active.id);
+            })
+            .catch((err) => {
+              setIsPlaying(false);
+              if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                setAutoplayBlocked(true);
+                setPlaybackError(
+                  translate(languageRef.current, 'sync.autoplayBlocked')
+                );
+              }
+            });
         } else {
           setIsPlaying(true);
+          markPlaybackOutcomeStarted(active.id);
         }
         return;
       }
@@ -7625,12 +7846,30 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (mediaEl.paused) {
       mediaEl
         .play()
-        .then(() => setIsPlaying(true))
-        .catch(() => setIsPlaying(false));
+        .then(() => {
+          setIsPlaying(true);
+          markPlaybackOutcomeStarted(active.id);
+        })
+        .catch((err) => {
+          setIsPlaying(false);
+          if (err instanceof DOMException && err.name === 'NotAllowedError') {
+            setAutoplayBlocked(true);
+            setPlaybackError(
+              translate(languageRef.current, 'sync.autoplayBlocked')
+            );
+          } else {
+            setPlaybackError(
+              translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                title: active.title,
+              })
+            );
+          }
+        });
     } else {
       setIsPlaying(true);
+      markPlaybackOutcomeStarted(active.id);
     }
-  }, [ensureAudioAnalyser, startSpotifyPlayback]);
+  }, [ensureAudioAnalyser, markPlaybackOutcomeStarted, startSpotifyPlayback]);
 
   const pausePlayback = useCallback(() => {
     const active = currentTrackRef.current;
@@ -8371,6 +8610,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       userPausedRef.current = null;
       autoSkipBurstRef.current = { count: 0, windowStartMs: 0 };
       setPlaybackError(null);
+      playbackOutcomeRef.current = {
+        seq: ++playbackOutcomeSeqRef.current,
+        trackId: target.id,
+        status: 'pending',
+        errorMessage: null,
+      };
       endedCycleKeyRef.current = null;
       if (trackId !== currentTrack?.id) {
         verifiedSyncedTrackRef.current = null;
@@ -8460,8 +8705,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         shouldAutoPlayLocalRef.current = true;
         mediaEl
           .play()
-          .then(() => setIsPlaying(true))
-          .catch(() => setIsPlaying(false));
+          .then(() => {
+            setIsPlaying(true);
+            markPlaybackOutcomeStarted(target.id);
+          })
+          .catch((err) => {
+            setIsPlaying(false);
+            if (err instanceof DOMException && err.name === 'NotAllowedError') {
+              setAutoplayBlocked(true);
+              setPlaybackError(
+                translate(languageRef.current, 'sync.autoplayBlocked')
+              );
+            } else {
+              setPlaybackError(
+                translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                  title: target.title,
+                })
+              );
+            }
+          });
         return;
       }
       loadedLocalTrackIdRef.current = null;
@@ -8474,6 +8736,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       getTrackById,
       ensureAudioAnalyser,
       currentTrack?.id,
+      markPlaybackOutcomeStarted,
       startSpotifyPlayback,
       playOnConnectDevice,
     ]
@@ -12679,6 +12942,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     responsiveProfile,
     playbackError,
     clearPlaybackError,
+    awaitPlaybackOutcome,
     playbackOwnership,
     devicePlaybackState,
     takeOverPlaybackHere,

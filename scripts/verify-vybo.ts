@@ -186,6 +186,69 @@ async function run() {
     assert.equal(clarifyPick?.action, 'clarify');
     assert.equal(clarifyPick?.clarificationChoiceIndex, 1);
 
+    // 5b. Full suite of required Spanish & English deterministic commands
+    const starboyBare = tryDeterministicParse('Starboy Theweeknd', 'es');
+    assert.equal(starboyBare?.action, 'play_music');
+    assert.equal(starboyBare?.trackQuery, 'Starboy');
+    assert.equal(starboyBare?.artistQuery, 'The Weeknd');
+    assert.equal(starboyBare?.query, 'Starboy The Weeknd');
+
+    const starboyEs = tryDeterministicParse('Pon Starboy de The Weeknd', 'es');
+    assert.equal(starboyEs?.action, 'play_music');
+    assert.equal(starboyEs?.trackQuery, 'Starboy');
+    assert.equal(starboyEs?.artistQuery, 'The Weeknd');
+
+    const starboyEn = tryDeterministicParse('Play Starboy by The Weeknd', 'en');
+    assert.equal(starboyEn?.action, 'play_music');
+    assert.equal(starboyEn?.trackQuery, 'Starboy');
+    assert.equal(starboyEn?.artistQuery, 'The Weeknd');
+
+    const ponStarboy = tryDeterministicParse('Pon Starboy', 'es');
+    assert.equal(ponStarboy?.action, 'play_music');
+    assert.equal(ponStarboy?.query, 'Starboy');
+
+    const buscaStarboy = tryDeterministicParse('Busca Starboy', 'es');
+    assert.equal(buscaStarboy?.action, 'navigate');
+    assert.equal(buscaStarboy?.view, 'search');
+    assert.equal(buscaStarboy?.query, 'Starboy');
+
+    const artistWeeknd = tryDeterministicParse('Pon música de The Weeknd', 'es');
+    assert.equal(artistWeeknd?.action, 'play_music');
+    assert.equal(artistWeeknd?.itemType, 'artist');
+    assert.equal(artistWeeknd?.query, 'The Weeknd');
+
+    const continuaEs = tryDeterministicParse('Continúa', 'es');
+    assert.equal(continuaEs?.action, 'playback_control');
+    assert.equal(continuaEs?.playbackCommand, 'resume');
+
+    const siguienteEs = tryDeterministicParse('Siguiente canción', 'es');
+    assert.equal(siguienteEs?.action, 'playback_control');
+    assert.equal(siguienteEs?.playbackCommand, 'next');
+
+    const reiniciaEs = tryDeterministicParse('Reinicia la canción', 'es');
+    assert.equal(reiniciaEs?.action, 'playback_control');
+    assert.equal(reiniciaEs?.playbackCommand, 'restart');
+
+    const vol50Es = tryDeterministicParse('Pon el volumen al 50%', 'es');
+    assert.equal(vol50Es?.action, 'set_volume');
+    assert.equal(vol50Es?.volumeValue, 50);
+
+    const cinemaEs = tryDeterministicParse('Activa modo cine', 'es');
+    assert.equal(cinemaEs?.action, 'set_visual_mode');
+    assert.equal(cinemaEs?.visualMode, 'cinema');
+
+    const lyricsOnlyEs = tryDeterministicParse('Pon solo las letras', 'es');
+    assert.equal(lyricsOnlyEs?.action, 'set_visual_mode');
+    assert.equal(lyricsOnlyEs?.visualMode, 'lyrics-only');
+
+    const libraryEs = tryDeterministicParse('Abre mi biblioteca', 'es');
+    assert.equal(libraryEs?.action, 'navigate');
+    assert.equal(libraryEs?.view, 'library');
+
+    const favEs = tryDeterministicParse('Añade esta canción a favoritos', 'es');
+    assert.equal(favEs?.action, 'toggle_favorite');
+    assert.equal(favEs?.favoriteAction, 'like');
+
     // 6. Server /api/vybo/interpret deterministic & honest unconfigured Gemini behavior
     const detRes = await fetch(`${baseUrl}/api/vybo/interpret`, {
       method: 'POST',
@@ -206,6 +269,28 @@ async function run() {
     assert.equal(detData.source, 'deterministic');
     assert.equal(detData.intent.action, 'navigate');
     assert.equal(detData.intent.view, 'replay');
+
+    const starboyHttpRes = await fetch(`${baseUrl}/api/vybo/interpret`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        'X-Requested-With': 'XMLHttpRequest',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({ utterance: 'Starboy Theweeknd', language: 'es' }),
+    });
+    assert.equal(starboyHttpRes.status, 200);
+    const starboyHttpData = (await starboyHttpRes.json()) as {
+      ok: boolean;
+      source: string;
+      intent: { action: string; trackQuery?: string; artistQuery?: string; query?: string };
+    };
+    assert.equal(starboyHttpData.ok, true);
+    assert.equal(starboyHttpData.source, 'deterministic');
+    assert.equal(starboyHttpData.intent.action, 'play_music');
+    assert.equal(starboyHttpData.intent.trackQuery, 'Starboy');
+    assert.equal(starboyHttpData.intent.artistQuery, 'The Weeknd');
 
     const complexRes = await fetch(`${baseUrl}/api/vybo/interpret`, {
       method: 'POST',
@@ -410,6 +495,65 @@ async function run() {
     assert.equal(replayNavRes.autoClose, true);
     assert(calls.includes('replayRange:7d'));
     assert(calls.includes('navigateTo:replay'));
+
+    // 7b. Verify all remaining core command executors execute real handlers
+    const pauseExec = await executeVyboIntent(pauseEs!, ctx);
+    assert.equal(pauseExec.ok, true);
+    assert(calls.includes('togglePlay'));
+
+    ctx.isPlaying = false;
+    const resumeExec = await executeVyboIntent(continuaEs!, ctx);
+    assert.equal(resumeExec.ok, true);
+
+    const nextExec = await executeVyboIntent(siguienteEs!, ctx);
+    assert.equal(nextExec.ok, true);
+    assert(calls.includes('nextTrack'));
+
+    const restartExec = await executeVyboIntent(reiniciaEs!, ctx);
+    assert.equal(restartExec.ok, true);
+    assert(calls.includes('seek:0'));
+
+    const volExec = await executeVyboIntent(vol50Es!, ctx);
+    assert.equal(volExec.ok, true);
+    assert(calls.includes('setVolume:0.5'));
+
+    const cinemaExec = await executeVyboIntent(cinemaEs!, ctx);
+    assert.equal(cinemaExec.ok, true);
+    assert(calls.includes('visualMode:cinema'));
+
+    const lyricsOnlyExec = await executeVyboIntent(lyricsOnlyEs!, ctx);
+    assert.equal(lyricsOnlyExec.ok, true);
+    assert(calls.includes('visualMode:lyrics-only'));
+
+    const libExec = await executeVyboIntent(libraryEs!, ctx);
+    assert.equal(libExec.ok, true);
+    assert(calls.includes('navigateTo:library'));
+
+    const favExec = await executeVyboIntent(favEs!, ctx);
+    assert.equal(favExec.ok, true);
+    assert(calls.includes(`toggleFavorite:${localTrack.id}`));
+
+    // Playback confirmation failure -> MUST NOT report green success or autoClose!
+    const failingPlaybackCtx: VyboActionContext = {
+      ...ctx,
+      awaitPlaybackOutcome: async () => ({
+        ok: false,
+        error: 'Spotify Premium required for Web Playback SDK',
+      }),
+    };
+    const restrictedRes = await executeVyboIntent(
+      {
+        action: 'play_music',
+        language: 'es',
+        confidence: 0.95,
+        query: 'Midnight Circuit',
+      },
+      failingPlaybackCtx
+    );
+    assert.equal(restrictedRes.ok, false);
+    assert.equal(restrictedRes.expression, 'worried');
+    assert.equal(restrictedRes.autoClose, false);
+    assert(restrictedRes.message.includes('Spotify Premium'));
 
     // 8. Verify VYBO TTS, SFX, Tutorial & Mic preferences persist through /api/user/data
     const putDataRes = await fetch(`${baseUrl}/api/user/data`, {

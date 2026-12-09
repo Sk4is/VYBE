@@ -1,9 +1,16 @@
-import { GoogleGenAI, Type } from '@google/genai';
+import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
 import express from 'express';
 import type { Express, Request, Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
+import {
+  detectLanguageHint,
+  normalizeUtterance,
+  tryDeterministicParse,
+  type VyboLanguage,
+} from '../src/services/vyboDeterministicParser.ts';
 
-export type VyboLanguage = 'es' | 'en';
+export type { VyboLanguage };
+export { tryDeterministicParse };
 
 export type VyboIntentAction =
   | 'play_music'
@@ -201,473 +208,10 @@ function createGeminiClient(apiVersion?: 'v1beta') {
   });
 }
 
-function normalizeUtterance(raw: string): string {
-  return raw
-    .trim()
-    .toLowerCase()
-    .normalize('NFKD')
-    .replace(/[\u0300-\u036f]/g, '')
-    .replace(/[¿?¡!.,;:]+/g, ' ')
-    .replace(/\s+/g, ' ')
-    .trim();
-}
-
-function detectLanguageHint(
-  raw: string,
-  fallback: VyboLanguage
-): VyboLanguage {
-  const norm = normalizeUtterance(raw);
-  if (!norm) return fallback;
-  const esScore = (
-    norm.match(
-      /\b(pon|reproduce|toca|pausa|para|siguiente|anterior|sube|baja|volumen|silencia|abre|cambia|crea|agrega|anade|guarda|busca|favoritos|aleatorio|repetir|salas|letras|cine|escuchando|cual|cancion|artista|musica|mi|una|en)\b/g
-    ) || []
-  ).length;
-  const enScore = (
-    norm.match(
-      /\b(play|pause|stop|resume|next|skip|previous|volume|mute|unmute|open|switch|create|add|save|search|favorite|like|shuffle|repeat|rooms|lyrics|cinema|playing|what|song|artist|music|my|queue|replay)\b/g
-    ) || []
-  ).length;
-  if (esScore > enScore) return 'es';
-  if (enScore > esScore) return 'en';
-  return fallback;
-}
-
-/**
- * High-precision deterministic fast-path parser for unambiguous direct commands.
- * Leaves multi-clause, ambiguous, playlist, room, and catalog search phrasing
- * cleanly to Gemini NLU unless it is a clear direct control.
- */
-export function tryDeterministicParse(
-  utteranceRaw: string,
-  language: VyboLanguage,
-  pendingClarification?: VyboPendingClarification | null
-): VyboStructuredIntent | null {
-  const trimmed = utteranceRaw.trim();
-  const norm = normalizeUtterance(trimmed);
-  if (!norm) return null;
-
-  const lang = detectLanguageHint(trimmed, language);
-
-  // Check clarification numeric/ordinal replies first when clarifying
-  if (pendingClarification && pendingClarification.options.length > 0) {
-    if (
-      /^(1|uno|una|primera|primero|la primera|el primero|first|one|the first|option 1|opcion 1)$/.test(
-        norm
-      )
-    ) {
-      return {
-        action: 'clarify',
-        language: lang,
-        confidence: 0.99,
-        clarificationChoiceIndex: 0,
-      };
-    }
-    if (
-      /^(2|dos|segunda|segundo|la segunda|el segundo|second|two|the second|option 2|opcion 2)$/.test(
-        norm
-      ) &&
-      pendingClarification.options.length >= 2
-    ) {
-      return {
-        action: 'clarify',
-        language: lang,
-        confidence: 0.99,
-        clarificationChoiceIndex: 1,
-      };
-    }
-    if (
-      /^(3|tres|tercera|tercero|la tercera|el tercero|third|three|the third|option 3|opcion 3)$/.test(
-        norm
-      ) &&
-      pendingClarification.options.length >= 3
-    ) {
-      return {
-        action: 'clarify',
-        language: lang,
-        confidence: 0.99,
-        clarificationChoiceIndex: 2,
-      };
-    }
-  }
-
-  // Exact direct playback controls
-  if (
-    /^(pausa|pausar|pause|deten|detener|para la musica|stop music|stop playing)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'playback_control',
-      language: lang,
-      confidence: 0.99,
-      playbackCommand: 'pause',
-    };
-  }
-  if (
-    /^(reanuda|reanudar|continua|continuar|resume|play|reproducir|pon play|unpause)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'playback_control',
-      language: lang,
-      confidence: 0.98,
-      playbackCommand: 'resume',
-    };
-  }
-  if (
-    /^(siguiente|proxima|siguiente cancion|cambia de cancion|salta|saltar|next|next song|next track|skip|skip song|skip track)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'playback_control',
-      language: lang,
-      confidence: 0.99,
-      playbackCommand: 'next',
-    };
-  }
-  if (
-    /^(anterior|cancion anterior|regresa la cancion|previa|previous|prev|previous song|previous track|go back a song)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'playback_control',
-      language: lang,
-      confidence: 0.98,
-      playbackCommand: 'previous',
-    };
-  }
-  if (
-    /^(reinicia|reiniciar|reinicia la cancion|desde el inicio|volver a empezar|restart|restart song|start over)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'playback_control',
-      language: lang,
-      confidence: 0.97,
-      playbackCommand: 'restart',
-    };
-  }
-
-  // Volume direct commands
-  const volNumMatch = norm.match(
-    /^(?:pon |pon el |set |ajusta |adjust )?(?:volumen|volume)(?: a| al| to| at)? (\d{1,3})\s*%?$/
-  );
-  if (volNumMatch) {
-    const val = Math.max(0, Math.min(100, Number(volNumMatch[1])));
-    return {
-      action: 'set_volume',
-      language: lang,
-      confidence: 0.98,
-      volumeMode: 'set',
-      volumeValue: val,
-    };
-  }
-  if (
-    /^(sube el volumen|subir volumen|mas volumen|volume up|louder|turn up|turn up the volume|raise volume)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_volume',
-      language: lang,
-      confidence: 0.98,
-      volumeMode: 'up',
-    };
-  }
-  if (
-    /^(baja el volumen|bajar volumen|menos volumen|volume down|quieter|turn down|turn down the volume|lower volume)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_volume',
-      language: lang,
-      confidence: 0.98,
-      volumeMode: 'down',
-    };
-  }
-  if (/^(silencia|silenciar|mute|mute audio|mute volume|quita el sonido)$/.test(norm)) {
-    return {
-      action: 'set_volume',
-      language: lang,
-      confidence: 0.98,
-      volumeMode: 'mute',
-    };
-  }
-  if (/^(quita el silencio|desilenciar|unmute|restore sound|activa el sonido)$/.test(norm)) {
-    return {
-      action: 'set_volume',
-      language: lang,
-      confidence: 0.98,
-      volumeMode: 'unmute',
-    };
-  }
-
-  // Shuffle & Repeat
-  if (
-    /^(activa aleatorio|modo aleatorio|pon aleatorio|shuffle|shuffle on|turn on shuffle)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'toggle_shuffle',
-      language: lang,
-      confidence: 0.96,
-      shuffleEnabled: norm.includes('shuffle') && !norm.includes('on') ? undefined : true,
-    };
-  }
-  if (/^(desactiva aleatorio|quita aleatorio|shuffle off|turn off shuffle)$/.test(norm)) {
-    return {
-      action: 'toggle_shuffle',
-      language: lang,
-      confidence: 0.97,
-      shuffleEnabled: false,
-    };
-  }
-  if (/^(repite esta cancion|repetir una|repeat one|loop this song|loop track)$/.test(norm)) {
-    return {
-      action: 'set_repeat',
-      language: lang,
-      confidence: 0.97,
-      repeatMode: 'one',
-    };
-  }
-  if (/^(repetir todo|repeat all|loop all|loop playlist)$/.test(norm)) {
-    return {
-      action: 'set_repeat',
-      language: lang,
-      confidence: 0.97,
-      repeatMode: 'all',
-    };
-  }
-  if (/^(desactiva repetir|no repetir|repeat off|turn off repeat)$/.test(norm)) {
-    return {
-      action: 'set_repeat',
-      language: lang,
-      confidence: 0.97,
-      repeatMode: 'off',
-    };
-  }
-
-  // Favorite current song
-  if (
-    /^(me gusta|me gusta esta cancion|dale like|agrega a favoritos|guarda en favoritos|like|like this song|favorite this song|save to favorites)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'toggle_favorite',
-      language: lang,
-      confidence: 0.97,
-      favoriteAction: 'like',
-    };
-  }
-
-  // What is playing right now
-  if (
-    /^(que esta sonando|que cancion es|cual es esta cancion|what is playing|whats playing|what song is this|current song)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'answer_now_playing',
-      language: lang,
-      confidence: 0.98,
-    };
-  }
-
-  // Visual modes
-  if (
-    /^(modo cine|pon modo cine|entra en modo cine|cinema|cinema mode|enter cinema mode|switch to cinema)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.97,
-      visualMode: 'cinema',
-    };
-  }
-  if (
-    /^(canvas y letras|canvas mas letras|modo canvas|canvas lyrics|canvas and lyrics|switch to canvas)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.97,
-      visualMode: 'canvas-lyrics',
-    };
-  }
-  if (
-    /^(solo letras|modo letras|lyrics only|show lyrics only|switch to lyrics)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.97,
-      visualMode: 'lyrics-only',
-    };
-  }
-  if (/^(modo normal|vista normal|normal mode|exit cinema|sal de cine)$/.test(norm)) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.96,
-      visualMode: 'normal',
-    };
-  }
-
-  // Clear direct view navigation
-  if (/^(abre replay|ve a replay|ir a replay|open replay|go to replay|show replay)$/.test(norm)) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.97,
-      view: 'replay',
-    };
-  }
-  if (
-    /^(abre salas|ve a salas|ir a salas|open rooms|go to rooms|show rooms|listening rooms)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.97,
-      view: 'rooms',
-    };
-  }
-  if (
-    /^(abre biblioteca|ve a biblioteca|mi biblioteca|open library|go to library|show library)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.97,
-      view: 'library',
-    };
-  }
-  if (
-    /^(abre archivos locales|archivos locales|open local files|local files|local music)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.96,
-      view: 'library',
-      libraryTab: 'local',
-    };
-  }
-  if (
-    /^(abre ajustes|abre configuracion|configuracion|ajustes|open settings|go to settings|settings)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.97,
-      view: 'settings',
-    };
-  }
-  if (/^(abre inicio|ve al inicio|inicio|open home|go home|home)$/.test(norm)) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.96,
-      view: 'home',
-      homeSurface: 'stage',
-    };
-  }
-  if (/^(abre para ti|para ti|descubrir|open discover|go to discover|discover|for you)$/.test(norm)) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.96,
-      view: 'discover',
-    };
-  }
-
-  // Queue open / toggle
-  if (/^(abre la cola|ver cola|muestra la cola|open queue|show queue)$/.test(norm)) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.96,
-      toggleQueue: true,
-    };
-  }
-  if (/^(cierra la cola|oculta la cola|close queue|hide queue)$/.test(norm)) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.96,
-      toggleQueue: false,
-    };
-  }
-
-  // Direct "play <query>" / "pon <query>" / "reproduce <query>" (simple non-playlist commands)
-  const playMatch = trimmed.match(
-    /^(?:ponme|pon|reproduce|toca|escuchar|quiero escuchar|play)\s+(.+)$/i
-  );
-  if (playMatch && playMatch[1]) {
-    const rawTarget = playMatch[1].trim();
-    const targetNorm = normalizeUtterance(rawTarget);
-    // Avoid catching generic/ambiguous phrases or playlist/album/artist-specified phrasing better handled carefully
-    if (
-      targetNorm &&
-      !/^(musica|music|algo|something|una cancion|a song|anything|lo que sea|whatever|playlist|mi playlist|esa|eso|esto|it|this|that)$/.test(
-        targetNorm
-      ) &&
-      !/\b(playlist|lista|album|disco|artista|local|spotify|sala|room|aleatorio|shuffle)\b/i.test(
-        targetNorm
-      )
-    ) {
-      return {
-        action: 'play_music',
-        language: lang,
-        confidence: 0.88,
-        query: rawTarget,
-        itemType: 'any',
-        source: 'any',
-      };
-    }
-  }
-
-  // Explicit vague command when offline or quick-handled
-  if (
-    /^(pon algo|reproduce algo|pon musica|play something|play music|algo|something)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'clarify',
-      language: lang,
-      confidence: 0.92,
-      replyText:
-        lang === 'es'
-          ? '¿Qué canción, artista o estilo te gustaría escuchar?'
-          : 'Which song, artist, or vibe would you like to listen to?',
-    };
-  }
-
-  return null;
-}
+// Deterministic command parsing is shared via ../src/services/vyboDeterministicParser.ts
+// so client and server interpret direct bilingual commands identically without AI dependency.
+void detectLanguageHint;
+void normalizeUtterance;
 
 const VYBO_INTENT_SCHEMA = {
   type: Type.OBJECT,
@@ -790,6 +334,97 @@ const VYBO_INTENT_SCHEMA = {
   required: ['action', 'language', 'confidence'],
 };
 
+const ALLOWED_VYBO_ACTIONS = new Set<VyboIntentAction>([
+  'play_music',
+  'queue_track',
+  'playback_control',
+  'set_volume',
+  'toggle_shuffle',
+  'set_repeat',
+  'toggle_favorite',
+  'playlist_action',
+  'navigate',
+  'set_visual_mode',
+  'room_action',
+  'replay_query',
+  'answer_now_playing',
+  'clarify',
+  'not_understood',
+  'unsupported',
+]);
+
+function classifyGeminiError(
+  err: unknown,
+  lang: VyboLanguage
+): { errorCode: string; httpStatus: number; message: string; diagnostic: string } {
+  const rawMsg = err instanceof Error ? err.message : String(err || 'Gemini request failed');
+  const lower = rawMsg.toLowerCase();
+  const statusFromErr =
+    typeof err === 'object' &&
+    err !== null &&
+    'status' in err &&
+    typeof (err as { status?: unknown }).status === 'number'
+      ? (err as { status: number }).status
+      : undefined;
+
+  if (
+    statusFromErr === 401 ||
+    /\bapi_key_invalid\b|invalid api key|unauthorized|unauthenticated/.test(lower)
+  ) {
+    return {
+      errorCode: 'GEMINI_API_KEY_INVALID',
+      httpStatus: 502,
+      diagnostic: `auth/key failure (${statusFromErr ?? 'unknown'})`,
+      message:
+        lang === 'es'
+          ? 'La clave de Gemini AI en el servidor no es válida o fue rechazada.'
+          : 'The configured Gemini AI server key was rejected.',
+    };
+  }
+  if (statusFromErr === 403 || /\bpermission_denied\b|forbidden/.test(lower)) {
+    return {
+      errorCode: 'GEMINI_PERMISSION_DENIED',
+      httpStatus: 502,
+      diagnostic: `permission denied (${statusFromErr ?? 403})`,
+      message:
+        lang === 'es'
+          ? 'El proveedor de IA rechazó el permiso de esta solicitud compleja.'
+          : 'The AI provider denied permission for this complex request.',
+    };
+  }
+  if (statusFromErr === 429 || /\bresource_exhausted\b|rate limit|quota/.test(lower)) {
+    return {
+      errorCode: 'GEMINI_RATE_LIMITED',
+      httpStatus: 429,
+      diagnostic: 'rate limit / quota exhausted',
+      message:
+        lang === 'es'
+          ? 'El servicio opcional de IA alcanzó su límite temporal. Comandos directos siguen funcionando.'
+          : 'Optional AI service hit its temporary rate limit. Direct commands still work.',
+    };
+  }
+  if (statusFromErr === 404 || /\bnot_found\b|model.*not found/.test(lower)) {
+    return {
+      errorCode: 'GEMINI_MODEL_UNAVAILABLE',
+      httpStatus: 502,
+      diagnostic: `model unavailable: ${VYBO_NLU_MODEL}`,
+      message:
+        lang === 'es'
+          ? 'El modelo opcional de IA no está disponible ahora mismo.'
+          : 'The optional AI model is currently unavailable.',
+    };
+  }
+  return {
+    errorCode: 'GEMINI_REQUEST_FAILED',
+    httpStatus: 502,
+    diagnostic: rawMsg.slice(0, 180),
+    message:
+      lang === 'es'
+        ? 'El intérprete opcional de IA falló con esa petición compleja. Prueba un comando directo de canción o control.'
+        : 'Optional AI interpretation failed for that complex request. Try a direct song or control command.',
+  };
+}
+
 async function interpretWithGemini(params: {
   utterance: string;
   language: VyboLanguage;
@@ -798,17 +433,19 @@ async function interpretWithGemini(params: {
   pendingClarification?: VyboPendingClarification | null;
 }): Promise<
   | { ok: true; intent: VyboStructuredIntent; source: 'gemini' }
-  | { ok: false; errorCode: string; message: string }
+  | { ok: false; errorCode: string; httpStatus: number; message: string; diagnostic: string }
 > {
   const ai = createGeminiClient();
   if (!ai) {
     return {
       ok: false,
       errorCode: 'GEMINI_NOT_CONFIGURED',
+      httpStatus: 503,
+      diagnostic: 'GEMINI_API_KEY not configured',
       message:
         params.language === 'es'
-          ? 'La API de Gemini no está configurada en el servidor (falta GEMINI_API_KEY).'
-          : 'Gemini AI is not configured on the server (missing GEMINI_API_KEY).',
+          ? 'La API opcional de Gemini no está configurada en el servidor (falta GEMINI_API_KEY) para peticiones complejas. Los comandos directos y búsquedas funcionan sin IA.'
+          : 'Optional Gemini AI is not configured on the server (missing GEMINI_API_KEY) for complex requests. Direct commands and music searches still work without AI.',
     };
   }
 
@@ -829,7 +466,7 @@ Map the user's natural-language voice or text utterance to ONE real, supported V
 
 CRITICAL RULES:
 1. NEVER invent tracks, artists, playlists, statistics, or unsupported capabilities.
-2. Detect the user's language (Spanish "es" or English "en"; default to "${params.language}") and reply in that same language.
+2. Detect the user's language (Spanish "es" or English "en"; default to "${params.language}") and reply concisely (max 18 words) in that same language.
 3. If the utterance is gibberish, incomplete, noisy transcript fragments, or ambiguous (e.g. "play that song", "pon algo"), use action="not_understood" or action="clarify" with a short helpful prompt.
 4. If there is an active clarification with numbered options and the user picks one by number/ordinal/name, emit action="clarify" with clarificationChoiceIndex (0-based) or a direct play_music/playlist_action matching their choice.
 5. Supported VYBE features ONLY:
@@ -866,8 +503,9 @@ User utterance: "${params.utterance}"`;
         systemInstruction,
         responseMimeType: 'application/json',
         responseSchema: VYBO_INTENT_SCHEMA,
-        temperature: 0.15,
-        maxOutputTokens: 360,
+        thinkingConfig: {
+          thinkingLevel: ThinkingLevel.LOW,
+        },
       },
     });
 
@@ -876,11 +514,44 @@ User utterance: "${params.utterance}"`;
       return {
         ok: false,
         errorCode: 'EMPTY_AI_RESPONSE',
-        message: 'Gemini returned an empty interpretation.',
+        httpStatus: 502,
+        diagnostic: 'empty response.text',
+        message:
+          params.language === 'es'
+            ? 'El proveedor de IA devolvió una respuesta vacía.'
+            : 'The AI provider returned an empty interpretation.',
       };
     }
 
-    const parsed = JSON.parse(rawText) as VyboStructuredIntent;
+    let parsed: VyboStructuredIntent;
+    try {
+      parsed = JSON.parse(rawText) as VyboStructuredIntent;
+    } catch {
+      return {
+        ok: false,
+        errorCode: 'INVALID_AI_RESPONSE',
+        httpStatus: 502,
+        diagnostic: 'non-JSON response from Gemini',
+        message:
+          params.language === 'es'
+            ? 'La respuesta del intérprete de IA no tuvo un formato válido.'
+            : 'The AI interpreter returned an invalid response format.',
+      };
+    }
+
+    if (!parsed || !ALLOWED_VYBO_ACTIONS.has(parsed.action)) {
+      return {
+        ok: false,
+        errorCode: 'INVALID_AI_RESPONSE',
+        httpStatus: 502,
+        diagnostic: `unsupported action returned: ${String(parsed?.action)}`,
+        message:
+          params.language === 'es'
+            ? 'El intérprete de IA devolvió una acción no reconocida.'
+            : 'The AI interpreter returned an unrecognized action.',
+      };
+    }
+
     const validLang: VyboLanguage = parsed.language === 'en' ? 'en' : 'es';
     return {
       ok: true,
@@ -895,12 +566,14 @@ User utterance: "${params.utterance}"`;
       },
     };
   } catch (err) {
-    const msg = err instanceof Error ? err.message : 'Gemini interpretation failed.';
-    console.error('[VYBO NLU] interpret error:', msg);
+    const classified = classifyGeminiError(err, params.language);
+    console.error(`[VYBO NLU] ${classified.errorCode}:`, classified.diagnostic);
     return {
       ok: false,
-      errorCode: 'GEMINI_REQUEST_FAILED',
-      message: msg,
+      errorCode: classified.errorCode,
+      httpStatus: classified.httpStatus,
+      diagnostic: classified.diagnostic,
+      message: classified.message,
     };
   }
 }
@@ -994,7 +667,7 @@ export function registerVyboRoutes(
         return;
       }
 
-      // Deterministic fast-path first for instant unambiguous controls
+      // Deterministic fast-path first for instant unambiguous controls and music commands
       const fastIntent = tryDeterministicParse(
         utterance,
         language,
@@ -1010,7 +683,7 @@ export function registerVyboRoutes(
         return;
       }
 
-      // Semantic / conversational / complex music commands via Gemini
+      // Semantic / conversational / complex music commands via optional Gemini NLU
       const aiResult = await interpretWithGemini({
         utterance,
         language,
@@ -1022,8 +695,10 @@ export function registerVyboRoutes(
       });
 
       if (!aiResult.ok) {
-        const status = aiResult.errorCode === 'GEMINI_NOT_CONFIGURED' ? 503 : 502;
-        res.status(status).json({
+        console.warn(
+          `[VYBO Interpret] user=${authUser.id} route=/api/vybo/interpret fallback_miss error=${aiResult.errorCode} status=${aiResult.httpStatus}`
+        );
+        res.status(aiResult.httpStatus).json({
           ok: false,
           error: aiResult.errorCode,
           geminiConfigured: getVyboServerStatus().geminiConfigured,
