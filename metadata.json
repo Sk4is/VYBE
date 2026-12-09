@@ -1,6 +1,6 @@
 {
   "name": "VYBE",
   "description": "Immersive spatial music player with dynamic ambient lighting, 3D album carousel, synchronized lyrics, and local playlists.",
-  "requestFramePermissions": [],
+  "requestFramePermissions": ["microphone"],
   "majorCapabilities": ["MAJOR_CAPABILITY_SERVER_SIDE_GEMINI_API"]
 }

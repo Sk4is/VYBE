@@ -776,6 +776,15 @@ export interface VybeSettings {
   cinemaLyricsSize?: 'medium' | 'large' | 'xlarge';
   cinemaLyricsPosition?: CinemaLyricsPosition;
   cinemaAutoHideDesktop?: boolean;
+  vyboVoiceEnabled?: boolean;
+  vyboVoiceAutoSpeak?: boolean;
+  vyboVoiceLang?: 'auto' | AppLanguage;
+  vyboVoiceName?: string;
+  vyboVoiceVolume?: number;
+  vyboSfxEnabled?: boolean;
+  vyboSfxVolume?: number;
+  vyboTutorialCompleted?: boolean;
+  vyboMicDeviceId?: string;
   [key: string]: unknown;
 }
 
@@ -1328,5 +1337,137 @@ export interface VybeRoomState {
   suggestions?: RoomQueueItemPayload[];
   history?: RoomQueueItemPayload[];
   activity?: RoomActivityItem[];
+}
+
+export type VyboExpression =
+  | 'idle'
+  | 'listening'
+  | 'processing'
+  | 'worried'
+  | 'confused'
+  | 'success';
+
+export type VyboIntentAction =
+  | 'play_music'
+  | 'queue_track'
+  | 'playback_control'
+  | 'set_volume'
+  | 'toggle_shuffle'
+  | 'set_repeat'
+  | 'toggle_favorite'
+  | 'playlist_action'
+  | 'navigate'
+  | 'set_visual_mode'
+  | 'room_action'
+  | 'replay_query'
+  | 'answer_now_playing'
+  | 'clarify'
+  | 'not_understood'
+  | 'unsupported';
+
+export interface VyboStructuredIntent {
+  action: VyboIntentAction;
+  language: AppLanguage;
+  confidence: number;
+  replyText?: string;
+  query?: string;
+  artistQuery?: string;
+  trackQuery?: string;
+  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'any';
+  source?: 'any' | 'spotify' | 'local';
+  shuffle?: boolean;
+  queueMode?: 'next' | 'end';
+  queueTarget?: 'personal' | 'room';
+  playbackCommand?:
+    | 'pause'
+    | 'resume'
+    | 'toggle'
+    | 'next'
+    | 'previous'
+    | 'restart'
+    | 'seek_relative'
+    | 'seek_to';
+  seekSeconds?: number;
+  volumeMode?: 'set' | 'up' | 'down' | 'mute' | 'unmute';
+  volumeValue?: number;
+  shuffleEnabled?: boolean;
+  repeatMode?: 'off' | 'all' | 'one' | 'cycle';
+  favoriteAction?: 'like' | 'unlike' | 'toggle';
+  playlistAction?: 'create' | 'add_current' | 'add_query' | 'open' | 'play';
+  playlistName?: string;
+  view?:
+    | 'home'
+    | 'discover'
+    | 'search'
+    | 'library'
+    | 'replay'
+    | 'rooms'
+    | 'settings';
+  homeSurface?: 'stage' | 'feed';
+  libraryTab?: LibraryTabId;
+  replayRange?: ReplayRange;
+  visualMode?: VisualMode;
+  cinemaSubMode?: CinemaSubMode;
+  layoutPreset?: LayoutPresetId;
+  toggleQueue?: boolean;
+  showLyrics?: boolean;
+  roomAction?:
+    | 'open_lobby'
+    | 'create'
+    | 'join'
+    | 'leave'
+    | 'add_current_track'
+    | 'vote_current';
+  roomTitle?: string;
+  inviteCode?: string;
+  voteValue?: 'up' | 'down';
+  replayFocus?: 'summary' | 'top_artist' | 'top_track' | 'streak';
+  clarificationChoiceIndex?: number;
+}
+
+export interface VyboClarificationOption {
+  id: string;
+  label: string;
+  subtitle?: string;
+  itemType?: 'track' | 'artist' | 'album' | 'playlist';
+  payload?: {
+    track?: Track;
+    artistId?: string;
+    artistName?: string;
+    albumId?: string;
+    playlistId?: string;
+    playlistName?: string;
+    isSpotifyPlaylist?: boolean;
+  };
+}
+
+export interface VyboPendingClarification {
+  kind: 'play_candidate' | 'playlist_choice' | 'generic';
+  prompt: string;
+  options: VyboClarificationOption[];
+}
+
+export interface VyboExecutionResult {
+  ok: boolean;
+  expression: VyboExpression;
+  message: string;
+  autoClose: boolean;
+  pendingClarification?: VyboPendingClarification | null;
+}
+
+export interface VyboServerCapabilities {
+  geminiConfigured: boolean;
+  features: {
+    aiNlu: boolean;
+    serverTranscription: boolean;
+    geminiTts: boolean;
+  };
+}
+
+export interface VyboAudioInputDevice {
+  deviceId: string;
+  label: string;
+  groupId: string;
+  isDefault: boolean;
 }
 

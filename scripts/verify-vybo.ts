@@ -1,0 +1,463 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+import {
+  executeVyboIntent,
+  VyboActionContext,
+} from '../src/services/vyboActionExecutor.ts';
+import { Playlist, Track, VybeSettings } from '../src/types/music.ts';
+
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-vybo-e2e-'));
+process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-test.db');
+delete process.env.K_SERVICE;
+if (process.env.NODE_ENV === 'production') {
+  process.env.NODE_ENV = 'test';
+}
+
+function extractSessionCookie(headers: Headers): string {
+  const getSetCookie = (
+    headers as unknown as { getSetCookie?: () => string[] }
+  ).getSetCookie;
+  const rawList =
+    typeof getSetCookie === 'function'
+      ? getSetCookie.call(headers)
+      : [headers.get('set-cookie') || ''];
+  return rawList
+    .filter(Boolean)
+    .map((entry) => entry.split(';')[0].trim())
+    .join('; ');
+}
+
+function makeDummyTrack(overrides: Partial<Track> = {}): Track {
+  return {
+    id: overrides.id || 'local-file-test-1',
+    sourceType: overrides.sourceType || 'local',
+    title: overrides.title || 'Midnight Circuit',
+    artistId: 'art-1',
+    artistName: overrides.artistName || 'Klangwerk',
+    albumId: 'alb-1',
+    albumTitle: 'Neon Signals',
+    trackNumber: 1,
+    duration: 215,
+    artwork: '',
+    genre: 'Electronic',
+    sourceLabel: 'Local',
+    lyrics: null,
+    isPlayable: overrides.isPlayable !== false,
+    audioUrl: '/api/local-tracks/local-file-test-1/stream',
+    ...overrides,
+  };
+}
+
+async function run() {
+  // Ensure deterministic test of missing GEMINI_API_KEY behavior
+  const prevGeminiKey = process.env.GEMINI_API_KEY;
+  delete process.env.GEMINI_API_KEY;
+
+  const { ensureDatabaseReady } = await import('../server/db.ts');
+  await ensureDatabaseReady();
+
+  const { registerAuthAndAccountRoutes } = await import('../server/auth.ts');
+  const { registerRoomRoutes } = await import('../server/rooms.ts');
+  const { registerUserDataRoutes } = await import('../server/userData.ts');
+  const { registerVyboRoutes, tryDeterministicParse } = await import(
+    '../server/vybo.ts'
+  );
+
+  const app = express();
+  app.use((req, res, next) => {
+    if (
+      req.path === '/api/user/data' ||
+      req.path === '/api/vybo/interpret' ||
+      req.path === '/api/vybo/transcribe' ||
+      req.path === '/api/vybo/speak'
+    ) {
+      next();
+      return;
+    }
+    express.json({ limit: '64kb' })(req, res, next);
+  });
+
+  const allowLocalOrigin = (req: express.Request) => {
+    const origin = String(req.headers.origin || '');
+    return !origin || origin.startsWith('http://127.0.0.1');
+  };
+
+  registerAuthAndAccountRoutes(app, {
+    assertAllowedPostOrigin: allowLocalOrigin,
+    clearSpotifyCachesForUser: () => {},
+    clearLegacySpotifyCookie: () => {},
+  });
+  registerUserDataRoutes(app, allowLocalOrigin);
+  registerRoomRoutes(app, allowLocalOrigin);
+  registerVyboRoutes(app, allowLocalOrigin);
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // 1. Auth guard on VYBO endpoints
+    const unauthRes = await fetch(`${baseUrl}/api/vybo/status`);
+    assert.equal(unauthRes.status, 401);
+
+    // 2. Register user & obtain session cookie
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+      body: JSON.stringify({
+        email: 'vybo_tester@vybe.test',
+        displayName: 'VYBO Tester',
+        password: 'VyboSecurePassword123!',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const cookie = extractSessionCookie(regRes.headers);
+    assert(cookie.includes('vybe_sid='), 'Expected session cookie');
+
+    // 3. Origin guard on POST /api/vybo/interpret
+    const badOriginRes = await fetch(`${baseUrl}/api/vybo/interpret`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: 'https://evil.example.com',
+      },
+      body: JSON.stringify({ utterance: 'pausa', language: 'es' }),
+    });
+    assert.equal(badOriginRes.status, 403);
+
+    // 4. Status capability check (no secret values leaked)
+    const statusRes = await fetch(`${baseUrl}/api/vybo/status`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(statusRes.status, 200);
+    const statusJson = (await statusRes.json()) as {
+      ok: boolean;
+      geminiConfigured: boolean;
+    };
+    assert.equal(statusJson.ok, true);
+    assert.equal(statusJson.geminiConfigured, false);
+
+    // 5. Deterministic bilingual NLU fast-path tests
+    const pauseEs = tryDeterministicParse('pausa', 'es');
+    assert.equal(pauseEs?.action, 'playback_control');
+    assert.equal(pauseEs?.playbackCommand, 'pause');
+
+    const nextEn = tryDeterministicParse('skip track', 'en');
+    assert.equal(nextEn?.action, 'playback_control');
+    assert.equal(nextEn?.playbackCommand, 'next');
+
+    const volEs = tryDeterministicParse('volumen al 45%', 'es');
+    assert.equal(volEs?.action, 'set_volume');
+    assert.equal(volEs?.volumeValue, 45);
+
+    const cinemaEn = tryDeterministicParse('enter cinema mode', 'en');
+    assert.equal(cinemaEn?.action, 'set_visual_mode');
+    assert.equal(cinemaEn?.visualMode, 'cinema');
+
+    const playEs = tryDeterministicParse('pon Midnight Circuit', 'es');
+    assert.equal(playEs?.action, 'play_music');
+    assert.equal(playEs?.query, 'Midnight Circuit');
+
+    const clarifyTest = tryDeterministicParse('pon algo', 'es');
+    assert.equal(clarifyTest?.action, 'clarify');
+
+    const clarifyPick = tryDeterministicParse('2', 'es', {
+      kind: 'play_candidate',
+      prompt: 'test',
+      options: [
+        { id: '1', label: 'First' },
+        { id: '2', label: 'Second' },
+      ],
+    });
+    assert.equal(clarifyPick?.action, 'clarify');
+    assert.equal(clarifyPick?.clarificationChoiceIndex, 1);
+
+    // 6. Server /api/vybo/interpret deterministic & honest unconfigured Gemini behavior
+    const detRes = await fetch(`${baseUrl}/api/vybo/interpret`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({ utterance: 'abre replay', language: 'es' }),
+    });
+    assert.equal(detRes.status, 200);
+    const detData = (await detRes.json()) as {
+      ok: boolean;
+      source: string;
+      intent: { action: string; view?: string };
+    };
+    assert.equal(detData.ok, true);
+    assert.equal(detData.source, 'deterministic');
+    assert.equal(detData.intent.action, 'navigate');
+    assert.equal(detData.intent.view, 'replay');
+
+    const complexRes = await fetch(`${baseUrl}/api/vybo/interpret`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        utterance: 'create a late night synthwave playlist for driving',
+        language: 'en',
+      }),
+    });
+    assert.equal(complexRes.status, 503);
+    const complexJson = (await complexRes.json()) as { error: string };
+    assert.equal(complexJson.error, 'GEMINI_NOT_CONFIGURED');
+
+    const transcribeNoKey = await fetch(`${baseUrl}/api/vybo/transcribe`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        audioBase64: Buffer.from('test').toString('base64'),
+        mimeType: 'audio/webm',
+        language: 'es',
+      }),
+    });
+    assert.equal(transcribeNoKey.status, 503);
+
+    // 7. Real ActionExecutor guarantees (success -> autoClose: true, worried -> autoClose: false, confused -> autoClose: false)
+    const calls: string[] = [];
+    const createdPlaylists: Playlist[] = [];
+    const localTrack = makeDummyTrack();
+    const ctx: VyboActionContext = {
+      language: 'es',
+      userAuthenticated: true,
+      spotifyStatus: null,
+      currentTrack: localTrack,
+      isPlaying: true,
+      duration: 215,
+      getPlaybackTimingSnapshot: () => ({ currentTime: 42, duration: 215 }),
+      queue: [localTrack.id],
+      manualQueue: [],
+      shuffle: false,
+      repeat: 'off',
+      isMuted: false,
+      settings: { volume: 0.7 } as VybeSettings,
+      activeView: 'home',
+      activeRoomId: null,
+      playlists: createdPlaylists,
+      localAudioTracks: [localTrack],
+      isFavoriteTrack: () => false,
+      togglePlay: () => calls.push('togglePlay'),
+      playTrack: (id) => calls.push(`playTrack:${id}`),
+      playTrackList: (tracks) =>
+        calls.push(`playTrackList:${tracks.map((t) => t.id).join(',')}`),
+      playPlaylist: (id) => calls.push(`playPlaylist:${id}`),
+      nextTrack: () => calls.push('nextTrack'),
+      prevTrack: () => calls.push('prevTrack'),
+      seek: (s) => calls.push(`seek:${s}`),
+      toggleShuffle: () => calls.push('toggleShuffle'),
+      cycleRepeat: () => calls.push('cycleRepeat'),
+      setVolume: (v) => calls.push(`setVolume:${v}`),
+      toggleMute: () => calls.push('toggleMute'),
+      playNext: async (id) => {
+        calls.push(`playNext:${id}`);
+        return { ok: true };
+      },
+      addToQueue: async (id) => {
+        calls.push(`addToQueue:${id}`);
+        return { ok: true };
+      },
+      toggleFavoriteTrack: (id) => calls.push(`toggleFavorite:${id}`),
+      createPlaylist: (name) => {
+        const pl: Playlist = {
+          id: `pl-${createdPlaylists.length + 1}`,
+          name,
+          description: '',
+          trackIds: [],
+          createdAt: Date.now(),
+          updatedAt: Date.now(),
+        };
+        createdPlaylists.push(pl);
+        calls.push(`createPlaylist:${name}`);
+        return pl;
+      },
+      addTrackToPlaylist: (plId, trId) =>
+        calls.push(`addTrackToPlaylist:${plId}:${trId}`),
+      navigateTo: (view) => calls.push(`navigateTo:${view}`),
+      setHomeSurfaceMode: (m) => calls.push(`homeSurface:${m}`),
+      setSearchQuery: (q) => calls.push(`search:${q}`),
+      setVisualMode: (m) => calls.push(`visualMode:${m}`),
+      setLayoutPreset: (p) => calls.push(`layoutPreset:${p}`),
+      setIsQueueOpen: (o) => calls.push(`queueOpen:${o}`),
+      updateSettings: () => calls.push('updateSettings'),
+      setActiveRoomId: (id) => calls.push(`room:${id}`),
+      setRequestedReplayRange: (r) => calls.push(`replayRange:${r}`),
+    };
+
+    // Play local match -> success + autoClose
+    const playOk = await executeVyboIntent(
+      {
+        action: 'play_music',
+        language: 'es',
+        confidence: 0.95,
+        query: 'Midnight Circuit',
+      },
+      ctx
+    );
+    assert.equal(playOk.ok, true);
+    assert.equal(playOk.expression, 'success');
+    assert.equal(playOk.autoClose, true);
+    assert(calls.includes(`playTrackList:${localTrack.id}`));
+
+    // Not found -> worried + autoClose MUST be false
+    const missingRes = await executeVyboIntent(
+      {
+        action: 'play_music',
+        language: 'es',
+        confidence: 0.9,
+        query: 'Cancion Inexistente 999999',
+      },
+      ctx
+    );
+    assert.equal(missingRes.ok, false);
+    assert.equal(missingRes.expression, 'worried');
+    assert.equal(missingRes.autoClose, false);
+
+    // Ambiguous / unclear -> confused + autoClose MUST be false
+    const confusedRes = await executeVyboIntent(
+      {
+        action: 'not_understood',
+        language: 'en',
+        confidence: 0.3,
+      },
+      ctx
+    );
+    assert.equal(confusedRes.ok, false);
+    assert.equal(confusedRes.expression, 'confused');
+    assert.equal(confusedRes.autoClose, false);
+
+    // Room action without active room -> worried + autoClose false
+    const roomMissing = await executeVyboIntent(
+      {
+        action: 'room_action',
+        language: 'en',
+        confidence: 0.95,
+        roomAction: 'add_current_track',
+      },
+      ctx
+    );
+    assert.equal(roomMissing.ok, false);
+    assert.equal(roomMissing.expression, 'worried');
+    assert.equal(roomMissing.autoClose, false);
+
+    // Playlist create + add current -> success + autoClose true
+    const createPlRes = await executeVyboIntent(
+      {
+        action: 'playlist_action',
+        language: 'en',
+        confidence: 0.95,
+        playlistAction: 'create',
+        playlistName: 'Night Focus',
+      },
+      ctx
+    );
+    assert.equal(createPlRes.ok, true);
+    assert.equal(createPlRes.expression, 'success');
+    assert.equal(createPlRes.autoClose, true);
+
+    const addPlRes = await executeVyboIntent(
+      {
+        action: 'playlist_action',
+        language: 'en',
+        confidence: 0.95,
+        playlistAction: 'add_current',
+        playlistName: 'Night Focus',
+      },
+      ctx
+    );
+    assert.equal(addPlRes.ok, true);
+    assert.equal(addPlRes.expression, 'success');
+    assert.equal(addPlRes.autoClose, true);
+    assert(calls.includes(`addTrackToPlaylist:pl-1:${localTrack.id}`));
+
+    // Replay navigation -> updates requestedReplayRange
+    const replayNavRes = await executeVyboIntent(
+      {
+        action: 'navigate',
+        language: 'es',
+        confidence: 0.96,
+        view: 'replay',
+        replayRange: '7d',
+      },
+      ctx
+    );
+    assert.equal(replayNavRes.ok, true);
+    assert.equal(replayNavRes.expression, 'success');
+    assert.equal(replayNavRes.autoClose, true);
+    assert(calls.includes('replayRange:7d'));
+    assert(calls.includes('navigateTo:replay'));
+
+    // 8. Verify VYBO TTS, SFX, Tutorial & Mic preferences persist through /api/user/data
+    const putDataRes = await fetch(`${baseUrl}/api/user/data`, {
+      method: 'PUT',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        settings: {
+          language: 'en',
+          vyboVoiceAutoSpeak: true,
+          vyboVoiceLang: 'en',
+          vyboVoiceName: 'Kore',
+          vyboVoiceVolume: 0.75,
+          vyboSfxEnabled: false,
+          vyboSfxVolume: 0.35,
+          vyboTutorialCompleted: true,
+          vyboMicDeviceId: 'usb-studio-mic-01',
+        },
+        playlists: [],
+        favorites: [],
+        savedAlbums: [],
+      }),
+    });
+    assert.equal(putDataRes.status, 200);
+
+    const getDataRes = await fetch(`${baseUrl}/api/user/data`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(getDataRes.status, 200);
+    const savedUserData = (await getDataRes.json()) as {
+      settings: Record<string, unknown>;
+    };
+    assert.equal(savedUserData.settings.vyboVoiceAutoSpeak, true);
+    assert.equal(savedUserData.settings.vyboVoiceLang, 'en');
+    assert.equal(savedUserData.settings.vyboVoiceName, 'Kore');
+    assert.equal(savedUserData.settings.vyboVoiceVolume, 0.75);
+    assert.equal(savedUserData.settings.vyboSfxEnabled, false);
+    assert.equal(savedUserData.settings.vyboSfxVolume, 0.35);
+    assert.equal(savedUserData.settings.vyboTutorialCompleted, true);
+    assert.equal(savedUserData.settings.vyboMicDeviceId, 'usb-studio-mic-01');
+
+    console.log('ALL VYBO VERIFICATION CHECKS PASSED!');
+  } finally {
+    if (prevGeminiKey !== undefined) {
+      process.env.GEMINI_API_KEY = prevGeminiKey;
+    }
+    server.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
+run().catch((err) => {
+  console.error('VYBO verification failed:', err);
+  process.exit(1);
+});

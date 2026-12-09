@@ -1,0 +1,1031 @@
+import { useCallback, useEffect, useRef, useState } from 'react';
+import { useVybe } from '../../context/VybeContext';
+import { useTranslation } from '../../i18n/useTranslation';
+import {
+  executeVyboIntent,
+  VyboActionContext,
+} from '../../services/vyboActionExecutor';
+import { playVyboCue, VyboSoundCue } from '../../services/vyboSound';
+import {
+  ActiveListeningController,
+  cancelVyboSpeech,
+  enumerateVyboAudioInputs,
+  isVoiceRecordingSupported,
+  speakVyboReply,
+  startVyboListening,
+  subscribeVyboAudioDeviceChanges,
+  unlockMicrophoneLabelsWithPermission,
+} from '../../services/vyboVoice';
+import {
+  AppLanguage,
+  VyboAudioInputDevice,
+  VyboClarificationOption,
+  VyboExpression,
+  VyboPendingClarification,
+  VyboServerCapabilities,
+  VyboStructuredIntent,
+} from '../../types/music';
+import { VyboOverlay } from './VyboOverlay';
+
+interface ConversationTurn {
+  role: 'user' | 'assistant';
+  text: string;
+}
+
+const TUTORIAL_TOTAL_STEPS = 7;
+
+export function VyboCompanion() {
+  const vybe = useVybe();
+  const { t, language } = useTranslation();
+
+  const listeningCtrlRef = useRef<ActiveListeningController | null>(null);
+  const autoCloseTimerRef = useRef<number | null>(null);
+  const closeAnimTimerRef = useRef<number | null>(null);
+  const openPhaseTimerRef = useRef<number | null>(null);
+  const requestSeqRef = useRef(0);
+  const lastHandledOpenSeqRef = useRef<number>(vybe.vyboOpenRequestSeq);
+
+  // Tutorial coordination refs
+  const tutorialSeqRef = useRef(0);
+  const tutorialTimersRef = useRef<number[]>([]);
+  const tutorialTypingResolveRef = useRef<(() => void) | null>(null);
+  const tutorialModeRef = useRef<'none' | 'first-use' | 'replay'>('none');
+  const firstUseAttemptedThisOpenRef = useRef(false);
+
+  const [isOpen, setIsOpen] = useState(false);
+  const [phase, setPhase] = useState<'entering' | 'open' | 'closing'>('open');
+  const [expression, setExpression] = useState<VyboExpression>('idle');
+  const [promptText, setPromptText] = useState<string>('');
+  const [inputValue, setInputValue] = useState<string>('');
+  const [isListening, setIsListening] = useState(false);
+  const [micLevel, setMicLevel] = useState(0);
+  const [isSpeaking, setIsSpeaking] = useState(false);
+  const [speakingPulse, setSpeakingPulse] = useState(0);
+  const [pendingClarification, setPendingClarification] =
+    useState<VyboPendingClarification | null>(null);
+  const [history, setHistory] = useState<ConversationTurn[]>([]);
+  const [capabilities, setCapabilities] = useState<VyboServerCapabilities | null>(
+    null
+  );
+  const [hasActiveResponseLock, setHasActiveResponseLock] = useState(false);
+
+  // Interactive tutorial state
+  const [tutorialMode, setTutorialMode] = useState<
+    'none' | 'first-use' | 'replay'
+  >('none');
+  tutorialModeRef.current = tutorialMode;
+  const [tutorialStep, setTutorialStep] = useState<number>(1);
+  const [tutorialInputValue, setTutorialInputValue] = useState<string>('');
+  const [tutorialFocus, setTutorialFocus] = useState<'input' | 'mic' | null>(
+    null
+  );
+  const [tutorialSendPulse, setTutorialSendPulse] = useState<boolean>(false);
+  const [tutorialDemoCardVisible, setTutorialDemoCardVisible] =
+    useState<boolean>(false);
+
+  // Audio input devices state
+  const [audioInputs, setAudioInputs] = useState<VyboAudioInputDevice[]>([]);
+  const [audioInputsSupported, setAudioInputsSupported] = useState<boolean>(true);
+  const [audioLabelsAvailable, setAudioLabelsAvailable] =
+    useState<boolean>(false);
+  const [micPermissionError, setMicPermissionError] = useState<string | null>(
+    null
+  );
+
+  // Idle prompt rotation index
+  const idlePromptIndexRef = useRef(0);
+
+  const micSupported = isVoiceRecordingSupported();
+  const reducedMotion = Boolean(vybe.settings.reducedMotion);
+  const autoSpeakEnabled = Boolean(vybe.settings.vyboVoiceAutoSpeak);
+  const resolvedVoiceLang: AppLanguage =
+    vybe.settings.vyboVoiceLang === 'es' || vybe.settings.vyboVoiceLang === 'en'
+      ? vybe.settings.vyboVoiceLang
+      : language;
+
+  const playSfx = useCallback(
+    (cue: VyboSoundCue) => {
+      playVyboCue(cue, {
+        enabled: vybe.settings.vyboSfxEnabled !== false,
+        volume: vybe.settings.vyboSfxVolume ?? 0.45,
+      });
+    },
+    [vybe.settings.vyboSfxEnabled, vybe.settings.vyboSfxVolume]
+  );
+
+  // Keep shared context open flag synced with TopBar launcher eyes
+  const { setVyboOpenState } = vybe;
+  useEffect(() => {
+    setVyboOpenState(isOpen);
+  }, [isOpen, setVyboOpenState]);
+
+  // Fetch server VYBO AI capabilities cleanly on mount
+  useEffect(() => {
+    if (!vybe.user) return;
+    let active = true;
+    fetch('/api/vybo/status', { credentials: 'include', cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((data) => {
+        if (active && data && typeof data.geminiConfigured === 'boolean') {
+          setCapabilities({
+            geminiConfigured: data.geminiConfigured,
+            features: data.features || {
+              aiNlu: data.geminiConfigured,
+              serverTranscription: data.geminiConfigured,
+              geminiTts: data.geminiConfigured,
+            },
+          });
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+    };
+  }, [vybe.user]);
+
+  // Enumerate & watch microphone devices live
+  const refreshAudioInputs = useCallback(async () => {
+    const res = await enumerateVyboAudioInputs(language);
+    setAudioInputsSupported(res.supported);
+    setAudioInputs(res.devices);
+    setAudioLabelsAvailable(res.labelsAvailable);
+  }, [language]);
+
+  useEffect(() => {
+    if (!vybe.user) return;
+    void refreshAudioInputs();
+    const unsub = subscribeVyboAudioDeviceChanges(() => {
+      void refreshAudioInputs();
+    });
+    return unsub;
+  }, [vybe.user, refreshAudioInputs]);
+
+  const handleExplicitMicDetect = useCallback(async () => {
+    setMicPermissionError(null);
+    const unlock = await unlockMicrophoneLabelsWithPermission();
+    if (!unlock.ok) {
+      setMicPermissionError(
+        unlock.errorCode === 'MIC_PERMISSION_DENIED'
+          ? t('vybo.settingsMicPermDenied')
+          : t('vybo.settingsMicUnsupported')
+      );
+    }
+    await refreshAudioInputs();
+  }, [refreshAudioInputs, t]);
+
+  const clearPendingTimers = useCallback(() => {
+    if (autoCloseTimerRef.current !== null) {
+      window.clearTimeout(autoCloseTimerRef.current);
+      autoCloseTimerRef.current = null;
+    }
+    if (closeAnimTimerRef.current !== null) {
+      window.clearTimeout(closeAnimTimerRef.current);
+      closeAnimTimerRef.current = null;
+    }
+    if (openPhaseTimerRef.current !== null) {
+      window.clearTimeout(openPhaseTimerRef.current);
+      openPhaseTimerRef.current = null;
+    }
+  }, []);
+
+  const clearTutorialTimers = useCallback(() => {
+    tutorialSeqRef.current += 1;
+    for (const id of tutorialTimersRef.current) {
+      window.clearTimeout(id);
+    }
+    tutorialTimersRef.current = [];
+    if (tutorialTypingResolveRef.current) {
+      const resolve = tutorialTypingResolveRef.current;
+      tutorialTypingResolveRef.current = null;
+      resolve();
+    }
+  }, []);
+
+  const resetTutorialVisuals = useCallback(() => {
+    setTutorialMode('none');
+    setTutorialStep(1);
+    setTutorialInputValue('');
+    setTutorialFocus(null);
+    setTutorialSendPulse(false);
+    setTutorialDemoCardVisible(false);
+  }, []);
+
+  const stopHardwareAndSpeech = useCallback(() => {
+    if (listeningCtrlRef.current) {
+      listeningCtrlRef.current.cancel();
+      listeningCtrlRef.current = null;
+    }
+    setIsListening(false);
+    setMicLevel(0);
+    cancelVyboSpeech();
+    setIsSpeaking(false);
+    setSpeakingPulse(0);
+  }, []);
+
+  useEffect(() => {
+    return () => {
+      clearPendingTimers();
+      clearTutorialTimers();
+      stopHardwareAndSpeech();
+    };
+  }, [clearPendingTimers, clearTutorialTimers, stopHardwareAndSpeech]);
+
+  const scheduleTutorialTimeout = useCallback(
+    (seq: number, ms: number, fn: () => void) => {
+      const id = window.setTimeout(() => {
+        if (seq !== tutorialSeqRef.current) return;
+        fn();
+      }, ms);
+      tutorialTimersRef.current.push(id);
+      return id;
+    },
+    []
+  );
+
+  const waitForPromptTypingDone = useCallback((seq: number): Promise<void> => {
+    return new Promise((resolve) => {
+      if (seq !== tutorialSeqRef.current) {
+        resolve();
+        return;
+      }
+      tutorialTypingResolveRef.current = resolve;
+      // Safety fallback timeout in case prompt text didn't trigger change
+      const guard = window.setTimeout(() => {
+        if (tutorialTypingResolveRef.current === resolve) {
+          tutorialTypingResolveRef.current = null;
+          resolve();
+        }
+      }, 4200);
+      tutorialTimersRef.current.push(guard);
+    });
+  }, []);
+
+  const handlePromptTypingComplete = useCallback(() => {
+    if (tutorialTypingResolveRef.current) {
+      const resolve = tutorialTypingResolveRef.current;
+      tutorialTypingResolveRef.current = null;
+      resolve();
+    }
+  }, []);
+
+  const markTutorialCompletedPersistently = useCallback(() => {
+    if (vybe.settings.vyboTutorialCompleted !== true) {
+      vybe.updateSettings({ vyboTutorialCompleted: true });
+    }
+  }, [vybe]);
+
+  const finishTutorialToReady = useCallback(
+    (persistCompletion: boolean) => {
+      clearTutorialTimers();
+      resetTutorialVisuals();
+      setExpression('idle');
+      setInputValue('');
+      setHasActiveResponseLock(true);
+      setPromptText(t('vybo.tutorialStep7'));
+      if (persistCompletion) {
+        markTutorialCompletedPersistently();
+      }
+    },
+    [
+      clearTutorialTimers,
+      markTutorialCompletedPersistently,
+      resetTutorialVisuals,
+      t,
+    ]
+  );
+
+  const runTutorialStep = useCallback(
+    async (step: number, seq: number, mode: 'first-use' | 'replay') => {
+      if (seq !== tutorialSeqRef.current) return;
+
+      setTutorialStep(step);
+      setTutorialInputValue('');
+      setTutorialFocus(null);
+      setTutorialSendPulse(false);
+      setTutorialDemoCardVisible(false);
+
+      const wait = (ms: number) =>
+        new Promise<boolean>((resolve) => {
+          scheduleTutorialTimeout(seq, ms, () => resolve(true));
+        });
+
+      switch (step) {
+        case 1: {
+          setExpression('idle');
+          setPromptText(t('vybo.tutorialStep1'));
+          await waitForPromptTypingDone(seq);
+          if (seq !== tutorialSeqRef.current) return;
+          await wait(reducedMotion ? 1100 : 2100);
+          if (seq !== tutorialSeqRef.current) return;
+          void runTutorialStep(2, seq, mode);
+          break;
+        }
+
+        case 2: {
+          setExpression('idle');
+          setPromptText(t('vybo.tutorialStep2'));
+          await waitForPromptTypingDone(seq);
+          if (seq !== tutorialSeqRef.current) return;
+          await wait(reducedMotion ? 1100 : 2300);
+          if (seq !== tutorialSeqRef.current) return;
+          void runTutorialStep(3, seq, mode);
+          break;
+        }
+
+        case 3: {
+          setExpression('idle');
+          setTutorialFocus('input');
+          setPromptText(t('vybo.tutorialStep3'));
+          await waitForPromptTypingDone(seq);
+          if (seq !== tutorialSeqRef.current) return;
+
+          await wait(reducedMotion ? 200 : 420);
+          if (seq !== tutorialSeqRef.current) return;
+
+          const demoCmd = t('vybo.tutorialDemoCommand');
+          if (reducedMotion) {
+            setTutorialInputValue(demoCmd);
+          } else {
+            for (let i = 1; i <= demoCmd.length; i++) {
+              if (seq !== tutorialSeqRef.current) return;
+              setTutorialInputValue(demoCmd.slice(0, i));
+              const jitter = 46 + Math.round(Math.random() * 34);
+              await wait(jitter);
+            }
+          }
+
+          if (seq !== tutorialSeqRef.current) return;
+          await wait(reducedMotion ? 250 : 480);
+          if (seq !== tutorialSeqRef.current) return;
+
+          // Animate the Send button press visually WITHOUT executing real playback
+          setTutorialSendPulse(true);
+          await wait(reducedMotion ? 150 : 380);
+          if (seq !== tutorialSeqRef.current) return;
+          setTutorialSendPulse(false);
+          setTutorialInputValue('');
+          setTutorialFocus(null);
+          void runTutorialStep(4, seq, mode);
+          break;
+        }
+
+        case 4: {
+          setExpression('processing');
+          playSfx('processing');
+          setPromptText(t('vybo.tutorialStep4'));
+          await waitForPromptTypingDone(seq);
+          if (seq !== tutorialSeqRef.current) return;
+          await wait(reducedMotion ? 900 : 1550);
+          if (seq !== tutorialSeqRef.current) return;
+          void runTutorialStep(5, seq, mode);
+          break;
+        }
+
+        case 5: {
+          setExpression('success');
+          playSfx('success');
+          setTutorialDemoCardVisible(true);
+          setPromptText(t('vybo.tutorialStep5'));
+          await waitForPromptTypingDone(seq);
+          if (seq !== tutorialSeqRef.current) return;
+          await wait(reducedMotion ? 1400 : 2700);
+          if (seq !== tutorialSeqRef.current) return;
+          void runTutorialStep(6, seq, mode);
+          break;
+        }
+
+        case 6: {
+          setTutorialDemoCardVisible(false);
+          setExpression('idle');
+          setTutorialFocus('mic');
+          setPromptText(t('vybo.tutorialStep6'));
+          await waitForPromptTypingDone(seq);
+          if (seq !== tutorialSeqRef.current) return;
+          await wait(reducedMotion ? 1400 : 2800);
+          if (seq !== tutorialSeqRef.current) return;
+          void runTutorialStep(7, seq, mode);
+          break;
+        }
+
+        case 7:
+        default: {
+          setTutorialFocus(null);
+          setExpression('idle');
+          setPromptText(t('vybo.tutorialStep7'));
+          await waitForPromptTypingDone(seq);
+          if (seq !== tutorialSeqRef.current) return;
+          await wait(reducedMotion ? 600 : 1400);
+          if (seq !== tutorialSeqRef.current) return;
+          finishTutorialToReady(mode === 'first-use');
+          break;
+        }
+      }
+    },
+    [
+      finishTutorialToReady,
+      playSfx,
+      reducedMotion,
+      scheduleTutorialTimeout,
+      t,
+      waitForPromptTypingDone,
+    ]
+  );
+
+  const startTutorial = useCallback(
+    (mode: 'first-use' | 'replay') => {
+      clearPendingTimers();
+      clearTutorialTimers();
+      stopHardwareAndSpeech();
+      requestSeqRef.current += 1;
+
+      const seq = tutorialSeqRef.current;
+      setPendingClarification(null);
+      setInputValue('');
+      setHasActiveResponseLock(false);
+      setTutorialMode(mode);
+      void runTutorialStep(1, seq, mode);
+    },
+    [clearPendingTimers, clearTutorialTimers, runTutorialStep, stopHardwareAndSpeech]
+  );
+
+  const handleSkipTutorial = useCallback(() => {
+    const wasFirstUse = tutorialModeRef.current === 'first-use';
+    finishTutorialToReady(
+      wasFirstUse || vybe.settings.vyboTutorialCompleted !== true
+    );
+  }, [finishTutorialToReady, vybe.settings.vyboTutorialCompleted]);
+
+  const handlePrevTutorialStep = useCallback(() => {
+    if (tutorialModeRef.current === 'none') return;
+    const prevStep = Math.max(1, tutorialStep - 1);
+    const mode = tutorialModeRef.current;
+    clearTutorialTimers();
+    const seq = tutorialSeqRef.current;
+    void runTutorialStep(prevStep, seq, mode);
+  }, [clearTutorialTimers, runTutorialStep, tutorialStep]);
+
+  const handleNextTutorialStep = useCallback(() => {
+    if (tutorialModeRef.current === 'none') return;
+    const mode = tutorialModeRef.current;
+    if (tutorialStep >= TUTORIAL_TOTAL_STEPS) {
+      finishTutorialToReady(mode === 'first-use');
+      return;
+    }
+    clearTutorialTimers();
+    const seq = tutorialSeqRef.current;
+    void runTutorialStep(tutorialStep + 1, seq, mode);
+  }, [clearTutorialTimers, finishTutorialToReady, runTutorialStep, tutorialStep]);
+
+  const closeWithSignatureAnimation = useCallback(() => {
+    clearPendingTimers();
+    clearTutorialTimers();
+    stopHardwareAndSpeech();
+    requestSeqRef.current += 1;
+    setPhase('closing');
+    closeAnimTimerRef.current = window.setTimeout(
+      () => {
+        setIsOpen(false);
+        setPhase('open');
+        setExpression('idle');
+        setPendingClarification(null);
+        setInputValue('');
+        setHasActiveResponseLock(false);
+        resetTutorialVisuals();
+      },
+      reducedMotion ? 30 : 460
+    );
+  }, [
+    clearPendingTimers,
+    clearTutorialTimers,
+    reducedMotion,
+    resetTutorialVisuals,
+    stopHardwareAndSpeech,
+  ]);
+
+  const handleOpen = useCallback(() => {
+    clearPendingTimers();
+    clearTutorialTimers();
+    stopHardwareAndSpeech();
+    resetTutorialVisuals();
+    firstUseAttemptedThisOpenRef.current = false;
+    setExpression('idle');
+    setHasActiveResponseLock(false);
+    setPromptText(t('vybo.idlePrompt1'));
+    setPendingClarification(null);
+    setInputValue('');
+    setPhase(reducedMotion ? 'open' : 'entering');
+    setIsOpen(true);
+    playSfx('open');
+
+    if (!reducedMotion) {
+      openPhaseTimerRef.current = window.setTimeout(() => {
+        openPhaseTimerRef.current = null;
+        setPhase((cur) => (cur === 'entering' ? 'open' : cur));
+      }, 290);
+    }
+  }, [
+    clearPendingTimers,
+    clearTutorialTimers,
+    playSfx,
+    reducedMotion,
+    resetTutorialVisuals,
+    stopHardwareAndSpeech,
+    t,
+  ]);
+
+  // Listen for launcher clicks coming from TopBar (desktop or mobile)
+  useEffect(() => {
+    if (vybe.vyboOpenRequestSeq > lastHandledOpenSeqRef.current) {
+      lastHandledOpenSeqRef.current = vybe.vyboOpenRequestSeq;
+      if (!isOpen) {
+        handleOpen();
+      }
+    }
+  }, [vybe.vyboOpenRequestSeq, isOpen, handleOpen]);
+
+  // Auto-trigger first-use tutorial cleanly ONLY once user settings have hydrated & flag is false
+  useEffect(() => {
+    if (!isOpen || phase !== 'open') return;
+    if (firstUseAttemptedThisOpenRef.current) return;
+    if (vybe.accountHydrationStatus !== 'READY') return;
+
+    firstUseAttemptedThisOpenRef.current = true;
+    if (vybe.settings.vyboTutorialCompleted !== true) {
+      const delay = reducedMotion ? 60 : 320;
+      const id = window.setTimeout(() => {
+        startTutorial('first-use');
+      }, delay);
+      return () => window.clearTimeout(id);
+    }
+  }, [
+    isOpen,
+    phase,
+    vybe.accountHydrationStatus,
+    vybe.settings.vyboTutorialCompleted,
+    reducedMotion,
+    startTutorial,
+  ]);
+
+  // Gentle idle typewriter prompt rotation below the robot when resting
+  useEffect(() => {
+    if (
+      !isOpen ||
+      phase !== 'open' ||
+      tutorialMode !== 'none' ||
+      expression !== 'idle' ||
+      isListening ||
+      isSpeaking ||
+      Boolean(pendingClarification) ||
+      inputValue.trim().length > 0
+    ) {
+      return;
+    }
+
+    const keys = [
+      'vybo.idlePrompt1',
+      'vybo.idlePrompt2',
+      'vybo.idlePrompt3',
+      'vybo.idlePrompt4',
+      'vybo.idlePrompt5',
+      'vybo.idlePrompt6',
+    ] as const;
+
+    const timer = window.setInterval(
+      () => {
+        if (hasActiveResponseLock) {
+          setHasActiveResponseLock(false);
+        }
+        idlePromptIndexRef.current =
+          (idlePromptIndexRef.current + 1) % keys.length;
+        setPromptText(t(keys[idlePromptIndexRef.current]));
+      },
+      reducedMotion ? 7000 : 5400
+    );
+
+    return () => window.clearInterval(timer);
+  }, [
+    isOpen,
+    phase,
+    tutorialMode,
+    expression,
+    isListening,
+    isSpeaking,
+    pendingClarification,
+    inputValue,
+    hasActiveResponseLock,
+    reducedMotion,
+    t,
+  ]);
+
+  const speakIfEnabled = useCallback(
+    async (text: string, lang: AppLanguage): Promise<void> => {
+      if (!autoSpeakEnabled || !vybe.settings.vyboVoiceEnabled) return;
+      await speakVyboReply({
+        text,
+        language: lang,
+        volume: vybe.settings.vyboVoiceVolume ?? 0.9,
+        voiceName: vybe.settings.vyboVoiceName || 'Puck',
+        useGeminiTts: Boolean(capabilities?.features.geminiTts),
+        onSpeakingChange: (speaking, pulse) => {
+          setIsSpeaking(speaking);
+          setSpeakingPulse(pulse);
+        },
+      });
+    },
+    [
+      autoSpeakEnabled,
+      capabilities?.features.geminiTts,
+      vybe.settings.vyboVoiceEnabled,
+      vybe.settings.vyboVoiceName,
+      vybe.settings.vyboVoiceVolume,
+    ]
+  );
+
+  const buildActionContext = useCallback((): VyboActionContext => {
+    return {
+      language,
+      userAuthenticated: Boolean(vybe.user),
+      spotifyStatus: vybe.spotifyStatus,
+      currentTrack: vybe.currentTrack,
+      isPlaying: vybe.isPlaying,
+      duration: vybe.duration,
+      getPlaybackTimingSnapshot: vybe.getPlaybackTimingSnapshot,
+      queue: vybe.queue,
+      manualQueue: vybe.manualQueue,
+      shuffle: vybe.shuffle,
+      repeat: vybe.repeat,
+      isMuted: vybe.isMuted,
+      settings: vybe.settings,
+      activeView: vybe.activeView,
+      activeRoomId: vybe.activeRoomId,
+      playlists: vybe.playlists,
+      localAudioTracks: vybe.localAudioTracks,
+      isFavoriteTrack: vybe.isFavoriteTrack,
+      togglePlay: vybe.togglePlay,
+      playTrack: vybe.playTrack,
+      playTrackList: vybe.playTrackList,
+      playPlaylist: vybe.playPlaylist,
+      nextTrack: vybe.nextTrack,
+      prevTrack: vybe.prevTrack,
+      seek: vybe.seek,
+      toggleShuffle: vybe.toggleShuffle,
+      cycleRepeat: vybe.cycleRepeat,
+      setVolume: vybe.setVolume,
+      toggleMute: vybe.toggleMute,
+      playNext: vybe.playNext,
+      addToQueue: vybe.addToQueue,
+      toggleFavoriteTrack: vybe.toggleFavoriteTrack,
+      createPlaylist: vybe.createPlaylist,
+      addTrackToPlaylist: vybe.addTrackToPlaylist,
+      navigateTo: vybe.navigateTo,
+      setHomeSurfaceMode: vybe.setHomeSurfaceMode,
+      setSearchQuery: vybe.setSearchQuery,
+      setVisualMode: vybe.setVisualMode,
+      setLayoutPreset: vybe.setLayoutPreset,
+      setIsQueueOpen: vybe.setIsQueueOpen,
+      updateSettings: vybe.updateSettings,
+      setActiveRoomId: vybe.setActiveRoomId,
+      setRequestedReplayRange: vybe.setRequestedReplayRange,
+    };
+  }, [vybe, language]);
+
+  const handleOutcome = useCallback(
+    async (
+      seq: number,
+      result: {
+        ok: boolean;
+        expression: VyboExpression;
+        message: string;
+        autoClose: boolean;
+        pendingClarification?: VyboPendingClarification | null;
+      },
+      replyLang: AppLanguage
+    ) => {
+      if (seq !== requestSeqRef.current) return;
+
+      setExpression(result.expression);
+      setHasActiveResponseLock(true);
+      setPromptText(result.message);
+      setPendingClarification(result.pendingClarification ?? null);
+      setHistory((prev) => [
+        ...prev.slice(-5),
+        { role: 'assistant', text: result.message },
+      ]);
+
+      if (result.expression === 'success') playSfx('success');
+      else if (result.expression === 'worried') playSfx('worried');
+      else if (result.expression === 'confused') playSfx('confused');
+
+      await speakIfEnabled(result.message, replyLang);
+      if (seq !== requestSeqRef.current) return;
+
+      // Auto-close ONLY on verified successful execution; NEVER on worried or confused!
+      if (
+        result.ok &&
+        result.expression === 'success' &&
+        result.autoClose === true
+      ) {
+        autoCloseTimerRef.current = window.setTimeout(() => {
+          if (seq !== requestSeqRef.current) return;
+          closeWithSignatureAnimation();
+        }, 1450);
+      }
+    },
+    [closeWithSignatureAnimation, playSfx, speakIfEnabled]
+  );
+
+  const runUtterance = useCallback(
+    async (rawUtterance: string) => {
+      const utterance = rawUtterance.trim();
+      if (!utterance || tutorialModeRef.current !== 'none') return;
+
+      clearPendingTimers();
+      cancelVyboSpeech();
+      setIsSpeaking(false);
+      setSpeakingPulse(0);
+
+      const seq = ++requestSeqRef.current;
+      setInputValue('');
+      setExpression('processing');
+      setHasActiveResponseLock(true);
+      setPromptText(t('vybo.processing'));
+      playSfx('processing');
+
+      const nextHistory: ConversationTurn[] = [
+        ...history.slice(-5),
+        { role: 'user', text: utterance },
+      ];
+      setHistory(nextHistory);
+
+      try {
+        const res = await fetch('/api/vybo/interpret', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json' },
+          credentials: 'include',
+          body: JSON.stringify({
+            utterance,
+            language: resolvedVoiceLang,
+            pendingClarification,
+            conversationHistory: nextHistory.slice(-4),
+            contextSummary: {
+              language: resolvedVoiceLang,
+              activeView: vybe.activeView,
+              visualMode: vybe.settings.visualMode,
+              layoutPreset: vybe.settings.layoutPreset,
+              isPlaying: vybe.isPlaying,
+              volumePct: Math.round((vybe.settings.volume ?? 0.75) * 100),
+              isMuted: vybe.isMuted,
+              shuffle: vybe.shuffle,
+              repeat: vybe.repeat,
+              spotifyAuthenticated: Boolean(vybe.spotifyStatus?.authenticated),
+              activeRoomId: vybe.activeRoomId,
+              currentTrack: vybe.currentTrack
+                ? {
+                    id: vybe.currentTrack.id,
+                    title: vybe.currentTrack.title,
+                    artist: vybe.currentTrack.artistName,
+                    album: vybe.currentTrack.albumTitle,
+                    sourceType: vybe.currentTrack.sourceType,
+                  }
+                : null,
+              playlistNames: vybe.playlists.map((p) => p.name).slice(0, 20),
+              localTrackCount: vybe.localAudioTracks.length,
+            },
+          }),
+        });
+
+        const data = (await res.json().catch(() => null)) as {
+          ok?: boolean;
+          error?: string;
+          message?: string;
+          intent?: VyboStructuredIntent;
+        } | null;
+
+        if (seq !== requestSeqRef.current) return;
+
+        if (!res.ok || !data?.intent) {
+          await handleOutcome(
+            seq,
+            {
+              ok: false,
+              expression: 'worried',
+              autoClose: false,
+              message: data?.message || t('vybo.errorServerUnavailable'),
+              pendingClarification: null,
+            },
+            resolvedVoiceLang
+          );
+          return;
+        }
+
+        const execResult = await executeVyboIntent(
+          data.intent,
+          buildActionContext(),
+          pendingClarification
+        );
+        await handleOutcome(
+          seq,
+          execResult,
+          data.intent.language || resolvedVoiceLang
+        );
+      } catch {
+        if (seq !== requestSeqRef.current) return;
+        await handleOutcome(
+          seq,
+          {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: t('vybo.errorConnection'),
+            pendingClarification: null,
+          },
+          resolvedVoiceLang
+        );
+      }
+    },
+    [
+      buildActionContext,
+      clearPendingTimers,
+      handleOutcome,
+      history,
+      pendingClarification,
+      playSfx,
+      resolvedVoiceLang,
+      t,
+      vybe.activeRoomId,
+      vybe.activeView,
+      vybe.currentTrack,
+      vybe.isMuted,
+      vybe.isPlaying,
+      vybe.localAudioTracks.length,
+      vybe.playlists,
+      vybe.repeat,
+      vybe.settings.layoutPreset,
+      vybe.settings.visualMode,
+      vybe.settings.volume,
+      vybe.shuffle,
+      vybe.spotifyStatus?.authenticated,
+    ]
+  );
+
+  const handleToggleListening = useCallback(async () => {
+    if (tutorialModeRef.current !== 'none') return;
+
+    if (isListening) {
+      playSfx('listening_stop');
+      listeningCtrlRef.current?.stop();
+      return;
+    }
+
+    clearPendingTimers();
+    cancelVyboSpeech();
+    setIsSpeaking(false);
+    setSpeakingPulse(0);
+    setMicPermissionError(null);
+    setIsListening(true);
+    setExpression('listening');
+    setHasActiveResponseLock(true);
+    setPromptText(t('vybo.listeningPrompt'));
+    setInputValue('');
+    playSfx('listening_start');
+
+    const ctrl = await startVyboListening({
+      language: resolvedVoiceLang,
+      serverTranscriptionAvailable: Boolean(
+        capabilities?.features.serverTranscription
+      ),
+      preferredDeviceId: vybe.settings.vyboMicDeviceId || '',
+      onAmplitude: (rms) => setMicLevel(rms),
+      onInterimText: (text) => setInputValue(text),
+      onNotice: (msg) => setMicPermissionError(msg),
+      onFinalTranscript: (transcript) => {
+        listeningCtrlRef.current = null;
+        setIsListening(false);
+        setMicLevel(0);
+        playSfx('listening_stop');
+        void runUtterance(transcript);
+      },
+      onError: (code, msg) => {
+        listeningCtrlRef.current = null;
+        setIsListening(false);
+        setMicLevel(0);
+        playSfx(code === 'NO_SPEECH_DETECTED' ? 'confused' : 'worried');
+        setExpression(
+          code === 'NO_SPEECH_DETECTED' ? 'confused' : 'worried'
+        );
+        setPromptText(msg);
+      },
+    });
+
+    listeningCtrlRef.current = ctrl;
+    void refreshAudioInputs();
+  }, [
+    capabilities?.features.serverTranscription,
+    clearPendingTimers,
+    isListening,
+    playSfx,
+    refreshAudioInputs,
+    resolvedVoiceLang,
+    runUtterance,
+    t,
+    vybe.settings.vyboMicDeviceId,
+  ]);
+
+  const handleSelectClarification = useCallback(
+    async (_opt: VyboClarificationOption, idx: number) => {
+      clearPendingTimers();
+      const seq = ++requestSeqRef.current;
+      setExpression('processing');
+      setHasActiveResponseLock(true);
+      setPromptText(t('vybo.processing'));
+      playSfx('processing');
+
+      const execResult = await executeVyboIntent(
+        {
+          action: 'clarify',
+          language: resolvedVoiceLang,
+          confidence: 1,
+          clarificationChoiceIndex: idx,
+        },
+        buildActionContext(),
+        pendingClarification
+      );
+      await handleOutcome(seq, execResult, resolvedVoiceLang);
+    },
+    [
+      buildActionContext,
+      clearPendingTimers,
+      handleOutcome,
+      pendingClarification,
+      playSfx,
+      resolvedVoiceLang,
+      t,
+    ]
+  );
+
+  // Only render VYBO overlay inside authenticated VYBE shell (never on public Landing Page or when Layout Editor is open)
+  if (!vybe.user || vybe.isEditingLayout) {
+    return null;
+  }
+
+  return (
+    <VyboOverlay
+      open={isOpen}
+      phase={phase}
+      getLauncherRect={vybe.getVyboLauncherRect}
+      expression={expression}
+      promptText={promptText}
+      onPromptTypingComplete={handlePromptTypingComplete}
+      inputValue={inputValue}
+      onInputChange={(val) => {
+        setInputValue(val);
+        if (val.trim()) {
+          setHasActiveResponseLock(false);
+        }
+      }}
+      onSubmitText={(override) => void runUtterance(override ?? inputValue)}
+      isListening={isListening}
+      micSupported={micSupported}
+      onToggleListening={() => void handleToggleListening()}
+      micLevel={micLevel}
+      isSpeaking={isSpeaking}
+      speakingPulse={speakingPulse}
+      autoSpeakEnabled={autoSpeakEnabled}
+      onToggleAutoSpeak={() =>
+        vybe.updateSettings({
+          vyboVoiceAutoSpeak: !vybe.settings.vyboVoiceAutoSpeak,
+        })
+      }
+      pendingClarification={pendingClarification}
+      onSelectClarification={(opt, idx) =>
+        void handleSelectClarification(opt, idx)
+      }
+      onRequestClose={closeWithSignatureAnimation}
+      reducedMotion={reducedMotion}
+      tutorialActive={tutorialMode !== 'none'}
+      tutorialStep={tutorialStep}
+      tutorialTotalSteps={TUTORIAL_TOTAL_STEPS}
+      tutorialInputValue={tutorialInputValue}
+      tutorialFocus={tutorialFocus}
+      tutorialSendPulse={tutorialSendPulse}
+      tutorialDemoCardVisible={tutorialDemoCardVisible}
+      onReplayTutorial={() => startTutorial('replay')}
+      onSkipTutorial={handleSkipTutorial}
+      onPrevTutorialStep={handlePrevTutorialStep}
+      onNextTutorialStep={handleNextTutorialStep}
+      audioInputs={audioInputs}
+      audioInputsSupported={audioInputsSupported}
+      audioLabelsAvailable={audioLabelsAvailable}
+      selectedMicDeviceId={vybe.settings.vyboMicDeviceId || ''}
+      onSelectMicDevice={(deviceId) => {
+        setMicPermissionError(null);
+        vybe.updateSettings({ vyboMicDeviceId: deviceId });
+      }}
+      onRefreshMicDevices={() => void handleExplicitMicDetect()}
+      micPermissionError={micPermissionError}
+      serverTranscriptionAvailable={Boolean(
+        capabilities?.features.serverTranscription
+      )}
+    />
+  );
+}

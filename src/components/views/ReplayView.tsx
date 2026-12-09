@@ -115,6 +115,8 @@ export function ReplayView() {
     navigateTo,
     currentTrack,
     isPlaying,
+    requestedReplayRange,
+    setRequestedReplayRange,
   } = useVybe();
   const { t, language } = useTranslation();
 
@@ -123,7 +125,13 @@ export function ReplayView() {
     [activePalette]
   );
 
-  const [range, setRange] = useState<ReplayRange>('30d');
+  const [range, setRange] = useState<ReplayRange>(() => requestedReplayRange ?? '30d');
+  useEffect(() => {
+    if (requestedReplayRange) {
+      setRange(requestedReplayRange);
+      setRequestedReplayRange(null);
+    }
+  }, [requestedReplayRange, setRequestedReplayRange]);
   const [summary, setSummary] = useState<ReplaySummaryResponse | null>(null);
   const [loading, setLoading] = useState<boolean>(true);
   const [storiesOpen, setStoriesOpen] = useState(false);

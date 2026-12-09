@@ -42,6 +42,7 @@ import { RoomsView } from './components/views/RoomsView';
 import { SearchView } from './components/views/SearchView';
 import { SettingsView } from './components/views/SettingsView';
 import { SpotifyHomeView } from './components/views/SpotifyHomeView';
+import { VyboCompanion } from './components/vybo/VyboCompanion';
 import { VybeProvider, useVybe } from './context/VybeContext';
 import { LAYOUT_PRESETS } from './data/layoutPresets';
 import { useTranslation } from './i18n/useTranslation';
@@ -758,6 +759,11 @@ function VybeShell() {
           <span>{t('nav.showControls')}</span>
         </button>
       )}
+
+      {/* VYBO Intelligent Robotic Companion */}
+      <ErrorBoundary sectionName="VYBO Companion" compact>
+        <VyboCompanion />
+      </ErrorBoundary>
 
       {/* Mobile Full-Screen Expandable Now Playing & Custom Share Sheet */}
       <ErrorBoundary sectionName="Mobile Now Playing" compact>

@@ -29,6 +29,7 @@ import { useTranslation } from '../i18n/useTranslation';
 import { PWAInstallTrigger } from './PWAInstallControl';
 import { UserAvatar } from './UserAvatar';
 import { VybeLogo } from './VybeLogo';
+import { VyboLauncherButton } from './vybo/VyboLauncherButton';
 
 export function TopBar() {
   const {
@@ -857,6 +858,13 @@ export function TopBar() {
             >
               {t('nav.library')}
             </button>
+
+            {user && !isEditingLayout && (
+              <VyboLauncherButton
+                variant="desktop-nav"
+                isUltraMinimal={isUltraMinimal}
+              />
+            )}
           </nav>
         </div>
 
@@ -883,7 +891,14 @@ export function TopBar() {
             </time>
           )}
 
-          {/* Narrow / Mobile quick Search trigger */}
+          {/* Mobile VYBO Companion Launcher & Quick Search Trigger */}
+          {user && !isEditingLayout && (
+            <VyboLauncherButton
+              variant="mobile-header"
+              isUltraMinimal={isUltraMinimal}
+            />
+          )}
+
           {!isEditingLayout && (
             <button
               type="button"

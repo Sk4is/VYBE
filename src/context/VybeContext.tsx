@@ -156,6 +156,7 @@ import {
   QueueActionResult,
   QueueNotice,
   RepeatMode,
+  ReplayRange,
   RGBTuple,
   SavedCustomLayout,
   SpotifyAlbumSummary,
@@ -359,6 +360,15 @@ const DEFAULT_SETTINGS: VybeSettings = {
   cinemaLyricsSize: 'large',
   cinemaLyricsPosition: 'center',
   cinemaAutoHideDesktop: true,
+  vyboVoiceEnabled: true,
+  vyboVoiceAutoSpeak: false,
+  vyboVoiceLang: 'auto',
+  vyboVoiceName: 'Puck',
+  vyboVoiceVolume: 0.9,
+  vyboSfxEnabled: true,
+  vyboSfxVolume: 0.45,
+  vyboTutorialCompleted: false,
+  vyboMicDeviceId: '',
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -1084,6 +1094,44 @@ export function normalizeVybeSettings(
         typeof parsed.cinemaAutoHideDesktop === 'boolean'
           ? parsed.cinemaAutoHideDesktop
           : true,
+      vyboVoiceEnabled:
+        typeof parsed.vyboVoiceEnabled === 'boolean'
+          ? parsed.vyboVoiceEnabled
+          : true,
+      vyboVoiceAutoSpeak:
+        typeof parsed.vyboVoiceAutoSpeak === 'boolean'
+          ? parsed.vyboVoiceAutoSpeak
+          : false,
+      vyboVoiceLang:
+        parsed.vyboVoiceLang === 'es' || parsed.vyboVoiceLang === 'en'
+          ? parsed.vyboVoiceLang
+          : 'auto',
+      vyboVoiceName:
+        typeof parsed.vyboVoiceName === 'string' && parsed.vyboVoiceName.trim()
+          ? parsed.vyboVoiceName.trim().slice(0, 32)
+          : 'Puck',
+      vyboVoiceVolume:
+        typeof parsed.vyboVoiceVolume === 'number' &&
+        Number.isFinite(parsed.vyboVoiceVolume)
+          ? Math.max(0.1, Math.min(1, Number(parsed.vyboVoiceVolume.toFixed(2))))
+          : 0.9,
+      vyboSfxEnabled:
+        typeof parsed.vyboSfxEnabled === 'boolean'
+          ? parsed.vyboSfxEnabled
+          : true,
+      vyboSfxVolume:
+        typeof parsed.vyboSfxVolume === 'number' &&
+        Number.isFinite(parsed.vyboSfxVolume)
+          ? Math.max(0, Math.min(1, Number(parsed.vyboSfxVolume.toFixed(2))))
+          : 0.45,
+      vyboTutorialCompleted:
+        typeof parsed.vyboTutorialCompleted === 'boolean'
+          ? parsed.vyboTutorialCompleted
+          : false,
+      vyboMicDeviceId:
+        typeof parsed.vyboMicDeviceId === 'string'
+          ? parsed.vyboMicDeviceId.trim().slice(0, 256)
+          : '',
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -1611,6 +1659,8 @@ interface VybeContextValue {
   setActiveRoomId: (roomId: string | null) => void;
   pendingRoomInviteCode: string | null;
   clearPendingRoomInvite: () => void;
+  requestedReplayRange: ReplayRange | null;
+  setRequestedReplayRange: (range: ReplayRange | null) => void;
   isMobileViewport: boolean;
   isMobileNowPlayingOpen: boolean;
   setIsMobileNowPlayingOpen: (open: boolean) => void;
@@ -1692,7 +1742,7 @@ interface VybeContextValue {
   toggleVideoWindowHidden: (hidden?: boolean) => void;
   toggleVideoWindowMinimized: (minimized?: boolean) => void;
 
-  // Interface Visibility
+  // Interface Visibility & VYBO TopBar Launcher Bridge
   isUiHidden: boolean;
   isImmersivePlayerView: boolean;
   autoHideDelayMs: number;
@@ -1700,6 +1750,15 @@ interface VybeContextValue {
   hideControlsManually: () => void;
   toggleUiHidden: () => void;
   setMenuInteracting: (interacting: boolean) => void;
+  vyboOpen: boolean;
+  setVyboOpenState: (open: boolean) => void;
+  vyboOpenRequestSeq: number;
+  requestOpenVybo: () => void;
+  registerVyboLauncherNode: (
+    slot: 'desktop' | 'mobile',
+    el: HTMLButtonElement | null
+  ) => void;
+  getVyboLauncherRect: () => DOMRect | null;
 
   // Multi-User Account, Session & Migration
   user: VybeUserProfile | null;
@@ -1804,6 +1863,39 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [pendingLocalMigration, setPendingLocalMigration] =
     useState<LocalMigrationSummary | null>(null);
   const hydratedUserIdRef = useRef<string | null>(null);
+
+  const [vyboOpen, setVyboOpenState] = useState<boolean>(false);
+  const [vyboOpenRequestSeq, setVyboOpenRequestSeq] = useState<number>(0);
+  const vyboLauncherNodesRef = useRef<{
+    desktop: HTMLButtonElement | null;
+    mobile: HTMLButtonElement | null;
+  }>({ desktop: null, mobile: null });
+
+  const registerVyboLauncherNode = useCallback(
+    (slot: 'desktop' | 'mobile', el: HTMLButtonElement | null) => {
+      vyboLauncherNodesRef.current[slot] = el;
+    },
+    []
+  );
+
+  const getVyboLauncherRect = useCallback((): DOMRect | null => {
+    const candidates = [
+      vyboLauncherNodesRef.current.desktop,
+      vyboLauncherNodesRef.current.mobile,
+    ];
+    for (const el of candidates) {
+      if (!el) continue;
+      const rect = el.getBoundingClientRect();
+      if (rect.width > 0 && rect.height > 0) {
+        return rect;
+      }
+    }
+    return null;
+  }, []);
+
+  const requestOpenVybo = useCallback(() => {
+    setVyboOpenRequestSeq((n) => n + 1);
+  }, []);
 
   const [settings, setSettings] = useState<VybeSettings>(() => ({
     ...DEFAULT_SETTINGS,
@@ -2046,6 +2138,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [activeMoodAtmosphere, setActiveMoodAtmosphere] =
     useState<MoodAtmosphereOverride | null>(null);
   const [activeRoomId, setActiveRoomId] = useState<string | null>(null);
+  const [requestedReplayRange, setRequestedReplayRange] =
+    useState<ReplayRange | null>(null);
   const [pendingRoomInviteCode, setPendingRoomInviteCode] = useState<string | null>(() => {
     try {
       if (typeof window === 'undefined') return null;
@@ -9857,6 +9951,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       reducedMotion: prefersReducedMotionOS(),
       customLayouts: prev.customLayouts,
       activeCustomLayoutId: null,
+      vyboTutorialCompleted: prev.vyboTutorialCompleted,
     }));
   }, []);
 
@@ -12695,6 +12790,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setActiveRoomId,
     pendingRoomInviteCode,
     clearPendingRoomInvite,
+    requestedReplayRange,
+    setRequestedReplayRange,
     isMobileViewport,
     isMobileNowPlayingOpen,
     setIsMobileNowPlayingOpen,
@@ -12755,6 +12852,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     hideControlsManually,
     toggleUiHidden,
     setMenuInteracting,
+    vyboOpen,
+    setVyboOpenState,
+    vyboOpenRequestSeq,
+    requestOpenVybo,
+    registerVyboLauncherNode,
+    getVyboLauncherRect,
     user,
     authLoading,
     accountHydrationStatus,

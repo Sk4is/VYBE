@@ -11,6 +11,7 @@ import {
   Film,
   Globe,
   LogOut,
+  Mic,
   MonitorSpeaker,
   Move,
   Pencil,
@@ -54,6 +55,12 @@ import {
   refreshSpotifySession,
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
+import { playVyboCue } from '../../services/vyboSound';
+import {
+  enumerateVyboAudioInputs,
+  subscribeVyboAudioDeviceChanges,
+  unlockMicrophoneLabelsWithPermission,
+} from '../../services/vyboVoice';
 import { PWAInstallTrigger } from '../PWAInstallControl';
 import { UserAvatar } from '../UserAvatar';
 import {
@@ -90,6 +97,7 @@ import {
   VisualizerReducedMotionMode,
   VybeDiagnosticsSnapshot,
   VybeSettings,
+  VyboAudioInputDevice,
 } from '../../types/music';
 import { ImmersiveMusicCanvas } from '../ImmersiveMusicCanvas';
 import { LargeClock } from '../LargeClock';
@@ -171,7 +179,7 @@ export function SettingsView() {
     logout,
   } = useVybe();
 
-  const { t, presetCopy, barPresetCopy, clockFontCopy, lyricStyleCopy } =
+  const { t, language, presetCopy, barPresetCopy, clockFontCopy, lyricStyleCopy } =
     useTranslation();
 
   // Single unified draft across all Settings controls with real-time live preview
@@ -327,6 +335,57 @@ export function SettingsView() {
   } | null>(null);
   const [editingCustomId, setEditingCustomId] = useState<string | null>(null);
   const [editingCustomName, setEditingCustomName] = useState('');
+  const [vyboMicDevices, setVyboMicDevices] = useState<VyboAudioInputDevice[]>(
+    []
+  );
+  const [vyboMicSupported, setVyboMicSupported] = useState(true);
+  const [vyboMicLabelsOk, setVyboMicLabelsOk] = useState(false);
+  const [vyboMicError, setVyboMicError] = useState<string | null>(null);
+  const [vyboServerTranscribeReady, setVyboServerTranscribeReady] =
+    useState(false);
+
+  useEffect(() => {
+    let active = true;
+    const syncMics = async () => {
+      const res = await enumerateVyboAudioInputs(language);
+      if (!active) return;
+      setVyboMicSupported(res.supported);
+      setVyboMicDevices(res.devices);
+      setVyboMicLabelsOk(res.labelsAvailable);
+    };
+    void syncMics();
+    const unsub = subscribeVyboAudioDeviceChanges(() => {
+      void syncMics();
+    });
+    fetch('/api/vybo/status', { credentials: 'include', cache: 'no-store' })
+      .then((r) => (r.ok ? r.json() : null))
+      .then((d) => {
+        if (active && d?.features) {
+          setVyboServerTranscribeReady(Boolean(d.features.serverTranscription));
+        }
+      })
+      .catch(() => {});
+    return () => {
+      active = false;
+      unsub();
+    };
+  }, [language]);
+
+  const handleRefreshVyboMics = async () => {
+    setVyboMicError(null);
+    const unlock = await unlockMicrophoneLabelsWithPermission();
+    if (!unlock.ok) {
+      setVyboMicError(
+        unlock.errorCode === 'MIC_PERMISSION_DENIED'
+          ? t('vybo.settingsMicPermDenied')
+          : t('vybo.settingsMicUnsupported')
+      );
+    }
+    const res = await enumerateVyboAudioInputs(language);
+    setVyboMicSupported(res.supported);
+    setVyboMicDevices(res.devices);
+    setVyboMicLabelsOk(res.labelsAvailable);
+  };
 
   useEffect(() => {
     setInspectedLayoutPreset(draft.layoutPreset);
@@ -4810,6 +4869,274 @@ export function SettingsView() {
                     )}
                   </div>
                 )}
+              </div>
+            </section>
+
+            {/* VYBO Companion & Spoken Voice Settings */}
+            <section className="space-y-3">
+              <div>
+                <h2 className="font-display text-base font-semibold text-white">
+                  {t('vybo.settingsTitle')}
+                </h2>
+                <p className="text-xs text-zinc-400 mt-0.5">
+                  {t('vybo.settingsSubtitle')}
+                </p>
+              </div>
+              <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
+                <div className="p-4 flex items-center justify-between gap-4">
+                  <div className="min-w-0">
+                    <p className="text-sm font-medium text-white">
+                      {t('vybo.settingsAutoSpeak')}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {t('vybo.settingsAutoSpeakDesc')}
+                    </p>
+                  </div>
+                  <button
+                    type="button"
+                    role="switch"
+                    aria-checked={Boolean(draft.vyboVoiceAutoSpeak)}
+                    aria-label={t('vybo.settingsAutoSpeak')}
+                    onClick={() =>
+                      updateDraft({
+                        vyboVoiceAutoSpeak: !draft.vyboVoiceAutoSpeak,
+                      })
+                    }
+                    className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                      draft.vyboVoiceAutoSpeak ? 'bg-white/85' : 'bg-white/15'
+                    }`}
+                  >
+                    <span
+                      className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                        draft.vyboVoiceAutoSpeak
+                          ? 'translate-x-5'
+                          : 'translate-x-0'
+                      }`}
+                    />
+                  </button>
+                </div>
+
+                <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-white">
+                    {t('vybo.settingsVoiceLang')}
+                  </span>
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                    {(
+                      [
+                        { id: 'auto', label: t('vybo.settingsVoiceLangAuto') },
+                        { id: 'es', label: 'Español' },
+                        { id: 'en', label: 'English' },
+                      ] as const
+                    ).map((opt) => (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => updateDraft({ vyboVoiceLang: opt.id })}
+                        className={`px-3 py-1 rounded-lg text-xs font-medium transition-colors ${
+                          (draft.vyboVoiceLang || 'auto') === opt.id
+                            ? 'bg-white/20 text-white'
+                            : 'text-zinc-400 hover:text-white'
+                        }`}
+                      >
+                        {opt.label}
+                      </button>
+                    ))}
+                  </div>
+                </div>
+
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  <div className="space-y-2">
+                    <span className="text-xs text-zinc-300 block">
+                      {t('vybo.settingsVoiceCharacter')}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(['Puck', 'Charon', 'Kore', 'Aoede', 'Fenrir'] as const).map(
+                        (vName) => (
+                          <button
+                            key={vName}
+                            type="button"
+                            onClick={() =>
+                              updateDraft({ vyboVoiceName: vName })
+                            }
+                            className={`px-2.5 py-1 rounded-lg text-xs font-medium transition-colors ${
+                              (draft.vyboVoiceName || 'Puck') === vName
+                                ? 'bg-white/20 text-white border border-white/25'
+                                : 'bg-white/[0.05] text-zinc-400 hover:text-white border border-transparent'
+                            }`}
+                          >
+                            {vName}
+                          </button>
+                        )
+                      )}
+                    </div>
+                  </div>
+
+                  <label className="space-y-1.5 text-xs text-zinc-300">
+                    <div className="flex justify-between">
+                      <span>{t('vybo.settingsVoiceVolume')}</span>
+                      <span className="font-mono-tabular">
+                        {Math.round((draft.vyboVoiceVolume ?? 0.9) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={10}
+                      max={100}
+                      value={Math.round((draft.vyboVoiceVolume ?? 0.9) * 100)}
+                      onChange={(e) =>
+                        updateDraft({
+                          vyboVoiceVolume: Number(e.target.value) / 100,
+                        })
+                      }
+                      className="w-full accent-white"
+                    />
+                  </label>
+                </div>
+
+                {/* VYBO Sound Effects (Independent from music playback) */}
+                <div className="p-4 space-y-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white">
+                        {t('vybo.settingsSfxEnabled')}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {t('vybo.settingsSfxEnabledDesc')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={draft.vyboSfxEnabled !== false}
+                      aria-label={t('vybo.settingsSfxEnabled')}
+                      data-testid="settings-vybo-sfx-toggle"
+                      onClick={() => {
+                        const nextEnabled = draft.vyboSfxEnabled === false;
+                        updateDraft({ vyboSfxEnabled: nextEnabled });
+                        if (nextEnabled) {
+                          playVyboCue('success', {
+                            enabled: true,
+                            volume: draft.vyboSfxVolume ?? 0.45,
+                          });
+                        }
+                      }}
+                      className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                        draft.vyboSfxEnabled !== false ? 'bg-white/85' : 'bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                          draft.vyboSfxEnabled !== false
+                            ? 'translate-x-5'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  <label className="block space-y-1.5 text-xs text-zinc-300">
+                    <div className="flex justify-between">
+                      <span>{t('vybo.settingsSfxVolume')}</span>
+                      <span className="font-mono-tabular">
+                        {Math.round((draft.vyboSfxVolume ?? 0.45) * 100)}%
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={0}
+                      max={100}
+                      value={Math.round((draft.vyboSfxVolume ?? 0.45) * 100)}
+                      disabled={draft.vyboSfxEnabled === false}
+                      onChange={(e) => {
+                        const nextVol = Number(e.target.value) / 100;
+                        updateDraft({ vyboSfxVolume: nextVol });
+                      }}
+                      onMouseUp={() =>
+                        playVyboCue('open', {
+                          enabled: draft.vyboSfxEnabled !== false,
+                          volume: draft.vyboSfxVolume ?? 0.45,
+                        })
+                      }
+                      onTouchEnd={() =>
+                        playVyboCue('open', {
+                          enabled: draft.vyboSfxEnabled !== false,
+                          volume: draft.vyboSfxVolume ?? 0.45,
+                        })
+                      }
+                      className="w-full accent-white disabled:opacity-45"
+                    />
+                  </label>
+                </div>
+
+                {/* Microphone Device Selector */}
+                <div className="p-4 space-y-3">
+                  <div className="flex flex-wrap items-center justify-between gap-2">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white flex items-center gap-2">
+                        <Mic className="w-4 h-4 text-zinc-300 shrink-0" />
+                        <span>{t('vybo.settingsMicTitle')}</span>
+                      </p>
+                      <p className="text-xs text-zinc-400 mt-0.5">
+                        {t('vybo.settingsMicDesc')}
+                      </p>
+                    </div>
+                    {vyboMicSupported && (
+                      <button
+                        type="button"
+                        onClick={() => void handleRefreshVyboMics()}
+                        className="flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-white transition-colors shrink-0"
+                      >
+                        <RefreshCw className="w-3.5 h-3.5" />
+                        <span>{t('vybo.settingsMicRefresh')}</span>
+                      </button>
+                    )}
+                  </div>
+
+                  {!vyboMicSupported ? (
+                    <p className="text-xs text-zinc-400">
+                      {t('vybo.settingsMicUnsupported')}
+                    </p>
+                  ) : (
+                    <div className="space-y-2">
+                      <select
+                        aria-label={t('vybo.settingsMicTitle')}
+                        data-testid="settings-vybo-mic-select"
+                        value={draft.vyboMicDeviceId || ''}
+                        onChange={(e) =>
+                          updateDraft({ vyboMicDeviceId: e.target.value })
+                        }
+                        className="w-full rounded-xl bg-black/45 border border-white/15 px-3 py-2 text-xs text-white focus:outline-none focus:border-white/40"
+                      >
+                        <option value="">{t('vybo.settingsMicDefault')}</option>
+                        {vyboMicDevices.map((dev) => (
+                          <option key={dev.deviceId} value={dev.deviceId}>
+                            {dev.label}
+                          </option>
+                        ))}
+                      </select>
+
+                      {!vyboMicLabelsOk && (
+                        <p className="text-[11px] text-zinc-400">
+                          {t('vybo.settingsMicUnlockHint')}
+                        </p>
+                      )}
+
+                      {vyboMicError && (
+                        <p className="text-[11px] text-amber-200">
+                          {vyboMicError}
+                        </p>
+                      )}
+
+                      {Boolean(draft.vyboMicDeviceId) && (
+                        <p className="text-[11px] text-zinc-400">
+                          {vyboServerTranscribeReady
+                            ? t('vybo.settingsMicSelectedReady')
+                            : t('vybo.settingsMicFallbackNote')}
+                        </p>
+                      )}
+                    </div>
+                  )}
+                </div>
               </div>
             </section>
 
