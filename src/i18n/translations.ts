@@ -2133,6 +2133,8 @@ export const EN_TRANSLATIONS = {
   'vybo.idlePrompt4': 'You can also talk to me.',
   'vybo.idlePrompt5': 'Should we open your Replay?',
   'vybo.idlePrompt6': 'What should we do next?',
+  'vybo.readMore': 'Read full reply',
+  'vybo.readLess': 'Show less',
 } as const;
 
 export type TranslationKey = keyof typeof EN_TRANSLATIONS;
@@ -4280,6 +4282,8 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'vybo.idlePrompt4': 'También puedes hablarme.',
   'vybo.idlePrompt5': '¿Abrimos tu Replay?',
   'vybo.idlePrompt6': '¿Qué hacemos ahora?',
+  'vybo.readMore': 'Leer mensaje completo',
+  'vybo.readLess': 'Ver menos',
 } as const;
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {

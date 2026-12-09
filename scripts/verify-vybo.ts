@@ -8,6 +8,13 @@ import {
   executeVyboIntent,
   VyboActionContext,
 } from '../src/services/vyboActionExecutor.ts';
+import {
+  computeMouseGazeTarget,
+  computeSearchingKinematics,
+  interpolateRgbColor,
+  resolveTargetEmotionRgb,
+  VYBO_EMOTION_COLORS,
+} from '../src/services/vyboExpressionEngine.ts';
 import { Playlist, Track, VybeSettings } from '../src/types/music.ts';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-vybo-e2e-'));
@@ -446,6 +453,49 @@ async function run() {
     assert.equal(savedUserData.settings.vyboSfxVolume, 0.35);
     assert.equal(savedUserData.settings.vyboTutorialCompleted, true);
     assert.equal(savedUserData.settings.vyboMicDeviceId, 'usb-studio-mic-01');
+
+    // 9. Verify Emotional Color System, Smooth Interpolation, Gaze Bounds & Searching Kinematics
+    assert.deepEqual(
+      resolveTargetEmotionRgb('listening', [240, 120, 90]),
+      VYBO_EMOTION_COLORS.listening
+    );
+    assert.deepEqual(
+      resolveTargetEmotionRgb('worried', [240, 120, 90]),
+      VYBO_EMOTION_COLORS.worried
+    );
+    assert.deepEqual(
+      resolveTargetEmotionRgb('confused', [240, 120, 90]),
+      VYBO_EMOTION_COLORS.confused
+    );
+    assert.deepEqual(
+      resolveTargetEmotionRgb('success', [240, 120, 90]),
+      VYBO_EMOTION_COLORS.success
+    );
+    const dynamicCoral = resolveTargetEmotionRgb('idle', [235, 118, 92]);
+    assert(dynamicCoral[0] > dynamicCoral[2], 'Idle must preserve artwork hue');
+    const processingFromCoral = resolveTargetEmotionRgb('processing', [235, 118, 92]);
+    assert(
+      processingFromCoral[0] >= dynamicCoral[0] &&
+        processingFromCoral[0] > processingFromCoral[2],
+      'Processing uses dynamic artwork family rather than a sixth unrelated hue'
+    );
+
+    const midRgb = interpolateRgbColor([64, 221, 242], [255, 184, 92], 0.5);
+    assert(midRgb[0] > 140 && midRgb[0] < 180);
+
+    // Parallel non-cross-eyed mouse gaze target stays strictly inside CRT bounds
+    const farRightGaze = computeMouseGazeTarget(2400, -1200, 640, 320);
+    assert(farRightGaze.eyeOffsetX > 0 && farRightGaze.eyeOffsetX <= 5.0);
+    assert(farRightGaze.eyeOffsetY < 0 && farRightGaze.eyeOffsetY >= -2.9);
+    assert(Math.abs(farRightGaze.headTiltDeg) <= 2.2);
+
+    for (let t = 0; t < 12; t += 0.25) {
+      const k = computeSearchingKinematics(t);
+      assert(Math.abs(k.leftEyeOffsetX) <= 5.0);
+      assert(Math.abs(k.rightEyeOffsetX) <= 5.0);
+      assert(Math.abs(k.leftEyeOffsetX - k.rightEyeOffsetX) < 1.0);
+      assert(k.narrowScaleY >= 0.78 && k.narrowScaleY <= 0.96);
+    }
 
     console.log('ALL VYBO VERIFICATION CHECKS PASSED!');
   } finally {

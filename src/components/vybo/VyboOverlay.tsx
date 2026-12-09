@@ -3,6 +3,7 @@ import {
   ChevronDown,
   ChevronLeft,
   ChevronRight,
+  ChevronUp,
   CornerDownLeft,
   Disc3,
   Mic,
@@ -16,6 +17,7 @@ import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '../../i18n/useTranslation';
 import {
+  RGBTuple,
   VyboAudioInputDevice,
   VyboClarificationOption,
   VyboExpression,
@@ -29,6 +31,7 @@ interface VyboOverlayProps {
   phase: 'entering' | 'open' | 'closing';
   getLauncherRect: () => DOMRect | null;
   expression: VyboExpression;
+  idleColorRgb: RGBTuple;
   promptText: string;
   onPromptTypingComplete?: (completedText: string) => void;
   inputValue: string;
@@ -74,6 +77,7 @@ export function VyboOverlay({
   phase,
   getLauncherRect,
   expression,
+  idleColorRgb,
   promptText,
   onPromptTypingComplete,
   inputValue,
@@ -115,10 +119,14 @@ export function VyboOverlay({
   const inputRef = useRef<HTMLInputElement | null>(null);
   const headStageRef = useRef<HTMLDivElement | null>(null);
   const micPopoverRef = useRef<HTMLDivElement | null>(null);
+  const messageScrollRef = useRef<HTMLDivElement | null>(null);
 
+  const [backdropActive, setBackdropActive] = useState(false);
   const [shellVisible, setShellVisible] = useState(false);
   const [controlsVisible, setControlsVisible] = useState(false);
   const [micMenuOpen, setMicMenuOpen] = useState(false);
+  const [isMessageOverflowing, setIsMessageOverflowing] = useState(false);
+  const [isMessageExpanded, setIsMessageExpanded] = useState(false);
   const [eyesOffset, setEyesOffset] = useState<{
     x: number;
     y: number;
@@ -154,6 +162,33 @@ export function VyboOverlay({
     };
   }, [open]);
 
+  // Reset expanded message sheet when text changes or tutorial starts
+  useEffect(() => {
+    setIsMessageExpanded(false);
+  }, [promptText, tutorialActive, open]);
+
+  // Detect overflow inside the fixed-height Message Region cleanly
+  useEffect(() => {
+    if (!open) {
+      setIsMessageOverflowing(false);
+      return;
+    }
+    const el = messageScrollRef.current;
+    if (!el) return;
+
+    const measure = () => {
+      setIsMessageOverflowing(el.scrollHeight > el.clientHeight + 6);
+    };
+    measure();
+
+    if (typeof ResizeObserver !== 'undefined') {
+      const ro = new ResizeObserver(measure);
+      ro.observe(el);
+      if (el.firstElementChild) ro.observe(el.firstElementChild);
+      return () => ro.disconnect();
+    }
+  }, [open, promptText, viewportMetrics.height]);
+
   // Close mic selector popover on outside click or tutorial launch
   useEffect(() => {
     if (tutorialActive || !open) {
@@ -179,23 +214,49 @@ export function VyboOverlay({
     x: number;
     y: number;
     scale: number;
-  } | null => {
+  } => {
     const launcherRect = getLauncherRect();
     const headRect = headStageRef.current?.getBoundingClientRect();
-    if (!launcherRect || !headRect) return null;
+    if (
+      !launcherRect ||
+      !headRect ||
+      launcherRect.width <= 0 ||
+      launcherRect.height <= 0
+    ) {
+      // Graceful fallback when launcher isn't currently visible on screen
+      return { x: 0, y: -32, scale: 0.72 };
+    }
+
+    const vw = typeof window !== 'undefined' ? window.innerWidth : 1280;
+    const vh = typeof window !== 'undefined' ? window.innerHeight : 800;
+    const isVisibleInViewport =
+      launcherRect.bottom >= -12 &&
+      launcherRect.top <= vh + 12 &&
+      launcherRect.right >= -12 &&
+      launcherRect.left <= vw + 12;
+
+    if (!isVisibleInViewport) {
+      return { x: 0, y: -32, scale: 0.72 };
+    }
+
     const lx = launcherRect.left + launcherRect.width / 2;
     const ly = launcherRect.top + launcherRect.height / 2;
     const hx = headRect.left + headRect.width / 2;
     const hy = headRect.top + headRect.height / 2;
+    const visorWidth = vw >= 640 ? 186 : 158;
+    const ratio = Math.max(0.22, Math.min(0.36, launcherRect.width / visorWidth));
+
     return {
       x: lx - hx,
       y: ly - hy,
-      scale: 0.24,
+      scale: ratio,
     };
   };
 
+  // Single coherent shared-element open/close timeline
   useLayoutEffect(() => {
     if (!open) {
+      setBackdropActive(false);
       setShellVisible(false);
       setControlsVisible(false);
       setEyesOffset(null);
@@ -204,6 +265,7 @@ export function VyboOverlay({
 
     if (phase === 'entering') {
       if (reducedMotion) {
+        setBackdropActive(true);
         setEyesOffset(null);
         setShellVisible(true);
         setControlsVisible(true);
@@ -211,29 +273,36 @@ export function VyboOverlay({
       }
 
       const startOffset = computeLauncherFlightOffset();
+      setBackdropActive(false);
       setShellVisible(false);
       setControlsVisible(false);
       setEyesOffset(startOffset);
 
       let tFly: number | null = null;
       let tShell: number | null = null;
+      let tControls: number | null = null;
       const raf = window.requestAnimationFrame(() => {
+        setBackdropActive(true);
         tFly = window.setTimeout(() => {
           setEyesOffset(null);
-        }, 20);
+        }, 16);
         tShell = window.setTimeout(() => {
           setShellVisible(true);
+        }, 145);
+        tControls = window.setTimeout(() => {
           setControlsVisible(true);
-        }, 220);
+        }, 235);
       });
       return () => {
         window.cancelAnimationFrame(raf);
         if (tFly !== null) window.clearTimeout(tFly);
         if (tShell !== null) window.clearTimeout(tShell);
+        if (tControls !== null) window.clearTimeout(tControls);
       };
     }
 
     if (phase === 'open') {
+      setBackdropActive(true);
       setEyesOffset(null);
       setShellVisible(true);
       setControlsVisible(true);
@@ -242,26 +311,40 @@ export function VyboOverlay({
 
     if (phase === 'closing') {
       setControlsVisible(false);
-      setShellVisible(false);
       if (reducedMotion) {
+        setShellVisible(false);
+        setBackdropActive(false);
         setEyesOffset(null);
         return;
       }
+
       const backOffset = computeLauncherFlightOffset();
-      const timer = window.setTimeout(() => {
+      const tShell = window.setTimeout(() => {
+        setShellVisible(false);
+        setBackdropActive(false);
+      }, 75);
+      const tReturn = window.setTimeout(() => {
         setEyesOffset(backOffset);
-      }, 130);
-      return () => window.clearTimeout(timer);
+      }, 95);
+
+      return () => {
+        window.clearTimeout(tShell);
+        window.clearTimeout(tReturn);
+      };
     }
   }, [open, phase, reducedMotion]);
 
-  // Escape to close
+  // Escape to close overlay cleanly (or collapse sub-popovers first)
   useEffect(() => {
     if (!open) return;
     const onKeyDown = (e: KeyboardEvent) => {
       if (e.key === 'Escape') {
         e.preventDefault();
         e.stopPropagation();
+        if (isMessageExpanded) {
+          setIsMessageExpanded(false);
+          return;
+        }
         if (micMenuOpen) {
           setMicMenuOpen(false);
           return;
@@ -271,14 +354,23 @@ export function VyboOverlay({
     };
     window.addEventListener('keydown', onKeyDown, true);
     return () => window.removeEventListener('keydown', onKeyDown, true);
-  }, [open, micMenuOpen, onRequestClose]);
+  }, [open, micMenuOpen, isMessageExpanded, onRequestClose]);
 
   if (!open || typeof document === 'undefined') return null;
 
+  const isShortViewport = viewportMetrics.height < 590;
   const displayedInputValue = tutorialActive ? tutorialInputValue : inputValue;
   const showSendBtn =
     (tutorialActive && (tutorialInputValue.length > 0 || tutorialSendPulse)) ||
     (!tutorialActive && inputValue.trim().length > 0 && !isListening);
+
+  // Mouse eye tracking active ONLY during steady idle state (disabled during transitions & action states)
+  const mouseTrackingEnabled =
+    open &&
+    phase === 'open' &&
+    expression === 'idle' &&
+    !reducedMotion &&
+    !(tutorialActive && tutorialStep >= 3 && tutorialStep <= 6);
 
   const selectedMicObj = audioInputs.find(
     (d) => d.deviceId === selectedMicDeviceId
@@ -309,9 +401,14 @@ export function VyboOverlay({
     >
       {/* Dimmed Blurred Backdrop Keeping Live VYBE Canvas & Playback Active Behind */}
       <motion.div
-        initial={reducedMotion ? false : { opacity: 0 }}
-        animate={{ opacity: phase === 'closing' ? 0 : 1 }}
-        transition={{ duration: reducedMotion ? 0.01 : 0.28, ease: 'easeOut' }}
+        initial={false}
+        animate={{
+          opacity: backdropActive ? 1 : 0,
+        }}
+        transition={{
+          duration: reducedMotion ? 0.01 : phase === 'closing' ? 0.3 : 0.34,
+          ease: 'easeOut',
+        }}
         onClick={onRequestClose}
         className="absolute inset-0 bg-[#04060c]/68 backdrop-blur-xl"
       />
@@ -321,7 +418,7 @@ export function VyboOverlay({
         initial={false}
         animate={{ opacity: controlsVisible ? 1 : 0, y: controlsVisible ? 0 : -8 }}
         transition={{ duration: reducedMotion ? 0.01 : 0.22 }}
-        className="absolute top-[max(1rem,env(safe-area-inset-top,0px))] left-4 sm:left-6 z-20 flex items-center gap-2"
+        className="absolute top-[max(0.85rem,env(safe-area-inset-top,0px))] left-4 sm:left-6 z-20 flex items-center gap-2"
       >
         <button
           type="button"
@@ -344,7 +441,7 @@ export function VyboOverlay({
         initial={false}
         animate={{ opacity: controlsVisible ? 1 : 0, y: controlsVisible ? 0 : -8 }}
         transition={{ duration: reducedMotion ? 0.01 : 0.22 }}
-        className="absolute top-[max(1rem,env(safe-area-inset-top,0px))] right-4 sm:right-6 z-20 flex items-center gap-2"
+        className="absolute top-[max(0.85rem,env(safe-area-inset-top,0px))] right-4 sm:right-6 z-20 flex items-center gap-2"
       >
         <button
           type="button"
@@ -379,25 +476,124 @@ export function VyboOverlay({
         </button>
       </motion.div>
 
-      {/* Centered VYBO Companion Presence */}
+      {/* Fixed Three-Region Centered Stage (Head + Reserved Message + Input + Reserved Lower Slot) */}
       <div
         onClick={(e) => e.stopPropagation()}
-        className="relative z-10 w-full max-w-[540px] flex flex-col items-center gap-4 sm:gap-5"
+        className="relative z-10 w-full max-w-[540px] flex flex-col items-center pt-safe pb-safe"
       >
-        {/* Head Anchor Stage */}
-        <div ref={headStageRef} className="relative flex items-center justify-center">
-          <VyboCharacter
-            expression={expression}
-            micLevel={micLevel}
-            isSpeaking={isSpeaking}
-            speakingPulse={speakingPulse}
-            reducedMotion={reducedMotion}
-            shellVisible={shellVisible}
-            eyesOffset={eyesOffset}
-          />
+        {/* REGION A: ROBOT HEAD REGION (Strictly fixed height; never shifts when text wraps) */}
+        <div
+          ref={headStageRef}
+          data-testid="vybo-head-region"
+          className={`w-full shrink-0 flex items-center justify-center ${
+            isShortViewport ? 'h-[122px]' : 'h-[144px] sm:h-[162px]'
+          }`}
+        >
+          <div className={isShortViewport ? 'scale-[0.86] origin-center' : ''}>
+            <VyboCharacter
+              expression={expression}
+              idleColorRgb={idleColorRgb}
+              micLevel={micLevel}
+              isSpeaking={isSpeaking}
+              speakingPulse={speakingPulse}
+              reducedMotion={reducedMotion}
+              shellVisible={shellVisible}
+              transitionPhase={phase}
+              eyesOffset={eyesOffset}
+              mouseTrackingEnabled={mouseTrackingEnabled}
+              faceAnchorRef={headStageRef}
+            />
+          </div>
         </div>
 
-        {/* Prompt Line + Simulated Demo Card + Tutorial Controls + Compact Voice/Text Bar */}
+        {/* REGION B: RESERVED MESSAGE REGION (Fixed height; vertically centered; internal scroll + expandable view) */}
+        <motion.div
+          initial={false}
+          animate={{
+            opacity: controlsVisible ? 1 : 0,
+            y: controlsVisible ? 0 : 10,
+          }}
+          transition={{ duration: reducedMotion ? 0.01 : 0.22, ease: 'easeOut' }}
+          data-testid="vybo-message-region"
+          className={`w-full max-w-[500px] shrink-0 relative flex flex-col items-center justify-center ${
+            isShortViewport ? 'h-[78px] my-1.5' : 'h-[98px] sm:h-[106px] my-2.5'
+          }`}
+        >
+          <div
+            ref={messageScrollRef}
+            className="w-full h-full overflow-y-auto vybe-scroll px-3 flex flex-col items-center"
+          >
+            <div className="my-auto w-full flex flex-col items-center py-1">
+              <VyboTypewriterText
+                text={promptText}
+                reducedMotion={reducedMotion}
+                charDelayMs={26}
+                fadeOutBeforeSwap
+                showCursor={
+                  tutorialActive ||
+                  expression === 'idle' ||
+                  expression === 'processing'
+                }
+                onTypingComplete={onPromptTypingComplete}
+                testId="vybo-prompt-text"
+                className={`text-center text-sm sm:text-base font-medium leading-snug max-w-md transition-colors ${
+                  expression === 'worried'
+                    ? 'text-amber-100'
+                    : expression === 'confused'
+                      ? 'text-violet-100'
+                      : expression === 'listening'
+                        ? 'text-cyan-100'
+                        : expression === 'success'
+                          ? 'text-emerald-100'
+                          : 'text-white/95'
+                }`}
+              />
+            </div>
+          </div>
+
+          {/* Expandable Full-Message Trigger when text exceeds 3-line view (never shifts layout) */}
+          {isMessageOverflowing && !isMessageExpanded && (
+            <button
+              type="button"
+              onClick={() => setIsMessageExpanded(true)}
+              data-testid="vybo-message-expand-btn"
+              className="absolute bottom-0.5 right-2 px-2 py-0.5 rounded-lg bg-[#0d1018]/90 hover:bg-[#171c29] border border-white/15 text-[11px] font-medium text-zinc-200 hover:text-white flex items-center gap-1 shadow-md transition-colors"
+            >
+              <span>{t('vybo.readMore')}</span>
+              <ChevronDown className="w-3 h-3" />
+            </button>
+          )}
+
+          {/* Non-displacing Floating Expanded Message Card anchored over Region B */}
+          <AnimatePresence>
+            {isMessageExpanded && (
+              <motion.div
+                initial={reducedMotion ? false : { opacity: 0, y: 4, scale: 0.98 }}
+                animate={{ opacity: 1, y: 0, scale: 1 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4, scale: 0.98 }}
+                transition={{ duration: 0.18 }}
+                data-testid="vybo-message-expanded-popover"
+                className="absolute bottom-0 inset-x-1 z-40 rounded-2xl vybe-glass-strong border border-white/20 p-3.5 shadow-2xl max-h-[210px] flex flex-col gap-2"
+              >
+                <div className="overflow-y-auto vybe-scroll text-center text-sm sm:text-[15px] leading-relaxed text-white/95 px-1">
+                  {promptText}
+                </div>
+                <div className="flex justify-center">
+                  <button
+                    type="button"
+                    onClick={() => setIsMessageExpanded(false)}
+                    className="px-2.5 py-1 rounded-xl bg-white/10 hover:bg-white/18 text-[11px] font-medium text-zinc-200 hover:text-white flex items-center gap-1 transition-colors"
+                  >
+                    <ChevronUp className="w-3 h-3" />
+                    <span>{t('vybo.readLess')}</span>
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+        </motion.div>
+
+        {/* REGION C: FIXED INPUT REGION (Locked vertical coordinate below Region B) */}
         <motion.div
           initial={false}
           animate={{
@@ -405,172 +601,12 @@ export function VyboOverlay({
             y: controlsVisible ? 0 : 12,
           }}
           transition={{ duration: reducedMotion ? 0.01 : 0.24, ease: 'easeOut' }}
-          className="w-full flex flex-col items-center gap-3.5"
+          data-testid="vybo-input-region"
+          className="w-full max-w-[490px] shrink-0 flex flex-col items-center"
         >
-          <VyboTypewriterText
-            text={promptText}
-            reducedMotion={reducedMotion}
-            charDelayMs={26}
-            fadeOutBeforeSwap
-            showCursor={
-              tutorialActive ||
-              expression === 'idle' ||
-              expression === 'processing'
-            }
-            onTypingComplete={onPromptTypingComplete}
-            testId="vybo-prompt-text"
-            className={`text-center text-sm sm:text-base font-medium leading-snug max-w-md px-3 transition-colors ${
-              expression === 'worried'
-                ? 'text-amber-100'
-                : expression === 'success'
-                  ? 'text-emerald-100'
-                  : 'text-white/95'
-            }`}
-          />
-
-          {/* Sandboxed Simulated Track Confirmation Card (Tutorial Step 5 Only) */}
-          <AnimatePresence>
-            {tutorialActive && tutorialDemoCardVisible && (
-              <motion.div
-                initial={reducedMotion ? false : { opacity: 0, y: 8, scale: 0.97 }}
-                animate={{ opacity: 1, y: 0, scale: 1 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-                transition={{ duration: 0.22 }}
-                data-testid="vybo-tutorial-demo-card"
-                className="w-full max-w-[380px] vybe-liquid-glass-card rounded-2xl px-3.5 py-2.5 flex items-center gap-3 border border-emerald-300/25"
-              >
-                <div className="w-10 h-10 rounded-xl bg-gradient-to-br from-white/15 to-white/5 border border-white/15 flex items-center justify-center shrink-0">
-                  <Disc3 className="w-5 h-5 text-emerald-200" />
-                </div>
-                <div className="min-w-0 flex-1 text-left">
-                  <p className="text-xs font-semibold text-white truncate">
-                    {t('vybo.tutorialDemoCardTrack')}
-                  </p>
-                  <p className="text-[11px] text-emerald-200/80 truncate">
-                    {t('vybo.tutorialDemoCardTag')}
-                  </p>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Interactive Tutorial Progress & Navigation Controls */}
-          <AnimatePresence>
-            {tutorialActive && (
-              <motion.div
-                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                animate={{ opacity: 1, y: 0 }}
-                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-                data-testid="vybo-tutorial-controls"
-                className="w-full max-w-[460px] flex flex-col items-center gap-2 px-2"
-              >
-                <div className="w-full flex items-center justify-between gap-2 text-[11px] text-zinc-300 tabular-nums">
-                  <span>{t('vybo.demoModeLabel')}</span>
-                  <span>
-                    {t('vybo.demoStepProgress', {
-                      step: tutorialStep,
-                      total: tutorialTotalSteps,
-                    })}
-                  </span>
-                </div>
-
-                {/* Progress Segments */}
-                <div className="w-full flex items-center gap-1" aria-hidden="true">
-                  {Array.from({ length: tutorialTotalSteps }).map((_, idx) => {
-                    const activeOrDone = idx + 1 <= tutorialStep;
-                    return (
-                      <div
-                        key={idx}
-                        className="h-1 flex-1 rounded-full transition-colors duration-300"
-                        style={{
-                          backgroundColor: activeOrDone
-                            ? 'var(--vybe-accent-primary)'
-                            : 'rgba(255, 255, 255, 0.16)',
-                          opacity: idx + 1 === tutorialStep ? 1 : activeOrDone ? 0.65 : 0.45,
-                        }}
-                      />
-                    );
-                  })}
-                </div>
-
-                <div className="w-full flex items-center justify-between gap-2 pt-0.5">
-                  <button
-                    type="button"
-                    onClick={onSkipTutorial}
-                    data-testid="vybo-tutorial-skip-btn"
-                    className="min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
-                  >
-                    {t('vybo.tutorialSkip')}
-                  </button>
-
-                  <div className="flex items-center gap-1.5">
-                    <button
-                      type="button"
-                      onClick={onPrevTutorialStep}
-                      disabled={tutorialStep <= 1}
-                      data-testid="vybo-tutorial-prev-btn"
-                      className="min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-medium bg-white/[0.07] hover:bg-white/[0.14] text-zinc-200 disabled:opacity-35 disabled:pointer-events-none flex items-center gap-1 transition-colors"
-                    >
-                      <ChevronLeft className="w-3.5 h-3.5" />
-                      <span>{t('vybo.tutorialPrev')}</span>
-                    </button>
-                    <button
-                      type="button"
-                      onClick={onNextTutorialStep}
-                      data-testid="vybo-tutorial-next-btn"
-                      className="min-h-[36px] px-3 py-1 rounded-xl text-xs font-semibold vybe-adaptive-accent flex items-center gap-1 transition-transform active:scale-95"
-                    >
-                      <span>
-                        {tutorialStep >= tutorialTotalSteps
-                          ? t('vybo.tutorialDone')
-                          : t('vybo.tutorialNext')}
-                      </span>
-                      {tutorialStep < tutorialTotalSteps && (
-                        <ChevronRight className="w-3.5 h-3.5" />
-                      )}
-                    </button>
-                  </div>
-                </div>
-              </motion.div>
-            )}
-          </AnimatePresence>
-
-          {/* Interactive Clarification Options (Only shown when genuinely ambiguous outside tutorial) */}
-          <AnimatePresence>
-            {!tutorialActive &&
-              pendingClarification &&
-              pendingClarification.options.length > 0 && (
-                <motion.div
-                  initial={reducedMotion ? false : { opacity: 0, y: 6 }}
-                  animate={{ opacity: 1, y: 0 }}
-                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-                  className="w-full flex flex-wrap items-center justify-center gap-2 px-1"
-                >
-                  {pendingClarification.options.map((opt, idx) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onSelectClarification(opt, idx)}
-                      className="min-h-[44px] max-w-[240px] px-3.5 py-2 rounded-2xl vybe-glass border border-white/18 hover:border-white/35 hover:bg-white/12 text-left transition-all active:scale-[0.98]"
-                    >
-                      <div className="text-xs font-semibold text-white truncate">
-                        {idx + 1}. {opt.label}
-                      </div>
-                      {opt.subtitle && (
-                        <div className="text-[11px] text-zinc-300 truncate">
-                          {opt.subtitle}
-                        </div>
-                      )}
-                    </button>
-                  ))}
-                </motion.div>
-              )}
-          </AnimatePresence>
-
-          {/* Compact Translucent Input + Mic Capsule */}
           <form
             onSubmit={handleFormSubmit}
-            className={`w-full max-w-[490px] vybe-liquid-glass rounded-[26px] p-1.5 pl-4 flex items-center gap-2 border transition-[border-color,box-shadow] duration-200 shadow-2xl ${
+            className={`w-full vybe-liquid-glass rounded-[26px] p-1.5 pl-4 flex items-center gap-2 border transition-[border-color,box-shadow] duration-200 shadow-2xl ${
               tutorialActive && tutorialFocus === 'input'
                 ? 'border-white/60 ring-2 ring-white/35'
                 : 'border-white/20'
@@ -629,7 +665,7 @@ export function VyboOverlay({
                   tutorialActive && tutorialFocus === 'mic'
                     ? 'bg-white/25 text-white border border-white/75 ring-2 ring-white/50 shadow-[0_0_24px_rgba(var(--vybe-glow),0.65)]'
                     : isListening
-                      ? 'bg-rose-500/85 text-white border border-rose-300/60 shadow-[0_0_20px_rgba(244,63,94,0.5)]'
+                      ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/70 shadow-[0_0_20px_rgba(64,221,242,0.5)]'
                       : 'bg-white/[0.09] hover:bg-white/[0.16] text-white border border-white/15'
                 }`}
               >
@@ -638,7 +674,7 @@ export function VyboOverlay({
                     <Square className="w-4 h-4 fill-current" />
                     {!reducedMotion && (
                       <span
-                        className="absolute inset-0 rounded-[18px] border border-rose-300/70 pointer-events-none transition-transform duration-75"
+                        className="absolute inset-0 rounded-[18px] border border-cyan-300/70 pointer-events-none transition-transform duration-75"
                         style={{
                           transform: `scale(${(1 + micLevel * 0.28).toFixed(3)})`,
                           opacity: (0.35 + micLevel * 0.55).toFixed(2),
@@ -652,8 +688,20 @@ export function VyboOverlay({
               </button>
             )}
           </form>
+        </motion.div>
 
-          {/* Discreet Microphone Device Selector (Below input when supported & not in tutorial) */}
+        {/* RESERVED LOWER AUXILIARY SLOT (Keeps Head, Message, and Input Bar completely stable!) */}
+        <motion.div
+          initial={false}
+          animate={{
+            opacity: controlsVisible ? 1 : 0,
+          }}
+          transition={{ duration: reducedMotion ? 0.01 : 0.22 }}
+          className={`w-full max-w-[490px] shrink-0 mt-2.5 flex flex-col items-center justify-start relative ${
+            isShortViewport ? 'h-[92px]' : 'h-[116px] sm:h-[124px]'
+          }`}
+        >
+          {/* Microphone Selector Popover Trigger (Fixed height slot, never moves input bar) */}
           {micSupported && audioInputsSupported && !tutorialActive && (
             <div ref={micPopoverRef} className="relative flex justify-center">
               <button
@@ -673,7 +721,7 @@ export function VyboOverlay({
                 <div
                   role="dialog"
                   aria-label={t('vybo.settingsMicTitle')}
-                  className="absolute bottom-full mb-2 w-[min(320px,calc(100vw-32px))] rounded-2xl vybe-glass-strong border border-white/18 p-2.5 shadow-2xl z-30 space-y-1.5"
+                  className="absolute bottom-full mb-2 w-[min(320px,calc(100vw-32px))] rounded-2xl vybe-glass-strong border border-white/18 p-2.5 shadow-2xl z-40 space-y-1.5"
                 >
                   <div className="flex items-center justify-between gap-2 px-1.5 pb-1 border-b border-white/10">
                     <span className="text-[11px] font-semibold text-white">
@@ -746,6 +794,145 @@ export function VyboOverlay({
               )}
             </div>
           )}
+
+          {/* Clarification Choices (docked cleanly below input bar so input never shifts) */}
+          <AnimatePresence>
+            {!tutorialActive &&
+              pendingClarification &&
+              pendingClarification.options.length > 0 && (
+                <motion.div
+                  initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                  className="w-full flex flex-wrap items-center justify-center gap-2 pt-2 max-h-[88px] overflow-y-auto vybe-scroll"
+                >
+                  {pendingClarification.options.map((opt, idx) => (
+                    <button
+                      key={opt.id}
+                      type="button"
+                      onClick={() => onSelectClarification(opt, idx)}
+                      className="min-h-[40px] max-w-[230px] px-3 py-1.5 rounded-2xl vybe-glass border border-white/18 hover:border-white/35 hover:bg-white/12 text-left transition-all active:scale-[0.98]"
+                    >
+                      <div className="text-xs font-semibold text-white truncate">
+                        {idx + 1}. {opt.label}
+                      </div>
+                      {opt.subtitle && (
+                        <div className="text-[11px] text-zinc-300 truncate">
+                          {opt.subtitle}
+                        </div>
+                      )}
+                    </button>
+                  ))}
+                </motion.div>
+              )}
+          </AnimatePresence>
+
+          {/* Interactive Tutorial Progress Controls & Simulated Demo Card */}
+          <AnimatePresence>
+            {tutorialActive && (
+              <motion.div
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                data-testid="vybo-tutorial-controls"
+                className="w-full flex flex-col items-center gap-2 px-1"
+              >
+                <div className="w-full flex items-center justify-between gap-2 text-[11px] text-zinc-300 tabular-nums">
+                  <span>{t('vybo.demoModeLabel')}</span>
+                  <span>
+                    {t('vybo.demoStepProgress', {
+                      step: tutorialStep,
+                      total: tutorialTotalSteps,
+                    })}
+                  </span>
+                </div>
+
+                <div className="w-full flex items-center gap-1" aria-hidden="true">
+                  {Array.from({ length: tutorialTotalSteps }).map((_, idx) => {
+                    const activeOrDone = idx + 1 <= tutorialStep;
+                    return (
+                      <div
+                        key={idx}
+                        className="h-1 flex-1 rounded-full transition-colors duration-300"
+                        style={{
+                          backgroundColor: activeOrDone
+                            ? 'var(--vybe-accent-primary)'
+                            : 'rgba(255, 255, 255, 0.16)',
+                          opacity:
+                            idx + 1 === tutorialStep ? 1 : activeOrDone ? 0.65 : 0.45,
+                        }}
+                      />
+                    );
+                  })}
+                </div>
+
+                <div className="w-full flex items-center justify-between gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onSkipTutorial}
+                    data-testid="vybo-tutorial-skip-btn"
+                    className="min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-medium text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                  >
+                    {t('vybo.tutorialSkip')}
+                  </button>
+
+                  <div className="flex items-center gap-1.5">
+                    <button
+                      type="button"
+                      onClick={onPrevTutorialStep}
+                      disabled={tutorialStep <= 1}
+                      data-testid="vybo-tutorial-prev-btn"
+                      className="min-h-[36px] px-2.5 py-1 rounded-xl text-xs font-medium bg-white/[0.07] hover:bg-white/[0.14] text-zinc-200 disabled:opacity-35 disabled:pointer-events-none flex items-center gap-1 transition-colors"
+                    >
+                      <ChevronLeft className="w-3.5 h-3.5" />
+                      <span>{t('vybo.tutorialPrev')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={onNextTutorialStep}
+                      data-testid="vybo-tutorial-next-btn"
+                      className="min-h-[36px] px-3 py-1 rounded-xl text-xs font-semibold vybe-adaptive-accent flex items-center gap-1 transition-transform active:scale-95"
+                    >
+                      <span>
+                        {tutorialStep >= tutorialTotalSteps
+                          ? t('vybo.tutorialDone')
+                          : t('vybo.tutorialNext')}
+                      </span>
+                      {tutorialStep < tutorialTotalSteps && (
+                        <ChevronRight className="w-3.5 h-3.5" />
+                      )}
+                    </button>
+                  </div>
+                </div>
+
+                {/* Sandboxed Simulated Track Confirmation Card (Floating unobtrusively without shifting input/head!) */}
+                <AnimatePresence>
+                  {tutorialDemoCardVisible && (
+                    <motion.div
+                      initial={reducedMotion ? false : { opacity: 0, y: 6, scale: 0.97 }}
+                      animate={{ opacity: 1, y: 0, scale: 1 }}
+                      exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                      transition={{ duration: 0.22 }}
+                      data-testid="vybo-tutorial-demo-card"
+                      className="w-full max-w-[380px] vybe-liquid-glass-card rounded-2xl px-3.5 py-2 flex items-center gap-3 border border-emerald-300/30 mt-0.5 shadow-xl"
+                    >
+                      <div className="w-9 h-9 rounded-xl bg-gradient-to-br from-emerald-400/20 to-white/5 border border-emerald-300/25 flex items-center justify-center shrink-0">
+                        <Disc3 className="w-4.5 h-4.5 text-emerald-200" />
+                      </div>
+                      <div className="min-w-0 flex-1 text-left">
+                        <p className="text-xs font-semibold text-white truncate">
+                          {t('vybo.tutorialDemoCardTrack')}
+                        </p>
+                        <p className="text-[11px] text-emerald-200/85 truncate">
+                          {t('vybo.tutorialDemoCardTag')}
+                        </p>
+                      </div>
+                    </motion.div>
+                  )}
+                </AnimatePresence>
+              </motion.div>
+            )}
+          </AnimatePresence>
         </motion.div>
       </div>
     </div>,

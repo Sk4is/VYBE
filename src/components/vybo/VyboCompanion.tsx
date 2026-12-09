@@ -1,6 +1,7 @@
-import { useCallback, useEffect, useRef, useState } from 'react';
+import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
+import { computeMusicAdaptiveTheme } from '../../services/colorEngine';
 import {
   executeVyboIntent,
   VyboActionContext,
@@ -102,6 +103,11 @@ export function VyboCompanion() {
     vybe.settings.vyboVoiceLang === 'es' || vybe.settings.vyboVoiceLang === 'en'
       ? vybe.settings.vyboVoiceLang
       : language;
+
+  const idleColorRgb = useMemo(
+    () => computeMusicAdaptiveTheme(vybe.activePalette).accentTextRgb,
+    [vybe.activePalette]
+  );
 
   const playSfx = useCallback(
     (cue: VyboSoundCue) => {
@@ -485,6 +491,7 @@ export function VyboCompanion() {
     closeAnimTimerRef.current = window.setTimeout(
       () => {
         setIsOpen(false);
+        setVyboOpenState(false);
         setPhase('open');
         setExpression('idle');
         setPendingClarification(null);
@@ -492,13 +499,14 @@ export function VyboCompanion() {
         setHasActiveResponseLock(false);
         resetTutorialVisuals();
       },
-      reducedMotion ? 30 : 460
+      reducedMotion ? 30 : 440
     );
   }, [
     clearPendingTimers,
     clearTutorialTimers,
     reducedMotion,
     resetTutorialVisuals,
+    setVyboOpenState,
     stopHardwareAndSpeech,
   ]);
 
@@ -508,6 +516,7 @@ export function VyboCompanion() {
     stopHardwareAndSpeech();
     resetTutorialVisuals();
     firstUseAttemptedThisOpenRef.current = false;
+    setVyboOpenState(true);
     setExpression('idle');
     setHasActiveResponseLock(false);
     setPromptText(t('vybo.idlePrompt1'));
@@ -521,7 +530,7 @@ export function VyboCompanion() {
       openPhaseTimerRef.current = window.setTimeout(() => {
         openPhaseTimerRef.current = null;
         setPhase((cur) => (cur === 'entering' ? 'open' : cur));
-      }, 290);
+      }, 370);
     }
   }, [
     clearPendingTimers,
@@ -529,6 +538,7 @@ export function VyboCompanion() {
     playSfx,
     reducedMotion,
     resetTutorialVisuals,
+    setVyboOpenState,
     stopHardwareAndSpeech,
     t,
   ]);
@@ -974,6 +984,7 @@ export function VyboCompanion() {
       phase={phase}
       getLauncherRect={vybe.getVyboLauncherRect}
       expression={expression}
+      idleColorRgb={idleColorRgb}
       promptText={promptText}
       onPromptTypingComplete={handlePromptTypingComplete}
       inputValue={inputValue}
