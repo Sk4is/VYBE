@@ -2,13 +2,16 @@ import crypto from 'node:crypto';
 import { desc, eq, and } from 'drizzle-orm';
 import express, { type Express, type Request, type Response } from 'express';
 import { parseBuffer } from 'music-metadata';
-import { getReqAuthUser, requireAuth } from './auth.ts';
+import { getAuthenticatedUser, getReqAuthUser, requireAuth } from './auth.ts';
+import { getMediaSigningSecretKey } from './crypto.ts';
 import { db, formatSafeDbError, localTracks, type DbLocalTrackRow } from './db.ts';
 import {
+  checkStorageObjectExists,
   deleteStorageObject,
   getStorageDiagnostics,
   getStorageObjectRange,
   putStorageObject,
+  StorageConfigurationError,
 } from './storage.ts';
 
 export const MAX_LOCAL_AUDIO_FILE_BYTES = Math.min(
@@ -166,6 +169,90 @@ function sanitizeSpotifyArtistImageUrl(raw: unknown): string | null {
   }
 }
 
+const MEDIA_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+
+function createLocalMediaToken(params: {
+  trackId: string;
+  userId: string;
+  purpose: 'stream' | 'artwork';
+  ttlMs?: number;
+}): string {
+  const payloadObj = {
+    t: params.trackId,
+    u: params.userId,
+    p: params.purpose,
+    e: Date.now() + (params.ttlMs ?? MEDIA_TOKEN_TTL_MS),
+  };
+  const payloadB64 = Buffer.from(JSON.stringify(payloadObj), 'utf8').toString('base64url');
+  const sigB64 = crypto
+    .createHmac('sha256', getMediaSigningSecretKey())
+    .update(payloadB64, 'utf8')
+    .digest('base64url');
+  return `${payloadB64}.${sigB64}`;
+}
+
+function verifyLocalMediaToken(
+  rawToken: unknown,
+  expected: { trackId: string; purpose: 'stream' | 'artwork' }
+): { userId: string } | null {
+  if (typeof rawToken !== 'string' || !rawToken.includes('.')) return null;
+  const parts = rawToken.split('.');
+  if (parts.length !== 2) return null;
+  const [payloadB64, sigB64] = parts;
+  if (!payloadB64 || !sigB64) return null;
+
+  try {
+    const expectedSig = crypto
+      .createHmac('sha256', getMediaSigningSecretKey())
+      .update(payloadB64, 'utf8')
+      .digest();
+    const providedSig = Buffer.from(sigB64, 'base64url');
+    if (
+      providedSig.length !== expectedSig.length ||
+      !crypto.timingSafeEqual(providedSig, expectedSig)
+    ) {
+      return null;
+    }
+
+    const decoded = JSON.parse(
+      Buffer.from(payloadB64, 'base64url').toString('utf8')
+    ) as { t?: unknown; u?: unknown; p?: unknown; e?: unknown };
+    if (
+      decoded.t !== expected.trackId ||
+      decoded.p !== expected.purpose ||
+      typeof decoded.u !== 'string' ||
+      !decoded.u ||
+      typeof decoded.e !== 'number' ||
+      !Number.isFinite(decoded.e) ||
+      decoded.e < Date.now()
+    ) {
+      return null;
+    }
+    return { userId: decoded.u };
+  } catch {
+    return null;
+  }
+}
+
+async function authorizeLocalMediaRequest(
+  req: Request,
+  track: DbLocalTrackRow,
+  purpose: 'stream' | 'artwork'
+): Promise<'ok' | 'unauthorized' | 'forbidden'> {
+  const cookieUser = await getAuthenticatedUser(req);
+  if (cookieUser) {
+    return cookieUser.id === track.userId ? 'ok' : 'forbidden';
+  }
+  const token = verifyLocalMediaToken(req.query.mt, {
+    trackId: track.id,
+    purpose,
+  });
+  if (token && token.userId === track.userId) {
+    return 'ok';
+  }
+  return 'unauthorized';
+}
+
 export interface SerializedLocalTrack {
   id: string;
   sourceType: 'local';
@@ -185,6 +272,9 @@ export interface SerializedLocalTrack {
   artworkUpdatedAt: number;
   audioUrl: string;
   mediaKind: 'audio';
+  isPlayable: boolean;
+  mediaAvailable: boolean;
+  storageProvider: string;
   fileSizeBytes: number;
   sha256: string;
   originalFilename: string;
@@ -195,9 +285,24 @@ export interface SerializedLocalTrack {
   updatedAt: number;
 }
 
-export function serializeLocalTrackRow(row: DbLocalTrackRow): SerializedLocalTrack {
+export function serializeLocalTrackRow(
+  row: DbLocalTrackRow,
+  mediaAvailable = true
+): SerializedLocalTrack {
   const hasCustomArtwork = Boolean(row.artworkStorageKey);
   const v = Number(row.artworkUpdatedAt || row.updatedAt || 1);
+  const streamToken = createLocalMediaToken({
+    trackId: row.id,
+    userId: row.userId,
+    purpose: 'stream',
+  });
+  const artworkToken = hasCustomArtwork
+    ? createLocalMediaToken({
+        trackId: row.id,
+        userId: row.userId,
+        purpose: 'artwork',
+      })
+    : '';
   return {
     id: row.id,
     sourceType: 'local',
@@ -215,12 +320,15 @@ export function serializeLocalTrackRow(row: DbLocalTrackRow): SerializedLocalTra
     notes: row.notes || '',
     duration: Math.max(0, Number(row.durationSec || 0)),
     artwork: hasCustomArtwork
-      ? `/api/local-tracks/${encodeURIComponent(row.id)}/artwork?v=${v}`
+      ? `/api/local-tracks/${encodeURIComponent(row.id)}/artwork?v=${v}&mt=${encodeURIComponent(artworkToken)}`
       : '',
     hasCustomArtwork,
     artworkUpdatedAt: v,
-    audioUrl: `/api/local-tracks/${encodeURIComponent(row.id)}/stream`,
+    audioUrl: `/api/local-tracks/${encodeURIComponent(row.id)}/stream?mt=${encodeURIComponent(streamToken)}`,
     mediaKind: 'audio',
+    isPlayable: mediaAvailable,
+    mediaAvailable,
+    storageProvider: row.storageProvider || 'local-fs',
     fileSizeBytes: Number(row.fileSizeBytes || 0),
     sha256: row.sha256,
     originalFilename: row.originalFilename,
@@ -250,12 +358,26 @@ export async function listUserLocalTracksWithQuota(userId: string): Promise<{
     usedBytes += Math.max(0, Number(r.fileSizeBytes || 0));
   }
 
+  const diag = getStorageDiagnostics();
+  const tracks = await Promise.all(
+    rows.map(async (r) => {
+      const available =
+        r.storageProvider === 's3'
+          ? diag.configuredS3
+          : await checkStorageObjectExists({
+              provider: r.storageProvider,
+              key: r.storageKey,
+            });
+      return serializeLocalTrackRow(r, available);
+    })
+  );
+
   return {
-    tracks: rows.map(serializeLocalTrackRow),
+    tracks,
     usedBytes,
     quotaBytes: LOCAL_AUDIO_QUOTA_BYTES_PER_USER,
     maxFileBytes: MAX_LOCAL_AUDIO_FILE_BYTES,
-    storage: getStorageDiagnostics(),
+    storage: diag,
   };
 }
 
@@ -339,6 +461,56 @@ export function registerLocalTrackRoutes(
     }
   });
 
+  app.get('/api/local-tracks/:id', requireAuth, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const authUser = getReqAuthUser(req)!;
+    const trackId = String(req.params.id || '').trim();
+    if (!trackId) {
+      res.status(400).json({ error: 'INVALID_ID', message: 'Invalid track ID.' });
+      return;
+    }
+    try {
+      const rows = await db
+        .select()
+        .from(localTracks)
+        .where(eq(localTracks.id, trackId))
+        .limit(1);
+      const row = rows[0];
+      if (!row) {
+        res.status(404).json({ error: 'NOT_FOUND', message: 'Local track not found.' });
+        return;
+      }
+      if (row.userId !== authUser.id) {
+        res.status(403).json({
+          error: 'FORBIDDEN',
+          message: 'Private local audio files belong exclusively to their uploader.',
+        });
+        return;
+      }
+      const diag = getStorageDiagnostics();
+      const available =
+        row.storageProvider === 's3' && !diag.configuredS3
+          ? false
+          : await checkStorageObjectExists({
+              provider: row.storageProvider,
+              key: row.storageKey,
+            });
+      res.json({
+        track: serializeLocalTrackRow(row, available),
+        storage: diag,
+      });
+    } catch (err) {
+      console.error(
+        `[VYBE LocalAudio] GET /api/local-tracks/${trackId} failed:`,
+        formatSafeDbError(err)
+      );
+      res.status(500).json({
+        error: 'DATABASE_ERROR',
+        message: 'Failed to load local track.',
+      });
+    }
+  });
+
   app.post(
     '/api/local-tracks',
     requireAuth,
@@ -355,6 +527,18 @@ export function registerLocalTrackRoutes(
       }
 
       const authUser = getReqAuthUser(req)!;
+      const storageDiag = getStorageDiagnostics();
+      if (!storageDiag.uploadReady) {
+        res.status(503).json({
+          error: 'CLOUD_STORAGE_NOT_CONFIGURED',
+          message: `Permanent cloud audio storage is not configured on this server. Missing environment variables: ${storageDiag.missingS3EnvVars.join(', ')}. Configure an S3-compatible bucket (e.g. Cloudflare R2, Backblaze B2, AWS S3, or Supabase Storage S3) before uploading persistent MP3 files.`,
+          missingEnvVars: storageDiag.missingS3EnvVars,
+          optionalEnvVars: storageDiag.optionalS3EnvVars,
+          storage: storageDiag,
+        });
+        return;
+      }
+
       const buf = req.body;
       if (!Buffer.isBuffer(buf) || buf.length === 0) {
         res.status(400).json({
@@ -402,17 +586,57 @@ export function registerLocalTrackRoutes(
         return;
       }
 
-      // Enforce per-user quota
+      const replaceTrackId = sanitizeString(req.header('x-replace-track-id'), 160);
+
       try {
         const existingRows = await db
-          .select({ fileSizeBytes: localTracks.fileSizeBytes })
+          .select()
           .from(localTracks)
           .where(eq(localTracks.userId, authUser.id));
 
-        const currentUsed = existingRows.reduce(
-          (sum, r) => sum + Math.max(0, Number(r.fileSizeBytes || 0)),
-          0
-        );
+        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
+
+        const replaceTarget = replaceTrackId
+          ? existingRows.find((r) => r.id === replaceTrackId) || null
+          : null;
+        if (replaceTrackId && !replaceTarget) {
+          res.status(404).json({
+            error: 'NOT_FOUND',
+            message: 'Target track to restore was not found in your account.',
+          });
+          return;
+        }
+
+        const currentUsed = existingRows.reduce((sum, r) => {
+          if (replaceTarget && r.id === replaceTarget.id) return sum;
+          return sum + Math.max(0, Number(r.fileSizeBytes || 0));
+        }, 0);
+
+        // Deduplicate identical uploads unless restoring a broken track or explicit replace
+        const duplicateRow = !replaceTarget
+          ? existingRows.find((r) => r.sha256 === sha256)
+          : undefined;
+        if (duplicateRow) {
+          const dupBinaryPresent = await checkStorageObjectExists({
+            provider: duplicateRow.storageProvider,
+            key: duplicateRow.storageKey,
+          });
+          if (dupBinaryPresent) {
+            res.status(200).json({
+              duplicate: true,
+              track: serializeLocalTrackRow(duplicateRow, true),
+              usedBytes: existingRows.reduce(
+                (sum, r) => sum + Math.max(0, Number(r.fileSizeBytes || 0)),
+                0
+              ),
+              quotaBytes: LOCAL_AUDIO_QUOTA_BYTES_PER_USER,
+              maxFileBytes: MAX_LOCAL_AUDIO_FILE_BYTES,
+              storage: getStorageDiagnostics(),
+            });
+            return;
+          }
+        }
+
         if (currentUsed + buf.length > LOCAL_AUDIO_QUOTA_BYTES_PER_USER) {
           res.status(413).json({
             error: 'QUOTA_EXCEEDED',
@@ -498,10 +722,12 @@ export function registerLocalTrackRoutes(
         const albumTitle = parsedAlbum || 'Personal Library';
         const genre = parsedGenre || 'Personal Audio';
 
-        const trackId = `local-trk-${crypto.randomUUID()}`;
-        const sha256 = crypto.createHash('sha256').update(buf).digest('hex');
-        const audioKey = `users/${authUser.id}/tracks/${trackId}/audio.mp3`;
+        const repairRow = replaceTarget || duplicateRow || null;
+        const trackId = repairRow ? repairRow.id : `local-trk-${crypto.randomUUID()}`;
         const now = Date.now();
+        const audioKey = repairRow
+          ? `users/${authUser.id}/tracks/${trackId}/audio-${now}.mp3`
+          : `users/${authUser.id}/tracks/${trackId}/audio.mp3`;
 
         const storedAudio = await putStorageObject({
           key: audioKey,
@@ -510,7 +736,7 @@ export function registerLocalTrackRoutes(
         });
 
         let storedArtwork: { provider: string; key: string; mime: string } | null = null;
-        if (embeddedPicture) {
+        if (embeddedPicture && (!repairRow || !repairRow.artworkStorageKey)) {
           try {
             const extArt =
               embeddedPicture.mime === 'image/png'
@@ -531,6 +757,62 @@ export function registerLocalTrackRoutes(
             };
           } catch {
             storedArtwork = null;
+          }
+        }
+
+        if (repairRow) {
+          try {
+            const [updated] = await db
+              .update(localTracks)
+              .set({
+                storageProvider: storedAudio.provider,
+                storageKey: storedAudio.key,
+                audioMimeType: 'audio/mpeg',
+                fileSizeBytes: buf.length,
+                sha256,
+                originalFilename,
+                durationSec: parsedDuration || repairRow.durationSec,
+                ...(storedArtwork
+                  ? {
+                      artworkStorageProvider: storedArtwork.provider,
+                      artworkStorageKey: storedArtwork.key,
+                      artworkMimeType: storedArtwork.mime,
+                      artworkUpdatedAt: now,
+                    }
+                  : {}),
+                updatedAt: now,
+              })
+              .where(and(eq(localTracks.id, repairRow.id), eq(localTracks.userId, authUser.id)))
+              .returning();
+
+            if (
+              repairRow.storageKey &&
+              (repairRow.storageKey !== storedAudio.key ||
+                repairRow.storageProvider !== storedAudio.provider)
+            ) {
+              void deleteStorageObject({
+                provider: repairRow.storageProvider,
+                key: repairRow.storageKey,
+              });
+            }
+
+            res.status(200).json({
+              repaired: true,
+              track: serializeLocalTrackRow(updated, true),
+              usedBytes: currentUsed + buf.length,
+              quotaBytes: LOCAL_AUDIO_QUOTA_BYTES_PER_USER,
+              maxFileBytes: MAX_LOCAL_AUDIO_FILE_BYTES,
+              storage: getStorageDiagnostics(),
+            });
+            return;
+          } catch (dbErr) {
+            await Promise.allSettled([
+              deleteStorageObject({ provider: storedAudio.provider, key: storedAudio.key }),
+              storedArtwork
+                ? deleteStorageObject({ provider: storedArtwork.provider, key: storedArtwork.key })
+                : Promise.resolve(),
+            ]);
+            throw dbErr;
           }
         }
 
@@ -567,9 +849,10 @@ export function registerLocalTrackRoutes(
             .returning();
 
           res.status(201).json({
-            track: serializeLocalTrackRow(inserted),
+            track: serializeLocalTrackRow(inserted, true),
             usedBytes: currentUsed + buf.length,
             quotaBytes: LOCAL_AUDIO_QUOTA_BYTES_PER_USER,
+            maxFileBytes: MAX_LOCAL_AUDIO_FILE_BYTES,
             storage: getStorageDiagnostics(),
           });
         } catch (dbErr) {
@@ -589,6 +872,15 @@ export function registerLocalTrackRoutes(
           throw dbErr;
         }
       } catch (err) {
+        if (err instanceof StorageConfigurationError) {
+          res.status(503).json({
+            error: err.code,
+            message: err.message,
+            missingEnvVars: err.missingEnvVars,
+            storage: getStorageDiagnostics(),
+          });
+          return;
+        }
         console.error(
           `[VYBE LocalAudio] POST /api/local-tracks failed for user=${authUser.id}:`,
           formatSafeDbError(err)
@@ -741,7 +1033,15 @@ export function registerLocalTrackRoutes(
           .where(and(eq(localTracks.id, trackId), eq(localTracks.userId, authUser.id)))
           .returning();
 
-        res.json({ track: serializeLocalTrackRow(updated) });
+        const diag = getStorageDiagnostics();
+        const available =
+          updated.storageProvider === 's3'
+            ? diag.configuredS3
+            : await checkStorageObjectExists({
+                provider: updated.storageProvider,
+                key: updated.storageKey,
+              });
+        res.json({ track: serializeLocalTrackRow(updated, available) });
       } catch (err) {
         console.error(
           `[VYBE LocalAudio] PATCH /api/local-tracks/${trackId} failed:`,
@@ -771,6 +1071,17 @@ export function registerLocalTrackRoutes(
       }
 
       const authUser = getReqAuthUser(req)!;
+      const storageDiag = getStorageDiagnostics();
+      if (!storageDiag.uploadReady) {
+        res.status(503).json({
+          error: 'CLOUD_STORAGE_NOT_CONFIGURED',
+          message: `Permanent cloud storage is not configured on this server. Missing environment variables: ${storageDiag.missingS3EnvVars.join(', ')}.`,
+          missingEnvVars: storageDiag.missingS3EnvVars,
+          storage: storageDiag,
+        });
+        return;
+      }
+
       const trackId = String(req.params.id || '').trim();
       const buf = req.body;
       if (!Buffer.isBuffer(buf) || buf.length === 0) {
@@ -850,8 +1161,24 @@ export function registerLocalTrackRoutes(
           });
         }
 
-        res.json({ track: serializeLocalTrackRow(updated) });
+        const available =
+          updated.storageProvider === 's3'
+            ? storageDiag.configuredS3
+            : await checkStorageObjectExists({
+                provider: updated.storageProvider,
+                key: updated.storageKey,
+              });
+        res.json({ track: serializeLocalTrackRow(updated, available) });
       } catch (err) {
+        if (err instanceof StorageConfigurationError) {
+          res.status(503).json({
+            error: err.code,
+            message: err.message,
+            missingEnvVars: err.missingEnvVars,
+            storage: getStorageDiagnostics(),
+          });
+          return;
+        }
         console.error(
           `[VYBE LocalAudio] PUT /api/local-tracks/${trackId}/artwork failed:`,
           formatSafeDbError(err)
@@ -914,7 +1241,15 @@ export function registerLocalTrackRoutes(
           });
         }
 
-        res.json({ track: serializeLocalTrackRow(updated) });
+        const diag = getStorageDiagnostics();
+        const available =
+          updated.storageProvider === 's3'
+            ? diag.configuredS3
+            : await checkStorageObjectExists({
+                provider: updated.storageProvider,
+                key: updated.storageKey,
+              });
+        res.json({ track: serializeLocalTrackRow(updated, available) });
       } catch (err) {
         console.error(
           `[VYBE LocalAudio] DELETE /api/local-tracks/${trackId}/artwork failed:`,
@@ -928,93 +1263,114 @@ export function registerLocalTrackRoutes(
     }
   );
 
-  app.get(
-    '/api/local-tracks/:id/stream',
-    requireAuth,
-    async (req: Request, res: Response) => {
-      const authUser = getReqAuthUser(req)!;
-      const trackId = String(req.params.id || '').trim();
-      try {
-        const rows = await db
-          .select()
-          .from(localTracks)
-          .where(eq(localTracks.id, trackId))
-          .limit(1);
-        const track = rows[0];
-        if (!track) {
-          res.status(404).end();
-          return;
-        }
-        if (track.userId !== authUser.id) {
-          res.status(403).json({
-            error: 'FORBIDDEN',
-            message: 'Private local audio files belong exclusively to their uploader.',
-          });
-          return;
-        }
+  const handleStreamRequest = async (req: Request, res: Response) => {
+    const trackId = String(req.params.id || '').trim();
+    try {
+      const rows = await db
+        .select()
+        .from(localTracks)
+        .where(eq(localTracks.id, trackId))
+        .limit(1);
+      const track = rows[0];
+      if (!track) {
+        res.status(404).end();
+        return;
+      }
 
-        const readRes = await getStorageObjectRange({
-          provider: track.storageProvider,
-          key: track.storageKey,
-          knownTotalBytes: track.fileSizeBytes,
-          rangeHeader: req.headers.range,
+      const authOutcome = await authorizeLocalMediaRequest(req, track, 'stream');
+      if (authOutcome === 'unauthorized') {
+        res.status(401).json({
+          error: 'UNAUTHENTICATED',
+          message: 'Authentication required to stream private local audio.',
         });
-
-        if (readRes === 'not-found') {
-          res.status(404).json({
-            error: 'MEDIA_MISSING',
-            message: 'Audio file is unavailable in storage.',
-          });
-          return;
-        }
-        if (readRes === 'unsatisfiable') {
-          res.setHeader('Content-Range', `bytes */${track.fileSizeBytes}`);
-          res.status(416).end();
-          return;
-        }
-
-        const contentLen = Math.max(0, readRes.end - readRes.start + 1);
-        res.setHeader('Content-Type', track.audioMimeType || 'audio/mpeg');
-        res.setHeader('Accept-Ranges', 'bytes');
-        res.setHeader('X-Content-Type-Options', 'nosniff');
-        res.setHeader('Cache-Control', 'private, no-store');
-        res.setHeader('Content-Length', String(contentLen));
-
-        if (readRes.isPartial) {
-          res.setHeader(
-            'Content-Range',
-            `bytes ${readRes.start}-${readRes.end}/${readRes.totalBytes}`
-          );
-          res.status(206);
-        } else {
-          res.status(200);
-        }
-
-        readRes.stream.on('error', () => {
-          if (!res.headersSent) res.status(500);
-          res.end();
+        return;
+      }
+      if (authOutcome === 'forbidden') {
+        res.status(403).json({
+          error: 'FORBIDDEN',
+          message: 'Private local audio files belong exclusively to their uploader.',
         });
-        req.on('close', () => {
-          readRes.stream.destroy();
+        return;
+      }
+
+      const readRes = await getStorageObjectRange({
+        provider: track.storageProvider,
+        key: track.storageKey,
+        knownTotalBytes: track.fileSizeBytes,
+        rangeHeader: req.headers.range,
+      });
+
+      if (readRes === 'not-found') {
+        res.status(404).json({
+          error: 'MEDIA_MISSING',
+          message: 'Audio file is unavailable in storage.',
         });
-        readRes.stream.pipe(res);
-      } catch (err) {
-        console.error(
-          `[VYBE LocalAudio] GET /api/local-tracks/${trackId}/stream failed:`,
-          formatSafeDbError(err)
+        return;
+      }
+      if (readRes === 'unsatisfiable') {
+        res.setHeader('Content-Range', `bytes */${track.fileSizeBytes}`);
+        res.status(416).end();
+        return;
+      }
+
+      const contentLen = Math.max(0, readRes.end - readRes.start + 1);
+      res.setHeader('Content-Type', track.audioMimeType || 'audio/mpeg');
+      res.setHeader('Accept-Ranges', 'bytes');
+      res.setHeader('X-Content-Type-Options', 'nosniff');
+      res.setHeader('Cache-Control', 'private, no-store');
+      res.setHeader('Content-Length', String(contentLen));
+
+      if (readRes.isPartial) {
+        res.setHeader(
+          'Content-Range',
+          `bytes ${readRes.start}-${readRes.end}/${readRes.totalBytes}`
         );
+        res.status(206);
+      } else {
+        res.status(200);
+      }
+
+      if (req.method === 'HEAD') {
+        readRes.stream.destroy();
+        res.end();
+        return;
+      }
+
+      readRes.stream.on('error', () => {
+        if (!res.headersSent) res.status(500);
+        res.end();
+      });
+      req.on('close', () => {
+        readRes.stream.destroy();
+      });
+      readRes.stream.pipe(res);
+    } catch (err) {
+      if (err instanceof StorageConfigurationError) {
         if (!res.headersSent) {
-          res.status(500).end();
+          res.status(503).json({
+            error: err.code,
+            message: err.message,
+            missingEnvVars: err.missingEnvVars,
+          });
         }
+        return;
+      }
+      console.error(
+        `[VYBE LocalAudio] ${req.method} /api/local-tracks/${trackId}/stream failed:`,
+        formatSafeDbError(err)
+      );
+      if (!res.headersSent) {
+        res.status(500).end();
       }
     }
-  );
+  };
+
+  app.head('/api/local-tracks/:id/stream', handleStreamRequest);
+  app.get('/api/local-tracks/:id/stream', handleStreamRequest);
 
   app.get(
     '/api/local-tracks/:id/artwork',
-    requireAuth,
     async (req: Request, res: Response) => {
-      const authUser = getReqAuthUser(req)!;
       const trackId = String(req.params.id || '').trim();
       try {
         const rows = await db
@@ -1027,7 +1383,16 @@ export function registerLocalTrackRoutes(
           res.status(404).end();
           return;
         }
-        if (track.userId !== authUser.id) {
+
+        const authOutcome = await authorizeLocalMediaRequest(req, track, 'artwork');
+        if (authOutcome === 'unauthorized') {
+          res.status(401).json({
+            error: 'UNAUTHENTICATED',
+            message: 'Authentication required to view private local artwork.',
+          });
+          return;
+        }
+        if (authOutcome === 'forbidden') {
           res.status(403).json({
             error: 'FORBIDDEN',
             message: 'Private track artwork belongs exclusively to its uploader.',
@@ -1056,6 +1421,9 @@ export function registerLocalTrackRoutes(
         readRes.stream.on('error', () => {
           if (!res.headersSent) res.status(500);
           res.end();
+        });
+        req.on('close', () => {
+          readRes.stream.destroy();
         });
         readRes.stream.pipe(res);
       } catch {

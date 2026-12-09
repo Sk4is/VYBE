@@ -233,6 +233,8 @@ export interface Track {
   artworkUpdatedAt?: number;
   fileSizeBytes?: number;
   originalFilename?: string;
+  mediaAvailable?: boolean;
+  storageProvider?: 's3' | 'local-fs' | string;
   spotifyArtistId?: string | null;
   spotifyArtistName?: string | null;
   spotifyArtistImageUrl?: string | null;
@@ -243,6 +245,10 @@ export interface Track {
 export interface LocalStorageDiagnostics {
   provider: 's3' | 'local-fs';
   persistent: boolean;
+  uploadReady?: boolean;
+  ephemeralFallbackBlocked?: boolean;
+  missingS3EnvVars?: string[];
+  optionalS3EnvVars?: string[];
   rootDir?: string | null;
   bucket?: string | null;
 }

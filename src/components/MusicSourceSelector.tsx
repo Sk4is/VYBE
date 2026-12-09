@@ -59,7 +59,7 @@ export function MusicSourceSelector() {
         <input
           ref={fileInputRef}
           type="file"
-          accept="audio/*,video/*"
+          accept="audio/mpeg,.mp3,audio/*,video/*"
           className="hidden"
           onChange={(e) => {
             const file = e.target.files?.[0];
@@ -157,20 +157,26 @@ export function MusicSourceSelector() {
             <p className="text-[10px] uppercase tracking-wider text-zinc-400 px-1">
               {t('sources.uploadedLocal')}
             </p>
-            {localAudioTracks.map((tr) => (
-              <button
-                key={tr.id}
-                type="button"
-                onClick={() => playTrack(tr.id, undefined, tr)}
-                className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs truncate transition-colors ${
-                  currentTrack?.id === tr.id
-                    ? 'bg-white/20 text-white'
-                    : 'text-zinc-300 hover:bg-white/10'
-                }`}
-              >
-                {tr.title}
-              </button>
-            ))}
+            {localAudioTracks.map((tr) => {
+              const unavailable =
+                tr.isPlayable === false || tr.mediaAvailable === false;
+              return (
+                <button
+                  key={tr.id}
+                  type="button"
+                  onClick={() => playTrack(tr.id, undefined, tr)}
+                  className={`w-full text-left px-2.5 py-1.5 rounded-xl text-xs truncate transition-colors ${
+                    unavailable
+                      ? 'text-amber-200/75 hover:bg-amber-500/10'
+                      : currentTrack?.id === tr.id
+                        ? 'bg-white/20 text-white'
+                        : 'text-zinc-300 hover:bg-white/10'
+                  }`}
+                >
+                  {tr.title}
+                </button>
+              );
+            })}
           </div>
         )}
       </div>

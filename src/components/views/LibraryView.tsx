@@ -34,6 +34,7 @@ import {
   SpotifyPlaylistSummary,
   Track,
 } from '../../types/music';
+import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
 import { PlaylistArtwork } from '../PlaylistArtwork';
 import { PlaylistEditorModal } from '../PlaylistEditorModal';
@@ -120,18 +121,77 @@ export function LibraryView() {
   const [dragOverLocal, setDragOverLocal] = useState(false);
   const [spotifyTipOpen, setSpotifyTipOpen] = useState(false);
   const [confirmDeleteLocalId, setConfirmDeleteLocalId] = useState<string | null>(null);
+  const [repairTargetTrackId, setRepairTargetTrackId] = useState<string | null>(null);
   const [uploadQueue, setUploadQueue] = useState<
     Array<{
       uid: string;
       name: string;
+      file?: File;
+      replaceTrackId?: string;
       pct: number;
-      status: 'uploading' | 'done' | 'error';
+      status: 'uploading' | 'done' | 'duplicate' | 'repaired' | 'error';
       error?: string;
       abortCtrl?: AbortController;
     }>
   >([]);
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
+  const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const spAuthenticated = Boolean(spotifyStatus?.authenticated);
+
+  const enqueueAudioUpload = async (
+    af: File,
+    replaceTrackId?: string,
+    reuseUid?: string
+  ) => {
+    const uid = reuseUid || `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+    const abortCtrl = new AbortController();
+    setUploadQueue((prev) => {
+      const entry = {
+        uid,
+        name: af.name,
+        file: af,
+        replaceTrackId,
+        pct: 0,
+        status: 'uploading' as const,
+        abortCtrl,
+      };
+      if (reuseUid && prev.some((x) => x.uid === reuseUid)) {
+        return prev.map((x) => (x.uid === reuseUid ? entry : x));
+      }
+      return [entry, ...prev];
+    });
+
+    const res = await uploadLocalAudioTrack(
+      af,
+      (pct) => {
+        setUploadQueue((prev) =>
+          prev.map((item) => (item.uid === uid ? { ...item, pct } : item))
+        );
+      },
+      abortCtrl.signal,
+      replaceTrackId ? { replaceTrackId } : undefined
+    );
+
+    setUploadQueue((prev) =>
+      prev.map((item) =>
+        item.uid === uid
+          ? {
+              ...item,
+              pct: res.ok ? 100 : item.pct,
+              status: res.ok
+                ? res.repaired
+                  ? 'repaired'
+                  : res.duplicate
+                    ? 'duplicate'
+                    : 'done'
+                : 'error',
+              error: res.error,
+              abortCtrl: undefined,
+            }
+          : item
+      )
+    );
+  };
 
   const handleSelectedLocalFiles = async (files: FileList | File[]) => {
     const arr = Array.from(files || []);
@@ -155,36 +215,7 @@ export function LibraryView() {
     }
 
     for (const af of audioFiles) {
-      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
-      const abortCtrl = new AbortController();
-      setUploadQueue((prev) => [
-        { uid, name: af.name, pct: 0, status: 'uploading', abortCtrl },
-        ...prev,
-      ]);
-
-      const res = await uploadLocalAudioTrack(
-        af,
-        (pct) => {
-          setUploadQueue((prev) =>
-            prev.map((item) => (item.uid === uid ? { ...item, pct } : item))
-          );
-        },
-        abortCtrl.signal
-      );
-
-      setUploadQueue((prev) =>
-        prev.map((item) =>
-          item.uid === uid
-            ? {
-                ...item,
-                pct: res.ok ? 100 : item.pct,
-                status: res.ok ? 'done' : 'error',
-                error: res.error,
-                abortCtrl: undefined,
-              }
-            : item
-        )
-      );
+      await enqueueAudioUpload(af);
     }
   };
 
@@ -928,6 +959,21 @@ export function LibraryView() {
                   />
                 </button>
                 <input
+                  ref={replaceFileInputRef}
+                  type="file"
+                  accept="audio/mpeg,.mp3,audio/*"
+                  className="hidden"
+                  onChange={(e) => {
+                    const file = e.target.files?.[0];
+                    const targetId = repairTargetTrackId;
+                    setRepairTargetTrackId(null);
+                    e.target.value = '';
+                    if (file && targetId) {
+                      void enqueueAudioUpload(file, targetId);
+                    }
+                  }}
+                />
+                <input
                   ref={localFileInputRef}
                   type="file"
                   multiple
@@ -984,14 +1030,40 @@ export function LibraryView() {
                 />
               </div>
               {localLibraryQuota.storage && (
-                <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
-                  <Info className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
-                  <span>
-                    {localLibraryQuota.storage.persistent
-                      ? t('localLib.storagePersistentNotice')
-                      : t('localLib.storageEphemeralNotice')}
-                  </span>
-                </p>
+                localLibraryQuota.storage.ephemeralFallbackBlocked ||
+                localLibraryQuota.storage.uploadReady === false ? (
+                  <div className="rounded-xl bg-amber-500/12 border border-amber-400/30 px-3 py-2.5 space-y-1 text-[11px] text-amber-100">
+                    <div className="flex items-center gap-1.5 font-semibold text-amber-200">
+                      <AlertTriangle className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('localLib.storageBlockedTitle')}</span>
+                    </div>
+                    <p className="text-amber-100/85 leading-relaxed">
+                      {t('localLib.storageBlockedBody', {
+                        vars:
+                          localLibraryQuota.storage.missingS3EnvVars?.join(', ') ||
+                          'VYBE_STORAGE_BUCKET, VYBE_STORAGE_ACCESS_KEY_ID, VYBE_STORAGE_SECRET_ACCESS_KEY',
+                        optional:
+                          localLibraryQuota.storage.optionalS3EnvVars?.join(', ') ||
+                          'VYBE_STORAGE_ENDPOINT, VYBE_STORAGE_REGION, VYBE_STORAGE_FORCE_PATH_STYLE',
+                      })}
+                    </p>
+                  </div>
+                ) : (
+                  <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                    <Info className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
+                    <span>
+                      {localLibraryQuota.storage.persistent
+                        ? t('localLib.storagePersistentNotice', {
+                            target:
+                              localLibraryQuota.storage.bucket || 'S3 Object Storage',
+                          })
+                        : t('localLib.storageEphemeralNotice', {
+                            target:
+                              localLibraryQuota.storage.rootDir || '.vybe-storage',
+                          })}
+                    </span>
+                  </p>
+                )
               )}
             </div>
 
@@ -1060,16 +1132,42 @@ export function LibraryView() {
                             </button>
                           </>
                         )}
-                        {item.status === 'done' && (
+                        {(item.status === 'done' ||
+                          item.status === 'duplicate' ||
+                          item.status === 'repaired') && (
                           <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
                             <CheckCircle2 className="w-3.5 h-3.5" />
-                            <span>{t('localLib.uploadDone')}</span>
+                            <span>
+                              {item.status === 'repaired'
+                                ? t('localLib.uploadRepaired')
+                                : item.status === 'duplicate'
+                                  ? t('localLib.uploadDuplicate')
+                                  : t('localLib.uploadDone')}
+                            </span>
                           </span>
                         )}
                         {item.status === 'error' && (
-                          <span className="text-[11px] text-rose-300">
-                            {item.error || t('localLib.uploadFailed')}
-                          </span>
+                          <div className="flex items-center gap-2">
+                            <span className="text-[11px] text-rose-300 text-right">
+                              {item.error || t('localLib.uploadFailed')}
+                            </span>
+                            {item.file && (
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void enqueueAudioUpload(
+                                    item.file!,
+                                    item.replaceTrackId,
+                                    item.uid
+                                  )
+                                }
+                                className="inline-flex items-center gap-1 text-[11px] text-white bg-white/12 hover:bg-white/20 px-2 py-0.5 rounded"
+                              >
+                                <RefreshCw className="w-3 h-3" />
+                                <span>{t('common.retry')}</span>
+                              </button>
+                            )}
+                          </div>
                         )}
                         {item.status !== 'uploading' && (
                           <button
@@ -1119,6 +1217,9 @@ export function LibraryView() {
                   const isActive = currentTrack?.id === tr.id;
                   const liked = isFavoriteTrack(tr.id);
                   const isServerPersistent = tr.id.startsWith('local-trk-');
+                  const mediaMissing =
+                    isServerPersistent &&
+                    (tr.isPlayable === false || tr.mediaAvailable === false);
                   const confirmingDel = confirmDeleteLocalId === tr.id;
 
                   return (
@@ -1130,9 +1231,11 @@ export function LibraryView() {
                           : playTrackList(localAudioTracks, idx, false, 'Local Audio')
                       }
                       className={`group flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl cursor-pointer transition-colors border ${
-                        isActive
-                          ? 'vybe-adaptive-subtle'
-                          : 'vybe-glass-subtle border-white/10 hover:bg-white/[0.08]'
+                        mediaMissing
+                          ? 'bg-amber-500/8 border-amber-400/25 hover:bg-amber-500/12'
+                          : isActive
+                            ? 'vybe-adaptive-subtle'
+                            : 'vybe-glass-subtle border-white/10 hover:bg-white/[0.08]'
                       }`}
                     >
                       <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1153,7 +1256,9 @@ export function LibraryView() {
                                 : 'opacity-0 group-hover:opacity-100'
                             }`}
                           >
-                            {isActive && isPlaying ? (
+                            {mediaMissing ? (
+                              <AlertTriangle className="w-4 h-4 text-amber-300" />
+                            ) : isActive && isPlaying ? (
                               <Pause className="w-4 h-4 text-white fill-white" />
                             ) : (
                               <Play className="w-4 h-4 text-white fill-white ml-0.5" />
@@ -1162,10 +1267,16 @@ export function LibraryView() {
                         </div>
 
                         <div className="min-w-0 flex-1 space-y-0.5">
-                          <div className="flex items-center gap-2 min-w-0">
+                          <div className="flex flex-wrap items-center gap-2 min-w-0">
                             <p className="text-xs sm:text-sm font-semibold text-white truncate">
                               {tr.title}
                             </p>
+                            {mediaMissing && (
+                              <span className="inline-flex items-center gap-1 px-2 py-0.5 rounded-md bg-amber-500/20 border border-amber-400/30 text-[10px] font-medium text-amber-200 shrink-0">
+                                <AlertTriangle className="w-2.5 h-2.5" />
+                                <span>{t('localLib.mediaMissingBadge')}</span>
+                              </span>
+                            )}
                             {tr.spotifyArtistId && tr.spotifyArtistName && (
                               <button
                                 type="button"
@@ -1201,6 +1312,22 @@ export function LibraryView() {
                         className="flex items-center gap-1 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        {mediaMissing && (
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setRepairTargetTrackId(tr.id);
+                              replaceFileInputRef.current?.click();
+                            }}
+                            className="min-h-[34px] px-2.5 rounded-lg bg-amber-500/25 hover:bg-amber-500/35 border border-amber-400/35 text-[11px] font-semibold text-amber-100 flex items-center gap-1.5 whitespace-nowrap"
+                          >
+                            <Upload className="w-3 h-3" />
+                            <span>{t('localLib.reuploadMp3Btn')}</span>
+                          </button>
+                        )}
+
+                        <AddToPlaylistButton trackId={tr.id} trackObj={tr} compact />
+
                         <button
                           type="button"
                           onClick={() => toggleFavoriteTrack(tr.id, tr)}

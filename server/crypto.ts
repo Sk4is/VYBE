@@ -123,6 +123,18 @@ function getEncryptionKey(): Buffer {
     .digest();
 }
 
+export function getMediaSigningSecretKey(): Buffer {
+  const secret =
+    resolveConfiguredEnvSecret() ||
+    cachedFallbackSecret ||
+    readLegacyFileSecretIfPresent() ||
+    'vybe-uninitialized-fallback';
+  return crypto
+    .createHash('sha256')
+    .update(`vybe-local-media-url-signing-v1:${secret}`)
+    .digest();
+}
+
 export function isEncryptedToken(value: string | null | undefined): boolean {
   return typeof value === 'string' && value.startsWith(TOKEN_PREFIX);
 }

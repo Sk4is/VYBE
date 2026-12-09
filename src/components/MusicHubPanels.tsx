@@ -493,7 +493,7 @@ export function MusicHubPanels() {
       <input
         ref={localInputRef}
         type="file"
-        accept="audio/*,video/*"
+        accept="audio/mpeg,.mp3,audio/*,video/*"
         className="hidden"
         onChange={(e) => {
           const file = e.target.files?.[0];

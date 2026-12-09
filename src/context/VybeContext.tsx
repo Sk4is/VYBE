@@ -1465,8 +1465,17 @@ interface VybeContextValue {
   uploadLocalAudioTrack: (
     file: File,
     onProgress?: (pct: number) => void,
-    abortSignal?: AbortSignal
-  ) => Promise<{ ok: boolean; track?: Track; error?: string }>;
+    abortSignal?: AbortSignal,
+    options?: { replaceTrackId?: string }
+  ) => Promise<{
+    ok: boolean;
+    track?: Track;
+    duplicate?: boolean;
+    repaired?: boolean;
+    errorCode?: string;
+    missingEnvVars?: string[];
+    error?: string;
+  }>;
   updateLocalTrackMetadata: (
     trackId: string,
     patch: {
@@ -2143,6 +2152,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     useState<boolean>(false);
   const loadedLocalTrackIdRef = useRef<string | null>(null);
   const shouldAutoPlayLocalRef = useRef<boolean>(false);
+  const refreshLocalTracksRef = useRef<(() => Promise<Track[]>) | null>(null);
 
   // Spotify Web Playback + 30s Preview Audio refs
   const previewAudioRef = useRef<HTMLAudioElement | null>(null);
@@ -3522,6 +3532,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             }
           : null;
 
+      const toPlayableServerLocal = (lt: Track): Track => ({
+        ...lt,
+        isPlayable: lt.isPlayable !== false && lt.mediaAvailable !== false,
+      });
+
       let hydratedServerLocalTracks: Track[] = [];
       try {
         const localRes = await fetch('/api/local-tracks', {
@@ -3531,9 +3546,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (localRes.ok) {
           const localData = (await localRes.json()) as LocalTracksLibraryResponse;
           if (Array.isArray(localData.tracks)) {
-            hydratedServerLocalTracks = localData.tracks;
-            for (const lt of localData.tracks) {
-              liveRegisteredTracksRef.current.set(lt.id, { ...lt, isPlayable: true });
+            hydratedServerLocalTracks = localData.tracks.map(toPlayableServerLocal);
+            for (const lt of hydratedServerLocalTracks) {
+              liveRegisteredTracksRef.current.set(lt.id, lt);
             }
           }
           setLocalLibraryQuota({
@@ -3548,12 +3563,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
 
       if (seq !== hydrationSeqRef.current) return;
-      setServerLocalTracks(
-        hydratedServerLocalTracks.map((lt) => ({ ...lt, isPlayable: true }))
-      );
+      setServerLocalTracks(hydratedServerLocalTracks);
 
       const serverLocalById = new Map(
-        hydratedServerLocalTracks.map((lt) => [lt.id, { ...lt, isPlayable: true }])
+        hydratedServerLocalTracks.map((lt) => [lt.id, lt])
       );
 
       // Mark restored local tracks that lost ephemeral blob URLs as unavailable (without deleting them!)
@@ -3572,7 +3585,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (tr.videoUrl?.startsWith('blob:')) delete tr.videoUrl;
         if (tr.artwork?.startsWith('blob:')) tr.artwork = '';
         if (tr.officialArtwork?.startsWith('blob:')) tr.officialArtwork = null;
-        if (tr.sourceType === 'local' && !tr.audioUrl && !tr.videoUrl) {
+        if (
+          tr.sourceType === 'local' &&
+          (tr.id.startsWith('local-trk-') || (!tr.audioUrl && !tr.videoUrl))
+        ) {
           tr.isPlayable = false;
         }
         hydratedTrackCache[id] = tr;
@@ -3580,7 +3596,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
       for (const lt of hydratedServerLocalTracks) {
         if (!hydratedTrackCache[lt.id]) {
-          hydratedTrackCache[lt.id] = { ...lt, isPlayable: true };
+          hydratedTrackCache[lt.id] = lt;
         }
       }
 
@@ -6795,10 +6811,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (currentTrack.videoUrl) {
       if (!audio.paused) audio.pause();
       if (loadedLocalTrackIdRef.current !== currentTrack.id) {
-        loadedLocalTrackIdRef.current = currentTrack.id;
         setCurrentTime(pendingResumeSec);
         setDuration(currentTrack.duration || 0);
         if (videoEl) {
+          loadedLocalTrackIdRef.current = currentTrack.id;
           videoEl.src = currentTrack.videoUrl;
           videoEl.load();
           if (shouldAutoPlayLocalRef.current) {
@@ -6808,6 +6824,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               .then(() => setIsPlaying(true))
               .catch(() => setIsPlaying(false));
           }
+        } else {
+          loadedLocalTrackIdRef.current = null;
         }
       }
       return;
@@ -6818,12 +6836,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
 
     if (loadedLocalTrackIdRef.current !== currentTrack.id) {
-      loadedLocalTrackIdRef.current = currentTrack.id;
       const url = currentTrack.audioUrl || null;
       setCurrentTime(pendingResumeSec);
       setDuration(currentTrack.duration || 0);
 
-      if (url) {
+      if (url && currentTrack.isPlayable !== false && currentTrack.mediaAvailable !== false) {
+        loadedLocalTrackIdRef.current = currentTrack.id;
         audio.src = url;
         audio.load();
         if (shouldAutoPlayLocalRef.current) {
@@ -6833,6 +6851,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             .then(() => setIsPlaying(true))
             .catch(() => setIsPlaying(false));
         }
+      } else {
+        loadedLocalTrackIdRef.current = null;
       }
     }
   }, [currentTrack, ensureAudioAnalyser, startSpotifyPlayback]);
@@ -7147,12 +7167,72 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const handlePause = () => {
       if (currentTrackRef.current?.sourceType === 'local') setIsPlaying(false);
     };
+    const handleError = () => {
+      const active = currentTrackRef.current;
+      if (!active || active.sourceType !== 'local') return;
+      loadedLocalTrackIdRef.current = null;
+      shouldAutoPlayLocalRef.current = false;
+      setIsPlaying(false);
+
+      if (active.id.startsWith('local-trk-') && active.audioUrl) {
+        void fetch(active.audioUrl, {
+          method: 'HEAD',
+          credentials: 'include',
+          cache: 'no-store',
+        })
+          .then((probeRes) => {
+            if (probeRes.status === 503) {
+              setPlaybackError(
+                translate(languageRef.current, 'playback.errCloudStorageRequired')
+              );
+            } else if (probeRes.status === 404) {
+              setServerLocalTracks((prev) =>
+                prev.map((t) =>
+                  t.id === active.id
+                    ? { ...t, isPlayable: false, mediaAvailable: false }
+                    : t
+                )
+              );
+              setPlaybackError(
+                translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                  title: active.title,
+                })
+              );
+            } else if (probeRes.status === 401 || probeRes.status === 403) {
+              void refreshLocalTracksRef.current?.();
+              setPlaybackError(
+                translate(languageRef.current, 'playback.errLocalSessionExpired')
+              );
+            } else {
+              setPlaybackError(
+                translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                  title: active.title,
+                })
+              );
+            }
+          })
+          .catch(() => {
+            setPlaybackError(
+              translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+                title: active.title,
+              })
+            );
+          });
+      } else {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errLocalFileUnavailable', {
+            title: active.title,
+          })
+        );
+      }
+    };
 
     mediaEl.addEventListener('timeupdate', handleTimeUpdate);
     mediaEl.addEventListener('loadedmetadata', handleLoadedMetadata);
     mediaEl.addEventListener('ended', handleEnded);
     mediaEl.addEventListener('play', handlePlay);
     mediaEl.addEventListener('pause', handlePause);
+    mediaEl.addEventListener('error', handleError);
 
     return () => {
       mediaEl.removeEventListener('timeupdate', handleTimeUpdate);
@@ -7160,6 +7240,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       mediaEl.removeEventListener('ended', handleEnded);
       mediaEl.removeEventListener('play', handlePlay);
       mediaEl.removeEventListener('pause', handlePause);
+      mediaEl.removeEventListener('error', handleError);
     };
   }, [currentTrack?.sourceType, currentTrack?.videoUrl, ensureAudioAnalyser]);
 
@@ -7644,22 +7725,36 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             ? Number(remoteState.playbackPositionSec.toFixed(2))
             : 0;
 
-        // Ensure referenced track IDs resolve safely
+        // Ensure referenced track IDs resolve safely; trigger on-demand hydration for any
+        // server-persisted local-trk-* entries uploaded on another device.
         const neededIds = new Set<string>([
           ...nextManual.map((m) => m.trackId),
           ...nextQueue,
           ...(nextTrackId ? [nextTrackId] : []),
         ]);
+        const missingRemoteLocalIds: string[] = [];
         for (const id of neededIds) {
-          if (
-            !liveRegisteredTracksRef.current.has(id) &&
-            !allTracksMapRef.current.has(id)
-          ) {
+          const existing =
+            allTracksMapRef.current.get(id) ??
+            liveRegisteredTracksRef.current.get(id);
+          if (!existing) {
             liveRegisteredTracksRef.current.set(
               id,
               createUnavailableFallbackTrack(id)
             );
+            if (id.startsWith('local-trk-')) {
+              missingRemoteLocalIds.push(id);
+            }
+          } else if (
+            id.startsWith('local-trk-') &&
+            !existing.audioUrl &&
+            existing.mediaAvailable !== false
+          ) {
+            missingRemoteLocalIds.push(id);
           }
+        }
+        if (missingRemoteLocalIds.length > 0 && refreshLocalTracksRef.current) {
+          void refreshLocalTracksRef.current();
         }
 
         // Never auto-start audio when syncing from another active device
@@ -8246,7 +8341,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
-      if (target.sourceType === 'local' && !target.videoUrl && !target.audioUrl) {
+      if (
+        target.sourceType === 'local' &&
+        (target.isPlayable === false ||
+          target.mediaAvailable === false ||
+          (!target.videoUrl && !target.audioUrl))
+      ) {
         setCurrentTrackId(trackId);
         setIsPlaying(false);
         setPlaybackError(
@@ -10764,66 +10864,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
 
-  const loadLocalMediaFile = useCallback(
-    (file: File) => {
-      const url = URL.createObjectURL(file);
-      const isVideoFile =
-        file.type.startsWith('video/') ||
-        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(file.name);
-      const cleanName = file.name.replace(/\.[^.]+$/, '');
-      const parts = cleanName.split(/\s+[-–—]\s+/);
-      const artistName =
-        parts.length >= 2
-          ? parts[0].trim()
-          : isVideoFile
-            ? 'Local Video'
-            : 'Local Audio';
-      const title =
-        parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
-      const trackId = `local-${Date.now()}`;
-      const localTrack: Track = {
-        id: trackId,
-        sourceType: 'local',
-        mediaKind: isVideoFile ? 'video' : 'audio',
-        audioUrl: isVideoFile ? undefined : url,
-        videoUrl: isVideoFile ? url : undefined,
-        title: title || (isVideoFile ? 'Local Video' : 'Local Audio Track'),
-        artistId: 'art-local',
-        artistName: artistName || 'Local File',
-        albumId: 'local-session',
-        albumTitle: isVideoFile ? 'Authorized HTML5 Video' : 'Local Audio Session',
-        trackNumber: 1,
-        duration: 180,
-        artwork: '',
-        genre: isVideoFile ? 'HTML5 Video' : 'Local File',
-        sourceLabel: isVideoFile
-          ? 'Local HTML5 Video'
-          : 'Local Audio File',
-        lyrics: null,
-      };
-      setTransientLocalTracks((prev) => [localTrack, ...prev]);
-      ensureAudioAnalyser();
-      shouldAutoPlayLocalRef.current = true;
-      setPlaybackError(null);
-      if (isVideoFile) {
-        setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
-      }
-      const nextLocalQ = [trackId, ...queueRef.current];
-      queueRef.current = nextLocalQ;
-      queueIndexRef.current = 0;
-      setQueue(nextLocalQ);
-      setQueueIndex(0);
-      setCurrentTrackId(trackId);
-    },
-    [ensureAudioAnalyser]
-  );
-
   const openLocalTrackEditor = useCallback((track: Track | null) => {
     setEditingLocalTrack(track);
   }, []);
 
   const syncUpdatedServerLocalTrack = useCallback((nextTrack: Track) => {
-    const normalized: Track = { ...nextTrack, isPlayable: true };
+    const normalized: Track = {
+      ...nextTrack,
+      isPlayable: nextTrack.isPlayable !== false && nextTrack.mediaAvailable !== false,
+    };
     liveRegisteredTracksRef.current.set(normalized.id, normalized);
     setServerLocalTracks((prev) => {
       const idx = prev.findIndex((t) => t.id === normalized.id);
@@ -10850,8 +10899,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       });
       if (!res.ok) return [];
       const data = (await res.json()) as LocalTracksLibraryResponse;
-      const list = Array.isArray(data.tracks)
-        ? data.tracks.map((tr) => ({ ...tr, isPlayable: true }))
+      const list: Track[] = Array.isArray(data.tracks)
+        ? data.tracks.map((tr) => ({
+            ...tr,
+            isPlayable: tr.isPlayable !== false && tr.mediaAvailable !== false,
+          }))
         : [];
       for (const tr of list) {
         liveRegisteredTracksRef.current.set(tr.id, tr);
@@ -10870,17 +10922,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setLocalTracksLoading(false);
     }
   }, []);
+  refreshLocalTracksRef.current = refreshLocalTracks;
 
   const uploadLocalAudioTrack = useCallback(
     (
       file: File,
       onProgress?: (pct: number) => void,
-      abortSignal?: AbortSignal
-    ): Promise<{ ok: boolean; track?: Track; error?: string }> => {
+      abortSignal?: AbortSignal,
+      options?: { replaceTrackId?: string }
+    ): Promise<{
+      ok: boolean;
+      track?: Track;
+      duplicate?: boolean;
+      repaired?: boolean;
+      errorCode?: string;
+      missingEnvVars?: string[];
+      error?: string;
+    }> => {
       return new Promise((resolve) => {
         const xhr = new XMLHttpRequest();
         let settled = false;
-        const finish = (res: { ok: boolean; track?: Track; error?: string }) => {
+        const finish = (res: {
+          ok: boolean;
+          track?: Track;
+          duplicate?: boolean;
+          repaired?: boolean;
+          errorCode?: string;
+          missingEnvVars?: string[];
+          error?: string;
+        }) => {
           if (settled) return;
           settled = true;
           abortSignal?.removeEventListener('abort', onAbort);
@@ -10892,11 +10962,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           } catch {
             // Ignore abort failure
           }
-          finish({ ok: false, error: 'Upload cancelled.' });
+          finish({ ok: false, errorCode: 'ABORTED', error: 'Upload cancelled.' });
         };
 
         if (abortSignal?.aborted) {
-          finish({ ok: false, error: 'Upload cancelled.' });
+          finish({ ok: false, errorCode: 'ABORTED', error: 'Upload cancelled.' });
           return;
         }
         abortSignal?.addEventListener('abort', onAbort);
@@ -10908,6 +10978,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
         if (file.type) {
           xhr.setRequestHeader('X-File-Mime', file.type);
+        }
+        if (options?.replaceTrackId) {
+          xhr.setRequestHeader('X-Replace-Track-Id', options.replaceTrackId);
         }
 
         xhr.upload.onprogress = (ev) => {
@@ -10921,14 +10994,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           try {
             const parsed = JSON.parse(xhr.responseText || '{}') as {
               track?: Track;
+              duplicate?: boolean;
+              repaired?: boolean;
+              error?: string;
+              missingEnvVars?: string[];
               usedBytes?: number;
               quotaBytes?: number;
               maxFileBytes?: number;
               storage?: LocalStorageDiagnostics;
               message?: string;
             };
+            if (parsed.storage) {
+              setLocalLibraryQuota((prev) => ({
+                usedBytes:
+                  typeof parsed.usedBytes === 'number' ? parsed.usedBytes : prev.usedBytes,
+                quotaBytes: parsed.quotaBytes ?? prev.quotaBytes,
+                maxFileBytes: parsed.maxFileBytes ?? prev.maxFileBytes,
+                storage: parsed.storage ?? prev.storage,
+              }));
+            }
             if (xhr.status >= 200 && xhr.status < 300 && parsed.track) {
-              const normalized: Track = { ...parsed.track, isPlayable: true };
+              const normalized: Track = {
+                ...parsed.track,
+                isPlayable:
+                  parsed.track.isPlayable !== false &&
+                  parsed.track.mediaAvailable !== false,
+              };
               syncUpdatedServerLocalTrack(normalized);
               setLocalLibraryQuota((prev) => ({
                 usedBytes:
@@ -10939,12 +11030,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                 maxFileBytes: parsed.maxFileBytes ?? prev.maxFileBytes,
                 storage: parsed.storage ?? prev.storage,
               }));
-              finish({ ok: true, track: normalized });
+              finish({
+                ok: true,
+                track: normalized,
+                duplicate: Boolean(parsed.duplicate),
+                repaired: Boolean(parsed.repaired),
+              });
               return;
             }
+            const missingList = Array.isArray(parsed.missingEnvVars)
+              ? parsed.missingEnvVars
+              : undefined;
+            const errMsg =
+              parsed.error === 'CLOUD_STORAGE_NOT_CONFIGURED'
+                ? translate(
+                    languageRef.current,
+                    'localLib.errCloudStorageNotConfigured',
+                    {
+                      vars:
+                        missingList && missingList.length > 0
+                          ? missingList.join(', ')
+                          : 'VYBE_STORAGE_BUCKET, VYBE_STORAGE_ACCESS_KEY_ID, VYBE_STORAGE_SECRET_ACCESS_KEY',
+                    }
+                  )
+                : parsed.message || `Upload failed (${xhr.status})`;
             finish({
               ok: false,
-              error: parsed.message || `Upload failed (${xhr.status})`,
+              errorCode: parsed.error,
+              missingEnvVars: missingList,
+              error: errMsg,
             });
           } catch {
             finish({
@@ -10958,13 +11072,109 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           finish({ ok: false, error: 'Network error while uploading audio file.' });
         };
         xhr.onabort = () => {
-          finish({ ok: false, error: 'Upload cancelled.' });
+          finish({ ok: false, errorCode: 'ABORTED', error: 'Upload cancelled.' });
         };
 
         xhr.send(file);
       });
     },
     [syncUpdatedServerLocalTrack]
+  );
+
+  const loadLocalMediaFile = useCallback(
+    (file: File) => {
+      const isVideoFile =
+        file.type.startsWith('video/') ||
+        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(file.name);
+
+      if (!isVideoFile) {
+        if (!userRef.current) {
+          showQueueNotice(
+            'info',
+            translate(languageRef.current, 'localLib.signInToUploadNotice')
+          );
+          setAuthModalOpen('login');
+          return;
+        }
+        setPlaybackError(null);
+        showQueueNotice(
+          'info',
+          translate(languageRef.current, 'localLib.uploadingTrackNotice', {
+            name: file.name,
+          })
+        );
+        void uploadLocalAudioTrack(file).then((res) => {
+          if (res.ok && res.track) {
+            if (res.repaired) {
+              showQueueNotice(
+                'success',
+                translate(languageRef.current, 'localLib.repairedNotice', {
+                  title: res.track.title,
+                })
+              );
+            } else if (res.duplicate) {
+              showQueueNotice(
+                'info',
+                translate(languageRef.current, 'localLib.duplicateNotice', {
+                  title: res.track.title,
+                })
+              );
+            } else {
+              showQueueNotice(
+                'success',
+                translate(languageRef.current, 'localLib.uploadedPlayNotice', {
+                  title: res.track.title,
+                })
+              );
+            }
+            playTrack(res.track.id, undefined, res.track, undefined, 'Local Library');
+          } else {
+            const msg =
+              res.error || translate(languageRef.current, 'localLib.uploadFailed');
+            setPlaybackError(msg);
+            showQueueNotice('error', msg);
+          }
+        });
+        return;
+      }
+
+      const url = URL.createObjectURL(file);
+      const cleanName = file.name.replace(/\.[^.]+$/, '');
+      const parts = cleanName.split(/\s+[-–—]\s+/);
+      const artistName = parts.length >= 2 ? parts[0].trim() : 'Local Video';
+      const title =
+        parts.length >= 2 ? parts.slice(1).join(' - ').trim() : cleanName;
+      const trackId = `local-${Date.now()}`;
+      const localTrack: Track = {
+        id: trackId,
+        sourceType: 'local',
+        mediaKind: 'video',
+        videoUrl: url,
+        title: title || 'Local Video',
+        artistId: 'art-local',
+        artistName: artistName || 'Local File',
+        albumId: 'local-session',
+        albumTitle: 'Authorized HTML5 Video',
+        trackNumber: 1,
+        duration: 180,
+        artwork: '',
+        genre: 'HTML5 Video',
+        sourceLabel: 'Local HTML5 Video',
+        lyrics: null,
+      };
+      setTransientLocalTracks((prev) => [localTrack, ...prev]);
+      ensureAudioAnalyser();
+      shouldAutoPlayLocalRef.current = true;
+      setPlaybackError(null);
+      setSettings((prev) => ({ ...prev, backgroundMode: 'video' }));
+      const nextLocalQ = [trackId, ...queueRef.current];
+      queueRef.current = nextLocalQ;
+      queueIndexRef.current = 0;
+      setQueue(nextLocalQ);
+      setQueueIndex(0);
+      setCurrentTrackId(trackId);
+    },
+    [ensureAudioAnalyser, playTrack, showQueueNotice, uploadLocalAudioTrack]
   );
 
   const updateLocalTrackMetadata = useCallback(
@@ -11041,12 +11251,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         );
         const data = (await res.json()) as {
           track?: Track;
+          error?: string;
+          missingEnvVars?: string[];
           message?: string;
         };
         if (!res.ok || !data.track) {
+          const msg =
+            data.error === 'CLOUD_STORAGE_NOT_CONFIGURED'
+              ? translate(languageRef.current, 'localLib.errCloudStorageNotConfigured', {
+                  vars:
+                    Array.isArray(data.missingEnvVars) && data.missingEnvVars.length > 0
+                      ? data.missingEnvVars.join(', ')
+                      : 'VYBE_STORAGE_BUCKET, VYBE_STORAGE_ACCESS_KEY_ID, VYBE_STORAGE_SECRET_ACCESS_KEY',
+                })
+              : data.message || `Artwork upload failed (${res.status})`;
           return {
             ok: false,
-            error: data.message || `Artwork upload failed (${res.status})`,
+            error: msg,
           };
         }
         syncUpdatedServerLocalTrack(data.track);

@@ -1566,7 +1566,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
             <input
               ref={localMediaInputRef}
               type="file"
-              accept="audio/*,video/*"
+              accept="audio/mpeg,.mp3,audio/*,video/*"
               className="hidden"
               onChange={(e) => {
                 const file = e.target.files?.[0];

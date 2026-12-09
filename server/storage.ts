@@ -10,10 +10,24 @@ export interface StorageDiagnostics {
   provider: StorageProviderKind;
   configuredS3: boolean;
   persistentAcrossRedeploys: boolean;
+  uploadReady: boolean;
+  ephemeralFallbackBlocked: boolean;
   missingS3EnvVars: string[];
+  optionalS3EnvVars: string[];
   bucketName: string | null;
   region: string | null;
   endpointHost: string | null;
+}
+
+export class StorageConfigurationError extends Error {
+  readonly code = 'CLOUD_STORAGE_NOT_CONFIGURED';
+  readonly missingEnvVars: string[];
+
+  constructor(message: string, missingEnvVars: string[]) {
+    super(message);
+    this.name = 'StorageConfigurationError';
+    this.missingEnvVars = missingEnvVars;
+  }
 }
 
 export interface StorageRangeReadResult {
@@ -31,7 +45,17 @@ const REQUIRED_S3_ENV_VARS = [
   'VYBE_STORAGE_SECRET_ACCESS_KEY',
 ] as const;
 
-interface S3StorageConfig {
+const OPTIONAL_S3_ENV_VARS = [
+  'VYBE_STORAGE_ENDPOINT',
+  'VYBE_STORAGE_REGION',
+  'VYBE_STORAGE_FORCE_PATH_STYLE',
+] as const;
+
+export function isCloudRuntimeEnvironment(): boolean {
+  return process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
+}
+
+export interface S3StorageConfig {
   bucket: string;
   region: string;
   endpointUrl: string;
@@ -100,21 +124,27 @@ export function getStorageDiagnostics(): StorageDiagnostics {
       provider: 's3',
       configuredS3: true,
       persistentAcrossRedeploys: true,
+      uploadReady: true,
+      ephemeralFallbackBlocked: false,
       missingS3EnvVars: [],
+      optionalS3EnvVars: [...OPTIONAL_S3_ENV_VARS],
       bucketName: config.bucket,
       region: config.region,
       endpointHost,
     };
   }
 
-  const runningOnCloudRunOrProd =
-    process.env.NODE_ENV === 'production' || Boolean(process.env.K_SERVICE);
+  const runningOnCloudRunOrProd = isCloudRuntimeEnvironment();
+  const missingList = missingEnvVars.length ? missingEnvVars : [...REQUIRED_S3_ENV_VARS];
 
   return {
     provider: 'local-fs',
     configuredS3: false,
-    persistentAcrossRedeploys: !runningOnCloudRunOrProd,
-    missingS3EnvVars: [...missingEnvVars.length ? missingEnvVars : REQUIRED_S3_ENV_VARS],
+    persistentAcrossRedeploys: false,
+    uploadReady: !runningOnCloudRunOrProd,
+    ephemeralFallbackBlocked: runningOnCloudRunOrProd,
+    missingS3EnvVars: missingList,
+    optionalS3EnvVars: [...OPTIONAL_S3_ENV_VARS],
     bucketName: null,
     region: null,
     endpointHost: null,
@@ -161,19 +191,19 @@ function buildS3RequestTarget(cfg: S3StorageConfig, key: string): {
 } {
   const cleanKey = sanitizeStorageKey(key);
   const base = new URL(cfg.endpointUrl);
+  const basePath = base.pathname.replace(/\/+$/, '');
   if (cfg.forcePathStyle) {
-    const basePath = base.pathname.replace(/\/+$/, '');
     const fullPath = `${basePath}/${encodeS3UriPath(cfg.bucket)}/${encodeS3UriPath(cleanKey)}`;
     const url = `${base.protocol}//${base.host}${fullPath}`;
     return { url, host: base.host, canonicalUri: fullPath };
   }
   const host = `${cfg.bucket}.${base.host}`;
-  const fullPath = `/${encodeS3UriPath(cleanKey)}`;
+  const fullPath = `${basePath}/${encodeS3UriPath(cleanKey)}`;
   const url = `${base.protocol}//${host}${fullPath}`;
   return { url, host, canonicalUri: fullPath };
 }
 
-function signS3Request(params: {
+export function signS3Request(params: {
   cfg: S3StorageConfig;
   method: 'GET' | 'PUT' | 'DELETE' | 'HEAD';
   key: string;
@@ -292,7 +322,7 @@ export async function putStorageObject(params: {
   contentType: string;
 }): Promise<{ provider: StorageProviderKind; key: string }> {
   const cleanKey = sanitizeStorageKey(params.key);
-  const { config: s3 } = resolveS3Config();
+  const { config: s3, missingEnvVars } = resolveS3Config();
 
   if (s3) {
     const payloadHash = sha256HexBuf(params.body);
@@ -321,12 +351,63 @@ export async function putStorageObject(params: {
     return { provider: 's3', key: cleanKey };
   }
 
+  if (isCloudRuntimeEnvironment()) {
+    throw new StorageConfigurationError(
+      'Permanent cloud audio storage is not configured on this server. Configure S3-compatible object storage before uploading persistent MP3 files.',
+      missingEnvVars
+    );
+  }
+
   const filePath = resolveLocalFilePath(cleanKey);
   await fsp.mkdir(path.dirname(filePath), { recursive: true });
   const tempPath = `${filePath}.${crypto.randomBytes(6).toString('hex')}.tmp`;
   await fsp.writeFile(tempPath, params.body);
   await fsp.rename(tempPath, filePath);
   return { provider: 'local-fs', key: cleanKey };
+}
+
+export async function checkStorageObjectExists(params: {
+  provider: string;
+  key: string;
+}): Promise<boolean> {
+  let cleanKey: string;
+  try {
+    cleanKey = sanitizeStorageKey(params.key);
+  } catch {
+    return false;
+  }
+
+  if (params.provider === 's3') {
+    const { config: s3 } = resolveS3Config();
+    if (!s3) return false;
+    try {
+      const emptyHash = sha256HexBuf('');
+      const signed = signS3Request({
+        cfg: s3,
+        method: 'HEAD',
+        key: cleanKey,
+        payloadHash: emptyHash,
+      });
+      const resp = await fetch(signed.url, {
+        method: 'HEAD',
+        headers: signed.headers,
+        signal: AbortSignal.timeout(8_000),
+      });
+      if (resp.status === 404 || resp.status === 403) return false;
+      return resp.ok;
+    } catch {
+      // Transient upstream timeout should not falsely flag S3-backed tracks as deleted
+      return true;
+    }
+  }
+
+  const filePath = resolveLocalFilePath(cleanKey);
+  try {
+    await fsp.access(filePath, fs.constants.R_OK);
+    return true;
+  } catch {
+    return false;
+  }
 }
 
 export async function getStorageObjectRange(params: {
@@ -340,8 +421,9 @@ export async function getStorageObjectRange(params: {
 
   if (params.provider === 's3') {
     if (!s3) {
-      throw new Error(
-        'Object storage credentials missing for S3-stored media object.'
+      throw new StorageConfigurationError(
+        'Object storage credentials missing for S3-stored media object.',
+        ['VYBE_STORAGE_BUCKET', 'VYBE_STORAGE_ACCESS_KEY_ID', 'VYBE_STORAGE_SECRET_ACCESS_KEY']
       );
     }
     const emptyHash = sha256HexBuf('');

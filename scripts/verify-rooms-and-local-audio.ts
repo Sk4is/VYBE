@@ -150,6 +150,13 @@ class TestClient {
   }
 }
 
+const originalKService = process.env.K_SERVICE;
+const originalNodeEnv = process.env.NODE_ENV;
+delete process.env.K_SERVICE;
+if (process.env.NODE_ENV === 'production') {
+  process.env.NODE_ENV = 'test';
+}
+
 async function main() {
   const { ensureDatabaseReady } = await import('../server/db.ts');
   await ensureDatabaseReady();
@@ -166,6 +173,7 @@ async function main() {
     isValidMp3Buffer,
     registerLocalTrackRoutes,
   } = await import('../server/localAudio.ts');
+  const { signS3Request } = await import('../server/storage.ts');
 
   const app = express();
   app.use(express.json({ limit: '4mb' }));
@@ -554,6 +562,59 @@ async function main() {
     assert.equal(localTrk.hasCustomArtwork, true);
     assert.ok(localTrk.duration >= 1);
 
+    // Signed media URL (?mt=) works without cookies (for mobile Safari <audio> & MediaSession artwork)
+    // and enforces strict signature/purpose/tampering checks.
+    const noCookieClient = new TestClient(baseUrl);
+    assert.ok(new URL(localTrk.audioUrl as string, baseUrl).searchParams.get('mt'));
+    assert.ok(new URL(localTrk.artwork as string, baseUrl).searchParams.get('mt'));
+
+    const tokenRangeRes = await noCookieClient.request(localTrk.audioUrl as string, {
+      headers: { Range: 'bytes=0-127' },
+    });
+    assert.equal(tokenRangeRes.status, 206);
+    assert.equal(tokenRangeRes.buf.length, 128);
+    assert.equal(Buffer.compare(tokenRangeRes.buf, mp3Buf.subarray(0, 128)), 0);
+
+    const tokenHeadRes = await noCookieClient.request(localTrk.audioUrl as string, {
+      method: 'HEAD',
+    });
+    assert.equal(tokenHeadRes.status, 200);
+    assert.equal(tokenHeadRes.headers.get('accept-ranges'), 'bytes');
+    assert.equal(tokenHeadRes.headers.get('content-length'), String(mp3Buf.length));
+
+    const tokenArtRes = await noCookieClient.request(localTrk.artwork as string);
+    assert.equal(tokenArtRes.status, 200);
+    assert.equal(tokenArtRes.headers.get('content-type'), 'image/png');
+
+    const unauthNoToken = await noCookieClient.request(
+      `/api/local-tracks/${encodeURIComponent(localTrk.id)}/stream`
+    );
+    assert.equal(unauthNoToken.status, 401);
+
+    const forgedTokenRes = await noCookieClient.request(
+      `/api/local-tracks/${encodeURIComponent(localTrk.id)}/stream?mt=Zm9yZ2Vk.aW52YWxpZA`
+    );
+    assert.equal(forgedTokenRes.status, 401);
+
+    const streamTokenOnly = new URL(localTrk.audioUrl as string, baseUrl).searchParams.get('mt');
+    const wrongPurposeArt = await noCookieClient.request(
+      `/api/local-tracks/${encodeURIComponent(localTrk.id)}/artwork?mt=${encodeURIComponent(streamTokenOnly || '')}`
+    );
+    assert.equal(wrongPurposeArt.status, 401);
+
+    // Owner single-track hydration endpoint + non-owner isolation
+    const singleTrackOwner = await hostClient.request(
+      `/api/local-tracks/${encodeURIComponent(localTrk.id)}`
+    );
+    assert.equal(singleTrackOwner.status, 200);
+    assert.equal(singleTrackOwner.json.track.mediaAvailable, true);
+    assert.equal(singleTrackOwner.json.track.isPlayable, true);
+
+    const singleTrackGuest = await guestClient.request(
+      `/api/local-tracks/${encodeURIComponent(localTrk.id)}`
+    );
+    assert.equal(singleTrackGuest.status, 403);
+
     // Owner HTTP Range 206 stream succeeds; Non-owner receives 403 FORBIDDEN
     const ownerRange = await hostClient.request(
       `/api/local-tracks/${encodeURIComponent(localTrk.id)}/stream`,
@@ -578,6 +639,19 @@ async function main() {
       `/api/local-tracks/${encodeURIComponent(localTrk.id)}/artwork`
     );
     assert.equal(nonOwnerArt.status, 403);
+
+    // Duplicate SHA-256 detection returns 200 duplicate:true without creating a second track
+    const dupMp3Res = await hostClient.request('/api/local-tracks', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'audio/mpeg',
+        'X-Vybe-Filename': 'Duplicate Copy.mp3',
+      },
+      rawBody: mp3Buf,
+    });
+    assert.equal(dupMp3Res.status, 200, dupMp3Res.bodyText);
+    assert.equal(dupMp3Res.json.duplicate, true);
+    assert.equal(dupMp3Res.json.track.id, localTrk.id);
 
     // Sanitizer strips private local URLs when added to a room
     const sanitizedForRoom = sanitizeTrackForRoom(localTrk)!;
@@ -622,7 +696,7 @@ async function main() {
     assert.equal(delArt.status, 200);
     assert.equal(delArt.json.track.hasCustomArtwork, false);
 
-    // 4. Persist playlist containing local track & test Replay sourceBreakdown
+    // 4. Persist playlist & playbackQueue containing local track, verify second-device login hydration
     const savePlRes = await hostClient.request('/api/user/data', {
       method: 'PUT',
       body: {
@@ -636,14 +710,148 @@ async function main() {
           },
         ],
         favorites: [localTrk.id],
+        playbackQueue: {
+          manualQueue: [],
+          queue: [localTrk.id, track1.id],
+          queueIndex: 0,
+          activeManualUid: null,
+          currentTrackId: localTrk.id,
+          queueContextLabel: 'Local + Spotify Mix',
+          playbackPositionSec: 12.5,
+          shuffle: false,
+          repeat: 'off',
+        },
       },
     });
     assert.equal(savePlRes.status, 200, savePlRes.bodyText);
 
-    const reloadData = await hostClient.request('/api/user/data');
+    // Second device logs in as the same VYBE user and hydrates local track + mixed playlist + queue
+    const secondDeviceClient = new TestClient(baseUrl);
+    const secondLogin = await secondDeviceClient.request('/api/auth/login', {
+      method: 'POST',
+      body: { email: 'host@vybe.test', password: 'Password123!' },
+    });
+    assert.equal(secondLogin.status, 200, secondLogin.bodyText);
+
+    const secondLocalList = await secondDeviceClient.request('/api/local-tracks');
+    assert.equal(secondLocalList.status, 200);
+    assert.equal(secondLocalList.json.tracks.length, 1);
+    assert.equal(secondLocalList.json.tracks[0].id, localTrk.id);
+    assert.equal(secondLocalList.json.tracks[0].mediaAvailable, true);
+    assert.equal(secondLocalList.json.tracks[0].isPlayable, true);
+    assert.equal(secondLocalList.json.tracks[0].title, 'Neon Test Signal (Mastered)');
+
+    const secondDeviceStream = await secondDeviceClient.request(
+      secondLocalList.json.tracks[0].audioUrl,
+      { headers: { Range: 'bytes=0-63' } }
+    );
+    assert.equal(secondDeviceStream.status, 206);
+    assert.equal(Buffer.compare(secondDeviceStream.buf, mp3Buf.subarray(0, 64)), 0);
+
+    const reloadData = await secondDeviceClient.request('/api/user/data');
     assert.equal(reloadData.status, 200);
     assert.ok(reloadData.json.playlists[0].trackIds.includes(localTrk.id));
     assert.ok(reloadData.json.favorites.includes(localTrk.id));
+    assert.equal(reloadData.json.playbackQueue.currentTrackId, localTrk.id);
+    assert.ok(reloadData.json.playbackQueue.queue.includes(localTrk.id));
+
+    // Missing binary repair: remove stored file directly -> list reports mediaAvailable:false
+    // without deleting row; re-uploading with X-Replace-Track-Id repairs track in place
+    const storedAudioFiles: string[] = [];
+    const walkDir = (dir: string) => {
+      for (const entry of fs.readdirSync(dir, { withFileTypes: true })) {
+        const full = path.join(dir, entry.name);
+        if (entry.isDirectory()) walkDir(full);
+        else if (entry.name.endsWith('.mp3')) storedAudioFiles.push(full);
+      }
+    };
+    walkDir(process.env.VYBE_LOCAL_STORAGE_DIR!);
+    assert.equal(storedAudioFiles.length, 1);
+    fs.unlinkSync(storedAudioFiles[0]);
+
+    const afterLostBinary = await secondDeviceClient.request('/api/local-tracks');
+    assert.equal(afterLostBinary.status, 200);
+    assert.equal(afterLostBinary.json.tracks.length, 1);
+    assert.equal(afterLostBinary.json.tracks[0].mediaAvailable, false);
+    assert.equal(afterLostBinary.json.tracks[0].isPlayable, false);
+
+    const repairRes = await secondDeviceClient.request('/api/local-tracks', {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'audio/mpeg',
+        'X-Vybe-Filename': 'Repaired Track.mp3',
+        'X-Replace-Track-Id': localTrk.id,
+      },
+      rawBody: mp3Buf,
+    });
+    assert.equal(repairRes.status, 200, repairRes.bodyText);
+    assert.equal(repairRes.json.repaired, true);
+    assert.equal(repairRes.json.track.id, localTrk.id);
+    assert.equal(repairRes.json.track.mediaAvailable, true);
+    assert.equal(repairRes.json.track.isPlayable, true);
+    assert.equal(repairRes.json.track.title, 'Neon Test Signal (Mastered)');
+
+    // Cloud runtime enforcement: when K_SERVICE is set without S3 env vars,
+    // ephemeral fallback is blocked cleanly (503 CLOUD_STORAGE_NOT_CONFIGURED)
+    const prevKService = process.env.K_SERVICE;
+    process.env.K_SERVICE = 'vybe-cloud-run-verify';
+    try {
+      const blockedList = await hostClient.request('/api/local-tracks');
+      assert.equal(blockedList.status, 200);
+      assert.equal(blockedList.json.storage.ephemeralFallbackBlocked, true);
+      assert.equal(blockedList.json.storage.uploadReady, false);
+      assert.ok(blockedList.json.storage.missingS3EnvVars.includes('VYBE_STORAGE_BUCKET'));
+
+      const modifiedMp3 = Buffer.from(mp3Buf);
+      modifiedMp3[modifiedMp3.length - 1] ^= 0xff;
+      const blockedUpload = await hostClient.request('/api/local-tracks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'X-Vybe-Filename': 'ShouldFailInCloudWithoutS3.mp3',
+        },
+        rawBody: modifiedMp3,
+      });
+      assert.equal(blockedUpload.status, 503, blockedUpload.bodyText);
+      assert.equal(blockedUpload.json.error, 'CLOUD_STORAGE_NOT_CONFIGURED');
+      assert.ok(blockedUpload.json.missingEnvVars.includes('VYBE_STORAGE_BUCKET'));
+
+      const blockedArt = await hostClient.request(
+        `/api/local-tracks/${encodeURIComponent(localTrk.id)}/artwork`,
+        {
+          method: 'PUT',
+          headers: { 'Content-Type': 'image/webp' },
+          rawBody: createTinyWebpBuffer(),
+        }
+      );
+      assert.equal(blockedArt.status, 503);
+      assert.equal(blockedArt.json.error, 'CLOUD_STORAGE_NOT_CONFIGURED');
+    } finally {
+      if (prevKService === undefined) delete process.env.K_SERVICE;
+      else process.env.K_SERVICE = prevKService;
+    }
+
+    // Verify SigV4 request builder preserves custom path prefixes & emits valid auth headers
+    const signedS3 = signS3Request({
+      method: 'PUT',
+      key: 'local-audio/user-1/track.mp3',
+      payloadHash: expectedSha,
+      extraHeaders: { 'content-type': 'audio/mpeg' },
+      cfg: {
+        bucket: 'vybe-media',
+        region: 'auto',
+        accessKeyId: 'test-ak',
+        secretAccessKey: 'test-sk',
+        endpointUrl: 'https://storage.example.com/s3-prefix',
+        forcePathStyle: true,
+      },
+    });
+    assert.ok(
+      signedS3.url.startsWith('https://storage.example.com/s3-prefix/vybe-media/local-audio/user-1/track.mp3'),
+      `Unexpected signed S3 URL: ${signedS3.url}`
+    );
+    assert.ok(signedS3.headers.Authorization.startsWith('AWS4-HMAC-SHA256 '));
+    assert.equal(signedS3.headers['x-amz-content-sha256'], expectedSha);
 
     // Record Replay listening heartbeats for both Spotify and Local track
     const now = Date.now();

@@ -18,6 +18,7 @@ import { useTranslation } from '../i18n/useTranslation';
 import { formatTime } from '../services/musicProvider';
 import { searchSpotifyCatalog } from '../services/spotifyProvider';
 import { SpotifyArtistSummary } from '../types/music';
+import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 import { SquareArtworkCropperModal } from './SquareArtworkCropperModal';
 
@@ -244,15 +245,21 @@ export function LocalTrackEditorModal() {
                   : ''}
               </p>
             </div>
-            <button
-              type="button"
-              disabled={saving || deleting}
-              onClick={() => openLocalTrackEditor(null)}
-              aria-label={t('common.close')}
-              className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-zinc-300 hover:text-white transition-colors shrink-0"
-            >
-              <X className="w-4 h-4" />
-            </button>
+            <div className="flex items-center gap-2 shrink-0">
+              <AddToPlaylistButton
+                trackId={editingLocalTrack.id}
+                trackObj={editingLocalTrack}
+              />
+              <button
+                type="button"
+                disabled={saving || deleting}
+                onClick={() => openLocalTrackEditor(null)}
+                aria-label={t('common.close')}
+                className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center bg-white/[0.06] hover:bg-white/[0.14] border border-white/15 text-zinc-300 hover:text-white transition-colors shrink-0"
+              >
+                <X className="w-4 h-4" />
+              </button>
+            </div>
           </header>
 
           <form

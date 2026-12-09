@@ -633,6 +633,7 @@ export function PlaylistView() {
 
               {showAddSongs && canWriteSpotify && (
                 <PlaylistSongSearch
+                  allowLocalTracks={false}
                   existingTrackIds={spPlaylist.tracks.map((tr) => tr.id)}
                   onAddTrack={handleSpotifyAddTrack}
                   onClose={() => setShowAddSongs(false)}
@@ -1052,9 +1053,10 @@ export function PlaylistView() {
           </div>
         </div>
 
-        {/* Dedicated In-Playlist Spotify Song Search */}
+        {/* Dedicated In-Playlist Song & Local MP3 Search */}
         {showAddSongs && (
           <PlaylistSongSearch
+            allowLocalTracks
             existingTrackIds={localPlaylist.trackIds}
             onAddTrack={(track) =>
               addTrackToPlaylist(localPlaylist.id, track.id, track)
