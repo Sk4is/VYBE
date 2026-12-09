@@ -9,13 +9,22 @@ import {
   VyboActionContext,
 } from '../src/services/vyboActionExecutor.ts';
 import {
+  classifyMatchConfidence,
+  scoreTrackFuzzy,
+} from '../src/services/vyboFuzzySearch.ts';
+import {
   computeMouseGazeTarget,
   computeSearchingKinematics,
   interpolateRgbColor,
   resolveTargetEmotionRgb,
   VYBO_EMOTION_COLORS,
 } from '../src/services/vyboExpressionEngine.ts';
-import { Playlist, Track, VybeSettings } from '../src/types/music.ts';
+import {
+  Playlist,
+  Track,
+  VybeSettings,
+  VyboPendingClarification,
+} from '../src/types/music.ts';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-vybo-e2e-'));
 process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-test.db');
@@ -249,6 +258,168 @@ async function run() {
     assert.equal(favEs?.action, 'toggle_favorite');
     assert.equal(favEs?.favoriteAction, 'like');
 
+    // 5c. VYBO Intelligence Overhaul: Intent-Before-Search & Natural Language NLU
+    const navReplay = tryDeterministicParse('Abre el Replay', 'es');
+    assert.equal(navReplay?.action, 'navigate');
+    assert.equal(navReplay?.view, 'replay');
+
+    for (const replayPhrase of [
+      'Enséñame mi Replay',
+      'Quiero ver mis estadísticas',
+      'Muéstrame lo que más he escuchado',
+      'Vamos a mis estadísticas musicales',
+    ]) {
+      const r = tryDeterministicParse(replayPhrase, 'es');
+      assert.ok(
+        r?.action === 'navigate' || r?.action === 'replay_query',
+        `Expected Replay intent for "${replayPhrase}", got ${r?.action}`
+      );
+    }
+
+    const navFavorites = tryDeterministicParse('Enséñame mis favoritos', 'es');
+    assert.equal(navFavorites?.action, 'navigate');
+    assert.equal(navFavorites?.view, 'library');
+    assert.equal(navFavorites?.libraryTab, 'favorites');
+
+    const navPlaylists = tryDeterministicParse('Abre mis playlists', 'es');
+    assert.equal(navPlaylists?.action, 'navigate');
+    assert.equal(navPlaylists?.view, 'library');
+    assert.equal(navPlaylists?.libraryTab, 'playlists');
+
+    const navRooms = tryDeterministicParse('Abre mis salas', 'es');
+    assert.equal(navRooms?.action, 'room_action');
+    assert.equal(navRooms?.roomAction, 'open_lobby');
+
+    const repeatAmbiguous = tryDeterministicParse('Repetición activada', 'es');
+    assert.equal(repeatAmbiguous?.action, 'set_repeat');
+    assert.equal(repeatAmbiguous?.needsConfirmation, true);
+
+    const otherPostMalone = tryDeterministicParse('Pon otra canción de Post Malone', 'es');
+    assert.equal(otherPostMalone?.action, 'play_music');
+    assert.equal(otherPostMalone?.itemType, 'artist');
+    assert.equal(otherPostMalone?.excludeCurrentTrack, true);
+    assert.equal(otherPostMalone?.selectionStrategy, 'artist_other');
+    assert.match(String(otherPostMalone?.artistQuery || ''), /Post Malone/i);
+    assert.notEqual(
+      (otherPostMalone?.trackQuery || '').toLowerCase(),
+      'otra canción'
+    );
+
+    const sameArtistOther = tryDeterministicParse('Pon otra del mismo artista', 'es');
+    assert.equal(sameArtistOther?.action, 'play_music');
+    assert.equal(sameArtistOther?.referenceLastArtist, true);
+    assert.equal(sameArtistOther?.excludeCurrentTrack, true);
+
+    const topTrackQuery = tryDeterministicParse('¿Cuál es mi canción más escuchada?', 'es');
+    assert.equal(topTrackQuery?.action, 'replay_query');
+    assert.equal(topTrackQuery?.replayFocus, 'top_track');
+
+    const topArtistsQuery = tryDeterministicParse('Muéstrame mis artistas más escuchados', 'es');
+    assert.equal(topArtistsQuery?.action, 'replay_query');
+    assert.equal(topArtistsQuery?.replayFocus, 'top_artists');
+
+    const playFavoritesCmd = tryDeterministicParse('Reproduce mi lista de favoritos', 'es');
+    assert.equal(playFavoritesCmd?.action, 'playlist_action');
+    assert.equal(playFavoritesCmd?.playlistAction, 'play_favorites');
+
+    const searchInPlCmd = tryDeterministicParse('Busca starboy en mis playlists', 'es');
+    assert.equal(searchInPlCmd?.action, 'playlist_action');
+    assert.equal(searchInPlCmd?.playlistAction, 'search_in_playlists');
+
+    const roomQueueCmd = tryDeterministicParse('Muéstrame la cola compartida', 'es');
+    assert.equal(roomQueueCmd?.action, 'room_action');
+    assert.equal(roomQueueCmd?.roomAction, 'show_queue');
+
+    const roomParticipantsCmd = tryDeterministicParse('¿Quién está en la sala?', 'es');
+    assert.equal(roomParticipantsCmd?.action, 'room_action');
+    assert.equal(roomParticipantsCmd?.roomAction, 'list_participants');
+
+    const roomVoteCmd = tryDeterministicParse('Vota esta canción', 'es');
+    assert.equal(roomVoteCmd?.action, 'room_action');
+    assert.equal(roomVoteCmd?.roomAction, 'vote_current');
+
+    const joinRoomCmd = tryDeterministicParse('Entra en la sala Chill', 'es');
+    assert.equal(joinRoomCmd?.action, 'room_action');
+    assert.equal(joinRoomCmd?.roomAction, 'join');
+
+    // Clarification replies ("La segunda", "La de Lil Skies", "Ninguna, busca otra")
+    const pendingCandidateClarification: VyboPendingClarification = {
+      kind: 'play_candidate',
+      prompt: 'Choose a track',
+      options: [
+        { id: 'c1', label: 'Forever', subtitle: 'Drake, Kanye West', payload: { trackId: 't1' } },
+        { id: 'c2', label: 'Forever', subtitle: 'Chris Brown', payload: { trackId: 't2' } },
+        { id: 'c3', label: 'Signs of Jealousy', subtitle: 'Lil Skies', payload: { trackId: 't3' } },
+      ],
+    };
+    const pickOrdinal = tryDeterministicParse('La segunda', 'es', pendingCandidateClarification);
+    assert.equal(pickOrdinal?.action, 'clarify');
+    assert.equal(pickOrdinal?.clarificationChoiceIndex, 1);
+
+    const pickByArtist = tryDeterministicParse('La de Lil Skies', 'es', pendingCandidateClarification);
+    assert.equal(pickByArtist?.action, 'clarify');
+    assert.equal(pickByArtist?.clarificationChoiceIndex, 2);
+
+    const pickReject = tryDeterministicParse('Ninguna, busca otra', 'es', pendingCandidateClarification);
+    assert.equal(pickReject?.action, 'clarify');
+    assert.equal(pickReject?.clarificationRejection, 'none_retry');
+
+    const confirmPending: VyboPendingClarification = {
+      kind: 'confirm_track',
+      prompt: '¿Te refieres a «Signs of Jealousy», de Lil Skies?',
+      options: [
+        { id: 'yes', label: 'Sí, reproducir', payload: { trackId: 't-signs' } },
+        { id: 'no', label: 'No, buscar otra' },
+      ],
+    };
+    const confirmYes = tryDeterministicParse('sí', 'es', confirmPending);
+    assert.equal(confirmYes?.action, 'clarify');
+    assert.equal(confirmYes?.clarificationChoiceIndex, 0);
+
+    // 5d. Fuzzy & Phonetic Music Search ("Saints of jealousy little skies" -> "Signs of Jealousy" by Lil Skies)
+    const signsTrack = makeDummyTrack({
+      id: 'sp-signs',
+      sourceType: 'spotify',
+      title: 'Signs of Jealousy',
+      artistName: 'Lil Skies',
+      albumTitle: 'Life of a Dark Rose',
+      popularity: 76,
+    });
+    const wrongTrack = makeDummyTrack({
+      id: 'sp-jealousy-other',
+      sourceType: 'spotify',
+      title: 'Jealousy',
+      artistName: 'Offset',
+      popularity: 68,
+    });
+    const fuzzyScored = [signsTrack, wrongTrack]
+      .map((t) => scoreTrackFuzzy(t, { fullQuery: 'Saints of jealousy little skies' }))
+      .sort((a, b) => b.score - a.score);
+    assert.equal(fuzzyScored[0].track.id, 'sp-signs');
+    assert.equal(fuzzyScored[0].usedCorrection, true);
+    const fuzzyTier = classifyMatchConfidence(fuzzyScored, {
+      hasExplicitArtist: false,
+      queryText: 'Saints of jealousy little skies',
+    });
+    assert.equal(fuzzyTier.tier, 'medium');
+    assert.equal(fuzzyTier.topMatch?.track.id, 'sp-signs');
+
+    // Short ambiguous query ("Pon Forever") with multiple distinct close hits -> 'ambiguous'
+    const foreverCandidates = [
+      makeDummyTrack({ id: 'f1', sourceType: 'spotify', title: 'Forever', artistName: 'Drake', popularity: 82 }),
+      makeDummyTrack({ id: 'f2', sourceType: 'spotify', title: 'Forever', artistName: 'Chris Brown', popularity: 79 }),
+      makeDummyTrack({ id: 'f3', sourceType: 'spotify', title: 'Forever', artistName: 'Labrinth', popularity: 77 }),
+    ];
+    const foreverScored = foreverCandidates
+      .map((t) => scoreTrackFuzzy(t, { fullQuery: 'Forever' }))
+      .sort((a, b) => b.score - a.score);
+    const foreverTier = classifyMatchConfidence(foreverScored, {
+      hasExplicitArtist: false,
+      queryText: 'Forever',
+    });
+    assert.equal(foreverTier.tier, 'ambiguous');
+    assert(foreverTier.candidates.length >= 2 && foreverTier.candidates.length <= 5);
+
     // 6. Server /api/vybo/interpret deterministic & honest unconfigured Gemini behavior
     const detRes = await fetch(`${baseUrl}/api/vybo/interpret`, {
       method: 'POST',
@@ -327,6 +498,15 @@ async function run() {
     const calls: string[] = [];
     const createdPlaylists: Playlist[] = [];
     const localTrack = makeDummyTrack();
+    const extraTrackSameArtist = makeDummyTrack({
+      id: 'local-file-test-2',
+      title: 'Solar Echo',
+      artistName: 'Klangwerk',
+    });
+    const trackRegistry = new Map<string, Track>([
+      [localTrack.id, localTrack],
+      [extraTrackSameArtist.id, extraTrackSameArtist],
+    ]);
     const ctx: VyboActionContext = {
       language: 'es',
       userAuthenticated: true,
@@ -335,7 +515,7 @@ async function run() {
       isPlaying: true,
       duration: 215,
       getPlaybackTimingSnapshot: () => ({ currentTime: 42, duration: 215 }),
-      queue: [localTrack.id],
+      queue: [localTrack.id, extraTrackSameArtist.id],
       manualQueue: [],
       shuffle: false,
       repeat: 'off',
@@ -344,7 +524,13 @@ async function run() {
       activeView: 'home',
       activeRoomId: null,
       playlists: createdPlaylists,
-      localAudioTracks: [localTrack],
+      spotifyPlaylists: [],
+      favorites: [localTrack.id, extraTrackSameArtist.id],
+      localAudioTracks: [localTrack, extraTrackSameArtist],
+      getTrackById: (id) => trackRegistry.get(id),
+      registerTracks: (tracks) => {
+        for (const t of tracks) trackRegistry.set(t.id, t);
+      },
       isFavoriteTrack: () => false,
       togglePlay: () => calls.push('togglePlay'),
       playTrack: (id) => calls.push(`playTrack:${id}`),
@@ -382,7 +568,10 @@ async function run() {
       },
       addTrackToPlaylist: (plId, trId) =>
         calls.push(`addTrackToPlaylist:${plId}:${trId}`),
-      navigateTo: (view) => calls.push(`navigateTo:${view}`),
+      navigateTo: (view, params) =>
+        calls.push(
+          `navigateTo:${view}${params?.libraryTab ? `:${params.libraryTab}` : ''}`
+        ),
       setHomeSurfaceMode: (m) => calls.push(`homeSurface:${m}`),
       setSearchQuery: (q) => calls.push(`search:${q}`),
       setVisualMode: (m) => calls.push(`visualMode:${m}`),
@@ -391,6 +580,11 @@ async function run() {
       updateSettings: () => calls.push('updateSettings'),
       setActiveRoomId: (id) => calls.push(`room:${id}`),
       setRequestedReplayRange: (r) => calls.push(`replayRange:${r}`),
+      conversationContext: {
+        lastArtist: 'Klangwerk',
+        lastTrackId: localTrack.id,
+        lastTrackTitle: localTrack.title,
+      },
     };
 
     // Play local match -> success + autoClose
@@ -532,6 +726,38 @@ async function run() {
     const favExec = await executeVyboIntent(favEs!, ctx);
     assert.equal(favExec.ok, true);
     assert(calls.includes(`toggleFavorite:${localTrack.id}`));
+
+    // 7c. Verify Overhaul Executor scenarios: Favorites tab, Playlists tab, Repeat confirmation, Same-artist different track
+    const openFavExec = await executeVyboIntent(navFavorites!, ctx);
+    assert.equal(openFavExec.ok, true);
+    assert.equal(openFavExec.autoClose, true);
+    assert(calls.includes('navigateTo:library:favorites'));
+
+    const openPlExec = await executeVyboIntent(navPlaylists!, ctx);
+    assert.equal(openPlExec.ok, true);
+    assert.equal(openPlExec.autoClose, true);
+    assert(calls.includes('navigateTo:library:playlists'));
+
+    const repeatConfirmExec = await executeVyboIntent(repeatAmbiguous!, ctx);
+    assert.equal(repeatConfirmExec.expression, 'confused');
+    assert.equal(repeatConfirmExec.autoClose, false);
+    assert.equal(repeatConfirmExec.pendingClarification?.kind, 'confirm_repeat');
+    assert(
+      (repeatConfirmExec.pendingClarification?.options.length || 0) >= 2,
+      'Expected confirm_repeat options'
+    );
+
+    const sameArtistExec = await executeVyboIntent(sameArtistOther!, ctx);
+    assert.equal(sameArtistExec.ok, true);
+    assert.equal(sameArtistExec.expression, 'success');
+    assert(
+      calls.includes('playTrackList:local-file-test-2'),
+      'Expected different track by Klangwerk (not current local-file-test-1)'
+    );
+
+    const playFavExec = await executeVyboIntent(playFavoritesCmd!, ctx);
+    assert.equal(playFavExec.ok, true);
+    assert.equal(playFavExec.autoClose, true);
 
     // Playback confirmation failure -> MUST NOT report green success or autoClose!
     const failingPlaybackCtx: VyboActionContext = {

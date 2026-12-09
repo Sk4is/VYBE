@@ -9,24 +9,37 @@ import {
   ReplaySummaryResponse,
   SpotifyAlbumSummary,
   SpotifyArtistSummary,
+  SpotifyPlaylistSummary,
   SpotifyStatusInfo,
   Track,
   VisualMode,
   VybeRoomState,
   VybeSettings,
   VyboClarificationOption,
+  VyboConversationContext,
   VyboExecutionResult,
   VyboPendingClarification,
+  VyboResultCard,
   VyboStructuredIntent,
 } from '../types/music';
 import { normalizeCompareKey } from './musicSearchService';
 import {
+  addTracksToSpotifyPlaylist,
   fetchSpotifyAlbum,
   fetchSpotifyArtistProfile,
   fetchSpotifyPlaylist,
+  fetchSpotifyTrackById,
   searchSpotifyCatalog,
   SpotifyServiceError,
 } from './spotifyProvider';
+import {
+  buildSearchQueryVariants,
+  classifyMatchConfidence,
+  normalizeCompareText,
+  scoreTrackFuzzy,
+  stripTrackParentheticals,
+  tokenWeightedSimilarity,
+} from './vyboFuzzySearch';
 
 export interface VyboActionContext {
   language: AppLanguage;
@@ -45,7 +58,11 @@ export interface VyboActionContext {
   activeView: AppView;
   activeRoomId: string | null;
   playlists: Playlist[];
+  spotifyPlaylists: SpotifyPlaylistSummary[];
+  favorites: string[];
   localAudioTracks: Track[];
+  getTrackById: (id: string) => Track | undefined;
+  registerTracks: (tracks: Track[], overwrite?: boolean) => void;
   isFavoriteTrack: (trackId: string) => boolean;
   togglePlay: () => void;
   playTrack: (
@@ -69,15 +86,25 @@ export interface VyboActionContext {
   cycleRepeat: () => void;
   setVolume: (vol: number) => void;
   toggleMute: () => void;
-  playNext: (trackId: string, trackObj?: Track) => Promise<{ ok: boolean; message?: string }>;
-  addToQueue: (trackId: string, trackObj?: Track) => Promise<{ ok: boolean; message?: string }>;
+  playNext: (
+    trackId: string,
+    trackObj?: Track
+  ) => Promise<{ ok: boolean; message?: string }>;
+  addToQueue: (
+    trackId: string,
+    trackObj?: Track
+  ) => Promise<{ ok: boolean; message?: string }>;
   toggleFavoriteTrack: (trackId: string, trackObj?: Track) => void;
   createPlaylist: (
     name: string,
     description?: string,
     initialTrack?: Track | string
   ) => Playlist;
-  addTrackToPlaylist: (playlistId: string, trackId: string, trackObj?: Track) => void;
+  addTrackToPlaylist: (
+    playlistId: string,
+    trackId: string,
+    trackObj?: Track
+  ) => void;
   navigateTo: (
     view: AppView,
     params?: {
@@ -100,10 +127,50 @@ export interface VyboActionContext {
     expectedTrackId?: string,
     timeoutMs?: number
   ) => Promise<{ ok: boolean; error?: string | null }>;
+  conversationContext?: VyboConversationContext | null;
 }
 
 function tx(lang: AppLanguage, es: string, en: string): string {
   return lang === 'en' ? en : es;
+}
+
+function trackToOption(
+  t: Track,
+  prefixId = 'opt-trk'
+): VyboClarificationOption {
+  return {
+    id: `${prefixId}-${t.id}`,
+    label: t.title,
+    subtitle: t.artistName,
+    albumTitle: t.albumTitle,
+    artwork: t.officialArtwork || t.artwork,
+    sourceLabel:
+      t.sourceLabel || (t.sourceType === 'local' ? 'Local' : 'Spotify'),
+    itemType: 'track',
+    payload: { track: t, trackId: t.id, artistName: t.artistName },
+  };
+}
+
+function trackToResultCard(
+  t: Track,
+  opts?: { subtitle?: string; playCount?: number; listenedMinutes?: number }
+): VyboResultCard {
+  return {
+    kind: 'track',
+    id: `card-${t.id}`,
+    title: t.title,
+    subtitle: opts?.subtitle || t.artistName,
+    albumTitle: t.albumTitle,
+    artwork: t.officialArtwork || t.artwork,
+    sourceLabel:
+      t.sourceLabel || (t.sourceType === 'local' ? 'Local' : 'Spotify'),
+    playCount: opts?.playCount,
+    listenedMinutes: opts?.listenedMinutes,
+    track: t,
+    trackId: t.id,
+    artistId: t.artistId,
+    artistName: t.artistName,
+  };
 }
 
 function formatMusicProviderError(err: unknown, lang: AppLanguage): string {
@@ -159,7 +226,8 @@ async function confirmPlaybackStarted(
   ctx: VyboActionContext,
   lang: AppLanguage,
   expectedTrackId: string | undefined,
-  successMessage: string
+  successMessage: string,
+  contextPatch?: Partial<VyboConversationContext>
 ): Promise<VyboExecutionResult> {
   if (!ctx.awaitPlaybackOutcome) {
     return {
@@ -167,6 +235,7 @@ async function confirmPlaybackStarted(
       expression: 'success',
       autoClose: true,
       message: successMessage,
+      contextPatch,
     };
   }
   const outcome = await ctx.awaitPlaybackOutcome(expectedTrackId, 5500);
@@ -176,6 +245,7 @@ async function confirmPlaybackStarted(
       expression: 'success',
       autoClose: true,
       message: successMessage,
+      contextPatch,
     };
   }
   return {
@@ -200,44 +270,67 @@ function getLocalTodayKey(): string {
 }
 
 function scoreStringMatch(needleRaw: string, candidateRaw: string): number {
-  const needle = normalizeCompareKey(needleRaw);
-  const cand = normalizeCompareKey(candidateRaw);
-  if (!needle || !cand) return 0;
-  if (cand === needle) return 1.0;
-  if (cand.startsWith(needle)) return 0.9;
-  if (cand.includes(needle)) return 0.78;
-  const words = needle.split(' ').filter((w) => w.length > 1);
-  if (words.length === 0) return 0;
-  let hits = 0;
-  for (const w of words) {
-    if (cand.includes(w)) hits += 1;
-  }
-  return (hits / words.length) * 0.72;
+  const sim = tokenWeightedSimilarity(needleRaw, candidateRaw);
+  return sim.score;
 }
 
 function findMatchingLocalTracks(query: string, localTracks: Track[]): Track[] {
   const scored = localTracks
     .filter((t) => t.isPlayable !== false)
-    .map((t) => {
-      const titleScore = scoreStringMatch(query, t.title);
-      const artistScore = scoreStringMatch(query, t.artistName);
-      const combinedScore = scoreStringMatch(query, `${t.title} ${t.artistName}`);
-      const score = Math.max(titleScore, artistScore * 0.92, combinedScore);
-      return { track: t, score };
-    })
-    .filter((x) => x.score >= 0.45)
+    .map((t) => scoreTrackFuzzy(t, { fullQuery: query }))
+    .filter((x) => x.score >= 0.44)
     .sort((a, b) => b.score - a.score);
   return scored.map((s) => s.track);
 }
 
-function findMatchingLocalPlaylists(
+interface UnifiedPlaylistMatch {
+  id: string;
+  name: string;
+  artwork?: string;
+  trackCount: number;
+  score: number;
+  isSpotify: boolean;
+  localPlaylist?: Playlist;
+  spotifyPlaylist?: SpotifyPlaylistSummary;
+}
+
+function findMatchingPlaylists(
   query: string,
-  playlists: Playlist[]
-): Array<{ playlist: Playlist; score: number }> {
-  return playlists
-    .map((pl) => ({ playlist: pl, score: scoreStringMatch(query, pl.name) }))
-    .filter((x) => x.score >= 0.48)
-    .sort((a, b) => b.score - a.score);
+  ctx: VyboActionContext
+): UnifiedPlaylistMatch[] {
+  const results: UnifiedPlaylistMatch[] = [];
+  for (const pl of ctx.playlists) {
+    const score = scoreStringMatch(query, pl.name);
+    if (score >= 0.45) {
+      const firstTrack = pl.trackIds[0]
+        ? ctx.getTrackById(pl.trackIds[0])
+        : undefined;
+      results.push({
+        id: pl.id,
+        name: pl.name,
+        artwork: firstTrack?.officialArtwork || firstTrack?.artwork,
+        trackCount: pl.trackIds.length,
+        score,
+        isSpotify: false,
+        localPlaylist: pl,
+      });
+    }
+  }
+  for (const spPl of ctx.spotifyPlaylists) {
+    const score = scoreStringMatch(query, spPl.title);
+    if (score >= 0.45) {
+      results.push({
+        id: spPl.id,
+        name: spPl.title,
+        artwork: spPl.artwork,
+        trackCount: spPl.trackCount,
+        score,
+        isSpotify: true,
+        spotifyPlaylist: spPl,
+      });
+    }
+  }
+  return results.sort((a, b) => b.score - a.score);
 }
 
 function pickBestArtistMatch(
@@ -248,11 +341,11 @@ function pickBestArtistMatch(
   const scored = artists
     .map((a) => ({ a, s: scoreStringMatch(query, a.name) }))
     .sort((x, y) => y.s - x.s);
-  if (scored.length === 1 || scored[0].s >= 0.88) {
+  if (scored.length === 1 || scored[0].s >= 0.86) {
     return { winner: scored[0].a };
   }
-  const close = scored.filter((x) => scored[0].s - x.s < 0.14).slice(0, 3);
-  if (close.length > 1 && scored[0].s < 0.78) {
+  const close = scored.filter((x) => scored[0].s - x.s < 0.12).slice(0, 4);
+  if (close.length > 1 && scored[0].s < 0.76) {
     return { ambiguous: close.map((c) => c.a) };
   }
   return { winner: scored[0].a };
@@ -275,57 +368,19 @@ function pickBestAlbumMatch(
   if (scored.length === 1 || scored[0].s >= 0.86) {
     return { winner: scored[0].a };
   }
-  const close = scored.filter((x) => scored[0].s - x.s < 0.14).slice(0, 3);
+  const close = scored.filter((x) => scored[0].s - x.s < 0.14).slice(0, 4);
   if (close.length > 1 && scored[0].s < 0.76) {
     return { ambiguous: close.map((c) => c.a) };
   }
   return { winner: scored[0].a };
 }
 
-function pickBestTrackMatch(
-  query: string,
-  artistHint: string | undefined,
-  candidates: Track[]
-): { winner?: Track; ambiguous?: Track[] } {
-  const playable = candidates.filter((t) => t.isPlayable !== false);
-  if (playable.length === 0) return {};
-  const scored = playable
-    .map((t) => {
-      const titleScore = scoreStringMatch(query, t.title);
-      const comboScore = scoreStringMatch(query, `${t.title} ${t.artistName}`);
-      const artistBoost = artistHint
-        ? scoreStringMatch(artistHint, t.artistName) * 0.4
-        : 0;
-      return {
-        t,
-        s: Math.max(titleScore, comboScore) + artistBoost,
-      };
-    })
-    .sort((a, b) => b.s - a.s);
-
-  if (scored[0].s < 0.36) return {};
-  if (scored.length === 1 || scored[0].s >= 0.88) {
-    return { winner: scored[0].t };
-  }
-
-  // Detect genuine ambiguity: short generic 1-word query with multiple distinct close hits
-  const wordCount = normalizeCompareKey(query).split(' ').filter(Boolean).length;
-  const distinctClose = scored
-    .filter((x) => scored[0].s - x.s < 0.12)
-    .slice(0, 3);
-  if (
-    !artistHint &&
-    wordCount <= 2 &&
-    distinctClose.length > 1 &&
-    scored[0].s < 0.8 &&
-    (distinctClose[0].t.title.toLowerCase() !==
-      distinctClose[1].t.title.toLowerCase() ||
-      distinctClose[0].t.artistName.toLowerCase() !==
-        distinctClose[1].t.artistName.toLowerCase())
-  ) {
-    return { ambiguous: distinctClose.map((d) => d.t) };
-  }
-  return { winner: scored[0].t };
+function setExplicitRepeatMode(ctx: VyboActionContext, target: 'off' | 'all' | 'one') {
+  const order: RepeatMode[] = ['off', 'all', 'one'];
+  const curIdx = order.indexOf(ctx.repeat);
+  const tgtIdx = order.indexOf(target);
+  const steps = (tgtIdx - curIdx + 3) % 3;
+  for (let i = 0; i < steps; i += 1) ctx.cycleRepeat();
 }
 
 async function resolvePlaylistAndPlay(
@@ -361,6 +416,7 @@ async function resolvePlaylistAndPlay(
           ),
         };
       }
+      ctx.registerTracks(playable);
       ctx.playTrackList(playable, 0, Boolean(shuffle), detail.title);
       return confirmPlaybackStarted(
         ctx,
@@ -370,7 +426,15 @@ async function resolvePlaylistAndPlay(
           lang,
           `Reproduciendo playlist ${detail.title}.`,
           `Playing playlist ${detail.title}.`
-        )
+        ),
+        {
+          lastPlaylistId: detail.id,
+          lastPlaylistName: detail.title,
+          lastTrackId: playable[0].id,
+          lastTrackTitle: playable[0].title,
+          lastArtist: playable[0].artistName,
+          awaitingField: undefined,
+        }
       );
     }
     const localPl = ctx.playlists.find((p) => p.id === payload.playlistId);
@@ -398,7 +462,12 @@ async function resolvePlaylistAndPlay(
         lang,
         `Reproduciendo ${localPl.name}.`,
         `Playing ${localPl.name}.`
-      )
+      ),
+      {
+        lastPlaylistId: localPl.id,
+        lastPlaylistName: localPl.name,
+        awaitingField: undefined,
+      }
     );
   }
   return {
@@ -409,6 +478,79 @@ async function resolvePlaylistAndPlay(
   };
 }
 
+async function fetchRoomsOverview(): Promise<{
+  myRooms: VybeRoomState[];
+  activeRooms: VybeRoomState[];
+}> {
+  const res = await fetch('/api/rooms', {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!res.ok) {
+    throw new Error(`HTTP ${res.status}`);
+  }
+  const data = (await res.json()) as {
+    rooms?: VybeRoomState[];
+  };
+  const allRooms = Array.isArray(data.rooms) ? data.rooms : [];
+  return {
+    myRooms: allRooms.filter((r) => r.isHost),
+    activeRooms: allRooms,
+  };
+}
+
+async function fetchRoomDetail(roomId: string): Promise<VybeRoomState | null> {
+  const res = await fetch(`/api/rooms/${encodeURIComponent(roomId)}`, {
+    credentials: 'include',
+    cache: 'no-store',
+  });
+  if (!res.ok) return null;
+  const data = (await res.json()) as { room?: VybeRoomState };
+  return data.room || null;
+}
+
+async function resolveTrackObject(
+  trackId: string,
+  title: string,
+  artistName: string,
+  ctx: VyboActionContext,
+  spConnected: boolean
+): Promise<Track | null> {
+  const existing = ctx.getTrackById(trackId);
+  if (existing && existing.isPlayable !== false) return existing;
+
+  const localHit = ctx.localAudioTracks.find((t) => t.id === trackId);
+  if (localHit) return localHit;
+
+  if (spConnected && trackId.startsWith('sp-trk-')) {
+    const fetched = await fetchSpotifyTrackById(trackId);
+    if (fetched) {
+      ctx.registerTracks([fetched]);
+      return fetched;
+    }
+  }
+
+  if (spConnected && title) {
+    try {
+      const sp = await searchSpotifyCatalog(`${title} ${artistName}`.trim(), 'songs');
+      const ranked = sp.tracks
+        .filter((t) => t.isPlayable !== false)
+        .map((t) =>
+          scoreTrackFuzzy(t, { trackQuery: title, artistQuery: artistName })
+        )
+        .sort((a, b) => b.score - a.score);
+      if (ranked[0] && ranked[0].score >= 0.72) {
+        ctx.registerTracks([ranked[0].track]);
+        return ranked[0].track;
+      }
+    } catch {
+      // Ignore fallback search errors
+    }
+  }
+
+  return null;
+}
+
 export async function executeVyboIntent(
   intent: VyboStructuredIntent,
   ctx: VyboActionContext,
@@ -417,8 +559,34 @@ export async function executeVyboIntent(
   const lang: AppLanguage = intent.language || ctx.language || 'es';
   const spConnected = Boolean(ctx.spotifyStatus?.authenticated);
 
-  // 1. Clarification handling (both prompting and selecting an option)
+  // 1. Clarification handling (cancel, reject/retry, or selecting an option)
   if (intent.action === 'clarify') {
+    if (intent.clarificationRejection === 'cancel') {
+      return {
+        ok: true,
+        expression: 'idle',
+        autoClose: false,
+        pendingClarification: null,
+        message: tx(lang, 'Vale, lo dejamos aquí.', 'Okay, cancelled.'),
+        contextPatch: { awaitingField: undefined },
+      };
+    }
+
+    if (intent.clarificationRejection === 'none_retry') {
+      return {
+        ok: false,
+        expression: 'confused',
+        autoClose: false,
+        pendingClarification: null,
+        message: tx(
+          lang,
+          'Entendido. Dime el título exacto o el artista para buscarlo mejor.',
+          'Got it. Tell me the exact title or artist so I can search better.'
+        ),
+        contextPatch: { awaitingField: 'track' },
+      };
+    }
+
     if (
       typeof intent.clarificationChoiceIndex === 'number' &&
       pendingClarification &&
@@ -426,11 +594,131 @@ export async function executeVyboIntent(
     ) {
       const chosen =
         pendingClarification.options[intent.clarificationChoiceIndex];
+
+      if (chosen.payload?.rejectRetry) {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          pendingClarification: null,
+          message: tx(
+            lang,
+            'De acuerdo. Escribe o dime el título o artista exacto.',
+            'Okay. Type or say the exact title or artist.'
+          ),
+          contextPatch: { awaitingField: 'track' },
+        };
+      }
+
+      if (chosen.itemType === 'action' && chosen.payload?.repeatMode) {
+        setExplicitRepeatMode(ctx, chosen.payload.repeatMode);
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: true,
+          pendingClarification: null,
+          message: tx(
+            lang,
+            chosen.payload.repeatMode === 'one'
+              ? 'Repitiendo esta canción.'
+              : chosen.payload.repeatMode === 'all'
+                ? 'Repitiendo toda la cola.'
+                : 'Repetición desactivada.',
+            chosen.payload.repeatMode === 'one'
+              ? 'Repeating current track.'
+              : chosen.payload.repeatMode === 'all'
+                ? 'Repeating entire queue.'
+                : 'Repeat turned off.'
+          ),
+          contextPatch: { awaitingField: undefined },
+        };
+      }
+
+      if (chosen.itemType === 'room' && chosen.payload?.roomId) {
+        ctx.setActiveRoomId(chosen.payload.roomId);
+        ctx.setVisualMode('normal');
+        ctx.navigateTo('rooms');
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: true,
+          pendingClarification: null,
+          message: tx(
+            lang,
+            `Abriendo sala «${chosen.payload.roomTitle || chosen.label}».`,
+            `Opening room "${chosen.payload.roomTitle || chosen.label}".`
+          ),
+          contextPatch: {
+            lastRoomId: chosen.payload.roomId,
+            lastRoomTitle: chosen.payload.roomTitle || chosen.label,
+            awaitingField: undefined,
+          },
+        };
+      }
+
+      // Add current track to chosen playlist
+      if (
+        chosen.itemType === 'playlist' &&
+        chosen.id.startsWith('add-pl-') &&
+        chosen.payload?.playlistId
+      ) {
+        if (!ctx.currentTrack) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: tx(
+              lang,
+              'No hay canción reproduciéndose para añadir.',
+              'No track is playing to add.'
+            ),
+          };
+        }
+        if (chosen.payload.isSpotifyPlaylist && ctx.currentTrack.spotifyUri) {
+          try {
+            await addTracksToSpotifyPlaylist(chosen.payload.playlistId, [
+              ctx.currentTrack.spotifyUri,
+            ]);
+          } catch (err) {
+            return {
+              ok: false,
+              expression: 'worried',
+              autoClose: false,
+              message: formatMusicProviderError(err, lang),
+            };
+          }
+        } else {
+          ctx.addTrackToPlaylist(
+            chosen.payload.playlistId,
+            ctx.currentTrack.id,
+            ctx.currentTrack
+          );
+        }
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: true,
+          pendingClarification: null,
+          message: tx(
+            lang,
+            `Añadida «${ctx.currentTrack.title}» a ${chosen.label}.`,
+            `Added "${ctx.currentTrack.title}" to ${chosen.label}.`
+          ),
+          contextPatch: {
+            lastPlaylistId: chosen.payload.playlistId,
+            lastPlaylistName: chosen.label,
+            awaitingField: undefined,
+          },
+        };
+      }
+
       if (chosen.itemType === 'playlist') {
         return resolvePlaylistAndPlay(chosen, ctx, lang, intent.shuffle);
       }
+
       if (chosen.payload?.track) {
         const tr = chosen.payload.track;
+        ctx.registerTracks([tr]);
         ctx.playTrack(tr.id, undefined, tr);
         return confirmPlaybackStarted(
           ctx,
@@ -438,11 +726,18 @@ export async function executeVyboIntent(
           tr.id,
           tx(
             lang,
-            `Reproduciendo ${tr.title} de ${tr.artistName}.`,
-            `Playing ${tr.title} by ${tr.artistName}.`
-          )
+            `Reproduciendo «${tr.title}» de ${tr.artistName}.`,
+            `Playing "${tr.title}" by ${tr.artistName}.`
+          ),
+          {
+            lastTrackId: tr.id,
+            lastTrackTitle: tr.title,
+            lastArtist: tr.artistName,
+            awaitingField: undefined,
+          }
         );
       }
+
       if (chosen.payload?.artistId || chosen.payload?.artistName) {
         let profile;
         try {
@@ -471,6 +766,7 @@ export async function executeVyboIntent(
             ),
           };
         }
+        ctx.registerTracks(playable);
         ctx.playTrackList(playable, 0, Boolean(intent.shuffle), profile.name);
         return confirmPlaybackStarted(
           ctx,
@@ -480,9 +776,16 @@ export async function executeVyboIntent(
             lang,
             `Reproduciendo lo mejor de ${profile.name}.`,
             `Playing top tracks by ${profile.name}.`
-          )
+          ),
+          {
+            lastArtist: profile.name,
+            lastTrackId: playable[0].id,
+            lastTrackTitle: playable[0].title,
+            awaitingField: undefined,
+          }
         );
       }
+
       if (chosen.payload?.albumId) {
         let album;
         try {
@@ -508,16 +811,20 @@ export async function executeVyboIntent(
             ),
           };
         }
+        ctx.registerTracks(playable);
         ctx.playTrackList(playable, 0, Boolean(intent.shuffle), album.title);
         return confirmPlaybackStarted(
           ctx,
           lang,
           playable[0].id,
-          tx(
-            lang,
-            `Reproduciendo ${album.title}.`,
-            `Playing ${album.title}.`
-          )
+          tx(lang, `Reproduciendo ${album.title}.`, `Playing ${album.title}.`),
+          {
+            lastAlbum: album.title,
+            lastTrackId: playable[0].id,
+            lastTrackTitle: playable[0].title,
+            lastArtist: playable[0].artistName,
+            awaitingField: undefined,
+          }
         );
       }
     }
@@ -531,8 +838,8 @@ export async function executeVyboIntent(
         intent.replyText ||
         tx(
           lang,
-          '¿Puedes darme un poco más de detalle sobre qué quieres escuchar?',
-          'Could you share a bit more detail about what you want to play?'
+          '¿Puedes darme un poco más de detalle sobre qué necesitas?',
+          'Could you share a bit more detail about what you need?'
         ),
     };
   }
@@ -588,9 +895,15 @@ export async function executeVyboIntent(
       autoClose: false,
       message: tx(
         lang,
-        `Suena "${ctx.currentTrack.title}" de ${ctx.currentTrack.artistName}.`,
+        `Suena «${ctx.currentTrack.title}» de ${ctx.currentTrack.artistName}.`,
         `Now playing "${ctx.currentTrack.title}" by ${ctx.currentTrack.artistName}.`
       ),
+      resultCards: [trackToResultCard(ctx.currentTrack)],
+      contextPatch: {
+        lastTrackId: ctx.currentTrack.id,
+        lastTrackTitle: ctx.currentTrack.title,
+        lastArtist: ctx.currentTrack.artistName,
+      },
     };
   }
 
@@ -688,7 +1001,8 @@ export async function executeVyboIntent(
     }
     if (cmd === 'seek_relative' || cmd === 'seek_to') {
       const snap = ctx.getPlaybackTimingSnapshot();
-      const maxDur = ctx.duration || snap.duration || ctx.currentTrack?.duration || 0;
+      const maxDur =
+        ctx.duration || snap.duration || ctx.currentTrack?.duration || 0;
       const delta = typeof intent.seekSeconds === 'number' ? intent.seekSeconds : 15;
       const target =
         cmd === 'seek_to'
@@ -761,6 +1075,56 @@ export async function executeVyboIntent(
   }
 
   if (intent.action === 'set_repeat') {
+    // Ambiguous / status-like phrasing ("Repetición activada") -> clarify or confirm cleanly using playback context
+    if (intent.needsConfirmation) {
+      const statusPrompt =
+        ctx.repeat === 'off'
+          ? tx(
+              lang,
+              '¿Quieres activar la repetición para esta canción o para toda la cola?',
+              'Would you like to repeat this song or the entire queue?'
+            )
+          : tx(
+              lang,
+              `La repetición ya está en modo «${ctx.repeat === 'one' ? 'esta canción' : 'toda la cola'}». ¿Qué modo quieres?`,
+              `Repeat is already set to "${ctx.repeat === 'one' ? 'this song' : 'entire queue'}". Which mode do you want?`
+            );
+      return {
+        ok: false,
+        expression: 'confused',
+        autoClose: false,
+        message: statusPrompt,
+        pendingClarification: {
+          kind: 'confirm_repeat',
+          prompt: statusPrompt,
+          options: [
+            {
+              id: 'rep-one',
+              label: tx(lang, 'Esta canción', 'This song'),
+              subtitle: tx(lang, 'Repetir en bucle', 'Loop track'),
+              itemType: 'action',
+              payload: { repeatMode: 'one' },
+            },
+            {
+              id: 'rep-all',
+              label: tx(lang, 'Toda la cola', 'Entire queue'),
+              subtitle: tx(lang, 'Repetir lista/cola', 'Repeat queue'),
+              itemType: 'action',
+              payload: { repeatMode: 'all' },
+            },
+            {
+              id: 'rep-off',
+              label: tx(lang, 'Desactivar', 'Turn off'),
+              subtitle: tx(lang, 'Sin repetición', 'Repeat off'),
+              itemType: 'action',
+              payload: { repeatMode: 'off' },
+            },
+          ],
+        },
+        contextPatch: { awaitingField: 'confirm_repeat' },
+      };
+    }
+
     const target = intent.repeatMode || 'cycle';
     if (target === 'cycle') {
       ctx.cycleRepeat();
@@ -785,11 +1149,7 @@ export async function executeVyboIntent(
         ),
       };
     }
-    const order: RepeatMode[] = ['off', 'all', 'one'];
-    const curIdx = order.indexOf(ctx.repeat);
-    const tgtIdx = order.indexOf(target);
-    const steps = (tgtIdx - curIdx + 3) % 3;
-    for (let i = 0; i < steps; i++) ctx.cycleRepeat();
+    setExplicitRepeatMode(ctx, target);
     return {
       ok: true,
       expression: 'success',
@@ -837,12 +1197,12 @@ export async function executeVyboIntent(
       message: wantFav
         ? tx(
             lang,
-            `"${ctx.currentTrack.title}" añadida a tus favoritos.`,
+            `«${ctx.currentTrack.title}» añadida a tus favoritos.`,
             `Added "${ctx.currentTrack.title}" to favorites.`
           )
         : tx(
             lang,
-            `"${ctx.currentTrack.title}" quitada de favoritos.`,
+            `«${ctx.currentTrack.title}» quitada de favoritos.`,
             `Removed "${ctx.currentTrack.title}" from favorites.`
           ),
     };
@@ -929,6 +1289,7 @@ export async function executeVyboIntent(
         ? { libraryTab: intent.libraryTab }
         : {}),
     });
+
     if (view === 'search' && intent.query) {
       if (!spConnected) {
         const localHits = findMatchingLocalTracks(intent.query, ctx.localAudioTracks);
@@ -939,9 +1300,10 @@ export async function executeVyboIntent(
             autoClose: false,
             message: tx(
               lang,
-              `Encontré "${localHits[0].title}" en tus archivos locales. Conecta Spotify en Ajustes para buscar también en streaming.`,
+              `Encontré «${localHits[0].title}» en tus archivos locales. Conecta Spotify en Ajustes para buscar también en streaming.`,
               `Found "${localHits[0].title}" in your local files. Connect Spotify in Settings to search streaming as well.`
             ),
+            resultCards: localHits.slice(0, 4).map((t) => trackToResultCard(t)),
           };
         }
         return {
@@ -950,7 +1312,7 @@ export async function executeVyboIntent(
           autoClose: false,
           message: tx(
             lang,
-            `Abrí el buscador con "${intent.query}", pero Spotify no está conectado para buscar en el catálogo.`,
+            `Abrí el buscador con «${intent.query}», pero Spotify no está conectado para buscar en el catálogo.`,
             `Opened Search for "${intent.query}", though Spotify is not connected to search the catalog.`
           ),
         };
@@ -961,11 +1323,29 @@ export async function executeVyboIntent(
         autoClose: true,
         message: tx(
           lang,
-          `Buscando "${intent.query}" en VYBE.`,
+          `Buscando «${intent.query}» en VYBE.`,
           `Searching for "${intent.query}" in VYBE.`
         ),
       };
     }
+
+    if (view === 'library' && intent.libraryTab) {
+      const tabMessages: Record<LibraryTabId, string> = {
+        favorites: tx(lang, 'Abriendo tus favoritos.', 'Opening your favorites.'),
+        playlists: tx(lang, 'Abriendo tus playlists.', 'Opening your playlists.'),
+        albums: tx(lang, 'Abriendo tus álbumes guardados.', 'Opening saved albums.'),
+        history: tx(lang, 'Abriendo tu historial.', 'Opening listening history.'),
+        local: tx(lang, 'Abriendo tu música local.', 'Opening local music.'),
+      };
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: true,
+        message: tabMessages[intent.libraryTab],
+        contextPatch: { lastIntent: 'navigate', awaitingField: undefined },
+      };
+    }
+
     const labels: Record<AppView, string> = {
       home: tx(lang, 'Inicio', 'Home'),
       discover: tx(lang, 'Para ti', 'Discover'),
@@ -987,13 +1367,155 @@ export async function executeVyboIntent(
         `Abriendo ${labels[view]}.`,
         `Opening ${labels[view]}.`
       ),
+      contextPatch: { lastIntent: 'navigate', awaitingField: undefined },
     };
   }
 
-  // 8. Playlist CRUD & Playback
+  // 8. Playlist CRUD, Favorites & Search Inside Playlists
   if (intent.action === 'playlist_action') {
     const action = intent.playlistAction || 'play';
-    const plName = (intent.playlistName || intent.query || '').trim();
+    const plName = (intent.playlistName || '').trim();
+
+    if (action === 'play_favorites') {
+      const favTracks = ctx.favorites
+        .map((id) => ctx.getTrackById(id))
+        .filter((t): t is Track => Boolean(t && t.isPlayable !== false));
+      if (favTracks.length === 0) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'Todavía no tienes canciones reproducibles en Favoritos.',
+            'You have no playable favorite tracks yet.'
+          ),
+        };
+      }
+      ctx.playTrackList(
+        favTracks,
+        0,
+        Boolean(intent.shuffle),
+        tx(lang, 'Favoritos', 'Favorites')
+      );
+      return confirmPlaybackStarted(
+        ctx,
+        lang,
+        favTracks[0].id,
+        tx(
+          lang,
+          `Reproduciendo tus ${favTracks.length} favoritos.`,
+          `Playing your ${favTracks.length} favorite tracks.`
+        ),
+        {
+          lastTrackId: favTracks[0].id,
+          lastTrackTitle: favTracks[0].title,
+          lastArtist: favTracks[0].artistName,
+        }
+      );
+    }
+
+    if (action === 'search_in_playlists') {
+      const searchQ = (intent.query || intent.trackQuery || '').trim();
+      if (!searchQ) {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            '¿Qué canción o artista quieres buscar dentro de tus playlists?',
+            'Which song or artist would you like to search inside your playlists?'
+          ),
+          contextPatch: { awaitingField: 'track' },
+        };
+      }
+      const candidates: Array<{ track: Track; playlistName: string; score: number }> = [];
+      const seenTrackIds = new Set<string>();
+
+      for (const pl of ctx.playlists) {
+        for (const tid of pl.trackIds) {
+          const tr = ctx.getTrackById(tid);
+          if (!tr || tr.isPlayable === false) continue;
+          const m = scoreTrackFuzzy(tr, { fullQuery: searchQ });
+          if (m.score >= 0.45 && !seenTrackIds.has(tr.id)) {
+            seenTrackIds.add(tr.id);
+            candidates.push({ track: tr, playlistName: pl.name, score: m.score });
+          }
+        }
+      }
+
+      if (spConnected && ctx.spotifyPlaylists.length > 0) {
+        const toInspect = ctx.spotifyPlaylists.slice(0, 5);
+        const settled = await Promise.allSettled(
+          toInspect.map((spPl) => fetchSpotifyPlaylist(spPl.id))
+        );
+        for (const res of settled) {
+          if (res.status !== 'fulfilled') continue;
+          const detail = res.value;
+          for (const tr of detail.tracks) {
+            if (tr.isPlayable === false) continue;
+            const m = scoreTrackFuzzy(tr, { fullQuery: searchQ });
+            if (m.score >= 0.45 && !seenTrackIds.has(tr.id)) {
+              seenTrackIds.add(tr.id);
+              candidates.push({ track: tr, playlistName: detail.title, score: m.score });
+            }
+          }
+        }
+      }
+
+      candidates.sort((a, b) => b.score - a.score);
+      if (candidates.length === 0) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `No encontré «${searchQ}» en ninguna de tus playlists.`,
+            `I did not find "${searchQ}" in any of your playlists.`
+          ),
+        };
+      }
+
+      if (candidates.length === 1 || candidates[0].score >= 0.88) {
+        const hit = candidates[0];
+        ctx.registerTracks([hit.track]);
+        ctx.playTrack(hit.track.id, undefined, hit.track);
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          hit.track.id,
+          tx(
+            lang,
+            `Reproduciendo «${hit.track.title}» de tu playlist ${hit.playlistName}.`,
+            `Playing "${hit.track.title}" from your playlist ${hit.playlistName}.`
+          ),
+          {
+            lastTrackId: hit.track.id,
+            lastTrackTitle: hit.track.title,
+            lastArtist: hit.track.artistName,
+            lastPlaylistName: hit.playlistName,
+          }
+        );
+      }
+
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Encontré ${Math.min(candidates.length, 5)} coincidencias en tus playlists.`,
+          `Found ${Math.min(candidates.length, 5)} matches across your playlists.`
+        ),
+        resultCards: candidates.slice(0, 5).map((c) =>
+          trackToResultCard(c.track, {
+            subtitle: `${c.track.artistName} · ${c.playlistName}`,
+          })
+        ),
+      };
+    }
 
     if (action === 'create') {
       if (!plName) {
@@ -1016,13 +1538,109 @@ export async function executeVyboIntent(
         autoClose: true,
         message: tx(
           lang,
-          `Playlist "${created.name}" creada.`,
+          `Playlist «${created.name}» creada.`,
           `Created playlist "${created.name}".`
         ),
+        contextPatch: { lastPlaylistId: created.id, lastPlaylistName: created.name },
+      };
+    }
+
+    if (action === 'add_current' && !plName) {
+      if (!ctx.currentTrack) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No hay canción reproduciéndose para añadir.',
+            'There is no track playing to add.'
+          ),
+        };
+      }
+      const editableSpotifyPls = ctx.spotifyPlaylists.filter((p) => p.canEdit);
+      if (ctx.playlists.length === 0 && editableSpotifyPls.length === 0) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No tienes playlists todavía. Di «Crea una playlist llamada ...» para empezar.',
+            'You have no playlists yet. Say "Create a playlist called ..." to get started.'
+          ),
+        };
+      }
+      if (ctx.playlists.length === 1 && editableSpotifyPls.length === 0) {
+        const onlyPl = ctx.playlists[0];
+        ctx.addTrackToPlaylist(onlyPl.id, ctx.currentTrack.id, ctx.currentTrack);
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: true,
+          message: tx(
+            lang,
+            `Añadida «${ctx.currentTrack.title}» a ${onlyPl.name}.`,
+            `Added "${ctx.currentTrack.title}" to ${onlyPl.name}.`
+          ),
+        };
+      }
+      const choiceOptions: VyboClarificationOption[] = [
+        ...ctx.playlists.slice(0, 4).map((pl) => {
+          const firstTr = pl.trackIds[0] ? ctx.getTrackById(pl.trackIds[0]) : undefined;
+          return {
+            id: `add-pl-${pl.id}`,
+            label: pl.name,
+            subtitle: tx(
+              lang,
+              `${pl.trackIds.length} canciones`,
+              `${pl.trackIds.length} tracks`
+            ),
+            artwork: firstTr?.officialArtwork || firstTr?.artwork,
+            sourceLabel: 'VYBE',
+            itemType: 'playlist' as const,
+            payload: { playlistId: pl.id, playlistName: pl.name, isSpotifyPlaylist: false },
+          };
+        }),
+        ...editableSpotifyPls.slice(0, 2).map((spPl) => ({
+          id: `add-pl-${spPl.id}`,
+          label: spPl.title,
+          subtitle: tx(lang, `${spPl.trackCount} canciones`, `${spPl.trackCount} tracks`),
+          artwork: spPl.artwork,
+          sourceLabel: 'Spotify',
+          itemType: 'playlist' as const,
+          payload: { playlistId: spPl.id, playlistName: spPl.title, isSpotifyPlaylist: true },
+        })),
+      ].slice(0, 5);
+
+      return {
+        ok: false,
+        expression: 'confused',
+        autoClose: false,
+        message: tx(
+          lang,
+          `¿A qué playlist quieres añadir «${ctx.currentTrack.title}»?`,
+          `Which playlist should I add "${ctx.currentTrack.title}" to?`
+        ),
+        pendingClarification: {
+          kind: 'playlist_choice',
+          prompt: ctx.currentTrack.title,
+          options: choiceOptions,
+        },
+        contextPatch: { awaitingField: 'playlist' },
       };
     }
 
     if (!plName) {
+      if (action === 'open') {
+        ctx.navigateTo('library', { libraryTab: 'playlists' });
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: true,
+          message: tx(lang, 'Abriendo tus playlists.', 'Opening your playlists.'),
+        };
+      }
       return {
         ok: false,
         expression: 'confused',
@@ -1035,7 +1653,43 @@ export async function executeVyboIntent(
       };
     }
 
-    const matches = findMatchingLocalPlaylists(plName, ctx.playlists);
+    const matches = findMatchingPlaylists(plName, ctx);
+
+    // If multiple user playlists tie closely, clarify with visual cards
+    if (
+      matches.length > 1 &&
+      matches[0].score < 0.9 &&
+      matches[0].score - matches[1].score < 0.08
+    ) {
+      return {
+        ok: false,
+        expression: 'confused',
+        autoClose: false,
+        message: tx(
+          lang,
+          'Encontré varias playlists parecidas. ¿Cuál eliges?',
+          'I found a few matching playlists. Which one?'
+        ),
+        pendingClarification: {
+          kind: 'playlist_choice',
+          prompt: plName,
+          options: matches.slice(0, 4).map((m) => ({
+            id: action === 'add_current' ? `add-pl-${m.id}` : `pl-${m.id}`,
+            label: m.name,
+            subtitle: tx(lang, `${m.trackCount} canciones`, `${m.trackCount} tracks`),
+            artwork: m.artwork,
+            sourceLabel: m.isSpotify ? 'Spotify' : 'VYBE',
+            itemType: 'playlist',
+            payload: {
+              playlistId: m.id,
+              playlistName: m.name,
+              isSpotifyPlaylist: m.isSpotify,
+            },
+          })),
+        },
+      };
+    }
+
     if (matches.length === 0) {
       if (action === 'play' && spConnected) {
         try {
@@ -1045,6 +1699,7 @@ export async function executeVyboIntent(
             const detail = await fetchSpotifyPlaylist(bestPl.id);
             const playable = detail.tracks.filter((t) => t.isPlayable !== false);
             if (playable.length > 0) {
+              ctx.registerTracks(playable);
               ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
               return confirmPlaybackStarted(
                 ctx,
@@ -1054,7 +1709,8 @@ export async function executeVyboIntent(
                   lang,
                   `Reproduciendo playlist ${detail.title}.`,
                   `Playing playlist ${detail.title}.`
-                )
+                ),
+                { lastPlaylistId: detail.id, lastPlaylistName: detail.title }
               );
             }
           }
@@ -1073,13 +1729,13 @@ export async function executeVyboIntent(
         autoClose: false,
         message: tx(
           lang,
-          `No encontré ninguna playlist llamada "${plName}".`,
+          `No encontré ninguna playlist llamada «${plName}».`,
           `I could not find a playlist named "${plName}".`
         ),
       };
     }
 
-    const chosenPl = matches[0].playlist;
+    const chosenMatch = matches[0];
     if (action === 'add_current') {
       if (!ctx.currentTrack) {
         return {
@@ -1093,20 +1749,51 @@ export async function executeVyboIntent(
           ),
         };
       }
-      ctx.addTrackToPlaylist(chosenPl.id, ctx.currentTrack.id, ctx.currentTrack);
+      if (chosenMatch.isSpotify && chosenMatch.spotifyPlaylist) {
+        if (!chosenMatch.spotifyPlaylist.canEdit || !ctx.currentTrack.spotifyUri) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: tx(
+              lang,
+              `La playlist «${chosenMatch.name}» de Spotify es de solo lectura.`,
+              `Spotify playlist "${chosenMatch.name}" cannot be edited here.`
+            ),
+          };
+        }
+        try {
+          await addTracksToSpotifyPlaylist(chosenMatch.id, [
+            ctx.currentTrack.spotifyUri,
+          ]);
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
+      } else {
+        ctx.addTrackToPlaylist(
+          chosenMatch.id,
+          ctx.currentTrack.id,
+          ctx.currentTrack
+        );
+      }
       return {
         ok: true,
         expression: 'success',
         autoClose: true,
         message: tx(
           lang,
-          `Añadida "${ctx.currentTrack.title}" a ${chosenPl.name}.`,
-          `Added "${ctx.currentTrack.title}" to ${chosenPl.name}.`
+          `Añadida «${ctx.currentTrack.title}» a ${chosenMatch.name}.`,
+          `Added "${ctx.currentTrack.title}" to ${chosenMatch.name}.`
         ),
       };
     }
 
-    if (action === 'add_query' && intent.trackQuery) {
+    if (action === 'add_query' && intent.trackQuery && !chosenMatch.isSpotify) {
       const localMatches = findMatchingLocalTracks(
         intent.trackQuery,
         ctx.localAudioTracks
@@ -1132,63 +1819,54 @@ export async function executeVyboIntent(
           autoClose: false,
           message: tx(
             lang,
-            `No encontré "${intent.trackQuery}" para añadirla.`,
+            `No encontré «${intent.trackQuery}» para añadirla.`,
             `I could not find "${intent.trackQuery}" to add.`
           ),
         };
       }
-      ctx.addTrackToPlaylist(chosenPl.id, foundTrack.id, foundTrack);
+      ctx.addTrackToPlaylist(chosenMatch.id, foundTrack.id, foundTrack);
       return {
         ok: true,
         expression: 'success',
         autoClose: true,
         message: tx(
           lang,
-          `Añadida "${foundTrack.title}" a ${chosenPl.name}.`,
-          `Added "${foundTrack.title}" to ${chosenPl.name}.`
+          `Añadida «${foundTrack.title}» a ${chosenMatch.name}.`,
+          `Added "${foundTrack.title}" to ${chosenMatch.name}.`
         ),
       };
     }
 
     if (action === 'open') {
       ctx.setVisualMode('normal');
-      ctx.navigateTo('playlist', { playlistId: chosenPl.id });
+      ctx.navigateTo('playlist', { playlistId: chosenMatch.id });
       return {
         ok: true,
         expression: 'success',
         autoClose: true,
         message: tx(
           lang,
-          `Abriendo playlist ${chosenPl.name}.`,
-          `Opening playlist ${chosenPl.name}.`
+          `Abriendo playlist ${chosenMatch.name}.`,
+          `Opening playlist ${chosenMatch.name}.`
         ),
+        contextPatch: { lastPlaylistId: chosenMatch.id, lastPlaylistName: chosenMatch.name },
       };
     }
 
-    // Play playlist
-    if (chosenPl.trackIds.length === 0) {
-      return {
-        ok: false,
-        expression: 'worried',
-        autoClose: false,
-        message: tx(
-          lang,
-          `La playlist "${chosenPl.name}" está vacía.`,
-          `Playlist "${chosenPl.name}" is empty.`
-        ),
-      };
-    }
-    if (intent.shuffle && !ctx.shuffle) ctx.toggleShuffle();
-    ctx.playPlaylist(chosenPl.id, 0);
-    return confirmPlaybackStarted(
+    return resolvePlaylistAndPlay(
+      {
+        id: chosenMatch.id,
+        label: chosenMatch.name,
+        itemType: 'playlist',
+        payload: {
+          playlistId: chosenMatch.id,
+          playlistName: chosenMatch.name,
+          isSpotifyPlaylist: chosenMatch.isSpotify,
+        },
+      },
       ctx,
       lang,
-      chosenPl.trackIds[0],
-      tx(
-        lang,
-        `Reproduciendo ${chosenPl.name}.`,
-        `Playing ${chosenPl.name}.`
-      )
+      intent.shuffle
     );
   }
 
@@ -1203,6 +1881,88 @@ export async function executeVyboIntent(
         expression: 'success',
         autoClose: true,
         message: tx(lang, 'Abriendo salas de escucha.', 'Opening listening rooms.'),
+      };
+    }
+
+    if (rAction === 'open_mine') {
+      let overview;
+      try {
+        overview = await fetchRoomsOverview();
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+      const userRooms = [...overview.myRooms, ...overview.activeRooms].filter(
+        (r, idx, arr) => arr.findIndex((x) => x.id === r.id) === idx
+      );
+      if (userRooms.length === 0) {
+        ctx.setVisualMode('normal');
+        ctx.navigateTo('rooms');
+        return {
+          ok: true,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No tienes ninguna sala creada o activa todavía. Abrí Salas para que puedas crear una.',
+            'You do not have a created or active room yet. I opened Rooms so you can create one.'
+          ),
+        };
+      }
+      if (userRooms.length === 1 || ctx.activeRoomId) {
+        const targetRoom =
+          userRooms.find((r) => r.id === ctx.activeRoomId) || userRooms[0];
+        ctx.setActiveRoomId(targetRoom.id);
+        ctx.setVisualMode('normal');
+        ctx.navigateTo('rooms');
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: true,
+          message: tx(
+            lang,
+            `Abriendo tu sala «${targetRoom.title}».`,
+            `Opening your room "${targetRoom.title}".`
+          ),
+          contextPatch: { lastRoomId: targetRoom.id, lastRoomTitle: targetRoom.title },
+        };
+      }
+      return {
+        ok: false,
+        expression: 'confused',
+        autoClose: false,
+        message: tx(
+          lang,
+          'Tienes varias salas. ¿Cuál quieres abrir?',
+          'You have several rooms. Which one should I open?'
+        ),
+        pendingClarification: {
+          kind: 'room_choice',
+          prompt: 'rooms',
+          options: userRooms.slice(0, 4).map((r) => {
+            const onlineCount = r.participants.filter(
+              (p) => p.status !== 'disconnected'
+            ).length;
+            const hostName =
+              r.participants.find((p) => p.isHost)?.displayName || 'Host';
+            return {
+              id: `room-${r.id}`,
+              label: r.title,
+              subtitle: tx(
+                lang,
+                `${onlineCount} en línea · Código ${r.inviteCode}`,
+                `${onlineCount} online · Code ${r.inviteCode}`
+              ),
+              sourceLabel: hostName,
+              itemType: 'room',
+              payload: { roomId: r.id, roomTitle: r.title, inviteCode: r.inviteCode },
+            };
+          }),
+        },
       };
     }
 
@@ -1252,14 +2012,97 @@ export async function executeVyboIntent(
         autoClose: true,
         message: tx(
           lang,
-          `Sala "${data.room.title}" creada (${data.room.inviteCode}).`,
+          `Sala «${data.room.title}» creada (${data.room.inviteCode}).`,
           `Room "${data.room.title}" created (${data.room.inviteCode}).`
         ),
+        contextPatch: { lastRoomId: data.room.id, lastRoomTitle: data.room.title },
       };
     }
 
     if (rAction === 'join') {
-      const code = (intent.inviteCode || intent.query || '').trim().toUpperCase();
+      const code = (intent.inviteCode || '').trim().toUpperCase();
+      const titleNeedle = (intent.roomTitle || intent.query || '').trim();
+
+      if (!code && titleNeedle) {
+        let overview;
+        try {
+          overview = await fetchRoomsOverview();
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
+        const allRooms = [...overview.activeRooms, ...overview.myRooms].filter(
+          (r, idx, arr) => arr.findIndex((x) => x.id === r.id) === idx
+        );
+        const scored = allRooms
+          .map((r) => ({ room: r, score: scoreStringMatch(titleNeedle, r.title) }))
+          .filter((x) => x.score >= 0.45)
+          .sort((a, b) => b.score - a.score);
+
+        if (scored.length === 1 || (scored.length > 1 && scored[0].score >= 0.88)) {
+          const hit = scored[0].room;
+          ctx.setActiveRoomId(hit.id);
+          ctx.setVisualMode('normal');
+          ctx.navigateTo('rooms');
+          return {
+            ok: true,
+            expression: 'success',
+            autoClose: true,
+            message: tx(
+              lang,
+              `Entrando en la sala «${hit.title}».`,
+              `Entering room "${hit.title}".`
+            ),
+            contextPatch: { lastRoomId: hit.id, lastRoomTitle: hit.title },
+          };
+        }
+        if (scored.length > 1) {
+          return {
+            ok: false,
+            expression: 'confused',
+            autoClose: false,
+            message: tx(
+              lang,
+              'Hay varias salas con un nombre parecido. ¿A cuál entras?',
+              'There are several matching rooms. Which one would you like to join?'
+            ),
+            pendingClarification: {
+              kind: 'room_choice',
+              prompt: titleNeedle,
+              options: scored.slice(0, 4).map(({ room }) => {
+                const hostName =
+                  room.participants.find((p) => p.isHost)?.displayName || 'Host';
+                return {
+                  id: `room-${room.id}`,
+                  label: room.title,
+                  subtitle: `${hostName} · ${room.inviteCode}`,
+                  itemType: 'room',
+                  payload: {
+                    roomId: room.id,
+                    roomTitle: room.title,
+                    inviteCode: room.inviteCode,
+                  },
+                };
+              }),
+            },
+          };
+        }
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `No encontré ninguna sala llamada «${titleNeedle}». Si tienes un código de invitación, dímelo.`,
+            `I could not find a room named "${titleNeedle}". Share an invite code if you have one.`
+          ),
+        };
+      }
+
       if (!code) {
         return {
           ok: false,
@@ -1267,8 +2110,8 @@ export async function executeVyboIntent(
           autoClose: false,
           message: tx(
             lang,
-            '¿Cuál es el código de invitación de la sala?',
-            'What is the room invite code?'
+            '¿Cuál es el nombre o código de invitación de la sala?',
+            'What is the room name or invite code?'
           ),
         };
       }
@@ -1318,9 +2161,10 @@ export async function executeVyboIntent(
         autoClose: true,
         message: tx(
           lang,
-          `Unido a "${data.room.title}".`,
+          `Unido a «${data.room.title}».`,
           `Joined "${data.room.title}".`
         ),
+        contextPatch: { lastRoomId: data.room.id, lastRoomTitle: data.room.title },
       };
     }
 
@@ -1339,15 +2183,18 @@ export async function executeVyboIntent(
       }
       let res: Response;
       try {
-        res = await fetch(`/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/leave`, {
-          method: 'POST',
-          headers: {
-            'Content-Type': 'application/json',
-            'X-Requested-With': 'XMLHttpRequest',
-          },
-          credentials: 'include',
-          body: JSON.stringify({}),
-        });
+        res = await fetch(
+          `/api/rooms/${encodeURIComponent(ctx.activeRoomId)}/leave`,
+          {
+            method: 'POST',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            credentials: 'include',
+            body: JSON.stringify({}),
+          }
+        );
       } catch (err) {
         return {
           ok: false,
@@ -1370,6 +2217,158 @@ export async function executeVyboIntent(
         expression: 'success',
         autoClose: true,
         message: tx(lang, 'Saliste de la sala.', 'Left the listening room.'),
+      };
+    }
+
+    if (rAction === 'show_queue' || rAction === 'list_participants' || rAction === 'vote_current') {
+      let targetRoomId = ctx.activeRoomId || ctx.conversationContext?.lastRoomId || null;
+      if (!targetRoomId) {
+        try {
+          const overview = await fetchRoomsOverview();
+          targetRoomId = overview.activeRooms[0]?.id || overview.myRooms[0]?.id || null;
+        } catch {
+          targetRoomId = null;
+        }
+      }
+      if (!targetRoomId) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No estás en ninguna sala activa ahora mismo.',
+            'You are not in an active listening room right now.'
+          ),
+        };
+      }
+      const room = await fetchRoomDetail(targetRoomId);
+      if (!room) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No pude cargar los datos de la sala.',
+            'Could not load the room details.'
+          ),
+        };
+      }
+
+      if (rAction === 'show_queue') {
+        if (room.queue.length === 0) {
+          return {
+            ok: true,
+            expression: 'idle',
+            autoClose: false,
+            message: tx(
+              lang,
+              `La cola compartida de «${room.title}» está vacía.`,
+              `The shared queue in "${room.title}" is empty.`
+            ),
+            contextPatch: { lastRoomId: room.id, lastRoomTitle: room.title },
+          };
+        }
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          message: tx(
+            lang,
+            `Cola compartida de «${room.title}» (${room.queue.length} canciones).`,
+            `Shared queue in "${room.title}" (${room.queue.length} tracks).`
+          ),
+          resultCards: room.queue.slice(0, 5).map((q) =>
+            trackToResultCard(q.track, {
+              subtitle: `${q.track.artistName} · ${q.addedByName}`,
+            })
+          ),
+          contextPatch: { lastRoomId: room.id, lastRoomTitle: room.title },
+        };
+      }
+
+      if (rAction === 'list_participants') {
+        const names = room.participants.map((p) =>
+          p.isHost ? `${p.displayName} (host)` : p.displayName
+        );
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          message: tx(
+            lang,
+            `En «${room.title}» (${names.length}): ${names.join(', ')}.`,
+            `In "${room.title}" (${names.length}): ${names.join(', ')}.`
+          ),
+          contextPatch: { lastRoomId: room.id, lastRoomTitle: room.title },
+        };
+      }
+
+      // vote_current
+      if (!room.permissions.votingEnabled) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `Las votaciones están desactivadas por el anfitrión en «${room.title}».`,
+            `Voting is disabled by the host in "${room.title}".`
+          ),
+        };
+      }
+      const targetItem =
+        room.queue.find((q) => q.track.id === room.playback.currentTrack?.id) ||
+        room.queue[0];
+      if (!targetItem) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No hay canciones en la cola compartida para votar.',
+            'There are no songs in the shared queue to vote on.'
+          ),
+        };
+      }
+      const voteRes = await fetch(
+        `/api/rooms/${encodeURIComponent(room.id)}/queue/${encodeURIComponent(targetItem.id)}/vote`,
+        {
+          method: 'POST',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          credentials: 'include',
+          body: JSON.stringify({
+            vote: intent.voteValue === 'down' ? 'down' : 'up',
+          }),
+        }
+      );
+      if (!voteRes.ok) {
+        const errData = (await voteRes.json().catch(() => null)) as {
+          message?: string;
+        } | null;
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message:
+            errData?.message ||
+            tx(lang, 'No pude registrar tu voto.', 'Could not submit your vote.'),
+        };
+      }
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: true,
+        message: tx(
+          lang,
+          `Voto registrado para «${targetItem.track.title}».`,
+          `Voted for "${targetItem.track.title}".`
+        ),
       };
     }
 
@@ -1421,7 +2420,9 @@ export async function executeVyboIntent(
         };
       }
       if (!res.ok) {
-        const d = (await res.json().catch(() => null)) as { message?: string } | null;
+        const d = (await res.json().catch(() => null)) as {
+          message?: string;
+        } | null;
         return {
           ok: false,
           expression: 'worried',
@@ -1430,8 +2431,8 @@ export async function executeVyboIntent(
             d?.message ||
             tx(
               lang,
-              'No pude añadir esa canción a la sala.',
-              'Could not add that track to the room.'
+              'No pude añadir esa canción a la sala (verifica si la cola está bloqueada o reservada al anfitrión).',
+              'Could not add that track to the room (check if the queue is locked or host-only).'
             ),
         };
       }
@@ -1441,15 +2442,47 @@ export async function executeVyboIntent(
         autoClose: true,
         message: tx(
           lang,
-          `"${ctx.currentTrack.title}" añadida a la cola de la sala.`,
+          `«${ctx.currentTrack.title}» añadida a la cola de la sala.`,
           `Added "${ctx.currentTrack.title}" to the room queue.`
         ),
       };
     }
   }
 
-  // 10. Replay Query (real database summary!)
+  // 10. Replay Query & Interactive Result Cards
   if (intent.action === 'replay_query') {
+    const focus = intent.replayFocus || 'summary';
+
+    if (focus === 'top_favorites') {
+      const favTracks = ctx.favorites
+        .map((id) => ctx.getTrackById(id))
+        .filter((t): t is Track => Boolean(t))
+        .slice(0, 5);
+      if (favTracks.length === 0) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'Todavía no tienes canciones en Favoritos.',
+            'You have no favorite songs saved yet.'
+          ),
+        };
+      }
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Aquí tienes tus ${favTracks.length} canciones favoritas.`,
+          `Here are your top ${favTracks.length} favorite songs.`
+        ),
+        resultCards: favTracks.map((t) => trackToResultCard(t)),
+      };
+    }
+
     const range: ReplayRange = intent.replayRange || '30d';
     const params = new URLSearchParams({
       range,
@@ -1486,13 +2519,18 @@ export async function executeVyboIntent(
     const rankedArtists =
       range === '7d' && summary.rankings?.artistsThisWeek?.length
         ? summary.rankings.artistsThisWeek
-        : summary.rankings?.artistsAllTime;
+        : summary.rankings?.artistsAllTime?.length
+          ? summary.rankings.artistsAllTime
+          : summary.topArtists || [];
     const rankedTracks =
       range === '7d' && summary.rankings?.tracksThisWeek?.length
         ? summary.rankings.tracksThisWeek
-        : summary.rankings?.tracksAllTime;
-    const topArtist = rankedArtists?.[0] || summary.topArtists?.[0];
-    const topTrack = rankedTracks?.[0] || summary.topTracks?.[0];
+        : summary.rankings?.tracksAllTime?.length
+          ? summary.rankings.tracksAllTime
+          : summary.topTracks || [];
+
+    const topArtist = rankedArtists[0];
+    const topTrack = rankedTracks[0];
     const streak = summary.totals?.streakDays || 0;
 
     if (totalMin === 0 && !topArtist && !topTrack) {
@@ -1508,51 +2546,179 @@ export async function executeVyboIntent(
       };
     }
 
-    if (intent.replayFocus === 'top_artist' && topArtist) {
+    if (focus === 'top_track' && topTrack) {
+      const resolvedTrack = await resolveTrackObject(
+        topTrack.trackId,
+        topTrack.title,
+        topTrack.artistName,
+        ctx,
+        spConnected
+      );
+      const card: VyboResultCard = {
+        kind: 'track',
+        id: `replay-trk-${topTrack.trackId}`,
+        title: topTrack.title,
+        subtitle: topTrack.artistName,
+        albumTitle: topTrack.albumTitle,
+        artwork:
+          resolvedTrack?.officialArtwork ||
+          resolvedTrack?.artwork ||
+          topTrack.artwork,
+        sourceLabel:
+          topTrack.sourceType === 'local' ? 'Local' : 'Spotify',
+        playCount: topTrack.plays,
+        listenedMinutes: Math.max(1, Math.round(topTrack.listenedMs / 60_000)),
+        track: resolvedTrack || undefined,
+        trackId: resolvedTrack?.id || topTrack.trackId,
+        artistName: topTrack.artistName,
+      };
       return {
         ok: true,
         expression: 'success',
         autoClose: false,
         message: tx(
           lang,
-          `Tu artista #1 es ${topArtist.artistName} (${Math.round(topArtist.listenedMs / 60_000)} min).`,
-          `Your #1 artist is ${topArtist.artistName} (${Math.round(topArtist.listenedMs / 60_000)} min).`
+          `Tu canción más escuchada es «${topTrack.title}» de ${topTrack.artistName} (${topTrack.plays} reproducciones).`,
+          `Your most played song is "${topTrack.title}" by ${topTrack.artistName} (${topTrack.plays} plays).`
         ),
+        resultCards: [card],
+        contextPatch: {
+          lastTrackId: card.trackId,
+          lastTrackTitle: topTrack.title,
+          lastArtist: topTrack.artistName,
+        },
       };
     }
-    if (intent.replayFocus === 'top_track' && topTrack) {
+
+    if (focus === 'top_artist' && topArtist) {
+      let artistArtwork = topArtist.artwork;
+      if (!artistArtwork && spConnected) {
+        try {
+          const spA = await searchSpotifyCatalog(topArtist.artistName, 'artists');
+          artistArtwork = spA.artists[0]?.artwork || '';
+        } catch {
+          // Ignore optional artwork lookup failure
+        }
+      }
+      const card: VyboResultCard = {
+        kind: 'artist',
+        id: `replay-art-${topArtist.artistId || topArtist.artistName}`,
+        title: topArtist.artistName,
+        subtitle: tx(
+          lang,
+          `${topArtist.plays} reproducciones · ${Math.max(1, Math.round(topArtist.listenedMs / 60_000))} min`,
+          `${topArtist.plays} plays · ${Math.max(1, Math.round(topArtist.listenedMs / 60_000))} min`
+        ),
+        artwork: artistArtwork,
+        playCount: topArtist.plays,
+        listenedMinutes: Math.max(1, Math.round(topArtist.listenedMs / 60_000)),
+        artistId: topArtist.artistId,
+        artistName: topArtist.artistName,
+      };
       return {
         ok: true,
         expression: 'success',
         autoClose: false,
         message: tx(
           lang,
-          `Tu canción más escuchada es "${topTrack.title}" de ${topTrack.artistName}.`,
-          `Your top track is "${topTrack.title}" by ${topTrack.artistName}.`
+          `Tu artista #1 es ${topArtist.artistName} (${Math.max(1, Math.round(topArtist.listenedMs / 60_000))} min · ${topArtist.plays} reproducciones).`,
+          `Your #1 artist is ${topArtist.artistName} (${Math.max(1, Math.round(topArtist.listenedMs / 60_000))} min · ${topArtist.plays} plays).`
         ),
+        resultCards: [card],
+        contextPatch: { lastArtist: topArtist.artistName },
       };
     }
-    if (intent.replayFocus === 'streak') {
+
+    if (focus === 'top_artists' && rankedArtists.length > 0) {
+      const cards: VyboResultCard[] = rankedArtists.slice(0, 5).map((a) => ({
+        kind: 'artist',
+        id: `replay-art-${a.artistId || a.artistName}`,
+        title: a.artistName,
+        subtitle: tx(
+          lang,
+          `${a.plays} reproducciones · ${Math.max(1, Math.round(a.listenedMs / 60_000))} min`,
+          `${a.plays} plays · ${Math.max(1, Math.round(a.listenedMs / 60_000))} min`
+        ),
+        artwork: a.artwork,
+        playCount: a.plays,
+        listenedMinutes: Math.max(1, Math.round(a.listenedMs / 60_000)),
+        artistId: a.artistId,
+        artistName: a.artistName,
+      }));
       return {
         ok: true,
         expression: 'success',
         autoClose: false,
         message: tx(
           lang,
-          `Tu racha actual es de ${streak} días seguidos escuchando.`,
-          `Your current listening streak is ${streak} days.`
+          `Tus artistas más escuchados (${range === '7d' ? 'últimos 7 días' : 'Replay'}):`,
+          `Your most listened artists (${range === '7d' ? 'last 7 days' : 'Replay'}):`
+        ),
+        resultCards: cards,
+        contextPatch: { lastArtist: rankedArtists[0].artistName },
+      };
+    }
+
+    if (focus === 'streak') {
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Tu racha actual es de ${streak} días seguidos escuchando (${totalMin} min en total).`,
+          `Your current listening streak is ${streak} days (${totalMin} min total).`
         ),
       };
     }
+
+    // Default / top_tracks / weekly summary -> interactive top tracks cards
+    const cards: VyboResultCard[] = await Promise.all(
+      rankedTracks.slice(0, 5).map(async (item) => {
+        const resolvedTrack = await resolveTrackObject(
+          item.trackId,
+          item.title,
+          item.artistName,
+          ctx,
+          spConnected
+        );
+        return {
+          kind: 'track' as const,
+          id: `replay-trk-${item.trackId}`,
+          title: item.title,
+          subtitle: item.artistName,
+          albumTitle: item.albumTitle,
+          artwork:
+            resolvedTrack?.officialArtwork ||
+            resolvedTrack?.artwork ||
+            item.artwork,
+          sourceLabel: item.sourceType === 'local' ? 'Local' : 'Spotify',
+          playCount: item.plays,
+          listenedMinutes: Math.max(1, Math.round(item.listenedMs / 60_000)),
+          track: resolvedTrack || undefined,
+          trackId: resolvedTrack?.id || item.trackId,
+          artistName: item.artistName,
+        };
+      })
+    );
+
     return {
       ok: true,
       expression: 'success',
       autoClose: false,
       message: tx(
         lang,
-        `Llevas ${totalMin} min${topArtist ? ` · #1: ${topArtist.artistName}` : ''}${topTrack ? ` · "${topTrack.title}"` : ''}.`,
+        `Llevas ${totalMin} min${topArtist ? ` · #1: ${topArtist.artistName}` : ''}${topTrack ? ` · «${topTrack.title}»` : ''}.`,
         `${totalMin} min listened${topArtist ? ` · #1: ${topArtist.artistName}` : ''}${topTrack ? ` · "${topTrack.title}"` : ''}.`
       ),
+      resultCards: cards,
+      contextPatch: topTrack
+        ? {
+            lastTrackId: topTrack.trackId,
+            lastTrackTitle: topTrack.title,
+            lastArtist: topTrack.artistName,
+          }
+        : undefined,
     };
   }
 
@@ -1585,7 +2751,7 @@ export async function executeVyboIntent(
         message: q
           ? tx(
               lang,
-              `No encontré "${q}" para añadir a la cola.`,
+              `No encontré «${q}» para añadir a la cola.`,
               `I could not find "${q}" to queue.`
             )
           : tx(
@@ -1632,7 +2798,9 @@ export async function executeVyboIntent(
         };
       }
       if (!res.ok) {
-        const d = (await res.json().catch(() => null)) as { message?: string } | null;
+        const d = (await res.json().catch(() => null)) as {
+          message?: string;
+        } | null;
         return {
           ok: false,
           expression: 'worried',
@@ -1652,7 +2820,7 @@ export async function executeVyboIntent(
         autoClose: true,
         message: tx(
           lang,
-          `"${targetTrack.title}" añadida a la sala.`,
+          `«${targetTrack.title}» añadida a la sala.`,
           `Added "${targetTrack.title}" to the room queue.`
         ),
       };
@@ -1681,22 +2849,81 @@ export async function executeVyboIntent(
         intent.queueMode === 'next'
           ? tx(
               lang,
-              `"${targetTrack.title}" sonará a continuación.`,
+              `«${targetTrack.title}» sonará a continuación.`,
               `"${targetTrack.title}" will play next.`
             )
           : tx(
               lang,
-              `"${targetTrack.title}" añadida a la cola.`,
+              `«${targetTrack.title}» añadida a la cola.`,
               `Added "${targetTrack.title}" to queue.`
             ),
     };
   }
 
-  // 12. Play Music (Tracks, Artists, Albums, Playlists, Local Files)
+  // 12. Smart Music Search & Playback (Tracks, Fuzzy Typos, Disambiguation, Artists, Albums, Playlists, Local)
   if (intent.action === 'play_music') {
+    let resolvedArtistQuery = intent.artistQuery;
+    if (intent.referenceLastArtist) {
+      resolvedArtistQuery =
+        intent.artistQuery ||
+        ctx.currentTrack?.artistName ||
+        ctx.conversationContext?.lastArtist ||
+        undefined;
+      if (!resolvedArtistQuery) {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            '¿De qué artista quieres que ponga otra canción?',
+            'Which artist would you like another song from?'
+          ),
+          pendingClarification: {
+            kind: 'artist_followup',
+            prompt: 'artist',
+            options: [],
+          },
+          contextPatch: { awaitingField: 'artist' },
+        };
+      }
+    }
+
+    if (
+      intent.selectionStrategy === 'another' &&
+      !resolvedArtistQuery &&
+      !intent.trackQuery &&
+      !intent.query
+    ) {
+      if (ctx.currentTrack?.artistName || ctx.conversationContext?.lastArtist) {
+        resolvedArtistQuery =
+          ctx.currentTrack?.artistName || ctx.conversationContext?.lastArtist;
+      } else if (ctx.queue.length > 1) {
+        ctx.nextTrack();
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: true,
+          message: tx(lang, 'Pasando a otra canción.', 'Switching to another track.'),
+        };
+      } else {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            '¿Qué canción o artista quieres escuchar?',
+            'Which song or artist would you like to listen to?'
+          ),
+          contextPatch: { awaitingField: 'track' },
+        };
+      }
+    }
+
     const query = (
       intent.query ||
-      [intent.trackQuery, intent.artistQuery].filter(Boolean).join(' ')
+      [intent.trackQuery, resolvedArtistQuery].filter(Boolean).join(' ')
     ).trim();
 
     if (!query) {
@@ -1712,40 +2939,48 @@ export async function executeVyboIntent(
       };
     }
 
-    const itemType = intent.itemType || 'any';
+    const itemType = resolvedArtistQuery && !intent.trackQuery ? 'artist' : intent.itemType || 'any';
     const source = intent.source || 'any';
 
-    // Handle local-only or local-first playlists & tracks
+    const excludedTrackIds = new Set<string>();
+    const excludedTitleKeys = new Set<string>();
+    if (intent.excludeCurrentTrack) {
+      if (ctx.currentTrack) {
+        excludedTrackIds.add(ctx.currentTrack.id);
+        excludedTitleKeys.add(
+          normalizeCompareText(stripTrackParentheticals(ctx.currentTrack.title))
+        );
+      }
+      for (const prevId of ctx.conversationContext?.lastSearchTrackIds || []) {
+        excludedTrackIds.add(prevId);
+      }
+    }
+
     const localMatches =
       source !== 'spotify' ? findMatchingLocalTracks(query, ctx.localAudioTracks) : [];
-    const localPlaylistMatches =
+    const playlistMatches =
       itemType === 'playlist' || itemType === 'any'
-        ? findMatchingLocalPlaylists(query, ctx.playlists)
+        ? findMatchingPlaylists(query, ctx)
         : [];
 
-    // Explicit playlist request
+    // Explicit playlist playback
     if (itemType === 'playlist') {
-      if (localPlaylistMatches.length > 0 && localPlaylistMatches[0].score >= 0.65) {
-        const pl = localPlaylistMatches[0].playlist;
-        if (pl.trackIds.length === 0) {
-          return {
-            ok: false,
-            expression: 'worried',
-            autoClose: false,
-            message: tx(
-              lang,
-              `La playlist "${pl.name}" está vacía.`,
-              `Playlist "${pl.name}" is empty.`
-            ),
-          };
-        }
-        if (intent.shuffle && !ctx.shuffle) ctx.toggleShuffle();
-        ctx.playPlaylist(pl.id, 0);
-        return confirmPlaybackStarted(
+      if (playlistMatches.length > 0 && playlistMatches[0].score >= 0.65) {
+        const hit = playlistMatches[0];
+        return resolvePlaylistAndPlay(
+          {
+            id: hit.id,
+            label: hit.name,
+            itemType: 'playlist',
+            payload: {
+              playlistId: hit.id,
+              playlistName: hit.name,
+              isSpotifyPlaylist: hit.isSpotify,
+            },
+          },
           ctx,
           lang,
-          pl.trackIds[0],
-          tx(lang, `Reproduciendo ${pl.name}.`, `Playing ${pl.name}.`)
+          intent.shuffle
         );
       }
       if (source !== 'local' && spConnected) {
@@ -1755,6 +2990,7 @@ export async function executeVyboIntent(
             const detail = await fetchSpotifyPlaylist(sp.playlists[0].id);
             const playable = detail.tracks.filter((t) => t.isPlayable !== false);
             if (playable.length > 0) {
+              ctx.registerTracks(playable);
               ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
               return confirmPlaybackStarted(
                 ctx,
@@ -1764,7 +3000,8 @@ export async function executeVyboIntent(
                   lang,
                   `Reproduciendo playlist ${detail.title}.`,
                   `Playing playlist ${detail.title}.`
-                )
+                ),
+                { lastPlaylistId: detail.id, lastPlaylistName: detail.title }
               );
             }
           }
@@ -1783,7 +3020,7 @@ export async function executeVyboIntent(
         autoClose: false,
         message: tx(
           lang,
-          `No encontré ninguna playlist "${query}".`,
+          `No encontré ninguna playlist «${query}».`,
           `I could not find playlist "${query}".`
         ),
       };
@@ -1791,20 +3028,23 @@ export async function executeVyboIntent(
 
     // Explicit local source requested
     if (source === 'local') {
-      if (localMatches.length === 0) {
+      const filteredLocal = localMatches.filter(
+        (t) => !excludedTrackIds.has(t.id)
+      );
+      if (filteredLocal.length === 0) {
         return {
           ok: false,
           expression: 'worried',
           autoClose: false,
           message: tx(
             lang,
-            `No encontré "${query}" en tus archivos locales.`,
+            `No encontré «${query}» en tus archivos locales.`,
             `I could not find "${query}" in your local files.`
           ),
         };
       }
       ctx.playTrackList(
-        localMatches,
+        filteredLocal,
         0,
         Boolean(intent.shuffle),
         tx(lang, 'Archivos locales', 'Local Files')
@@ -1812,32 +3052,54 @@ export async function executeVyboIntent(
       return confirmPlaybackStarted(
         ctx,
         lang,
-        localMatches[0].id,
+        filteredLocal[0].id,
         tx(
           lang,
-          `Reproduciendo ${localMatches[0].title} (archivo local).`,
-          `Playing ${localMatches[0].title} (local file).`
-        )
+          `Reproduciendo ${filteredLocal[0].title} (archivo local).`,
+          `Playing ${filteredLocal[0].title} (local file).`
+        ),
+        {
+          lastTrackId: filteredLocal[0].id,
+          lastTrackTitle: filteredLocal[0].title,
+          lastArtist: filteredLocal[0].artistName,
+        }
       );
     }
 
     // Spotify disconnected fallback -> local files & local playlists
     if (!spConnected) {
-      if (localMatches.length > 0) {
-        ctx.playTrackList(localMatches, 0, Boolean(intent.shuffle), 'Local');
+      const usableLocal = localMatches.filter(
+        (t) =>
+          !excludedTrackIds.has(t.id) &&
+          !excludedTitleKeys.has(
+            normalizeCompareText(stripTrackParentheticals(t.title))
+          )
+      );
+      if (usableLocal.length > 0) {
+        ctx.playTrackList(usableLocal, 0, Boolean(intent.shuffle), 'Local');
         return confirmPlaybackStarted(
           ctx,
           lang,
-          localMatches[0].id,
+          usableLocal[0].id,
           tx(
             lang,
-            `Reproduciendo ${localMatches[0].title}.`,
-            `Playing ${localMatches[0].title}.`
-          )
+            `Reproduciendo ${usableLocal[0].title}.`,
+            `Playing ${usableLocal[0].title}.`
+          ),
+          {
+            lastTrackId: usableLocal[0].id,
+            lastTrackTitle: usableLocal[0].title,
+            lastArtist: usableLocal[0].artistName,
+          }
         );
       }
-      if (localPlaylistMatches.length > 0 && localPlaylistMatches[0].playlist.trackIds.length > 0) {
-        const pl = localPlaylistMatches[0].playlist;
+      if (
+        playlistMatches.length > 0 &&
+        !playlistMatches[0].isSpotify &&
+        playlistMatches[0].localPlaylist &&
+        playlistMatches[0].localPlaylist.trackIds.length > 0
+      ) {
+        const pl = playlistMatches[0].localPlaylist;
         ctx.playPlaylist(pl.id, 0);
         return confirmPlaybackStarted(
           ctx,
@@ -1852,17 +3114,18 @@ export async function executeVyboIntent(
         autoClose: false,
         message: tx(
           lang,
-          `No encontré "${query}" en tus archivos locales y Spotify no está conectado. Conecta Spotify en Ajustes para buscar y reproducir música del catálogo.`,
+          `No encontré «${query}» en tus archivos locales y Spotify no está conectado. Conecta Spotify en Ajustes para buscar y reproducir música del catálogo.`,
           `No local match for "${query}" and Spotify is not connected. Connect Spotify in Settings to search and play catalog tracks.`
         ),
       };
     }
 
-    // Artist request
+    // Artist request ("Pon otra canción de Post Malone", "Pon música de The Weeknd")
     if (itemType === 'artist') {
+      const targetArtist = (resolvedArtistQuery || query).trim();
       let sp;
       try {
-        sp = await searchSpotifyCatalog(query, 'artists');
+        sp = await searchSpotifyCatalog(targetArtist, 'all');
       } catch (err) {
         return {
           ok: false,
@@ -1871,7 +3134,7 @@ export async function executeVyboIntent(
           message: formatMusicProviderError(err, lang),
         };
       }
-      const { winner, ambiguous } = pickBestArtistMatch(query, sp.artists);
+      const { winner, ambiguous } = pickBestArtistMatch(targetArtist, sp.artists);
       if (ambiguous && ambiguous.length > 1) {
         return {
           ok: false,
@@ -1884,55 +3147,107 @@ export async function executeVyboIntent(
           ),
           pendingClarification: {
             kind: 'play_candidate',
-            prompt: query,
+            prompt: targetArtist,
             options: ambiguous.map((a) => ({
               id: a.id,
               label: a.name,
               subtitle: a.genres?.[0] || tx(lang, 'Artista', 'Artist'),
+              artwork: a.artwork,
+              sourceLabel: 'Spotify',
               itemType: 'artist',
               payload: { artistId: a.id, artistName: a.name },
             })),
           },
         };
       }
+
+      const artistTracks: Track[] = [];
+      const seenIds = new Set<string>();
+      const pushArtistTrack = (t: Track) => {
+        if (t.isPlayable === false || seenIds.has(t.id)) return;
+        seenIds.add(t.id);
+        artistTracks.push(t);
+      };
+
       if (winner) {
-        let profile;
         try {
-          profile = await fetchSpotifyArtistProfile({
+          const profile = await fetchSpotifyArtistProfile({
             id: winner.id,
             name: winner.name,
           });
-        } catch (err) {
-          return {
-            ok: false,
-            expression: 'worried',
-            autoClose: false,
-            message: formatMusicProviderError(err, lang),
-          };
-        }
-        const playable = profile.popularTracks.filter((t) => t.isPlayable !== false);
-        if (playable.length > 0) {
-          ctx.playTrackList(playable, 0, Boolean(intent.shuffle), profile.name);
-          return confirmPlaybackStarted(
-            ctx,
-            lang,
-            playable[0].id,
-            tx(
-              lang,
-              `Reproduciendo a ${profile.name}.`,
-              `Playing ${profile.name}.`
-            )
-          );
+          profile.popularTracks.forEach(pushArtistTrack);
+        } catch {
+          // Fall back to catalog tracks from search
         }
       }
+
+      const targetArtistLabel = winner?.name || targetArtist;
+      for (const tr of [...localMatches, ...sp.tracks]) {
+        const artistMatch = scoreTrackFuzzy(tr, {
+          artistQuery: targetArtistLabel,
+        });
+        if (artistMatch.artistScore >= 0.65) {
+          pushArtistTrack(tr);
+        }
+      }
+
+      // Filter out excluded track(s) when user requested "otra canción de <artist>"!
+      const nonExcluded = intent.excludeCurrentTrack
+        ? artistTracks.filter(
+            (t) =>
+              !excludedTrackIds.has(t.id) &&
+              !excludedTitleKeys.has(
+                normalizeCompareText(stripTrackParentheticals(t.title))
+              )
+          )
+        : artistTracks;
+
+      const finalPool = nonExcluded.length > 0 ? nonExcluded : artistTracks;
+
+      if (finalPool.length > 0) {
+        ctx.registerTracks(finalPool);
+        ctx.playTrackList(
+          finalPool,
+          0,
+          Boolean(intent.shuffle),
+          targetArtistLabel
+        );
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          finalPool[0].id,
+          intent.excludeCurrentTrack
+            ? tx(
+                lang,
+                `Poniendo otra canción de ${targetArtistLabel}: «${finalPool[0].title}».`,
+                `Playing another track by ${targetArtistLabel}: "${finalPool[0].title}".`
+              )
+            : tx(
+                lang,
+                `Reproduciendo a ${targetArtistLabel}: «${finalPool[0].title}».`,
+                `Playing ${targetArtistLabel}: "${finalPool[0].title}".`
+              ),
+          {
+            lastArtist: targetArtistLabel,
+            lastTrackId: finalPool[0].id,
+            lastTrackTitle: finalPool[0].title,
+            lastSearchTrackIds: [
+              ...(ctx.conversationContext?.lastSearchTrackIds || []).slice(-4),
+              finalPool[0].id,
+            ],
+            awaitingField: undefined,
+          }
+        );
+      }
+
       return {
         ok: false,
         expression: 'worried',
         autoClose: false,
         message: tx(
           lang,
-          `No encontré música reproducible para el artista "${query}".`,
-          `Could not find playable music for artist "${query}".`
+          `No encontré canciones reproducibles del artista «${targetArtist}».`,
+          `Could not find playable tracks for artist "${targetArtist}".`
         ),
       };
     }
@@ -1968,6 +3283,8 @@ export async function executeVyboIntent(
               id: a.id,
               label: a.title,
               subtitle: a.artistName,
+              artwork: a.artwork,
+              sourceLabel: 'Spotify',
               itemType: 'album',
               payload: { albumId: a.id },
             })),
@@ -1988,16 +3305,19 @@ export async function executeVyboIntent(
         }
         const playable = detail.tracks.filter((t) => t.isPlayable !== false);
         if (playable.length > 0) {
+          ctx.registerTracks(playable);
           ctx.playTrackList(playable, 0, Boolean(intent.shuffle), detail.title);
           return confirmPlaybackStarted(
             ctx,
             lang,
             playable[0].id,
-            tx(
-              lang,
-              `Reproduciendo álbum ${detail.title}.`,
-              `Playing album ${detail.title}.`
-            )
+            tx(lang, `Reproduciendo álbum ${detail.title}.`, `Playing album ${detail.title}.`),
+            {
+              lastAlbum: detail.title,
+              lastArtist: detail.artistName,
+              lastTrackId: playable[0].id,
+              lastTrackTitle: playable[0].title,
+            }
           );
         }
       }
@@ -2007,115 +3327,160 @@ export async function executeVyboIntent(
         autoClose: false,
         message: tx(
           lang,
-          `No encontré el álbum "${query}".`,
+          `No encontré el álbum «${query}».`,
           `Could not find album "${query}".`
         ),
       };
     }
 
-    // General 'track' or 'any': search Spotify all + fallback variant + local tracks + local playlists
-    let sp;
+    // Track or 'any': Multi-variant fuzzy retrieval across local + Spotify + Artist fallback
+    const { searchQueries, artistHints } = buildSearchQueryVariants(
+      query,
+      intent.trackQuery,
+      resolvedArtistQuery
+    );
+
+    const collectedTracks = new Map<string, Track>();
+    let matchedArtists: SpotifyArtistSummary[] = [];
+    for (const lt of localMatches) {
+      collectedTracks.set(lt.id, lt);
+    }
+
+    let firstProviderError: unknown = null;
     try {
-      sp = await searchSpotifyCatalog(query, 'all');
-      if (
-        sp.tracks.filter((t) => t.isPlayable !== false).length === 0 &&
-        intent.trackQuery &&
-        normalizeCompareKey(intent.trackQuery) !== normalizeCompareKey(query)
-      ) {
-        const secondary = await searchSpotifyCatalog(intent.trackQuery, 'songs');
-        if (secondary.tracks.length > 0) {
-          sp = { ...sp, tracks: secondary.tracks };
+      const primaryRes = await searchSpotifyCatalog(searchQueries[0] || query, 'all');
+      matchedArtists = primaryRes.artists || [];
+      for (const tr of primaryRes.tracks) {
+        if (tr.isPlayable !== false) collectedTracks.set(tr.id, tr);
+      }
+
+      // Check initial fuzzy scores; if weak or empty, query fallback variants & artist top tracks!
+      const initialRanked = Array.from(collectedTracks.values())
+        .map((t) =>
+          scoreTrackFuzzy(t, {
+            fullQuery: query,
+            trackQuery: intent.trackQuery,
+            artistQuery: resolvedArtistQuery,
+          })
+        )
+        .sort((a, b) => b.score - a.score);
+
+      if (!initialRanked[0] || initialRanked[0].score < 0.8) {
+        const extraVariants = searchQueries.slice(1, 3);
+        const extraResults = await Promise.allSettled(
+          extraVariants.map((vq) => searchSpotifyCatalog(vq, 'songs'))
+        );
+        for (const r of extraResults) {
+          if (r.status === 'fulfilled') {
+            for (const tr of r.value.tracks) {
+              if (tr.isPlayable !== false) collectedTracks.set(tr.id, tr);
+            }
+          }
+        }
+
+        // Artist-hint recovery (critical for e.g. "Saints of jealousy little skies" -> pulls Lil Skies's real catalog!)
+        const artistHint = artistHints[0] || resolvedArtistQuery;
+        if (artistHint) {
+          try {
+            const artSearch = await searchSpotifyCatalog(artistHint, 'artists');
+            if (artSearch.artists.length > 0) {
+              matchedArtists = [...matchedArtists, ...artSearch.artists];
+              const bestArt = pickBestArtistMatch(artistHint, artSearch.artists).winner;
+              if (bestArt) {
+                const profile = await fetchSpotifyArtistProfile({
+                  id: bestArt.id,
+                  name: bestArt.name,
+                });
+                for (const tr of profile.popularTracks) {
+                  if (tr.isPlayable !== false) collectedTracks.set(tr.id, tr);
+                }
+              }
+            }
+          } catch {
+            // Optional artist expansion failure does not abort search
+          }
         }
       }
     } catch (err) {
-      if (localMatches.length > 0) {
-        ctx.playTrackList(localMatches, 0, Boolean(intent.shuffle), 'Local');
-        return confirmPlaybackStarted(
-          ctx,
-          lang,
-          localMatches[0].id,
-          tx(
-            lang,
-            `Reproduciendo ${localMatches[0].title}.`,
-            `Playing ${localMatches[0].title}.`
-          )
-        );
-      }
+      firstProviderError = err;
+    }
+
+    if (firstProviderError && collectedTracks.size === 0) {
       return {
         ok: false,
         expression: 'worried',
         autoClose: false,
-        message: formatMusicProviderError(err, lang),
+        message: formatMusicProviderError(firstProviderError, lang),
       };
     }
 
-    const combinedTracks = [...localMatches, ...sp.tracks];
+    const combinedTracks = Array.from(collectedTracks.values());
 
-    // If user didn't specify type and a user playlist matches closely while track matches are weak, play playlist!
-    const topPl = localPlaylistMatches[0];
-    const bestTrackScore = combinedTracks[0]
-      ? Math.max(
-          scoreStringMatch(query, combinedTracks[0].title),
-          scoreStringMatch(query, `${combinedTracks[0].title} ${combinedTracks[0].artistName}`)
-        )
-      : 0;
+    // Check if query matches one of user's own playlists strictly better than any song
+    const topPl = playlistMatches[0];
+    const rankedMatches = combinedTracks
+      .map((t) =>
+        scoreTrackFuzzy(t, {
+          fullQuery: query,
+          trackQuery: intent.trackQuery,
+          artistQuery: resolvedArtistQuery,
+        })
+      )
+      .sort((a, b) => b.score - a.score);
+
+    const bestTrackScore = rankedMatches[0]?.score || 0;
     if (
       itemType === 'any' &&
       topPl &&
-      topPl.score >= 0.85 &&
-      topPl.score > bestTrackScore &&
-      topPl.playlist.trackIds.length > 0
+      topPl.score >= 0.88 &&
+      topPl.score > bestTrackScore + 0.08 &&
+      topPl.trackCount > 0
     ) {
-      if (intent.shuffle && !ctx.shuffle) ctx.toggleShuffle();
-      ctx.playPlaylist(topPl.playlist.id, 0);
-      return confirmPlaybackStarted(
+      return resolvePlaylistAndPlay(
+        {
+          id: topPl.id,
+          label: topPl.name,
+          itemType: 'playlist',
+          payload: {
+            playlistId: topPl.id,
+            playlistName: topPl.name,
+            isSpotifyPlaylist: topPl.isSpotify,
+          },
+        },
         ctx,
         lang,
-        topPl.playlist.trackIds[0],
-        tx(
-          lang,
-          `Reproduciendo tu playlist ${topPl.playlist.name}.`,
-          `Playing your playlist ${topPl.playlist.name}.`
-        )
+        intent.shuffle
       );
     }
 
-    const matchQuery = intent.trackQuery || query;
-    const { winner, ambiguous } = pickBestTrackMatch(
-      matchQuery,
-      intent.artistQuery,
-      combinedTracks
+    const filteredRanked = intent.excludeCurrentTrack
+      ? rankedMatches.filter(
+          (m) =>
+            !excludedTrackIds.has(m.track.id) &&
+            !excludedTitleKeys.has(
+              normalizeCompareText(stripTrackParentheticals(m.track.title))
+            )
+        )
+      : rankedMatches;
+
+    const classification = classifyMatchConfidence(
+      filteredRanked.length > 0 ? filteredRanked : rankedMatches,
+      {
+        hasExplicitArtist: Boolean(resolvedArtistQuery),
+        itemType,
+        queryText: intent.trackQuery || query,
+      }
     );
 
-    if (ambiguous && ambiguous.length > 1) {
-      return {
-        ok: false,
-        expression: 'confused',
-        autoClose: false,
-        message: tx(
-          lang,
-          'Encontré varias opciones cercanas. ¿Cuál quieres escuchar?',
-          'I found a few close matches. Which one would you like?'
-        ),
-        pendingClarification: {
-          kind: 'play_candidate',
-          prompt: query,
-          options: ambiguous.map((t) => ({
-            id: t.id,
-            label: t.title,
-            subtitle: t.artistName,
-            itemType: 'track',
-            payload: { track: t },
-          })),
-        },
-      };
-    }
-
-    if (winner) {
+    if (classification.tier === 'high' && classification.topMatch) {
+      const winner = classification.topMatch.track;
       const queuePool = [
         winner,
-        ...combinedTracks.filter((t) => t.id !== winner.id && t.isPlayable !== false).slice(0, 12),
+        ...combinedTracks
+          .filter((t) => t.id !== winner.id && t.isPlayable !== false)
+          .slice(0, 12),
       ];
+      ctx.registerTracks(queuePool);
       ctx.playTrackList(queuePool, 0, Boolean(intent.shuffle), query);
       return confirmPlaybackStarted(
         ctx,
@@ -2123,23 +3488,106 @@ export async function executeVyboIntent(
         winner.id,
         tx(
           lang,
-          `Reproduciendo "${winner.title}" de ${winner.artistName}.`,
+          `Reproduciendo «${winner.title}» de ${winner.artistName}.`,
           `Playing "${winner.title}" by ${winner.artistName}.`
-        )
+        ),
+        {
+          lastTrackId: winner.id,
+          lastTrackTitle: winner.title,
+          lastArtist: winner.artistName,
+          awaitingField: undefined,
+        }
       );
     }
 
-    // Fallback to artist top tracks if query matched an artist cleanly
-    if (itemType === 'any' && sp.artists.length > 0) {
-      const artistWinner = sp.artists[0];
-      if (scoreStringMatch(query, artistWinner.name) >= 0.72) {
+    // Medium confidence (e.g. typo/phonetic match like "Saints of jealousy little skies" -> "Signs of Jealousy" by "Lil Skies")
+    // Confirm with real cover/title/artist card before playing!
+    if (classification.tier === 'medium' && classification.topMatch) {
+      const tr = classification.topMatch.track;
+      ctx.registerTracks([tr]);
+      const options: VyboClarificationOption[] = [
+        {
+          ...trackToOption(tr, 'confirm-trk'),
+          subtitle: `${tr.artistName} · ${tx(lang, 'Sí, reproducir', 'Yes, play this')}`,
+        },
+        ...classification.candidates
+          .slice(1, 3)
+          .map((c) => trackToOption(c.track, 'alt-trk')),
+        {
+          id: 'confirm-no-retry',
+          label: tx(lang, 'Ninguna, busca otra', 'None, search again'),
+          subtitle: tx(lang, 'Probar otro título o artista', 'Try another title or artist'),
+          itemType: 'action',
+          payload: { rejectRetry: true },
+        },
+      ];
+
+      return {
+        ok: false,
+        expression: 'confused',
+        autoClose: false,
+        message: tx(
+          lang,
+          `¿Te refieres a «${tr.title}», de ${tr.artistName}?`,
+          `Did you mean "${tr.title}" by ${tr.artistName}?`
+        ),
+        pendingClarification: {
+          kind: 'confirm_track',
+          originalQuery: query,
+          prompt: query,
+          options,
+        },
+        contextPatch: {
+          lastTrackTitle: tr.title,
+          lastArtist: tr.artistName,
+          awaitingField: 'confirm_track',
+        },
+      };
+    }
+
+    // Ambiguous (e.g. "Pon Forever" -> 2 to 5 real selectable candidate cards)
+    if (
+      classification.tier === 'ambiguous' &&
+      classification.candidates.length > 1
+    ) {
+      const candidateTracks = classification.candidates.slice(0, 5).map((c) => c.track);
+      ctx.registerTracks(candidateTracks);
+      return {
+        ok: false,
+        expression: 'confused',
+        autoClose: false,
+        message: tx(
+          lang,
+          'Encontré varias canciones parecidas. ¿Cuál quieres escuchar?',
+          'I found several matching songs. Which one would you like?'
+        ),
+        pendingClarification: {
+          kind: 'play_candidate',
+          originalQuery: query,
+          prompt: query,
+          options: candidateTracks.map((t) => trackToOption(t, 'cand-trk')),
+        },
+        contextPatch: {
+          lastQuery: query,
+          awaitingField: 'candidate',
+        },
+      };
+    }
+
+    // Fallback to exact/strong artist match if the user typed an artist name
+    if (itemType === 'any' && matchedArtists.length > 0) {
+      const bestArt = pickBestArtistMatch(query, matchedArtists).winner;
+      if (bestArt && scoreStringMatch(query, bestArt.name) >= 0.72) {
         try {
           const profile = await fetchSpotifyArtistProfile({
-            id: artistWinner.id,
-            name: artistWinner.name,
+            id: bestArt.id,
+            name: bestArt.name,
           });
-          const playable = profile.popularTracks.filter((t) => t.isPlayable !== false);
+          const playable = profile.popularTracks.filter(
+            (t) => t.isPlayable !== false
+          );
           if (playable.length > 0) {
+            ctx.registerTracks(playable);
             ctx.playTrackList(playable, 0, Boolean(intent.shuffle), profile.name);
             return confirmPlaybackStarted(
               ctx,
@@ -2149,7 +3597,12 @@ export async function executeVyboIntent(
                 lang,
                 `Reproduciendo a ${profile.name}.`,
                 `Playing ${profile.name}.`
-              )
+              ),
+              {
+                lastArtist: profile.name,
+                lastTrackId: playable[0].id,
+                lastTrackTitle: playable[0].title,
+              }
             );
           }
         } catch (err) {
@@ -2169,8 +3622,8 @@ export async function executeVyboIntent(
       autoClose: false,
       message: tx(
         lang,
-        `No encontré "${query}" en Spotify ni en tu biblioteca. ¿Quieres probar con otro título o artista?`,
-        `I could not find "${query}" on Spotify or in your library. Want to try another title or artist?`
+        `No encontré ninguna canción que coincida con «${query}» en Spotify ni en tu biblioteca.`,
+        `I could not find any song matching "${query}" on Spotify or in your library.`
       ),
     };
   }

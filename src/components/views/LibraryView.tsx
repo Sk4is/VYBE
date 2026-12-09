@@ -94,6 +94,8 @@ export function LibraryView() {
     isPlaying,
     togglePlay,
     navigateTo,
+    libraryTab,
+    setLibraryTab,
     settings,
     updateSettings,
     playlistUsage,
@@ -116,7 +118,27 @@ export function LibraryView() {
   } = useVybe();
   const { t, formatPlayedAt } = useTranslation();
 
-  const [tab, setTab] = useState<LibraryTab>(() => readInitialLibraryTab());
+  const [tab, setTab] = useState<LibraryTab>(() => {
+    try {
+      if (window.sessionStorage.getItem('vybe_library_initial_tab')) {
+        return readInitialLibraryTab();
+      }
+    } catch {
+      // Ignore storage access errors
+    }
+    return libraryTab || 'playlists';
+  });
+
+  useEffect(() => {
+    if (libraryTab) {
+      setTab(libraryTab);
+    }
+  }, [libraryTab]);
+
+  const handleSelectTab = (nextTab: LibraryTab) => {
+    setTab(nextTab);
+    setLibraryTab(nextTab);
+  };
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [dragOverLocal, setDragOverLocal] = useState(false);
   const [spotifyTipOpen, setSpotifyTipOpen] = useState(false);
@@ -390,7 +412,7 @@ export function LibraryView() {
                 <button
                   key={item.id}
                   type="button"
-                  onClick={() => setTab(item.id)}
+                  onClick={() => handleSelectTab(item.id)}
                   className={`px-3 py-2 sm:py-1.5 rounded-lg text-xs font-medium transition-colors whitespace-nowrap shrink-0 min-h-[36px] sm:min-h-0 ${
                     tab === item.id
                       ? 'bg-white/15 text-white'
@@ -405,7 +427,7 @@ export function LibraryView() {
             <button
               type="button"
               onClick={() => {
-                setTab('playlists');
+                handleSelectTab('playlists');
                 setCreatorOpen(true);
               }}
               className="flex items-center justify-center gap-1.5 px-3.5 py-2.5 sm:py-2 rounded-xl text-xs font-semibold vybe-adaptive-accent active:scale-95 whitespace-nowrap self-start sm:self-auto min-h-[40px] sm:min-h-0"

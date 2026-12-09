@@ -2,6 +2,7 @@ import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { computeMusicAdaptiveTheme } from '../../services/colorEngine';
+import { fetchSpotifyTrackById } from '../../services/spotifyProvider';
 import {
   executeVyboIntent,
   VyboActionContext,
@@ -22,8 +23,11 @@ import {
   AppLanguage,
   VyboAudioInputDevice,
   VyboClarificationOption,
+  VyboConversationContext,
+  VyboExecutionResult,
   VyboExpression,
   VyboPendingClarification,
+  VyboResultCard,
   VyboServerCapabilities,
   VyboStructuredIntent,
 } from '../../types/music';
@@ -65,6 +69,8 @@ export function VyboCompanion() {
   const [speakingPulse, setSpeakingPulse] = useState(0);
   const [pendingClarification, setPendingClarification] =
     useState<VyboPendingClarification | null>(null);
+  const [resultCards, setResultCards] = useState<VyboResultCard[]>([]);
+  const conversationContextRef = useRef<VyboConversationContext>({});
   const [history, setHistory] = useState<ConversationTurn[]>([]);
   const [capabilities, setCapabilities] = useState<VyboServerCapabilities | null>(
     null
@@ -496,6 +502,7 @@ export function VyboCompanion() {
         setPhase('open');
         setExpression('idle');
         setPendingClarification(null);
+        setResultCards([]);
         setInputValue('');
         setHasActiveResponseLock(false);
         resetTutorialVisuals();
@@ -522,6 +529,7 @@ export function VyboCompanion() {
     setHasActiveResponseLock(false);
     setPromptText(t('vybo.idlePrompt1'));
     setPendingClarification(null);
+    setResultCards([]);
     setInputValue('');
     setPhase(reducedMotion ? 'open' : 'entering');
     setIsOpen(true);
@@ -587,6 +595,7 @@ export function VyboCompanion() {
       isListening ||
       isSpeaking ||
       Boolean(pendingClarification) ||
+      resultCards.length > 0 ||
       inputValue.trim().length > 0
     ) {
       return;
@@ -622,6 +631,7 @@ export function VyboCompanion() {
     isListening,
     isSpeaking,
     pendingClarification,
+    resultCards.length,
     inputValue,
     hasActiveResponseLock,
     reducedMotion,
@@ -670,7 +680,11 @@ export function VyboCompanion() {
       activeView: vybe.activeView,
       activeRoomId: vybe.activeRoomId,
       playlists: vybe.playlists,
+      spotifyPlaylists: vybe.homeFeed?.playlists || [],
+      favorites: vybe.favorites,
       localAudioTracks: vybe.localAudioTracks,
+      getTrackById: vybe.getTrackById,
+      registerTracks: vybe.registerTracks,
       isFavoriteTrack: vybe.isFavoriteTrack,
       togglePlay: vybe.togglePlay,
       playTrack: vybe.playTrack,
@@ -698,27 +712,35 @@ export function VyboCompanion() {
       setActiveRoomId: vybe.setActiveRoomId,
       setRequestedReplayRange: vybe.setRequestedReplayRange,
       awaitPlaybackOutcome: vybe.awaitPlaybackOutcome,
+      conversationContext: conversationContextRef.current,
     };
   }, [vybe, language]);
 
   const handleOutcome = useCallback(
     async (
       seq: number,
-      result: {
-        ok: boolean;
-        expression: VyboExpression;
-        message: string;
-        autoClose: boolean;
-        pendingClarification?: VyboPendingClarification | null;
-      },
+      result: VyboExecutionResult,
       replyLang: AppLanguage
     ) => {
       if (seq !== requestSeqRef.current) return;
+
+      if (result.contextPatch) {
+        conversationContextRef.current = {
+          ...conversationContextRef.current,
+          ...result.contextPatch,
+        };
+      } else if (result.ok) {
+        conversationContextRef.current = {
+          ...conversationContextRef.current,
+          awaitingField: undefined,
+        };
+      }
 
       setExpression(result.expression);
       setHasActiveResponseLock(true);
       setPromptText(result.message);
       setPendingClarification(result.pendingClarification ?? null);
+      setResultCards(Array.isArray(result.resultCards) ? result.resultCards : []);
       setHistory((prev) => [
         ...prev.slice(-5),
         { role: 'assistant', text: result.message },
@@ -758,6 +780,7 @@ export function VyboCompanion() {
 
       const seq = ++requestSeqRef.current;
       setInputValue('');
+      setResultCards([]);
       setExpression('processing');
       setHasActiveResponseLock(true);
       setPromptText(t('vybo.processing'));
@@ -772,7 +795,8 @@ export function VyboCompanion() {
       const localFallbackIntent = tryDeterministicParse(
         utterance,
         resolvedVoiceLang,
-        pendingClarification
+        pendingClarification,
+        conversationContextRef.current
       );
 
       let resolvedIntent: VyboStructuredIntent | null = null;
@@ -811,8 +835,12 @@ export function VyboCompanion() {
                     sourceType: vybe.currentTrack.sourceType,
                   }
                 : null,
-              playlistNames: vybe.playlists.map((p) => p.name).slice(0, 20),
+              playlistNames: [
+                ...vybe.playlists.map((p) => p.name),
+                ...(vybe.homeFeed?.playlists || []).map((p) => p.title),
+              ].slice(0, 25),
               localTrackCount: vybe.localAudioTracks.length,
+              conversationContext: conversationContextRef.current,
             },
           }),
         });
@@ -948,6 +976,7 @@ export function VyboCompanion() {
       vybe.activeRoomId,
       vybe.activeView,
       vybe.currentTrack,
+      vybe.homeFeed?.playlists,
       vybe.isMuted,
       vybe.isPlaying,
       vybe.localAudioTracks.length,
@@ -1074,6 +1103,125 @@ export function VyboCompanion() {
     ]
   );
 
+  const handlePlayResultCard = useCallback(
+    async (card: VyboResultCard) => {
+      clearPendingTimers();
+      const seq = ++requestSeqRef.current;
+
+      if (card.kind === 'artist') {
+        vybe.setVisualMode('normal');
+        vybe.navigateTo('artist', {
+          artistId: card.artistId || undefined,
+          artistName: card.artistName || card.title,
+        });
+        await handleOutcome(
+          seq,
+          {
+            ok: true,
+            expression: 'success',
+            autoClose: true,
+            message:
+              resolvedVoiceLang === 'es'
+                ? `Abriendo perfil de ${card.artistName || card.title}.`
+                : `Opening ${card.artistName || card.title}.`,
+          },
+          resolvedVoiceLang
+        );
+        return;
+      }
+
+      setExpression('processing');
+      setHasActiveResponseLock(true);
+      setPromptText(t('vybo.processing'));
+      playSfx('processing');
+
+      let targetTrack =
+        card.track ||
+        (card.trackId ? vybe.getTrackById(card.trackId) : undefined) ||
+        (card.trackId
+          ? vybe.localAudioTracks.find((tr) => tr.id === card.trackId)
+          : undefined);
+
+      if (
+        !targetTrack &&
+        card.trackId &&
+        card.trackId.startsWith('sp-trk-') &&
+        vybe.spotifyStatus?.authenticated
+      ) {
+        targetTrack = (await fetchSpotifyTrackById(card.trackId)) || undefined;
+      }
+
+      if (!targetTrack || targetTrack.isPlayable === false) {
+        await handleOutcome(
+          seq,
+          {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message:
+              resolvedVoiceLang === 'es'
+                ? `No pude iniciar la reproducción de «${card.title}». Verifica tu conexión o fuente de audio.`
+                : `Could not play "${card.title}". Check your connection or audio source.`,
+            resultCards,
+          },
+          resolvedVoiceLang
+        );
+        return;
+      }
+
+      vybe.registerTracks([targetTrack]);
+      vybe.playTrack(targetTrack.id, undefined, targetTrack);
+      const outcome = await vybe.awaitPlaybackOutcome(targetTrack.id, 5500);
+
+      if (seq !== requestSeqRef.current) return;
+      if (outcome.ok) {
+        await handleOutcome(
+          seq,
+          {
+            ok: true,
+            expression: 'success',
+            autoClose: true,
+            message:
+              resolvedVoiceLang === 'es'
+                ? `Reproduciendo «${targetTrack.title}» de ${targetTrack.artistName}.`
+                : `Playing "${targetTrack.title}" by ${targetTrack.artistName}.`,
+            contextPatch: {
+              lastTrackId: targetTrack.id,
+              lastTrackTitle: targetTrack.title,
+              lastArtist: targetTrack.artistName,
+            },
+          },
+          resolvedVoiceLang
+        );
+      } else {
+        await handleOutcome(
+          seq,
+          {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message:
+              outcome.error ||
+              (resolvedVoiceLang === 'es'
+                ? 'No se pudo iniciar la reproducción en este dispositivo.'
+                : 'Playback could not be started on this device.'),
+            resultCards,
+          },
+          resolvedVoiceLang
+        );
+      }
+    },
+    [
+      clearPendingTimers,
+      handleOutcome,
+      playSfx,
+      resolvedVoiceLang,
+      resultCards,
+      t,
+      vybe,
+    ]
+  );
+
   // Only render VYBO overlay inside authenticated VYBE shell (never on public Landing Page or when Layout Editor is open)
   if (!vybe.user || vybe.isEditingLayout) {
     return null;
@@ -1112,6 +1260,8 @@ export function VyboCompanion() {
       onSelectClarification={(opt, idx) =>
         void handleSelectClarification(opt, idx)
       }
+      resultCards={resultCards}
+      onPlayResultCard={(card) => void handlePlayResultCard(card)}
       onRequestClose={closeWithSignatureAnimation}
       reducedMotion={reducedMotion}
       tutorialActive={tutorialMode !== 'none'}

@@ -1,6 +1,7 @@
 import type {
   AppLanguage,
   LayoutPresetId,
+  VyboConversationContext,
   VyboPendingClarification,
   VyboStructuredIntent,
 } from '../types/music';
@@ -19,7 +20,8 @@ const ARTIST_ALIAS_MAP: ReadonlyArray<{
   { pattern: /\bdua\s*lipa\b/gi, canonical: 'Dua Lipa' },
   { pattern: /\bbillie\s*eilish\b/gi, canonical: 'Billie Eilish' },
   { pattern: /\bariana\s*grande\b/gi, canonical: 'Ariana Grande' },
-  { pattern: /\bpost\s*malone\b/gi, canonical: 'Post Malone' },
+  { pattern: /\bpost\s*malone?\b/gi, canonical: 'Post Malone' },
+  { pattern: /\bpostmalone\b/gi, canonical: 'Post Malone' },
   { pattern: /\btravis\s*scott\b/gi, canonical: 'Travis Scott' },
   { pattern: /\bbruno\s*mars\b/gi, canonical: 'Bruno Mars' },
   { pattern: /\bkendrick\s*lamar\b/gi, canonical: 'Kendrick Lamar' },
@@ -47,6 +49,16 @@ const ARTIST_ALIAS_MAP: ReadonlyArray<{
   { pattern: /\bdoja\s*cat\b/gi, canonical: 'Doja Cat' },
   { pattern: /\bdepeche\s*mode\b/gi, canonical: 'Depeche Mode' },
   { pattern: /\bfleetwood\s*mac\b/gi, canonical: 'Fleetwood Mac' },
+  { pattern: /\b(?:lil|little)\s*sk(?:ies|ys|y)\b/gi, canonical: 'Lil Skies' },
+  { pattern: /\blilskies\b/gi, canonical: 'Lil Skies' },
+  { pattern: /\b(?:lil|little)\s*tjay\b/gi, canonical: 'Lil Tjay' },
+  { pattern: /\b(?:lil|little)\s*baby\b/gi, canonical: 'Lil Baby' },
+  { pattern: /\b(?:lil|little)\s*wayne\b/gi, canonical: 'Lil Wayne' },
+  { pattern: /\b(?:lil|little)\s*uzi\s*vert\b/gi, canonical: 'Lil Uzi Vert' },
+  { pattern: /\b(?:lil|little)\s*nas\s*x\b/gi, canonical: 'Lil Nas X' },
+  { pattern: /\bjuice\s*wrld\b/gi, canonical: 'Juice WRLD' },
+  { pattern: /\bchris\s*brown\b/gi, canonical: 'Chris Brown' },
+  { pattern: /\blewis\s*capaldi\b/gi, canonical: 'Lewis Capaldi' },
 ];
 
 export function normalizeUtterance(raw: string): string {
@@ -94,9 +106,13 @@ function extractKnownArtistSuffixOrPrefix(text: string): {
       };
     }
     if (normLower.endsWith(` ${canonNorm}`)) {
-      const idx = normalizedQuery.toLowerCase().lastIndexOf(entry.canonical.toLowerCase());
+      const idx = normalizedQuery
+        .toLowerCase()
+        .lastIndexOf(entry.canonical.toLowerCase());
       if (idx > 0) {
-        const left = cleanDisplayTarget(normalizedQuery.slice(0, idx).replace(/[-–—]+$/, ''));
+        const left = cleanDisplayTarget(
+          normalizedQuery.slice(0, idx).replace(/[-–—]+$/, '')
+        );
         if (left.length >= 2) {
           return {
             trackQuery: left,
@@ -107,7 +123,9 @@ function extractKnownArtistSuffixOrPrefix(text: string): {
       }
     }
     if (normLower.startsWith(`${canonNorm} `)) {
-      const idx = normalizedQuery.toLowerCase().indexOf(entry.canonical.toLowerCase());
+      const idx = normalizedQuery
+        .toLowerCase()
+        .indexOf(entry.canonical.toLowerCase());
       if (idx === 0) {
         const right = cleanDisplayTarget(
           normalizedQuery.slice(entry.canonical.length).replace(/^[-–—]+/, '')
@@ -148,9 +166,6 @@ export function extractSongAndArtist(rawTarget: string): {
   }
 
   // 2. "<song> by <artist>" or "<song> de <artist>"
-  // Use the last explicit separator so titles like "Canción de Amor de Artist" stay intact,
-  // and guard against splitting Spanish article phrases like "de la" / "de los" / "de las"
-  // when they appear inside a song title unless the right side is a recognized artist.
   const byOrDeMatch = cleaned.match(/^(.{2,})\s+(by|de|del)\s+(.{2,})$/i);
   if (byOrDeMatch) {
     const leftRaw = cleanDisplayTarget(byOrDeMatch[1]);
@@ -177,7 +192,7 @@ export function extractSongAndArtist(rawTarget: string): {
     }
   }
 
-  // 3. Bare joined or unpunctuated "Starboy Theweeknd" / "Starboy The Weeknd"
+  // 3. Bare joined or unpunctuated "Starboy Theweeknd" / "Saints of jealousy little skies"
   const aliasSplit = extractKnownArtistSuffixOrPrefix(cleaned);
   return {
     query: aliasSplit.normalizedQuery,
@@ -194,12 +209,12 @@ export function detectLanguageHint(
   if (!norm) return fallback;
   const esScore = (
     norm.match(
-      /\b(pon|ponme|reproduce|toca|pausa|para|continua|sigue|reanuda|siguiente|anterior|reinicia|sube|baja|volumen|silencia|abre|cambia|activa|desactiva|crea|agrega|anade|guarda|quita|busca|favoritos|aleatorio|repetir|salas|letras|cine|escuchando|cual|cancion|artista|musica|biblioteca|mi|una|esta|ahora|el|la|los|las|de)\b/g
+      /\b(pon|ponme|reproduce|toca|pausa|para|continua|sigue|reanuda|siguiente|anterior|reinicia|sube|baja|volumen|silencia|abre|ensename|muestrame|quiero|vamos|cambia|activa|desactiva|crea|agrega|anade|guarda|quita|busca|favoritos|aleatorio|repetir|repeticion|salas|letras|cine|escuchando|cual|cancion|artista|musica|biblioteca|estadisticas|otra|segunda|primera|ninguna|mi|una|esta|ahora|el|la|los|las|de)\b/g
     ) || []
   ).length;
   const enScore = (
     norm.match(
-      /\b(play|pause|stop|resume|continue|next|skip|previous|restart|volume|mute|unmute|open|switch|enable|disable|activate|turn|create|add|save|remove|search|find|favorite|favorites|like|shuffle|repeat|rooms|lyrics|cinema|library|playing|what|song|track|artist|music|my|this|by|on|to)\b/g
+      /\b(play|pause|stop|resume|continue|next|skip|previous|restart|volume|mute|unmute|open|show|switch|enable|disable|activate|turn|create|add|save|remove|search|find|favorite|favorites|like|shuffle|repeat|rooms|lyrics|cinema|library|statistics|stats|another|second|first|playing|what|song|track|artist|music|my|this|by|on|to)\b/g
     ) || []
   ).length;
   if (esScore > enScore) return 'es';
@@ -211,22 +226,27 @@ const ORDINAL_INDEX_RULES: ReadonlyArray<{ index: number; pattern: RegExp }> = [
   {
     index: 0,
     pattern:
-      /^(1|uno|una|primera|primero|la primera|el primero|first|one|the first|option 1|opcion 1)$/,
+      /^(?:1|uno|una|primera|primero|la primera|el primero|la numero 1|el numero 1|numero 1|la opcion 1|opcion 1|first|one|the first|first one|number 1|option 1)$/,
   },
   {
     index: 1,
     pattern:
-      /^(2|dos|segunda|segundo|la segunda|el segundo|second|two|the second|option 2|opcion 2)$/,
+      /^(?:2|dos|segunda|segundo|la segunda|el segundo|la numero 2|el numero 2|numero 2|la opcion 2|opcion 2|second|two|the second|second one|number 2|option 2)$/,
   },
   {
     index: 2,
     pattern:
-      /^(3|tres|tercera|tercero|la tercera|el tercero|third|three|the third|option 3|opcion 3)$/,
+      /^(?:3|tres|tercera|tercero|la tercera|el tercero|la numero 3|el numero 3|numero 3|la opcion 3|opcion 3|third|three|the third|third one|number 3|option 3)$/,
   },
   {
     index: 3,
     pattern:
-      /^(4|cuatro|cuarta|cuarto|la cuarta|el cuarto|fourth|four|the fourth|option 4|opcion 4)$/,
+      /^(?:4|cuatro|cuarta|cuarto|la cuarta|el cuarto|la numero 4|el numero 4|numero 4|la opcion 4|opcion 4|fourth|four|the fourth|fourth one|number 4|option 4)$/,
+  },
+  {
+    index: 4,
+    pattern:
+      /^(?:5|cinco|quinta|quinto|la quinta|el quinto|la numero 5|el numero 5|numero 5|la opcion 5|opcion 5|fifth|five|the fifth|fifth one|number 5|option 5)$/,
   },
 ];
 
@@ -265,6 +285,15 @@ const NON_BARE_QUERY_HEAD_WORDS = new Set([
   'hello',
   'hi',
   'hey',
+  'open',
+  'show',
+  'go',
+  'enable',
+  'disable',
+  'activate',
+  'turn',
+  'repeat',
+  'shuffle',
   'por',
   'como',
   'cuando',
@@ -285,7 +314,26 @@ const NON_BARE_QUERY_HEAD_WORDS = new Set([
   'hola',
   'buenos',
   'buenas',
+  'abre',
+  'abrir',
+  'ensename',
+  'ensenar',
+  'muestrame',
+  'mostrar',
+  'ver',
+  'vamos',
+  'quiero',
+  'activa',
+  'activar',
+  'desactiva',
+  'desactivar',
+  'repeticion',
+  'repetir',
+  'estadisticas',
 ]);
+
+const BARE_APP_COMMAND_GUARD_PATTERN =
+  /\b(replay|estadisticas|statistics|stats|favoritos|favorites|liked songs|playlists?|salas?|rooms?|repeticion|repetir|repeat|aleatorio|shuffle|volumen|volume|biblioteca|library|cola compartida|shared queue|participantes|quien esta|who is in|modo cine|cinema mode|solo letras|lyrics only|canvas y letras|ajustes|settings|configuracion)\b/i;
 
 const COMPLEX_NL_CLAUSE_PATTERN =
   /\b(playlist|lista|for driving|for studying|for working|for sleeping|for running|for workout|para conducir|para manejar|para estudiar|para trabajar|para dormir|para entrenar|deberia|similar to|parecido a|parecidas a|something like|algo como|algo para|vibe|mood|feel like|me siento|because|porque)\b/i;
@@ -298,22 +346,30 @@ function isLikelyBareMusicQuery(trimmed: string, norm: string): boolean {
   if (words.length === 0 || words.length > 7) return false;
 
   if (NON_BARE_QUERY_HEAD_WORDS.has(words[0])) return false;
+  if (BARE_APP_COMMAND_GUARD_PATTERN.test(norm)) return false;
   if (COMPLEX_NL_CLAUSE_PATTERN.test(norm)) return false;
   if (/[?¿]/.test(trimmed)) return false;
 
   return true;
 }
 
+function isClearlyUnrelatedNewCommand(norm: string): boolean {
+  return /^(abre|abrir|ve a|ir a|ensename|muestrame|quiero ver|vamos a|pausa|para|deten|reanuda|continua|siguiente|anterior|reinicia|sube|baja|silencia|desilencia|repeticion|activa|desactiva|crea|anade|agrega|pon|reproduce|busca|open|show|go to|pause|resume|next|skip|previous|restart|volume|mute|unmute|play|search|que esta sonando|cual es mi|what is playing|what is my)\b/.test(
+    norm
+  );
+}
+
 /**
  * Reliable, bilingual (Spanish + English) deterministic command parser for VYBO.
- * Runs cleanly on both server and client without requiring an external AI model
- * for music searches, playback controls, visual modes, navigation, or common requests.
- * Leaves genuine multi-clause / creative natural-language requests (`null`) to optional Gemini NLU.
+ * Classifies application intents STRICTLY BEFORE music search so navigation,
+ * repeat/playback controls, rooms, playlists, and Replay stats never get treated
+ * as literal song titles.
  */
 export function tryDeterministicParse(
   utteranceRaw: string,
   language: VyboLanguage,
-  pendingClarification?: VyboPendingClarification | null
+  pendingClarification?: VyboPendingClarification | null,
+  conversationContext?: VyboConversationContext | null
 ): VyboStructuredIntent | null {
   const trimmed = utteranceRaw.trim();
   const norm = normalizeUtterance(trimmed);
@@ -328,8 +384,96 @@ export function tryDeterministicParse(
 
   const lang = detectLanguageHint(trimmed, language);
 
-  // 1. Clarification numeric/ordinal or option-label replies when clarification is open
+  // 1. Pending clarification conversational replies (ordinals, yes/no, artist match, rejection, cancel)
   if (pendingClarification && pendingClarification.options.length > 0) {
+    // 1a. Cancellation
+    if (
+      /^(cancelar|cancela|olvidalo|dejalo|nada|no importa|cancel|never mind|nevermind|forget it|exit)$/.test(
+        norm
+      )
+    ) {
+      return {
+        action: 'clarify',
+        language: lang,
+        confidence: 0.99,
+        clarificationRejection: 'cancel',
+      };
+    }
+
+    // 1b. Rejection / retry ("Ninguna, busca otra", "no es esa")
+    if (
+      /^(ninguna|ninguno|ninguna de esas|ninguna busca otra|busca otra|otra vez|no es esa|no es ninguna|none|neither|try another|search again|another search|no busca otra)$/.test(
+        norm
+      ) ||
+      (/\b(ninguna|ninguno|neither|none of them|none of these)\b/.test(norm) &&
+        norm.split(' ').length <= 6)
+    ) {
+      return {
+        action: 'clarify',
+        language: lang,
+        confidence: 0.98,
+        clarificationRejection: 'none_retry',
+      };
+    }
+
+    // 1c. Confirm single track prompt ("Sí", "esa", "ponla", "yes")
+    if (
+      pendingClarification.kind === 'confirm_track' &&
+      pendingClarification.options.length >= 1
+    ) {
+      if (
+        /^(si|claro|vale|ok|okay|esa|esa misma|esa es|ponla|reproducela|dale|exacto|correcto|yes|yeah|yep|yup|sure|that one|play it|correct|right)$/.test(
+          norm
+        )
+      ) {
+        return {
+          action: 'clarify',
+          language: lang,
+          confidence: 0.99,
+          clarificationChoiceIndex: 0,
+        };
+      }
+      if (
+        /^(no|nop|nope|no es|no esa|otra|busca otra|buscar otra)$/.test(norm)
+      ) {
+        return {
+          action: 'clarify',
+          language: lang,
+          confidence: 0.98,
+          clarificationRejection: 'none_retry',
+        };
+      }
+    }
+
+    // 1d. Repeat confirmation clarification
+    if (pendingClarification.kind === 'confirm_repeat') {
+      if (/\b(esta cancion|solo esta|una|this song|one|track)\b/.test(norm)) {
+        return {
+          action: 'set_repeat',
+          language: lang,
+          confidence: 0.99,
+          repeatMode: 'one',
+        };
+      }
+      if (/\b(toda la cola|cola|todo|todas|playlist|all|queue)\b/.test(norm)) {
+        return {
+          action: 'set_repeat',
+          language: lang,
+          confidence: 0.99,
+          repeatMode: 'all',
+        };
+      }
+      if (/\b(desactiva|desactivar|quita|no|off|disable)\b/.test(norm)) {
+        return {
+          action: 'set_repeat',
+          language: lang,
+          confidence: 0.99,
+          repeatMode: 'off',
+        };
+      }
+    }
+
+    // 1e. Ordinal choice ("la primera", "la segunda", "2", "second")
     for (const rule of ORDINAL_INDEX_RULES) {
       if (
         rule.index < pendingClarification.options.length &&
@@ -343,27 +487,101 @@ export function tryDeterministicParse(
         };
       }
     }
+    if (
+      /^(la ultima|el ultimo|ultima|ultimo|the last|last one)$/.test(norm) &&
+      pendingClarification.options.length > 0
+    ) {
+      return {
+        action: 'clarify',
+        language: lang,
+        confidence: 0.97,
+        clarificationChoiceIndex: pendingClarification.options.length - 1,
+      };
+    }
 
-    if (norm.length >= 3) {
+    // 1f. Selection by artist / subtitle / title fragment ("la de Lil Skies", "Lil Tjay", "de Chris Brown")
+    const artistSelectMatch = norm.match(
+      /^(?:la\s+de|el\s+de|de|by|from|the\s+one\s+by)\s+(.+)$/
+    );
+    const candidateNeedle = artistSelectMatch?.[1]
+      ? normalizeUtterance(normalizeMusicText(artistSelectMatch[1]))
+      : !isClearlyUnrelatedNewCommand(norm)
+        ? normalizeUtterance(normalizeMusicText(norm))
+        : '';
+
+    if (candidateNeedle && candidateNeedle.length >= 2) {
       const matchedOptIdx = pendingClarification.options.findIndex((opt) => {
+        if (opt.payload?.rejectRetry) return false;
         const labelNorm = normalizeUtterance(opt.label);
-        const comboNorm = normalizeUtterance(
-          `${opt.label} ${opt.subtitle || ''}`
+        const subNorm = normalizeUtterance(opt.subtitle || '');
+        const artistNorm = normalizeUtterance(
+          opt.payload?.track?.artistName || opt.payload?.artistName || ''
         );
+        const comboNorm = `${labelNorm} ${subNorm} ${artistNorm}`.trim();
         return (
-          labelNorm === norm ||
-          comboNorm === norm ||
-          (norm.length >= 4 && labelNorm.includes(norm))
+          labelNorm === candidateNeedle ||
+          subNorm === candidateNeedle ||
+          artistNorm === candidateNeedle ||
+          comboNorm === candidateNeedle ||
+          (candidateNeedle.length >= 3 &&
+            (labelNorm.includes(candidateNeedle) ||
+              subNorm.includes(candidateNeedle) ||
+              artistNorm.includes(candidateNeedle)))
         );
       });
       if (matchedOptIdx >= 0) {
         return {
           action: 'clarify',
           language: lang,
-          confidence: 0.95,
+          confidence: 0.96,
           clarificationChoiceIndex: matchedOptIdx,
+          clarificationMatchedValue: candidateNeedle,
         };
       }
+    }
+  }
+
+  // Follow-up artist answer when VYBO explicitly asked "¿De qué artista...?"
+  if (
+    pendingClarification?.kind === 'artist_followup' &&
+    pendingClarification.originalQuery &&
+    !isClearlyUnrelatedNewCommand(norm) &&
+    norm.split(' ').length <= 4
+  ) {
+    const artistNormalized = normalizeMusicText(trimmed);
+    if (artistNormalized) {
+      return {
+        action: 'play_music',
+        language: lang,
+        confidence: 0.94,
+        query: `${pendingClarification.originalQuery} ${artistNormalized}`.trim(),
+        trackQuery: pendingClarification.originalQuery,
+        artistQuery: artistNormalized,
+        itemType: 'track',
+        source: 'any',
+      };
+    }
+  }
+
+  // Also support follow-up artist answer tracked via conversationContext.awaitingField === 'artist'
+  if (
+    conversationContext?.awaitingField === 'artist' &&
+    !isClearlyUnrelatedNewCommand(norm) &&
+    norm.split(' ').length <= 4 &&
+    !BARE_APP_COMMAND_GUARD_PATTERN.test(norm)
+  ) {
+    const artistNormalized = normalizeMusicText(trimmed);
+    if (artistNormalized) {
+      return {
+        action: 'play_music',
+        language: lang,
+        confidence: 0.91,
+        artistQuery: artistNormalized,
+        query: artistNormalized,
+        itemType: 'artist',
+        excludeCurrentTrack: true,
+        selectionStrategy: 'artist_other',
+      };
     }
   }
 
@@ -379,8 +597,8 @@ export function tryDeterministicParse(
       confidence: 0.95,
       replyText:
         lang === 'es'
-          ? 'Pídeme una canción, artista, control de reproducción, modo visual o vista de VYBE.'
-          : 'Ask me to play a song or artist, control playback, switch visual modes, or open a VYBE view.',
+          ? 'Pídeme una canción, artista, tus estadísticas de Replay, playlists, salas o controles de reproducción.'
+          : 'Ask me to play a song or artist, check your Replay stats, open playlists or rooms, or control playback.',
     };
   }
 
@@ -545,9 +763,9 @@ export function tryDeterministicParse(
     };
   }
 
-  // 6. Shuffle & Repeat
+  // 6. Shuffle & Repeat (MUST run before music search so "Repetición activada" is never searched!)
   if (
-    /^(activa aleatorio|activa el modo aleatorio|modo aleatorio|pon aleatorio|pon en aleatorio|shuffle|shuffle on|turn on shuffle|enable shuffle)$/.test(
+    /^(activa aleatorio|activa el modo aleatorio|modo aleatorio|pon aleatorio|pon en aleatorio|aleatorio activado|shuffle|shuffle on|turn on shuffle|enable shuffle)$/.test(
       norm
     )
   ) {
@@ -555,13 +773,12 @@ export function tryDeterministicParse(
       action: 'toggle_shuffle',
       language: lang,
       confidence: 0.96,
-      shuffleEnabled:
-        norm === 'shuffle' ? undefined : true,
+      shuffleEnabled: norm === 'shuffle' ? undefined : true,
     };
   }
 
   if (
-    /^(desactiva aleatorio|desactiva el modo aleatorio|quita aleatorio|shuffle off|turn off shuffle|disable shuffle)$/.test(
+    /^(desactiva aleatorio|desactiva el modo aleatorio|quita aleatorio|aleatorio desactivado|shuffle off|turn off shuffle|disable shuffle)$/.test(
       norm
     )
   ) {
@@ -574,7 +791,7 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(repite esta cancion|repetir esta cancion|repetir una|repeat one|repeat this song|loop this song|loop track)$/.test(
+    /^(repite esta cancion|repetir esta cancion|repetir una|pon en bucle|en bucle|repeat one|repeat this song|loop this song|loop track)$/.test(
       norm
     )
   ) {
@@ -587,7 +804,7 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(repetir todo|repite todo|repetir cola|repeat all|loop all|loop playlist|loop queue)$/.test(
+    /^(repetir todo|repite todo|repetir cola|repetir toda la cola|activa repeticion|activa el modo repeticion|pon repeticion|modo repeticion|repeat all|loop all|loop playlist|loop queue|enable repeat|turn on repeat|repeat on)$/.test(
       norm
     )
   ) {
@@ -600,7 +817,21 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(desactiva repetir|quita repetir|no repetir|repeat off|turn off repeat|disable repeat)$/.test(
+    /^(repeticion activada|modo repeticion activado|repeticion encendida|repeat enabled|repeat activated|repeat mode on)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'set_repeat',
+      language: lang,
+      confidence: 0.95,
+      repeatMode: 'all',
+      needsConfirmation: true,
+    };
+  }
+
+  if (
+    /^(desactiva repetir|desactiva repeticion|desactiva la repeticion|quita repetir|quita la repeticion|no repetir|sin repeticion|repeticion desactivada|repeat off|turn off repeat|disable repeat)$/.test(
       norm
     )
   ) {
@@ -612,12 +843,12 @@ export function tryDeterministicParse(
     };
   }
 
-  // 7. Favorite current track
+  // 7. Favorite current track toggle
   if (
-    /^(?:me gusta|me gusta esta cancion|dale like|da like|agrega|anade|pon|guarda)(?:\s+esta\s+cancion)?\s+(?:a|en)\s+(?:mis\s+)?favoritos$/.test(
+    /^(?:me gusta|me gusta esta cancion|me encanta esta cancion|dale like|da like|agrega|anade|pon|guarda)(?:\s+esta\s+cancion)?\s+(?:a|en)\s+(?:mis\s+)?favoritos$/.test(
       norm
     ) ||
-    /^(me gusta|me gusta esta cancion|dale like|like|like this song|favorite|favorite this song|add to favorites|add this song to favorites|save to favorites|save this song to favorites)$/.test(
+    /^(me gusta|me gusta esta cancion|me encanta esta cancion|dale like|like|like this song|love this song|favorite|favorite this song|add to favorites|add this song to favorites|save to favorites|save this song to favorites)$/.test(
       norm
     )
   ) {
@@ -630,7 +861,9 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(quita|elimina|saca)(?: esta cancion)? de (?:mis )?favoritos$/.test(norm) ||
+    /^(quita|elimina|saca)(?: esta cancion)? de (?:mis )?favoritos$/.test(
+      norm
+    ) ||
     /^(unlike|unlike this song|remove from favorites|remove this song from favorites|unfavorite)$/.test(
       norm
     )
@@ -645,7 +878,7 @@ export function tryDeterministicParse(
 
   // 8. What is playing right now
   if (
-    /^(que esta sonando|que suena|que cancion es|que cancion es esta|cual es esta cancion|como se llama esta cancion|what is playing|whats playing|what song is playing|what song is this|current song)$/.test(
+    /^(que esta sonando|que suena|que cancion es|que cancion es esta|cual es esta cancion|como se llama esta cancion|quien canta esto|quien canta esta cancion|what is playing|whats playing|what song is playing|what song is this|who sings this|current song)$/.test(
       norm
     )
   ) {
@@ -710,9 +943,10 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(abre la cola|abre cola|ver cola|ver la cola|muestra la cola|open queue|open the queue|show queue|show the queue)$/.test(
+    /^(abre la cola|abre cola|ver cola|ver la cola|muestra la cola|muestrame la cola|ensename la cola|open queue|open the queue|show queue|show the queue)$/.test(
       norm
-    )
+    ) &&
+    !/compartida|sala|room/.test(norm)
   ) {
     return {
       action: 'set_visual_mode',
@@ -736,7 +970,7 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(muestra las letras|enseña las letras|ensena las letras|activa las letras|show lyrics|enable lyrics)$/.test(
+    /^(muestra las letras|muestrame las letras|ensena las letras|ensename las letras|activa las letras|show lyrics|enable lyrics)$/.test(
       norm
     )
   ) {
@@ -748,7 +982,11 @@ export function tryDeterministicParse(
     };
   }
 
-  if (/^(oculta las letras|esconde las letras|hide lyrics|disable lyrics)$/.test(norm)) {
+  if (
+    /^(oculta las letras|esconde las letras|hide lyrics|disable lyrics)$/.test(
+      norm
+    )
+  ) {
     return {
       action: 'set_visual_mode',
       language: lang,
@@ -757,9 +995,7 @@ export function tryDeterministicParse(
     };
   }
 
-  if (
-    /\b(diseno|layout|preset|escenario|stage|estilo|theme)\b/.test(norm)
-  ) {
+  if (/\b(diseno|layout|preset|escenario|stage|estilo|theme)\b/.test(norm)) {
     for (const lp of LAYOUT_PRESETS) {
       if (lp.pattern.test(norm)) {
         return {
@@ -772,50 +1008,168 @@ export function tryDeterministicParse(
     }
   }
 
-  // 10. Direct view navigation
+  // 10. Replay queries & Statistics (CHECK BEFORE REPLAY NAVIGATION & MUSIC SEARCH!)
+  const replayRangeHint = /\b(hoy|today)\b/.test(norm)
+    ? 'today'
+    : /\b(semana|7d|week|weekly|semanal)\b/.test(norm)
+      ? '7d'
+      : /\b(mes|30d|month)\b/.test(norm)
+        ? '30d'
+        : /\b(ano|year)\b/.test(norm)
+          ? 'year'
+          : /\b(todo|siempre|all time)\b/.test(norm)
+            ? 'all'
+            : '30d';
+
   if (
-    /^(abre|ve a|ir a|muestrame|muestra|open|go to|show)?\s*(?:mi\s+)?replay(?:\s+de\s+(hoy|esta semana|este mes|este ano|todo))?$/.test(
+    /\b(cual es mi cancion mas escuchada|cual es el tema que mas escucho|mi cancion mas escuchada|mi cancion top|what is my most played song|what is my top song|my top song|my top track|my most played track|cancion #?1)\b/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'replay_query',
+      language: lang,
+      confidence: 0.96,
+      replayFocus: 'top_track',
+      replayRange: replayRangeHint,
+    };
+  }
+
+  if (
+    /\b(cual es mi artista mas escuchado|quien es mi artista mas escuchado|mi artista mas escuchado|mi artista favorito|mi artista top|what is my most listened artist|who is my top artist|my top artist|my most played artist|artista #?1)\b/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'replay_query',
+      language: lang,
+      confidence: 0.96,
+      replayFocus: 'top_artist',
+      replayRange: replayRangeHint,
+    };
+  }
+
+  if (
+    /\b(artistas mas escuchados|mis artistas mas escuchados|top artistas|most listened artists|my top artists)\b/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'replay_query',
+      language: lang,
+      confidence: 0.95,
+      replayFocus: 'top_artists',
+      replayRange: replayRangeHint,
+    };
+  }
+
+  if (
+    /\b(cinco canciones favoritas|5 canciones favoritas|top 5 canciones|top 5 favorite songs|five favorite songs|my five favorite songs|mis 5 favoritas)\b/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'replay_query',
+      language: lang,
+      confidence: 0.95,
+      replayFocus: 'top_favorites',
+      replayRange: replayRangeHint,
+    };
+  }
+
+  if (
+    /\b(lo que mas he escuchado|que he escuchado mas|que es lo que mas escucho|mis canciones mas escuchadas|what have i listened to the most|what i listen to most|my most played songs|top tracks|listening stats)\b/.test(
       norm
     ) &&
+    !/^(abre|ve a|ir a|vamos a)\s/.test(norm)
+  ) {
+    return {
+      action: 'replay_query',
+      language: lang,
+      confidence: 0.95,
+      replayFocus: 'top_tracks',
+      replayRange: replayRangeHint,
+    };
+  }
+
+  if (/\b(mi racha|my streak|dias seguidos)\b/.test(norm)) {
+    return {
+      action: 'replay_query',
+      language: lang,
+      confidence: 0.95,
+      replayFocus: 'streak',
+      replayRange: '30d',
+    };
+  }
+
+  // 11. Application Navigation (Replay, Stats, Favorites, Playlists, Library, Rooms, Settings, Home, Discover, Search)
+  // Supports "abre", "abre el", "abre mi", "abre mis", "enséñame", "muéstrame", "quiero ver", "vamos a", "ir a", "ve a"
+  const NAV_PREFIX =
+    '(?:(?:abre(?:me)?|abrir|ve a|ir a|vamos a|ensename|ensenarme|muestrame|mostrar|ver|quiero ver|quiero ir a|open|go to|show(?: me)?|view|take me to)\\s+)?';
+
+  if (
+    new RegExp(
+      `^${NAV_PREFIX}(?:el\\s+|la\\s+|mi\\s+|mis\\s+|the\\s+|my\\s+)?(?:replay|estadisticas(?:\\s+musicales)?|resumen\\s+musical|stats|music\\s+stats|statistics|lo\\s+que\\s+mas\\s+he\\s+escuchado)(?:\\s+(?:de\\s+)?(hoy|esta\\s+semana|este\\s+mes|este\\s+ano|todo))?$`
+    ).test(norm) &&
     !/^(que|cual|cuanto|how|what)\b/.test(norm)
   ) {
-    const replayRange = /\b(hoy|today)\b/.test(norm)
-      ? 'today'
-      : /\b(semana|7d|week)\b/.test(norm)
-        ? '7d'
-        : /\b(mes|30d|month)\b/.test(norm)
-          ? '30d'
-          : /\b(ano|year)\b/.test(norm)
-            ? 'year'
-            : /\b(todo|siempre|all)\b/.test(norm)
-              ? 'all'
-              : undefined;
     return {
       action: 'navigate',
       language: lang,
       confidence: 0.97,
       view: 'replay',
-      ...(replayRange ? { replayRange } : {}),
+      ...( /\b(hoy|today|semana|week|mes|month|ano|year|todo|all)\b/.test(norm)
+        ? { replayRange: replayRangeHint }
+        : {} ),
     };
   }
 
+  // Play favorites explicitly vs view favorites
   if (
-    /^(abre|ve a|ir a|muestra|open|go to|show)?\s*(?:las\s+)?(salas|salas de escucha|rooms|listening rooms)$/.test(
+    /^(?:pon(?:me)?|reproduce|toca|escucha|quiero escuchar|play|put on)\s+(?:mi\s+lista\s+de\s+|mis\s+|las\s+|my\s+)?(?:favoritos|favorites|canciones favoritas|liked songs)$/.test(
       norm
     )
   ) {
     return {
-      action: 'navigate',
+      action: 'playlist_action',
       language: lang,
       confidence: 0.97,
-      view: 'rooms',
+      playlistAction: 'play_favorites',
     };
   }
 
   if (
-    /^(abre|ve a|ir a|muestra|open|go to|show)?\s*(?:la |mi |the |my )?(biblioteca|library)$/.test(
-      norm
-    )
+    new RegExp(
+      `^${NAV_PREFIX}(?:los\\s+|las\\s+|mis\\s+|my\\s+|the\\s+)?(?:favoritos|favorites|canciones favoritas|liked songs)$`
+    ).test(norm)
+  ) {
+    return {
+      action: 'navigate',
+      language: lang,
+      confidence: 0.98,
+      view: 'library',
+      libraryTab: 'favorites',
+    };
+  }
+
+  if (
+    new RegExp(
+      `^${NAV_PREFIX}(?:las\\s+|mis\\s+|my\\s+|the\\s+)?(?:playlists|listas|listas de reproduccion)$`
+    ).test(norm)
+  ) {
+    return {
+      action: 'navigate',
+      language: lang,
+      confidence: 0.98,
+      view: 'library',
+      libraryTab: 'playlists',
+    };
+  }
+
+  if (
+    new RegExp(
+      `^${NAV_PREFIX}(?:la\\s+|mi\\s+|the\\s+|my\\s+)?(?:biblioteca|library)$`
+    ).test(norm)
   ) {
     return {
       action: 'navigate',
@@ -826,37 +1180,23 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(abre|ve a|ir a|open|go to|show)?\s*(?:mis\s+|my\s+)?(favoritos|favorites|canciones favoritas|liked songs)$/.test(
-      norm
-    )
+    new RegExp(
+      `^${NAV_PREFIX}(?:los\\s+|mis\\s+|my\\s+)?(?:albumes|albumes guardados|saved albums|albums)$`
+    ).test(norm)
   ) {
     return {
       action: 'navigate',
       language: lang,
       confidence: 0.97,
       view: 'library',
-      libraryTab: 'favorites',
+      libraryTab: 'albums',
     };
   }
 
   if (
-    /^(abre|ve a|ir a|open|go to|show)?\s*(?:mis\s+|my\s+)?(playlists|listas|listas de reproduccion)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'navigate',
-      language: lang,
-      confidence: 0.97,
-      view: 'library',
-      libraryTab: 'playlists',
-    };
-  }
-
-  if (
-    /^(abre|ve a|ir a|open|go to|show)?\s*(?:mi\s+|my\s+)?(historial|history|recientes|recently played)$/.test(
-      norm
-    )
+    new RegExp(
+      `^${NAV_PREFIX}(?:el\\s+|mi\\s+|my\\s+)?(?:historial|history|recientes|recently played)$`
+    ).test(norm)
   ) {
     return {
       action: 'navigate',
@@ -868,9 +1208,9 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(abre|ve a|ir a|open|go to|show)?\s*(?:los\s+|mis\s+|my\s+)?(archivos locales|musica local|local files|local music)$/.test(
-      norm
-    )
+    new RegExp(
+      `^${NAV_PREFIX}(?:los\\s+|mis\\s+|my\\s+)?(?:archivos locales|musica local|local files|local music)$`
+    ).test(norm)
   ) {
     return {
       action: 'navigate',
@@ -881,10 +1221,134 @@ export function tryDeterministicParse(
     };
   }
 
+  // 12. Collaborative Rooms actions (lobby, my room, join by name/code, shared queue, participants, vote, add song)
   if (
-    /^(abre|ve a|ir a|open|go to|show)?\s*(?:los\s+|la\s+)?(ajustes|configuracion|preferencias|settings|preferences)$/.test(
+    new RegExp(
+      `^${NAV_PREFIX}(?:las\\s+|mis\\s+|my\\s+|the\\s+)?(?:salas|salas de escucha|salas colaborativas|rooms|listening rooms)$`
+    ).test(norm)
+  ) {
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.98,
+      roomAction: 'open_lobby',
+    };
+  }
+
+  if (
+    new RegExp(
+      `^${NAV_PREFIX}(?:mi\\s+|my\\s+)(?:sala|room)$`
+    ).test(norm)
+  ) {
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.96,
+      roomAction: 'open_mine',
+    };
+  }
+
+  const joinRoomMatch = trimmed.match(
+    /^(?:entra(?:\s+en|\s+a)?|[uú]nete\s+a|abre|ir\s+a|join|enter|open)\s+(?:la\s+|the\s+)?(?:sala|room)\s+(.+)$/i
+  );
+  if (joinRoomMatch?.[1]) {
+    const target = cleanDisplayTarget(joinRoomMatch[1]);
+    if (target) {
+      const looksLikeCode = /^[A-Z0-9-]{4,12}$/i.test(target) && !/\s/.test(target);
+      return {
+        action: 'room_action',
+        language: lang,
+        confidence: 0.96,
+        roomAction: 'join',
+        ...(looksLikeCode ? { inviteCode: target.toUpperCase() } : { roomTitle: target }),
+      };
+    }
+  }
+
+  const createRoomMatch = trimmed.match(
+    /^(?:crea|crear|abre|nueva|create|start|open)\s+(?:una\s+|a\s+|new\s+)?(?:sala|room)(?:\s+(?:llamada|called|named)\s+(.+))?$/i
+  );
+  if (createRoomMatch) {
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.95,
+      roomAction: 'create',
+      ...(createRoomMatch[1] ? { roomTitle: cleanDisplayTarget(createRoomMatch[1]) } : {}),
+    };
+  }
+
+  if (
+    /^(sal|salir|deja|abandona|leave|exit)\s+(?:de\s+)?(?:la\s+|mi\s+|the\s+)?(?:sala|room)$/.test(
       norm
     )
+  ) {
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.96,
+      roomAction: 'leave',
+    };
+  }
+
+  if (
+    /^(?:agrega|anade|pon|mete|add)\s+(?:esta\s+cancion|esto|this\s+song|current\s+track)?\s*(?:a\s+la\s+|en\s+la\s+|to\s+the\s+|to\s+)?(?:sala|room|cola\s+compartida|shared\s+queue)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.96,
+      roomAction: 'add_current_track',
+    };
+  }
+
+  if (
+    /^(?:muestrame|muestra|ensename|ver|abre|que hay en|show|open|what is in)\s+(?:la\s+|the\s+)?(?:cola compartida|cola de la sala|shared queue|room queue)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.96,
+      roomAction: 'show_queue',
+    };
+  }
+
+  if (
+    /^(?:quien esta en la sala|quienes estan en la sala|participantes de la sala|ver participantes|who is in the room|room participants|list participants)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.96,
+      roomAction: 'list_participants',
+    };
+  }
+
+  if (
+    /^(?:vota|vota por|dale voto a|vote(?: for)?|upvote|downvote)\s+(?:esta cancion|la cancion actual|this song|current song|track)?$/.test(
+      norm
+    )
+  ) {
+    const isDown = /\bdownvote\b/.test(norm);
+    return {
+      action: 'room_action',
+      language: lang,
+      confidence: 0.95,
+      roomAction: 'vote_current',
+      voteValue: isDown ? 'down' : 'up',
+    };
+  }
+
+  if (
+    new RegExp(
+      `^${NAV_PREFIX}(?:los\\s+|la\\s+|the\\s+)?(?:ajustes|configuracion|preferencias|settings|preferences)$`
+    ).test(norm)
   ) {
     return {
       action: 'navigate',
@@ -895,9 +1359,9 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(abre|ve al|ve a|ir al|ir a|open|go to|go)?\s*(inicio|home|escenario|stage)$/.test(
-      norm
-    )
+    new RegExp(
+      `^${NAV_PREFIX}(?:al\\s+|el\\s+|the\\s+)?(?:inicio|home|escenario|stage)$`
+    ).test(norm)
   ) {
     return {
       action: 'navigate',
@@ -909,7 +1373,7 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(abre|ve a|ir a|open|go to|show)?\s*(para ti|descubrir|discover|for you)$/.test(
+    new RegExp(`^${NAV_PREFIX}(?:para ti|descubrir|discover|for you)$`).test(
       norm
     )
   ) {
@@ -922,9 +1386,9 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(abre|ve a|ir a|open|go to|show)\s+(?:el\s+|la\s+)?(buscador|buscar|busqueda|search)$/.test(
-      norm
-    )
+    new RegExp(
+      `^${NAV_PREFIX}(?:el\\s+|la\\s+|the\\s+)?(?:buscador|buscar|busqueda|search)$`
+    ).test(norm)
   ) {
     return {
       action: 'navigate',
@@ -934,7 +1398,120 @@ export function tryDeterministicParse(
     };
   }
 
-  // 11. Explicit queue track commands
+  // 13. Playlist management & search inside playlists
+  const searchInPlaylistsMatch = trimmed.match(
+    /^(?:busca|encuentra|search|find)\s+(.+?)\s+(?:en\s+(?:mis\s+|las\s+)?(?:playlists|listas)|in\s+(?:my\s+)?playlists)$/i
+  );
+  if (searchInPlaylistsMatch?.[1]) {
+    const q = cleanDisplayTarget(searchInPlaylistsMatch[1]);
+    return {
+      action: 'playlist_action',
+      language: lang,
+      confidence: 0.95,
+      playlistAction: 'search_in_playlists',
+      query: q,
+    };
+  }
+
+  if (
+    /^(?:busca|encuentra|search|find)\s+(?:una\s+canci[oó]n|algo|a\s+song)\s+(?:en\s+(?:mis\s+)?(?:playlists|listas)|in\s+(?:my\s+)?playlists)$/i.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'playlist_action',
+      language: lang,
+      confidence: 0.93,
+      playlistAction: 'search_in_playlists',
+    };
+  }
+
+  const addToNamedPlaylistMatch = trimmed.match(
+    /^(?:agrega|a[nñ]ade|guarda|pon|add|save)\s+(?:esta\s+canci[oó]n|esto|this\s+song|current\s+track)\s+(?:a|en|to)\s+(?:la\s+|mi\s+|my\s+|the\s+)?(?:playlist|lista)\s+(.+)$/i
+  );
+  if (addToNamedPlaylistMatch?.[1]) {
+    return {
+      action: 'playlist_action',
+      language: lang,
+      confidence: 0.96,
+      playlistAction: 'add_current',
+      playlistName: cleanDisplayTarget(addToNamedPlaylistMatch[1]),
+    };
+  }
+
+  if (
+    /^(?:agrega|anade|guarda|pon|add|save)\s+(?:esta\s+cancion|esto|this\s+song|current\s+track)\s+(?:a|en|to)\s+(?:una\s+|mi\s+|my\s+|a\s+)?(?:playlist|lista)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'playlist_action',
+      language: lang,
+      confidence: 0.95,
+      playlistAction: 'add_current',
+    };
+  }
+
+  const explicitPlaylistPlayMatch = trimmed.match(
+    /^(?:ponme|pon|reproduce|toca|play|put on)\s+(?:la\s+|mi\s+|my\s+|the\s+)?(?:playlist|lista(?:\s+de\s+reproducci[oó]n)?)\s+(?:de\s+)?(.+)$/i
+  );
+  if (explicitPlaylistPlayMatch?.[1]) {
+    let plTarget = cleanDisplayTarget(explicitPlaylistPlayMatch[1]);
+    let shuffleFlag = false;
+    if (/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i.test(plTarget)) {
+      shuffleFlag = true;
+      plTarget = cleanDisplayTarget(
+        plTarget.replace(
+          /\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i,
+          ''
+        )
+      );
+    }
+    if (plTarget && !COMPLEX_NL_CLAUSE_PATTERN.test(plTarget)) {
+      return {
+        action: 'playlist_action',
+        language: lang,
+        confidence: 0.94,
+        playlistAction: 'play',
+        playlistName: plTarget,
+        ...(shuffleFlag ? { shuffle: true } : {}),
+      };
+    }
+  }
+
+  const explicitPlaylistOpenMatch = trimmed.match(
+    /^(?:abre|ens[eñ]ame|mu[eé]strame|open|show|ve a)\s+(?:la\s+|mi\s+|my\s+|the\s+)?(?:playlist|lista)\s+(?:de\s+)?(.+)$/i
+  );
+  if (explicitPlaylistOpenMatch?.[1]) {
+    const plTarget = cleanDisplayTarget(explicitPlaylistOpenMatch[1]);
+    if (plTarget) {
+      return {
+        action: 'playlist_action',
+        language: lang,
+        confidence: 0.94,
+        playlistAction: 'open',
+        playlistName: plTarget,
+      };
+    }
+  }
+
+  const explicitCreatePlaylistMatch = trimmed.match(
+    /^(?:crea|crear|nueva|create)\s+(?:una\s+|a\s+)?(?:playlist|lista)(?:\s+(?:llamada|called|named))?\s+(.+)$/i
+  );
+  if (explicitCreatePlaylistMatch?.[1]) {
+    const plName = cleanDisplayTarget(explicitCreatePlaylistMatch[1]);
+    if (plName) {
+      return {
+        action: 'playlist_action',
+        language: lang,
+        confidence: 0.93,
+        playlistAction: 'create',
+        playlistName: plName,
+      };
+    }
+  }
+
+  // 14. Explicit queue track commands
   const queueNextMatch = trimmed.match(
     /^(?:pon(?:me)?\s+(?:despu[eé]s|a continuaci[oó]n)|play\s+next)\s+(.+)$/i
   );
@@ -969,8 +1546,69 @@ export function tryDeterministicParse(
     }
   }
 
-  // 12. Explicit search commands: "Busca Starboy", "Search Starboy", "Find The Weeknd"
-  // Also supports "Busca y pon Starboy" as play_music.
+  // 15. Explicit "otra canción / algo más / del mismo artista" instructions (MUST RUN BEFORE play_music title extraction!)
+  // Handles Failure D: "Pon otra canción de Post Malone", "Reproduce algo más de Post Malone",
+  // "Cámbiame a otra de Post Malone", "Pon otra del mismo artista", "Quiero escuchar otra canción suya"
+  const sameArtistOtherMatch =
+    /^(?:ponme|pon|reproduce|toca|cambiame a|cambia a|quiero escuchar|escuchar|play|put on|switch to)?\s*(?:otra(?:\s+cancion|\s+pista|\s+tema)?|una(?:\s+cancion)?\s+(?:diferente|distinta|nueva)|algo\s+mas|another(?:\s+song|\s+track|\s+one)?|something\s+else)\s+(?:suya|suyo|de\s+el|de\s+ella|del\s+mismo\s+(?:artista|cantante|grupo|autor)|de\s+(?:este|ese)\s+(?:artista|cantante)|by\s+the\s+same\s+artist|by\s+them|from\s+them)$/.test(
+      norm
+    );
+  if (sameArtistOtherMatch) {
+    return {
+      action: 'play_music',
+      language: lang,
+      confidence: 0.97,
+      itemType: 'artist',
+      source: 'any',
+      referenceLastArtist: true,
+      excludeCurrentTrack: true,
+      selectionStrategy: 'artist_other',
+    };
+  }
+
+  const anotherByArtistMatch = trimmed.match(
+    /^(?:ponme|pon|reproduce|toca|c[aá]mbiame\s+a|cambia\s+a|quiero\s+escuchar|escucha(?:r)?|play|put\s+on|switch\s+to)?\s*(?:otra(?:\s+(?:canci[oó]n|pista|tema))?|una\s+(?:canci[oó]n|pista|tema)\s+(?:diferente|distinta|nueva)|algo\s+m[aá]s|m[aá]s\s+m[uú]sica|another(?:\s+(?:song|track|one))?|something\s+else|a\s+different\s+(?:song|track))\s+(?:de|del|by|from)\s+(.+)$/i
+  );
+  if (anotherByArtistMatch?.[1]) {
+    let rawArtist = cleanDisplayTarget(anotherByArtistMatch[1]);
+    rawArtist = cleanDisplayTarget(
+      rawArtist.replace(/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i, '')
+    );
+    const artistNormalized = normalizeMusicText(rawArtist);
+    if (
+      artistNormalized &&
+      !/^(el|la|ellos|them|algo|something)$/i.test(normalizeUtterance(artistNormalized))
+    ) {
+      return {
+        action: 'play_music',
+        language: lang,
+        confidence: 0.97,
+        query: artistNormalized,
+        artistQuery: artistNormalized,
+        itemType: 'artist',
+        source: 'any',
+        excludeCurrentTrack: true,
+        selectionStrategy: 'artist_other',
+      };
+    }
+  }
+
+  // Generic "Pon otra canción" without artist
+  if (
+    /^(?:ponme|pon|reproduce|toca|cambiame a|quiero escuchar|play|put on)?\s*(?:otra cancion|otra pista|otro tema|otra|una diferente|una distinta|algo diferente|another song|another track|another one|something else)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'play_music',
+      language: lang,
+      confidence: 0.94,
+      excludeCurrentTrack: true,
+      selectionStrategy: 'another',
+    };
+  }
+
+  // 16. Explicit search commands: "Busca Starboy", "Search Starboy", "Busca y pon Starboy"
   const searchAndPlayMatch = trimmed.match(
     /^(?:busca y pon|busca y reproduce|search and play|find and play)\s+(.+)$/i
   );
@@ -1010,9 +1648,9 @@ export function tryDeterministicParse(
     }
   }
 
-  // 13. Artist music requests: "Pon música de The Weeknd", "Play music by The Weeknd", "Canciones de Bad Bunny"
+  // 17. Artist music requests: "Pon música de The Weeknd", "Pon algo de Lil Skies"
   const artistMusicMatch = trimmed.match(
-    /^(?:(?:ponme|pon|reproduce|toca|escuchar|quiero escuchar|play|put on)\s+)?(?:m[uú]sica|canciones|temas|lo mejor|music|songs|tracks)\s+(?:de|del|by|from)\s+(.+)$/i
+    /^(?:(?:ponme|pon|reproduce|toca|escuchar|quiero escuchar|play|put on)\s+)?(?:m[uú]sica|canciones|temas|algo|lo mejor|music|songs|tracks|something)\s+(?:de|del|by|from)\s+(.+)$/i
   );
   if (artistMusicMatch?.[1]) {
     let rawArtist = cleanDisplayTarget(artistMusicMatch[1]);
@@ -1020,18 +1658,23 @@ export function tryDeterministicParse(
     if (/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i.test(rawArtist)) {
       shuffleFlag = true;
       rawArtist = cleanDisplayTarget(
-        rawArtist.replace(/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i, '')
+        rawArtist.replace(
+          /\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i,
+          ''
+        )
       );
     }
     const artistNormalized = normalizeMusicText(rawArtist);
     if (
       artistNormalized &&
-      !/^(algo|something|lo que sea|cualquiera)$/i.test(normalizeUtterance(artistNormalized))
+      !/^(algo|something|lo que sea|cualquiera)$/i.test(
+        normalizeUtterance(artistNormalized)
+      )
     ) {
       return {
         action: 'play_music',
         language: lang,
-        confidence: 0.94,
+        confidence: 0.95,
         query: artistNormalized,
         artistQuery: artistNormalized,
         itemType: 'artist',
@@ -1041,64 +1684,7 @@ export function tryDeterministicParse(
     }
   }
 
-  // 14. Explicit playlist open/play & simple named creation
-  const explicitPlaylistPlayMatch = trimmed.match(
-    /^(?:ponme|pon|reproduce|play)\s+(?:la\s+|mi\s+|my\s+|the\s+)?(?:playlist|lista(?:\s+de\s+reproducci[oó]n)?)\s+(.+)$/i
-  );
-  if (explicitPlaylistPlayMatch?.[1]) {
-    let plTarget = cleanDisplayTarget(explicitPlaylistPlayMatch[1]);
-    let shuffleFlag = false;
-    if (/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i.test(plTarget)) {
-      shuffleFlag = true;
-      plTarget = cleanDisplayTarget(
-        plTarget.replace(/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i, '')
-      );
-    }
-    if (plTarget && !COMPLEX_NL_CLAUSE_PATTERN.test(plTarget)) {
-      return {
-        action: 'playlist_action',
-        language: lang,
-        confidence: 0.92,
-        playlistAction: 'play',
-        playlistName: plTarget,
-        ...(shuffleFlag ? { shuffle: true } : {}),
-      };
-    }
-  }
-
-  const explicitPlaylistOpenMatch = trimmed.match(
-    /^(?:abre|open|show|ve a)\s+(?:la\s+|mi\s+|my\s+|the\s+)?(?:playlist|lista)\s+(.+)$/i
-  );
-  if (explicitPlaylistOpenMatch?.[1]) {
-    const plTarget = cleanDisplayTarget(explicitPlaylistOpenMatch[1]);
-    if (plTarget) {
-      return {
-        action: 'playlist_action',
-        language: lang,
-        confidence: 0.93,
-        playlistAction: 'open',
-        playlistName: plTarget,
-      };
-    }
-  }
-
-  const explicitCreatePlaylistMatch = trimmed.match(
-    /^(?:crea|crear|create)\s+(?:una\s+|a\s+)?(?:playlist|lista)\s+(?:llamada|called|named)\s+(.+)$/i
-  );
-  if (explicitCreatePlaylistMatch?.[1]) {
-    const plName = cleanDisplayTarget(explicitCreatePlaylistMatch[1]);
-    if (plName) {
-      return {
-        action: 'playlist_action',
-        language: lang,
-        confidence: 0.93,
-        playlistAction: 'create',
-        playlistName: plName,
-      };
-    }
-  }
-
-  // 15. Explicit "pon/reproduce/toca/play <target>" (track, artist, album, local)
+  // 18. Explicit "pon/reproduce/toca/play <target>" (track, artist, album, local)
   const playMatch = trimmed.match(
     /^(?:ponme|pon|ponte|reproduce|toca|escuchar|escucha|quiero escuchar|play|put on|listen to)\s+(.+)$/i
   );
@@ -1111,28 +1697,44 @@ export function tryDeterministicParse(
     if (/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i.test(rawTarget)) {
       shuffleFlag = true;
       rawTarget = cleanDisplayTarget(
-        rawTarget.replace(/\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i, '')
+        rawTarget.replace(
+          /\s+(?:en aleatorio|aleatorio|on shuffle|shuffled)$/i,
+          ''
+        )
       );
     }
 
-    if (/\s+(?:local|en archivos locales|de mis archivos|from local files|local file)$/i.test(rawTarget)) {
+    if (
+      /\s+(?:local|en archivos locales|de mis archivos|from local files|local file)$/i.test(
+        rawTarget
+      )
+    ) {
       sourceHint = 'local';
       rawTarget = cleanDisplayTarget(
-        rawTarget.replace(/\s+(?:local|en archivos locales|de mis archivos|from local files|local file)$/i, '')
+        rawTarget.replace(
+          /\s+(?:local|en archivos locales|de mis archivos|from local files|local file)$/i,
+          ''
+        )
       );
     }
 
-    const albumPrefix = rawTarget.match(/^(?:el\s+|the\s+)?(?:[aá]lbum|disco)\s+(.+)$/i);
+    const albumPrefix = rawTarget.match(
+      /^(?:el\s+|the\s+)?(?:[aá]lbum|disco)\s+(.+)$/i
+    );
     if (albumPrefix?.[1]) {
       itemTypeHint = 'album';
       rawTarget = cleanDisplayTarget(albumPrefix[1]);
     } else {
-      const artistPrefix = rawTarget.match(/^(?:al?\s+|el\s+|the\s+)?(?:artista|artist)\s+(.+)$/i);
+      const artistPrefix = rawTarget.match(
+        /^(?:al?\s+|el\s+|the\s+)?(?:artista|artist)\s+(.+)$/i
+      );
       if (artistPrefix?.[1]) {
         itemTypeHint = 'artist';
         rawTarget = cleanDisplayTarget(artistPrefix[1]);
       } else {
-        const songPrefix = rawTarget.match(/^(?:la\s+|the\s+)?(?:canci[oó]n|song|track|tema)\s+(.+)$/i);
+        const songPrefix = rawTarget.match(
+          /^(?:la\s+|el\s+|the\s+)?(?:canci[oó]n|song|track|tema)\s+(.+)$/i
+        );
         if (songPrefix?.[1]) {
           itemTypeHint = 'track';
           rawTarget = cleanDisplayTarget(songPrefix[1]);
@@ -1146,6 +1748,7 @@ export function tryDeterministicParse(
       !/^(musica|music|algo|something|una cancion|a song|esa cancion|esta cancion|aquella cancion|that song|this song|anything|lo que sea|whatever|playlist|mi playlist|esa|eso|esto|it|this|that)$/.test(
         targetNorm
       ) &&
+      !BARE_APP_COMMAND_GUARD_PATTERN.test(targetNorm) &&
       !COMPLEX_NL_CLAUSE_PATTERN.test(targetNorm)
     ) {
       const extracted = extractSongAndArtist(rawTarget);
@@ -1163,7 +1766,7 @@ export function tryDeterministicParse(
     }
   }
 
-  // 16. Explicit vague music request -> clarify cleanly without needing AI
+  // 19. Explicit vague music request -> clarify cleanly without needing AI
   if (
     /^(pon algo|reproduce algo|pon musica|ponme musica|pon esa cancion|reproduce esa cancion|play something|play music|play that song|play this song|algo|something)$/.test(
       norm
@@ -1180,40 +1783,23 @@ export function tryDeterministicParse(
     };
   }
 
-  // 17. Direct bare Replay queries
+  // 20. Guard against misinterpreting short unmatched app commands as music titles
   if (
-    /\b(mi artista (?:mas escuchado|favorito|top)|my top artist|artista #?1)\b/.test(norm)
+    BARE_APP_COMMAND_GUARD_PATTERN.test(norm) &&
+    !COMPLEX_NL_CLAUSE_PATTERN.test(norm)
   ) {
     return {
-      action: 'replay_query',
+      action: 'clarify',
       language: lang,
-      confidence: 0.93,
-      replayFocus: 'top_artist',
-      replayRange: /\b(semana|week)\b/.test(norm) ? '7d' : '30d',
-    };
-  }
-  if (
-    /\b(mi cancion (?:mas escuchada|top)|my top song|my top track|cancion #?1)\b/.test(norm)
-  ) {
-    return {
-      action: 'replay_query',
-      language: lang,
-      confidence: 0.93,
-      replayFocus: 'top_track',
-      replayRange: /\b(semana|week)\b/.test(norm) ? '7d' : '30d',
-    };
-  }
-  if (/\b(mi racha|my streak|dias seguidos)\b/.test(norm)) {
-    return {
-      action: 'replay_query',
-      language: lang,
-      confidence: 0.93,
-      replayFocus: 'streak',
-      replayRange: '30d',
+      confidence: 0.85,
+      replyText:
+        lang === 'es'
+          ? 'Parece un comando de la app, pero no estoy seguro de qué vista o ajuste quieres abrir. ¿Replay, favoritos, playlists, salas o repetición?'
+          : 'That sounds like an app command, but I am not sure which view or control you want. Replay, favorites, playlists, rooms, or repeat?',
     };
   }
 
-  // 18. Bare song title or song-and-artist query (e.g. "Starboy Theweeknd", "Starboy de The Weeknd", "Midnight Circuit")
+  // 21. Bare song title or song-and-artist query (e.g. "Starboy Theweeknd", "Saints of jealousy little skies", "Forever")
   if (isLikelyBareMusicQuery(trimmed, norm)) {
     const extracted = extractSongAndArtist(trimmed);
     if (extracted.query) {

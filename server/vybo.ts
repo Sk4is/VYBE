@@ -42,6 +42,10 @@ export interface VyboStructuredIntent {
   itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'any';
   source?: 'any' | 'spotify' | 'local';
   shuffle?: boolean;
+  excludeCurrentTrack?: boolean;
+  referenceLastArtist?: boolean;
+  selectionStrategy?: 'exact' | 'another' | 'artist_other';
+  needsConfirmation?: boolean;
   queueMode?: 'next' | 'end';
   queueTarget?: 'personal' | 'room';
   // playback_control
@@ -63,7 +67,14 @@ export interface VyboStructuredIntent {
   // favorite
   favoriteAction?: 'like' | 'unlike' | 'toggle';
   // playlist
-  playlistAction?: 'create' | 'add_current' | 'add_query' | 'open' | 'play';
+  playlistAction?:
+    | 'create'
+    | 'add_current'
+    | 'add_query'
+    | 'open'
+    | 'play'
+    | 'play_favorites'
+    | 'search_in_playlists';
   playlistName?: string;
   // navigate
   view?:
@@ -91,18 +102,30 @@ export interface VyboStructuredIntent {
   // rooms
   roomAction?:
     | 'open_lobby'
+    | 'open_mine'
     | 'create'
     | 'join'
     | 'leave'
     | 'add_current_track'
+    | 'show_queue'
+    | 'list_participants'
     | 'vote_current';
   roomTitle?: string;
   inviteCode?: string;
   voteValue?: 'up' | 'down';
   // replay
-  replayFocus?: 'summary' | 'top_artist' | 'top_track' | 'streak';
+  replayFocus?:
+    | 'summary'
+    | 'top_artist'
+    | 'top_track'
+    | 'top_tracks'
+    | 'top_artists'
+    | 'top_favorites'
+    | 'streak';
   // clarification selection
   clarificationChoiceIndex?: number;
+  clarificationRejection?: 'none_retry' | 'cancel';
+  clarificationMatchedValue?: string;
 }
 
 export interface VyboContextSummary {
@@ -126,16 +149,34 @@ export interface VyboContextSummary {
   } | null;
   playlistNames?: string[];
   localTrackCount?: number;
+  conversationContext?: {
+    lastIntent?: string;
+    lastQuery?: string;
+    lastArtist?: string;
+    lastTrackId?: string;
+    lastTrackTitle?: string;
+    lastPlaylistName?: string;
+    lastRoomTitle?: string;
+    awaitingField?: string;
+  } | null;
 }
 
 export interface VyboPendingClarification {
-  kind: 'play_candidate' | 'playlist_choice' | 'generic';
+  kind:
+    | 'play_candidate'
+    | 'confirm_track'
+    | 'artist_followup'
+    | 'playlist_choice'
+    | 'room_choice'
+    | 'confirm_repeat'
+    | 'generic';
   prompt: string;
+  originalQuery?: string;
   options: Array<{
     id: string;
     label: string;
     subtitle?: string;
-    itemType?: 'track' | 'artist' | 'album' | 'playlist';
+    itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'room' | 'action';
   }>;
 }
 
@@ -249,6 +290,13 @@ const VYBO_INTENT_SCHEMA = {
       description: 'any | spotify | local',
     },
     shuffle: { type: Type.BOOLEAN },
+    excludeCurrentTrack: { type: Type.BOOLEAN },
+    referenceLastArtist: { type: Type.BOOLEAN },
+    selectionStrategy: {
+      type: Type.STRING,
+      description: 'exact | another | artist_other',
+    },
+    needsConfirmation: { type: Type.BOOLEAN },
     queueMode: {
       type: Type.STRING,
       description: 'next | end',
@@ -279,7 +327,8 @@ const VYBO_INTENT_SCHEMA = {
     },
     playlistAction: {
       type: Type.STRING,
-      description: 'create | add_current | add_query | open | play',
+      description:
+        'create | add_current | add_query | open | play | play_favorites | search_in_playlists',
     },
     playlistName: { type: Type.STRING },
     view: {
@@ -317,7 +366,7 @@ const VYBO_INTENT_SCHEMA = {
     roomAction: {
       type: Type.STRING,
       description:
-        'open_lobby | create | join | leave | add_current_track | vote_current',
+        'open_lobby | open_mine | create | join | leave | add_current_track | show_queue | list_participants | vote_current',
     },
     roomTitle: { type: Type.STRING },
     inviteCode: { type: Type.STRING },
@@ -327,9 +376,15 @@ const VYBO_INTENT_SCHEMA = {
     },
     replayFocus: {
       type: Type.STRING,
-      description: 'summary | top_artist | top_track | streak',
+      description:
+        'summary | top_artist | top_track | top_tracks | top_artists | top_favorites | streak',
     },
     clarificationChoiceIndex: { type: Type.NUMBER },
+    clarificationRejection: {
+      type: Type.STRING,
+      description: 'none_retry | cancel',
+    },
+    clarificationMatchedValue: { type: Type.STRING },
   },
   required: ['action', 'language', 'confidence'],
 };
@@ -465,22 +520,25 @@ async function interpretWithGemini(params: {
 Map the user's natural-language voice or text utterance to ONE real, supported VYBE action.
 
 CRITICAL RULES:
-1. NEVER invent tracks, artists, playlists, statistics, or unsupported capabilities.
-2. Detect the user's language (Spanish "es" or English "en"; default to "${params.language}") and reply concisely (max 18 words) in that same language.
-3. If the utterance is gibberish, incomplete, noisy transcript fragments, or ambiguous (e.g. "play that song", "pon algo"), use action="not_understood" or action="clarify" with a short helpful prompt.
-4. If there is an active clarification with numbered options and the user picks one by number/ordinal/name, emit action="clarify" with clarificationChoiceIndex (0-based) or a direct play_music/playlist_action matching their choice.
-5. Supported VYBE features ONLY:
+1. CLASSIFY APP INTENT BEFORE MUSIC SEARCH! NEVER treat app navigation, controls, stats, rooms, or playlist commands ("abre el replay", "enséñame mis favoritos", "repetición activada", "abre mis salas", "quiero ver mis estadísticas") as music search queries.
+2. NEVER invent tracks, artists, playlists, statistics, or unsupported capabilities.
+3. "otra canción de <artist>" / "algo más de <artist>" / "another song by <artist>" is an INSTRUCTION meaning: play a DIFFERENT track by <artist> (action="play_music", itemType="artist", artistQuery="<artist>", excludeCurrentTrack=true, selectionStrategy="artist_other"). NEVER extract "Otra Canción" as trackQuery!
+4. "otra del mismo artista" / "otra canción suya" means referenceLastArtist=true, excludeCurrentTrack=true, itemType="artist", selectionStrategy="artist_other".
+5. Detect the user's language (Spanish "es" or English "en"; default to "${params.language}") and reply concisely (max 18 words) in that same language.
+6. If the utterance is gibberish, incomplete, noisy transcript fragments, or ambiguous (e.g. "play that song", "pon algo"), use action="not_understood" or action="clarify" with a short helpful prompt.
+7. If there is an active clarification with numbered options and the user picks by number/ordinal/artist/name, emit action="clarify" with clarificationChoiceIndex (0-based). If they reject ("ninguna", "busca otra"), emit action="clarify" with clarificationRejection="none_retry". If they cancel, emit clarificationRejection="cancel".
+8. Supported VYBE features ONLY:
    - play_music: play a track, artist, album, or playlist (from Spotify or local files). Set itemType accurately when the user says "artist", "album", "playlist", or "song/track". Set source="local" if user mentions local files / mp3 / uploaded files.
    - queue_track: add a song next ("pon después / play next" -> queueMode="next") or to the end of queue ("agrega a la cola / add to queue" -> queueMode="end"); set queueTarget="room" if they say "to the room / a la sala".
    - playback_control: pause, resume, toggle, next, previous, restart, seek_relative (seekSeconds + or -), seek_to (seekSeconds).
    - set_volume: set (0..100), up, down, mute, unmute.
-   - toggle_shuffle / set_repeat: shuffleEnabled true/false (or omit to toggle), repeatMode off|all|one|cycle.
+   - toggle_shuffle / set_repeat: shuffleEnabled true/false (or omit to toggle), repeatMode off|all|one|cycle. Set needsConfirmation=true for status-like phrases such as "repetición activada".
    - toggle_favorite: like, unlike, or toggle current track.
-   - playlist_action: create (playlistName), add_current (add current song to playlistName), add_query (add trackQuery to playlistName), open (playlistName), play (playlistName).
+   - playlist_action: create (playlistName), add_current (add current song to playlistName), add_query (add trackQuery to playlistName), open (playlistName), play (playlistName), play_favorites, search_in_playlists (query).
    - navigate: home (stage or feed), discover, search (set query if searching visually), library (libraryTab: favorites|playlists|albums|history|local), replay (with optional replayRange: today|7d|30d|year|all), rooms, settings.
    - set_visual_mode: visualMode (normal|canvas-lyrics|lyrics-only|cinema), cinemaSubMode (canvas|ambient|lyrics), layoutPreset (cinematic-minimal|ultra-minimal|aether|nocturne|orbit-player|floating-studio|music-hub), toggleQueue, showLyrics.
-   - room_action: open_lobby, create (roomTitle), join (inviteCode), leave, add_current_track, vote_current (voteValue: up|down).
-   - replay_query: user asks about their listening stats (top artist, top track, listening time, streak) for replayRange (today|7d|30d|year|all) and replayFocus.
+   - room_action: open_lobby, open_mine, create (roomTitle), join (inviteCode or roomTitle), leave, add_current_track, show_queue, list_participants, vote_current (voteValue: up|down).
+   - replay_query: user asks about their listening stats (summary, top_artist, top_track, top_tracks, top_artists, top_favorites, streak) for replayRange (today|7d|30d|year|all) and replayFocus.
    - answer_now_playing: user asks what song/artist/album is currently playing.
    - unsupported: user requests something outside VYBE (e.g. weather, alarms, buying tickets, external apps).`;
 
@@ -491,6 +549,7 @@ CRITICAL RULES:
 - Active listening room: ${ctx.activeRoomId || 'none'}
 - Current track: ${ctx.currentTrack ? `"${ctx.currentTrack.title}" by ${ctx.currentTrack.artist} (${ctx.currentTrack.album})` : 'none'}
 - User playlists: ${(ctx.playlistNames || []).slice(0, 20).join(', ') || 'none'}
+- Conversational memory: ${ctx.conversationContext ? JSON.stringify(ctx.conversationContext) : 'none'}
 - Pending clarification: ${clarificationText}
 ${historyLines ? `Recent turns:\n${historyLines}\n` : ''}
 User utterance: "${params.utterance}"`;
@@ -671,7 +730,8 @@ export function registerVyboRoutes(
       const fastIntent = tryDeterministicParse(
         utterance,
         language,
-        body.pendingClarification
+        body.pendingClarification as any,
+        body.contextSummary?.conversationContext as any
       );
       if (fastIntent) {
         res.json({

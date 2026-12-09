@@ -1365,6 +1365,28 @@ export type VyboIntentAction =
   | 'not_understood'
   | 'unsupported';
 
+export interface VyboConversationContext {
+  lastIntent?: VyboIntentAction;
+  lastQuery?: string;
+  lastArtist?: string;
+  lastTrackId?: string;
+  lastTrackTitle?: string;
+  lastAlbum?: string;
+  lastPlaylistId?: string;
+  lastPlaylistName?: string;
+  lastRoomId?: string;
+  lastRoomTitle?: string;
+  lastSearchTrackIds?: string[];
+  awaitingField?:
+    | 'artist'
+    | 'track'
+    | 'playlist'
+    | 'room'
+    | 'candidate'
+    | 'confirm_track'
+    | 'confirm_repeat';
+}
+
 export interface VyboStructuredIntent {
   action: VyboIntentAction;
   language: AppLanguage;
@@ -1376,6 +1398,10 @@ export interface VyboStructuredIntent {
   itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'any';
   source?: 'any' | 'spotify' | 'local';
   shuffle?: boolean;
+  excludeCurrentTrack?: boolean;
+  referenceLastArtist?: boolean;
+  selectionStrategy?: 'exact' | 'another' | 'artist_other';
+  needsConfirmation?: boolean;
   queueMode?: 'next' | 'end';
   queueTarget?: 'personal' | 'room';
   playbackCommand?:
@@ -1393,7 +1419,14 @@ export interface VyboStructuredIntent {
   shuffleEnabled?: boolean;
   repeatMode?: 'off' | 'all' | 'one' | 'cycle';
   favoriteAction?: 'like' | 'unlike' | 'toggle';
-  playlistAction?: 'create' | 'add_current' | 'add_query' | 'open' | 'play';
+  playlistAction?:
+    | 'create'
+    | 'add_current'
+    | 'add_query'
+    | 'open'
+    | 'play'
+    | 'play_favorites'
+    | 'search_in_playlists';
   playlistName?: string;
   view?:
     | 'home'
@@ -1413,38 +1446,88 @@ export interface VyboStructuredIntent {
   showLyrics?: boolean;
   roomAction?:
     | 'open_lobby'
+    | 'open_mine'
     | 'create'
     | 'join'
     | 'leave'
     | 'add_current_track'
+    | 'show_queue'
+    | 'list_participants'
     | 'vote_current';
   roomTitle?: string;
   inviteCode?: string;
   voteValue?: 'up' | 'down';
-  replayFocus?: 'summary' | 'top_artist' | 'top_track' | 'streak';
+  replayFocus?:
+    | 'summary'
+    | 'top_artist'
+    | 'top_track'
+    | 'top_tracks'
+    | 'top_artists'
+    | 'top_favorites'
+    | 'streak';
   clarificationChoiceIndex?: number;
+  clarificationRejection?: 'none_retry' | 'cancel';
+  clarificationMatchedValue?: string;
 }
 
 export interface VyboClarificationOption {
   id: string;
   label: string;
   subtitle?: string;
-  itemType?: 'track' | 'artist' | 'album' | 'playlist';
+  albumTitle?: string;
+  artwork?: string;
+  sourceLabel?: string;
+  playCount?: number;
+  listenedMinutes?: number;
+  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'room' | 'action';
   payload?: {
     track?: Track;
+    trackId?: string;
     artistId?: string;
     artistName?: string;
     albumId?: string;
     playlistId?: string;
     playlistName?: string;
     isSpotifyPlaylist?: boolean;
+    repeatMode?: 'off' | 'all' | 'one';
+    roomId?: string;
+    roomTitle?: string;
+    inviteCode?: string;
+    rejectRetry?: boolean;
   };
 }
 
 export interface VyboPendingClarification {
-  kind: 'play_candidate' | 'playlist_choice' | 'generic';
+  kind:
+    | 'play_candidate'
+    | 'confirm_track'
+    | 'artist_followup'
+    | 'playlist_choice'
+    | 'room_choice'
+    | 'confirm_repeat'
+    | 'generic';
   prompt: string;
+  originalQuery?: string;
   options: VyboClarificationOption[];
+}
+
+export interface VyboResultCard {
+  kind: 'track' | 'artist' | 'playlist' | 'room' | 'stat';
+  id: string;
+  title: string;
+  subtitle: string;
+  albumTitle?: string;
+  artwork?: string;
+  sourceLabel?: string;
+  playCount?: number;
+  listenedMinutes?: number;
+  track?: Track;
+  trackId?: string;
+  artistId?: string;
+  artistName?: string;
+  playlistId?: string;
+  isSpotifyPlaylist?: boolean;
+  roomId?: string;
 }
 
 export interface VyboExecutionResult {
@@ -1453,6 +1536,9 @@ export interface VyboExecutionResult {
   message: string;
   autoClose: boolean;
   pendingClarification?: VyboPendingClarification | null;
+  resultCards?: VyboResultCard[];
+  resultCardsTitle?: string;
+  contextPatch?: Partial<VyboConversationContext>;
 }
 
 export interface VyboServerCapabilities {

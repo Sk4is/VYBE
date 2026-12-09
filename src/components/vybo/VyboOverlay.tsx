@@ -6,9 +6,12 @@ import {
   ChevronUp,
   CornerDownLeft,
   Disc3,
+  ExternalLink,
   Mic,
+  Play,
   RefreshCw,
   Square,
+  User,
   Volume2,
   VolumeX,
   X,
@@ -22,7 +25,9 @@ import {
   VyboClarificationOption,
   VyboExpression,
   VyboPendingClarification,
+  VyboResultCard,
 } from '../../types/music';
+import { ArtworkImage } from '../ArtworkImage';
 import { VyboCharacter } from './VyboCharacter';
 import { VyboTypewriterText } from './VyboTypewriterText';
 
@@ -47,6 +52,8 @@ interface VyboOverlayProps {
   onToggleAutoSpeak: () => void;
   pendingClarification: VyboPendingClarification | null;
   onSelectClarification: (opt: VyboClarificationOption, index: number) => void;
+  resultCards: VyboResultCard[];
+  onPlayResultCard: (card: VyboResultCard) => void;
   onRequestClose: () => void;
   reducedMotion: boolean;
   // Interactive tutorial & replay props
@@ -93,6 +100,8 @@ export function VyboOverlay({
   onToggleAutoSpeak,
   pendingClarification,
   onSelectClarification,
+  resultCards,
+  onPlayResultCard,
   onRequestClose,
   reducedMotion,
   tutorialActive,
@@ -697,8 +706,8 @@ export function VyboOverlay({
             opacity: controlsVisible ? 1 : 0,
           }}
           transition={{ duration: reducedMotion ? 0.01 : 0.22 }}
-          className={`w-full max-w-[490px] shrink-0 mt-2.5 flex flex-col items-center justify-start relative ${
-            isShortViewport ? 'h-[92px]' : 'h-[116px] sm:h-[124px]'
+          className={`w-full max-w-[520px] shrink-0 mt-2.5 flex flex-col items-center justify-start relative ${
+            isShortViewport ? 'h-[124px]' : 'h-[150px] sm:h-[164px]'
           }`}
         >
           {/* Microphone Selector Popover Trigger (Fixed height slot, never moves input bar) */}
@@ -795,7 +804,7 @@ export function VyboOverlay({
             </div>
           )}
 
-          {/* Clarification Choices (docked cleanly below input bar so input never shifts) */}
+          {/* Interactive Clarification Choices (docked cleanly in Region D so head/input never shift) */}
           <AnimatePresence>
             {!tutorialActive &&
               pendingClarification &&
@@ -804,25 +813,138 @@ export function VyboOverlay({
                   initial={reducedMotion ? false : { opacity: 0, y: 6 }}
                   animate={{ opacity: 1, y: 0 }}
                   exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
-                  className="w-full flex flex-wrap items-center justify-center gap-2 pt-2 max-h-[88px] overflow-y-auto vybe-scroll"
+                  data-testid="vybo-clarification-list"
+                  className={`w-full pt-2 overflow-y-auto vybe-scroll pr-0.5 ${
+                    isShortViewport ? 'max-h-[96px]' : 'max-h-[124px] sm:max-h-[136px]'
+                  } ${
+                    pendingClarification.kind === 'confirm_repeat'
+                      ? 'flex flex-wrap items-center justify-center gap-2'
+                      : 'grid grid-cols-1 sm:grid-cols-2 gap-2'
+                  }`}
                 >
-                  {pendingClarification.options.map((opt, idx) => (
-                    <button
-                      key={opt.id}
-                      type="button"
-                      onClick={() => onSelectClarification(opt, idx)}
-                      className="min-h-[40px] max-w-[230px] px-3 py-1.5 rounded-2xl vybe-glass border border-white/18 hover:border-white/35 hover:bg-white/12 text-left transition-all active:scale-[0.98]"
-                    >
-                      <div className="text-xs font-semibold text-white truncate">
-                        {idx + 1}. {opt.label}
-                      </div>
-                      {opt.subtitle && (
-                        <div className="text-[11px] text-zinc-300 truncate">
-                          {opt.subtitle}
+                  {pendingClarification.options.map((opt, idx) => {
+                    const metaParts = [
+                      opt.subtitle,
+                      opt.albumTitle && opt.albumTitle !== opt.subtitle
+                        ? opt.albumTitle
+                        : undefined,
+                      opt.sourceLabel,
+                    ].filter(Boolean);
+                    const isCompactAction = opt.itemType === 'action';
+                    return (
+                      <button
+                        key={opt.id}
+                        type="button"
+                        onClick={() => onSelectClarification(opt, idx)}
+                        data-testid={`vybo-clarify-option-${idx}`}
+                        className={`min-h-[48px] px-2.5 py-1.5 rounded-2xl vybe-glass border border-white/18 hover:border-white/38 hover:bg-white/12 text-left transition-all active:scale-[0.98] flex items-center gap-2.5 min-w-0 ${
+                          isCompactAction && pendingClarification.kind === 'confirm_repeat'
+                            ? 'w-auto px-3.5'
+                            : 'w-full'
+                        }`}
+                      >
+                        {!isCompactAction && (
+                          <div className="w-10 h-10 rounded-xl overflow-hidden bg-white/5 border border-white/10 shrink-0 flex items-center justify-center">
+                            {opt.artwork ? (
+                              <ArtworkImage
+                                src={opt.artwork}
+                                alt={opt.label}
+                                className="w-full h-full object-cover"
+                              />
+                            ) : (
+                              <Disc3 className="w-4 h-4 text-zinc-400" />
+                            )}
+                          </div>
+                        )}
+                        <div className="min-w-0 flex-1">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {idx + 1}. {opt.label}
+                          </div>
+                          {metaParts.length > 0 && (
+                            <div className="text-[11px] text-zinc-300 truncate">
+                              {metaParts.join(' · ')}
+                            </div>
+                          )}
                         </div>
-                      )}
-                    </button>
-                  ))}
+                      </button>
+                    );
+                  })}
+                </motion.div>
+              )}
+          </AnimatePresence>
+
+          {/* Interactive Replay / Favorites / Room Result Cards */}
+          <AnimatePresence>
+            {!tutorialActive &&
+              (!pendingClarification || pendingClarification.options.length === 0) &&
+              resultCards.length > 0 && (
+                <motion.div
+                  initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                  animate={{ opacity: 1, y: 0 }}
+                  exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                  data-testid="vybo-result-cards"
+                  className={`w-full pt-2 overflow-y-auto vybe-scroll pr-0.5 grid gap-2 ${
+                    resultCards.length === 1 ? 'grid-cols-1 max-w-[390px]' : 'grid-cols-1 sm:grid-cols-2'
+                  } ${
+                    isShortViewport ? 'max-h-[96px]' : 'max-h-[124px] sm:max-h-[136px]'
+                  }`}
+                >
+                  {resultCards.map((card) => {
+                    const statsMeta = [
+                      card.subtitle,
+                      typeof card.playCount === 'number' && card.kind === 'track'
+                        ? `${card.playCount}x`
+                        : undefined,
+                      card.albumTitle && card.albumTitle !== card.subtitle
+                        ? card.albumTitle
+                        : undefined,
+                      card.sourceLabel,
+                    ].filter(Boolean);
+                    return (
+                      <div
+                        key={card.id}
+                        data-testid={`vybo-result-card-${card.kind}`}
+                        className="min-h-[54px] px-2.5 py-1.5 rounded-2xl vybe-glass border border-white/18 flex items-center gap-2.5 min-w-0"
+                      >
+                        <div className="w-10 h-10 rounded-xl overflow-hidden bg-white/5 border border-white/10 shrink-0 flex items-center justify-center">
+                          {card.artwork ? (
+                            <ArtworkImage
+                              src={card.artwork}
+                              alt={card.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : card.kind === 'artist' ? (
+                            <User className="w-4 h-4 text-zinc-400" />
+                          ) : (
+                            <Disc3 className="w-4 h-4 text-zinc-400" />
+                          )}
+                        </div>
+                        <div className="min-w-0 flex-1 text-left">
+                          <div className="text-xs font-semibold text-white truncate">
+                            {card.title}
+                          </div>
+                          {statsMeta.length > 0 && (
+                            <div className="text-[11px] text-zinc-300 truncate tabular-nums">
+                              {statsMeta.join(' · ')}
+                            </div>
+                          )}
+                        </div>
+                        <button
+                          type="button"
+                          onClick={() => onPlayResultCard(card)}
+                          data-testid={`vybo-result-play-${card.id}`}
+                          aria-label={card.kind === 'artist' ? card.title : `Play ${card.title}`}
+                          className="min-w-[40px] min-h-[40px] rounded-xl vybe-adaptive-accent flex items-center justify-center shrink-0 transition-transform active:scale-95"
+                        >
+                          {card.kind === 'artist' ? (
+                            <ExternalLink className="w-4 h-4" />
+                          ) : (
+                            <Play className="w-4 h-4 fill-current ml-0.5" />
+                          )}
+                        </button>
+                      </div>
+                    );
+                  })}
                 </motion.div>
               )}
           </AnimatePresence>

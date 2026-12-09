@@ -3957,6 +3957,50 @@ async function createServer() {
     }
   });
 
+  // Resolve exact Spotify track by ID
+  app.get('/api/spotify/track', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const { session } = await getSpotifySessionFromReq(req);
+    const token = await ensureFreshSpotifyToken(req);
+    if (!token || !session) {
+      res.status(401).json({
+        error: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'Connect a Spotify account before resolving Spotify tracks.',
+      });
+      return;
+    }
+
+    const rawId = String(req.query.id || '')
+      .trim()
+      .replace(/^sp-trk-/, '')
+      .replace(/^spotify:track:/, '');
+    if (!rawId || !/^[A-Za-z0-9]{10,40}$/.test(rawId)) {
+      res.status(400).json({ error: 'INVALID_TRACK_ID', message: 'Valid Spotify track ID required.' });
+      return;
+    }
+
+    const market =
+      session.country && /^[A-Z]{2}$/.test(session.country)
+        ? session.country
+        : 'from_token';
+    const cacheKey = `sp:track:${market}:${rawId}`;
+
+    try {
+      const track = await cachedFetch(cacheKey, 180_000, async () => {
+        const spUrl = new URL(`https://api.spotify.com/v1/tracks/${encodeURIComponent(rawId)}`);
+        spUrl.searchParams.set('market', market);
+        const raw = await fetchSpotifyWithAuth<SpotifyApiTrack>(req, spUrl.toString());
+        if (!raw?.id) {
+          throw new Error('Track not found on Spotify.');
+        }
+        return mapSpotifyTrack(raw);
+      });
+      res.json({ track });
+    } catch (err) {
+      handleApiError(res, err);
+    }
+  });
+
   // Spotify Artist Profile (hero + popular tracks + discography + follow status)
   app.get('/api/spotify/artist', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');

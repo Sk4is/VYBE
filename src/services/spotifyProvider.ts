@@ -799,6 +799,35 @@ export async function fetchSpotifyPlaylist(
   });
 }
 
+export async function fetchSpotifyTrackById(
+  trackId: string,
+  signal?: AbortSignal
+): Promise<Track | null> {
+  const cleanId = trackId.replace(/^sp-trk-/, '').replace(/^spotify:track:/, '').trim();
+  if (!cleanId) return null;
+  const cacheKey = `sp:track:v1:${cleanId}`;
+  const hit = await getPersistentCache<Track>(cacheKey);
+  if (hit) return hit;
+
+  return dedupeInflight(cacheKey, async () => {
+    try {
+      const res = await fetch(
+        `/api/spotify/track?id=${encodeURIComponent(cleanId)}`,
+        { signal, credentials: 'include', cache: 'no-store' }
+      );
+      if (!res.ok) return null;
+      const data = (await res.json()) as { track?: Track };
+      if (data?.track) {
+        await setPersistentCache(cacheKey, 'metadata', data.track);
+        return data.track;
+      }
+      return null;
+    } catch {
+      return null;
+    }
+  });
+}
+
 async function invalidateSpotifyPlaylistCaches(playlistId?: string) {
   if (playlistId) {
     const cleanId = playlistId.replace(/^sp-pl-/, '');
