@@ -19,6 +19,7 @@ export default defineConfig(() => {
           'favicon-192x192.png',
           'apple-touch-icon.png',
           'vybe-logo.png',
+          'assets/aistudio/VYBE_dba3f1ca.png',
           'pwa-192x192.png',
           'pwa-512x512.png',
           'pwa-maskable-192x192.png',

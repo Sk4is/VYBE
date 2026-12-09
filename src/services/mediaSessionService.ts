@@ -23,7 +23,7 @@ const SPOTIFY_CDN_IMAGE_RE =
   /^(https:\/\/i\.scdn\.co\/image\/ab67616d0000)(?:b273|1e02|4851)([a-f0-9]+)$/i;
 
 const GENERIC_SITE_ICON_RE =
-  /(?:^|\/)(?:vybe-logo|favicon|pwa-(?:maskable-)?\d+x\d+|apple-touch-icon)(?:\.[a-z0-9]+)?(?:\?.*)?$/i;
+  /(?:^|\/)(?:vybe-logo|vybe_dba3f1ca|favicon|pwa-(?:maskable-)?\d+x\d+|apple-touch-icon)(?:\.[a-z0-9]+)?(?:\?.*)?$/i;
 
 /**
  * Determines whether the current runtime represents a mobile device context.

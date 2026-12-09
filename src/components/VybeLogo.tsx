@@ -39,22 +39,33 @@ export function VybeLogo({
   imgClassName = '',
   alt = 'VYBE',
 }: VybeLogoProps) {
-  const [imgFailed, setImgFailed] = useState(false);
+  const [srcStage, setSrcStage] = useState<'primary' | 'fallback' | 'svg'>(
+    'primary'
+  );
+  const hasCustomWordmarkColor = /(?:^|\s)(?:[a-z0-9-]+:)?text-(?!xs\b|sm\b|base\b|lg\b|xl\b|2xl\b|3xl\b|4xl\b|left\b|center\b|right\b|justify\b|wrap\b|nowrap\b|balance\b|pretty\b|ellipsis\b|clip\b|\[[\d.]+(?:rem|em|px)\])/i.test(
+    wordmarkClassName
+  );
 
   return (
     <span
-      className={`inline-flex items-center gap-2.5 select-none ${
+      className={`inline-flex items-center gap-2.5 bg-transparent select-none ${
         floating ? 'animate-vybe-logo-float' : ''
       } ${className}`}
     >
-      {!imgFailed ? (
+      {srcStage !== 'svg' ? (
         <img
-          src="/vybe-logo.png"
+          src={
+            srcStage === 'primary'
+              ? '/assets/aistudio/VYBE_dba3f1ca.png'
+              : '/vybe-logo.png'
+          }
           alt={alt}
           draggable={false}
           referrerPolicy="no-referrer"
-          onError={() => setImgFailed(true)}
-          className={`${SIZE_CLASSES[size]} object-contain shrink-0 pointer-events-none select-none ${
+          onError={() =>
+            setSrcStage((prev) => (prev === 'primary' ? 'fallback' : 'svg'))
+          }
+          className={`${SIZE_CLASSES[size]} bg-transparent object-contain shrink-0 pointer-events-none select-none ${
             glow
               ? 'drop-shadow-[0_0_16px_rgba(var(--vybe-glow),0.48)]'
               : ''
@@ -64,7 +75,7 @@ export function VybeLogo({
         <svg
           viewBox="0 0 64 64"
           aria-label={alt}
-          className={`${SIZE_CLASSES[size]} shrink-0`}
+          className={`${SIZE_CLASSES[size]} shrink-0 bg-transparent`}
         >
           <defs>
             <linearGradient id="vybeFallbackGrad" x1="0" y1="0" x2="1" y2="1">
@@ -96,7 +107,9 @@ export function VybeLogo({
 
       {withWordmark && (
         <span
-          className={`font-display font-semibold text-[#F8F7FF] leading-none whitespace-nowrap ${WORDMARK_CLASSES[size]} ${wordmarkClassName}`}
+          className={`font-display font-semibold ${
+            hasCustomWordmarkColor ? '' : 'text-[#F8F7FF]'
+          } leading-none whitespace-nowrap ${WORDMARK_CLASSES[size]} ${wordmarkClassName}`}
         >
           VYBE
         </span>
