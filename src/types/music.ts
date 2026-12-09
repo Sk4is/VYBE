@@ -226,6 +226,33 @@ export interface Track {
   audioUrl?: string;
   videoUrl?: string;
   mediaKind?: 'audio' | 'video';
+  releaseYear?: number | null;
+  notes?: string;
+  sha256?: string;
+  hasCustomArtwork?: boolean;
+  artworkUpdatedAt?: number;
+  fileSizeBytes?: number;
+  originalFilename?: string;
+  spotifyArtistId?: string | null;
+  spotifyArtistName?: string | null;
+  spotifyArtistImageUrl?: string | null;
+  createdAt?: number;
+  updatedAt?: number;
+}
+
+export interface LocalStorageDiagnostics {
+  provider: 's3' | 'local-fs';
+  persistent: boolean;
+  rootDir?: string | null;
+  bucket?: string | null;
+}
+
+export interface LocalTracksLibraryResponse {
+  tracks: Track[];
+  usedBytes: number;
+  quotaBytes: number;
+  maxFileBytes: number;
+  storage: LocalStorageDiagnostics;
 }
 
 export interface Album {
@@ -1021,6 +1048,12 @@ export interface ReplaySummaryResponse {
     activeDays: number;
     streakDays: number;
   };
+  sourceBreakdown?: {
+    spotifyMs: number;
+    spotifyPlays: number;
+    localMs: number;
+    localPlays: number;
+  };
   previousTotals: {
     listenedMs: number;
     plays: number;
@@ -1227,10 +1260,16 @@ export interface RoomQueueItemPayload {
   addedByUserId: string;
   addedByName: string;
   moodId: string | null;
+  status?: 'queued' | 'suggested' | 'played' | 'removed';
   position: number;
   votes: number;
+  upvotes?: number;
+  downvotes?: number;
+  myVote?: 1 | -1 | 0;
   votedByMe: boolean;
+  approvedByUserId?: string | null;
   createdAt: number;
+  updatedAt?: number;
 }
 
 export interface RoomReactionEvent {
@@ -1238,6 +1277,18 @@ export interface RoomReactionEvent {
   kind: RoomReactionKind;
   userId: string;
   displayName: string;
+  createdAt: number;
+}
+
+export interface RoomActivityItem {
+  id: string;
+  roomId?: string;
+  actionType: string;
+  actorUserId: string;
+  actorName: string;
+  summary: string;
+  targetTrackTitle: string | null;
+  revision: number;
   createdAt: number;
 }
 
@@ -1249,11 +1300,15 @@ export interface VybeRoomState {
   isHost: boolean;
   endedAt: number | null;
   createdAt: number;
+  revision?: number;
   permissions: {
     hostControlsPlayback: boolean;
     allowEveryoneSuggest: boolean;
     allowEveryoneReorder: boolean;
     votingEnabled: boolean;
+    fullyCollaborative?: boolean;
+    queueLocked?: boolean;
+    allowParticipantRemoveOwn?: boolean;
   };
   playback: {
     currentTrack: Track | null;
@@ -1264,5 +1319,8 @@ export interface VybeRoomState {
   };
   participants: PublicRoomParticipant[];
   queue: RoomQueueItemPayload[];
+  suggestions?: RoomQueueItemPayload[];
+  history?: RoomQueueItemPayload[];
+  activity?: RoomActivityItem[];
 }
 

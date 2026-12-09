@@ -2,17 +2,24 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Bookmark,
+  CheckCircle2,
+  ChevronDown,
   Clock,
   Disc3,
   Heart,
   History,
+  Info,
+  Link2,
   Loader2,
   Pause,
+  Pencil,
   Play,
   Plus,
   RefreshCw,
   Sparkles,
+  Trash2,
   Upload,
+  X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
@@ -98,14 +105,88 @@ export function LibraryView() {
     recentlyPlayedLastSyncedAt,
     refreshRecentlyPlayed,
     playLocalMediaFile,
+    localLibraryQuota,
+    localTracksLoading,
+    refreshLocalTracks,
+    uploadLocalAudioTrack,
+    deleteLocalTrack,
+    openLocalTrackEditor,
     isFavoriteTrack,
   } = useVybe();
   const { t, formatPlayedAt } = useTranslation();
 
   const [tab, setTab] = useState<LibraryTab>(() => readInitialLibraryTab());
   const [creatorOpen, setCreatorOpen] = useState(false);
+  const [dragOverLocal, setDragOverLocal] = useState(false);
+  const [spotifyTipOpen, setSpotifyTipOpen] = useState(false);
+  const [confirmDeleteLocalId, setConfirmDeleteLocalId] = useState<string | null>(null);
+  const [uploadQueue, setUploadQueue] = useState<
+    Array<{
+      uid: string;
+      name: string;
+      pct: number;
+      status: 'uploading' | 'done' | 'error';
+      error?: string;
+      abortCtrl?: AbortController;
+    }>
+  >([]);
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const spAuthenticated = Boolean(spotifyStatus?.authenticated);
+
+  const handleSelectedLocalFiles = async (files: FileList | File[]) => {
+    const arr = Array.from(files || []);
+    if (arr.length === 0) return;
+
+    const videoFiles: File[] = [];
+    const audioFiles: File[] = [];
+    for (const f of arr) {
+      const isVideo =
+        f.type.startsWith('video/') ||
+        /\.(mp4|webm|mov|m4v|ogv|mkv)$/i.test(f.name);
+      if (isVideo) {
+        videoFiles.push(f);
+      } else {
+        audioFiles.push(f);
+      }
+    }
+
+    for (const vf of videoFiles) {
+      playLocalMediaFile(vf);
+    }
+
+    for (const af of audioFiles) {
+      const uid = `${Date.now()}-${Math.random().toString(36).slice(2, 8)}`;
+      const abortCtrl = new AbortController();
+      setUploadQueue((prev) => [
+        { uid, name: af.name, pct: 0, status: 'uploading', abortCtrl },
+        ...prev,
+      ]);
+
+      const res = await uploadLocalAudioTrack(
+        af,
+        (pct) => {
+          setUploadQueue((prev) =>
+            prev.map((item) => (item.uid === uid ? { ...item, pct } : item))
+          );
+        },
+        abortCtrl.signal
+      );
+
+      setUploadQueue((prev) =>
+        prev.map((item) =>
+          item.uid === uid
+            ? {
+                ...item,
+                pct: res.ok ? 100 : item.pct,
+                status: res.ok ? 'done' : 'error',
+                error: res.error,
+                abortCtrl: undefined,
+              }
+            : item
+        )
+      );
+    }
+  };
 
   useEffect(() => {
     if (
@@ -820,23 +901,41 @@ export function LibraryView() {
           </div>
         )}
 
-        {/* Tab: Local Media */}
+        {/* Tab: Personal Local Audio Library */}
         {tab === 'local' && (
           <div className="space-y-4">
-            <div className="flex flex-wrap items-center justify-between gap-3">
-              <h2 className="font-display text-sm font-semibold text-white uppercase tracking-wider">
-                {t('library.loadedLocalFiles')}
-              </h2>
-              <div>
+            {/* Header + Upload CTA + Storage Quota */}
+            <div className="flex flex-wrap items-start justify-between gap-3">
+              <div className="space-y-1">
+                <h2 className="font-display text-sm font-semibold text-white uppercase tracking-wider">
+                  {t('library.loadedLocalFiles')}
+                </h2>
+                <p className="text-xs text-zinc-400">
+                  {t('localLib.subtitle')}
+                </p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  disabled={localTracksLoading}
+                  onClick={() => void refreshLocalTracks()}
+                  aria-label={t('common.refresh')}
+                  className="min-h-[40px] min-w-[40px] px-3 py-2 rounded-xl vybe-glass-subtle border border-white/12 hover:bg-white/15 text-zinc-200 flex items-center justify-center transition-colors disabled:opacity-50"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${localTracksLoading ? 'animate-spin' : ''}`}
+                  />
+                </button>
                 <input
                   ref={localFileInputRef}
                   type="file"
-                  accept="audio/*,video/*"
+                  multiple
+                  accept="audio/mpeg,.mp3,audio/*,video/*"
                   className="hidden"
                   onChange={(e) => {
-                    const file = e.target.files?.[0];
-                    if (file) {
-                      playLocalMediaFile(file);
+                    if (e.target.files && e.target.files.length > 0) {
+                      void handleSelectedLocalFiles(e.target.files);
                     }
                     e.target.value = '';
                   }}
@@ -844,7 +943,7 @@ export function LibraryView() {
                 <button
                   type="button"
                   onClick={() => localFileInputRef.current?.click()}
-                  className="flex items-center gap-1.5 px-3.5 py-2 rounded-xl text-xs font-medium vybe-glass-subtle text-zinc-100 hover:bg-white/15 transition-colors"
+                  className="min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl text-xs font-semibold vybe-adaptive-accent whitespace-nowrap shrink-0"
                 >
                   <Upload className="w-3.5 h-3.5" />
                   <span>{t('library.uploadLocal')}</span>
@@ -852,8 +951,161 @@ export function LibraryView() {
               </div>
             </div>
 
+            {/* Quota + Persistence Banner */}
+            <div className="rounded-2xl vybe-glass-subtle border border-white/12 p-4 space-y-2.5">
+              <div className="flex flex-wrap items-center justify-between gap-2 text-xs">
+                <span className="font-medium text-zinc-200">
+                  {t('localLib.storageQuotaLabel')}
+                </span>
+                <span className="font-mono-tabular text-zinc-300">
+                  {(localLibraryQuota.usedBytes / (1024 * 1024)).toFixed(1)} MB /{' '}
+                  {(localLibraryQuota.quotaBytes / (1024 * 1024)).toFixed(0)} MB ·{' '}
+                  {t('localLib.maxFileCap', {
+                    mb: Math.round(
+                      localLibraryQuota.maxFileBytes / (1024 * 1024)
+                    ),
+                  })}
+                </span>
+              </div>
+              <div className="h-1.5 w-full rounded-full bg-white/10 overflow-hidden">
+                <div
+                  className="h-full rounded-full transition-all duration-300"
+                  style={{
+                    width: `${Math.min(
+                      100,
+                      Math.round(
+                        (localLibraryQuota.usedBytes /
+                          Math.max(1, localLibraryQuota.quotaBytes)) *
+                          100
+                      )
+                    )}%`,
+                    background: 'var(--vybe-accent-text)',
+                  }}
+                />
+              </div>
+              {localLibraryQuota.storage && (
+                <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
+                  <Info className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
+                  <span>
+                    {localLibraryQuota.storage.persistent
+                      ? t('localLib.storagePersistentNotice')
+                      : t('localLib.storageEphemeralNotice')}
+                  </span>
+                </p>
+              )}
+            </div>
+
+            {/* Drag-and-Drop MP3 Upload Dropzone */}
+            <div
+              onDragOver={(e) => {
+                e.preventDefault();
+                setDragOverLocal(true);
+              }}
+              onDragLeave={() => setDragOverLocal(false)}
+              onDrop={(e) => {
+                e.preventDefault();
+                setDragOverLocal(false);
+                if (e.dataTransfer.files?.length) {
+                  void handleSelectedLocalFiles(e.dataTransfer.files);
+                }
+              }}
+              onClick={() => localFileInputRef.current?.click()}
+              role="button"
+              tabIndex={0}
+              onKeyDown={(e) => {
+                if (e.key === 'Enter' || e.key === ' ') {
+                  e.preventDefault();
+                  localFileInputRef.current?.click();
+                }
+              }}
+              className={`rounded-2xl border-2 border-dashed p-5 text-center cursor-pointer transition-colors space-y-1.5 ${
+                dragOverLocal
+                  ? 'vybe-adaptive-subtle border-white/60'
+                  : 'border-white/18 bg-white/[0.03] hover:bg-white/[0.06] hover:border-white/35'
+              }`}
+            >
+              <Upload className="w-5 h-5 mx-auto vybe-adaptive-text" />
+              <p className="text-xs font-semibold text-white">
+                {t('localLib.dropzoneTitle')}
+              </p>
+              <p className="text-[11px] text-zinc-400">
+                {t('localLib.dropzoneSubtitle')}
+              </p>
+            </div>
+
+            {/* Active / Recent Upload Progress List */}
+            {uploadQueue.length > 0 && (
+              <div className="space-y-2">
+                {uploadQueue.map((item) => (
+                  <div
+                    key={item.uid}
+                    className="rounded-xl bg-black/35 border border-white/12 px-3.5 py-2.5 space-y-1.5"
+                  >
+                    <div className="flex items-center justify-between gap-2 text-xs">
+                      <span className="font-medium text-white truncate">
+                        {item.name}
+                      </span>
+                      <div className="flex items-center gap-2 shrink-0">
+                        {item.status === 'uploading' && (
+                          <>
+                            <span className="font-mono-tabular text-[11px] vybe-adaptive-text">
+                              {item.pct}%
+                            </span>
+                            <button
+                              type="button"
+                              onClick={() => item.abortCtrl?.abort()}
+                              className="text-[11px] text-rose-300 hover:text-rose-200 px-2 py-0.5 rounded bg-rose-500/15"
+                            >
+                              {t('common.cancel')}
+                            </button>
+                          </>
+                        )}
+                        {item.status === 'done' && (
+                          <span className="inline-flex items-center gap-1 text-[11px] text-emerald-300">
+                            <CheckCircle2 className="w-3.5 h-3.5" />
+                            <span>{t('localLib.uploadDone')}</span>
+                          </span>
+                        )}
+                        {item.status === 'error' && (
+                          <span className="text-[11px] text-rose-300">
+                            {item.error || t('localLib.uploadFailed')}
+                          </span>
+                        )}
+                        {item.status !== 'uploading' && (
+                          <button
+                            type="button"
+                            onClick={() =>
+                              setUploadQueue((prev) =>
+                                prev.filter((x) => x.uid !== item.uid)
+                              )
+                            }
+                            aria-label={t('common.close')}
+                            className="text-zinc-400 hover:text-white"
+                          >
+                            <X className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                      </div>
+                    </div>
+                    {item.status === 'uploading' && (
+                      <div className="h-1 w-full rounded-full bg-white/10 overflow-hidden">
+                        <div
+                          className="h-full transition-all duration-150"
+                          style={{
+                            width: `${item.pct}%`,
+                            background: 'var(--vybe-accent-text)',
+                          }}
+                        />
+                      </div>
+                    )}
+                  </div>
+                ))}
+              </div>
+            )}
+
+            {/* Personal Uploaded Tracks List */}
             {localAudioTracks.length === 0 ? (
-              <div className="py-14 px-4 text-center vybe-glass-subtle rounded-2xl space-y-1.5">
+              <div className="py-12 px-4 text-center vybe-glass-subtle rounded-2xl space-y-1.5">
                 <p className="text-sm font-medium text-zinc-200">
                   {t('library.localEmptyTitle')}
                 </p>
@@ -862,42 +1114,187 @@ export function LibraryView() {
                 </p>
               </div>
             ) : (
-              <div className="grid grid-cols-1 sm:grid-cols-2 gap-2.5">
+              <div className="space-y-2">
                 {localAudioTracks.map((tr, idx) => {
                   const isActive = currentTrack?.id === tr.id;
+                  const liked = isFavoriteTrack(tr.id);
+                  const isServerPersistent = tr.id.startsWith('local-trk-');
+                  const confirmingDel = confirmDeleteLocalId === tr.id;
+
                   return (
-                    <button
+                    <div
                       key={tr.id}
-                      type="button"
                       onClick={() =>
                         isActive
                           ? togglePlay()
-                          : playTrackList(localAudioTracks, idx)
+                          : playTrackList(localAudioTracks, idx, false, 'Local Audio')
                       }
-                      className={`flex items-center justify-between gap-3 px-3.5 py-2.5 rounded-xl text-left transition-colors ${
+                      className={`group flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl cursor-pointer transition-colors border ${
                         isActive
-                          ? 'bg-white/15'
-                          : 'vybe-glass-subtle hover:bg-white/10'
+                          ? 'vybe-adaptive-subtle'
+                          : 'vybe-glass-subtle border-white/10 hover:bg-white/[0.08]'
                       }`}
                     >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        {isActive && isPlaying ? (
-                          <Pause className="w-3.5 h-3.5 text-white shrink-0" />
-                        ) : (
-                          <Play className="w-3.5 h-3.5 text-zinc-300 shrink-0" />
+                      <div className="flex items-center gap-3 min-w-0 flex-1">
+                        <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center border border-white/10">
+                          {tr.artwork ? (
+                            <ArtworkImage
+                              src={tr.artwork}
+                              alt={tr.title}
+                              className="w-full h-full object-cover"
+                            />
+                          ) : (
+                            <Disc3 className="w-5 h-5 text-zinc-400" />
+                          )}
+                          <div
+                            className={`absolute inset-0 bg-black/50 flex items-center justify-center transition-opacity ${
+                              isActive
+                                ? 'opacity-100'
+                                : 'opacity-0 group-hover:opacity-100'
+                            }`}
+                          >
+                            {isActive && isPlaying ? (
+                              <Pause className="w-4 h-4 text-white fill-white" />
+                            ) : (
+                              <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                            )}
+                          </div>
+                        </div>
+
+                        <div className="min-w-0 flex-1 space-y-0.5">
+                          <div className="flex items-center gap-2 min-w-0">
+                            <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                              {tr.title}
+                            </p>
+                            {tr.spotifyArtistId && tr.spotifyArtistName && (
+                              <button
+                                type="button"
+                                onClick={(e) => {
+                                  e.stopPropagation();
+                                  navigateTo('artist', {
+                                    artistId: `sp-art-${tr.spotifyArtistId}`,
+                                    artistName: tr.spotifyArtistName || tr.artistName,
+                                  });
+                                }}
+                                title={t('localLib.linkedArtistTooltip', {
+                                  name: tr.spotifyArtistName,
+                                })}
+                                className="hidden sm:inline-flex items-center gap-1 px-2 py-0.5 rounded-md vybe-adaptive-subtle border text-[10px] font-medium shrink-0 hover:brightness-125"
+                              >
+                                <Link2 className="w-2.5 h-2.5" />
+                                <span className="truncate max-w-[110px]">
+                                  {tr.spotifyArtistName}
+                                </span>
+                              </button>
+                            )}
+                          </div>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {tr.artistName}
+                            {tr.albumTitle ? ` · ${tr.albumTitle}` : ''}
+                            {tr.releaseYear ? ` · ${tr.releaseYear}` : ''}
+                            {tr.notes ? ` · ${tr.notes}` : ''}
+                          </p>
+                        </div>
+                      </div>
+
+                      <div
+                        className="flex items-center gap-1 shrink-0"
+                        onClick={(e) => e.stopPropagation()}
+                      >
+                        <button
+                          type="button"
+                          onClick={() => toggleFavoriteTrack(tr.id, tr)}
+                          aria-label={
+                            liked ? t('common.removeFavorite') : t('common.favorite')
+                          }
+                          className={`min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center transition-colors ${
+                            liked
+                              ? 'text-rose-400'
+                              : 'text-zinc-400 hover:text-white hover:bg-white/10'
+                          }`}
+                        >
+                          <Heart
+                            className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                          />
+                        </button>
+
+                        {isServerPersistent && (
+                          <button
+                            type="button"
+                            onClick={() => openLocalTrackEditor(tr)}
+                            aria-label={t('localLib.editDetails')}
+                            title={t('localLib.editDetails')}
+                            className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                          >
+                            <Pencil className="w-3.5 h-3.5" />
+                          </button>
                         )}
-                        <span className="text-xs font-medium text-white truncate">
-                          {tr.title}
+
+                        {isServerPersistent &&
+                          (confirmingDel ? (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmDeleteLocalId(null);
+                                void deleteLocalTrack(tr.id);
+                              }}
+                              className="min-h-[34px] px-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-[11px] font-semibold text-white whitespace-nowrap"
+                            >
+                              {t('common.confirm')}
+                            </button>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => setConfirmDeleteLocalId(tr.id)}
+                              aria-label={t('common.delete')}
+                              title={t('common.delete')}
+                              className="hidden sm:flex min-w-[38px] min-h-[38px] rounded-xl items-center justify-center text-zinc-400 hover:text-rose-300 hover:bg-rose-500/12 transition-colors"
+                            >
+                              <Trash2 className="w-3.5 h-3.5" />
+                            </button>
+                          ))}
+
+                        <SongRowContextMenu
+                          track={tr}
+                          onPlay={() =>
+                            playTrackList(localAudioTracks, idx, false, 'Local Audio')
+                          }
+                        />
+
+                        <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
+                          {formatTime(tr.duration)}
                         </span>
                       </div>
-                      <span className="text-[11px] font-mono-tabular text-zinc-400 shrink-0">
-                        {formatTime(tr.duration)}
-                      </span>
-                    </button>
+                    </div>
                   );
                 })}
               </div>
             )}
+
+            {/* Collapsible Informational Guide for Spotify Desktop Local Files */}
+            <div className="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden">
+              <button
+                type="button"
+                onClick={() => setSpotifyTipOpen((v) => !v)}
+                aria-expanded={spotifyTipOpen}
+                className="w-full px-4 py-3 flex items-center justify-between gap-2 text-left text-xs font-medium text-zinc-300 hover:text-white transition-colors"
+              >
+                <span className="flex items-center gap-2">
+                  <Info className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
+                  <span>{t('localLib.spotifyDesktopTipTitle')}</span>
+                </span>
+                <ChevronDown
+                  className={`w-4 h-4 shrink-0 transition-transform ${
+                    spotifyTipOpen ? 'rotate-180' : ''
+                  }`}
+                />
+              </button>
+              {spotifyTipOpen && (
+                <div className="px-4 pb-3.5 pt-0.5 text-xs text-zinc-400 leading-relaxed space-y-1.5 border-t border-white/10">
+                  <p>{t('localLib.spotifyDesktopTipBody')}</p>
+                </div>
+              )}
+            </div>
           </div>
         )}
       </div>

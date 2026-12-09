@@ -668,6 +668,46 @@ export function ReplayView() {
               ))}
             </div>
 
+            {summary.sourceBreakdown &&
+              (summary.sourceBreakdown.localMs > 0 ||
+                summary.sourceBreakdown.localPlays > 0) && (
+                <div
+                  data-testid="replay-source-breakdown"
+                  className="rounded-2xl vybe-glass-subtle px-4 py-3 flex flex-wrap items-center justify-between gap-3 text-xs border"
+                  style={{ borderColor: theme.cardBorderColor }}
+                >
+                  <span className="font-medium text-zinc-300">
+                    {t('replay.sourceBreakdownLabel')}
+                  </span>
+                  <div className="flex flex-wrap items-center gap-4 font-mono-tabular">
+                    <span className="inline-flex items-center gap-1.5 text-emerald-300">
+                      <span className="w-2 h-2 rounded-full bg-emerald-400" />
+                      <span>
+                        Spotify ·{' '}
+                        {formatReplayDuration(summary.sourceBreakdown.spotifyMs, t)} (
+                        {summary.sourceBreakdown.spotifyPlays}{' '}
+                        {t('replay.statPlays').toLowerCase()})
+                      </span>
+                    </span>
+                    <span
+                      className="inline-flex items-center gap-1.5"
+                      style={{ color: theme.accentHex }}
+                    >
+                      <span
+                        className="w-2 h-2 rounded-full"
+                        style={{ backgroundColor: theme.accentHex }}
+                      />
+                      <span>
+                        {t('common.local')} ·{' '}
+                        {formatReplayDuration(summary.sourceBreakdown.localMs, t)} (
+                        {summary.sourceBreakdown.localPlays}{' '}
+                        {t('replay.statPlays').toLowerCase()})
+                      </span>
+                    </span>
+                  </div>
+                </div>
+              )}
+
             {/* Your Music Identity Hero Card with Custom SVG Emblem + Metrics Breakdown */}
             <section
               data-testid="replay-identity-card"

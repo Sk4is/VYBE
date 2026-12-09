@@ -7,6 +7,7 @@ import {
   ListPlus,
   ListStart,
   MoreVertical,
+  Pencil,
   Play,
   Plus,
   Share2,
@@ -49,6 +50,7 @@ export function SongRowContextMenu({
     showQueueNotice,
     setMenuInteracting,
     openShareTrack,
+    openLocalTrackEditor,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -70,15 +72,22 @@ export function SongRowContextMenu({
   const canOpenArtist = Boolean(track.artistId || track.artistName);
 
   const editableSpotifyPlaylists = useMemo(() => {
-    if (!spotifyStatus?.authenticated || !spotifyStatus.canModifyPlaylists) {
+    if (
+      track.sourceType === 'local' ||
+      !spotifyStatus?.authenticated ||
+      !spotifyStatus.canModifyPlaylists
+    ) {
       return [];
     }
     return (homeFeed?.playlists ?? []).filter((p) => p.canEdit);
   }, [
+    track.sourceType,
     homeFeed?.playlists,
     spotifyStatus?.authenticated,
     spotifyStatus?.canModifyPlaylists,
   ]);
+  const isEditableLocalTrack =
+    track.sourceType === 'local' && track.id.startsWith('local-trk-');
 
   useEffect(() => {
     if (!open) return;
@@ -315,6 +324,20 @@ export function SongRowContextMenu({
             >
               <UserRound className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
               <span>{t('songMenu.viewArtist')}</span>
+            </button>
+          )}
+
+          {isEditableLocalTrack && (
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                openLocalTrackEditor(track);
+              }}
+              className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
+            >
+              <Pencil className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
+              <span>{t('localLib.editDetails')}</span>
             </button>
           )}
 

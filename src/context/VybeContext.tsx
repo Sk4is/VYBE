@@ -123,6 +123,8 @@ import {
   LibraryPlaylistSortMode,
   LibraryTabId,
   LocalMigrationSummary,
+  LocalStorageDiagnostics,
+  LocalTracksLibraryResponse,
   LyricsCandidate,
   LyricsState,
   ManualQueueItem,
@@ -1452,6 +1454,46 @@ interface VybeContextValue {
   playLocalAudioFile: (file: File) => void;
   playLocalMediaFile: (file: File) => void;
   registerLocalVideoElement: (el: HTMLVideoElement | null) => void;
+  localLibraryQuota: {
+    usedBytes: number;
+    quotaBytes: number;
+    maxFileBytes: number;
+    storage: LocalStorageDiagnostics | null;
+  };
+  localTracksLoading: boolean;
+  refreshLocalTracks: () => Promise<Track[]>;
+  uploadLocalAudioTrack: (
+    file: File,
+    onProgress?: (pct: number) => void,
+    abortSignal?: AbortSignal
+  ) => Promise<{ ok: boolean; track?: Track; error?: string }>;
+  updateLocalTrackMetadata: (
+    trackId: string,
+    patch: {
+      title?: string;
+      artistName?: string;
+      albumTitle?: string;
+      releaseYear?: number | null;
+      trackNumber?: number | null;
+      genre?: string;
+      notes?: string;
+      spotifyArtistId?: string | null;
+      spotifyArtistName?: string | null;
+      spotifyArtistImageUrl?: string | null;
+    }
+  ) => Promise<{ ok: boolean; track?: Track; error?: string }>;
+  uploadLocalTrackArtwork: (
+    trackId: string,
+    blob: Blob
+  ) => Promise<{ ok: boolean; track?: Track; error?: string }>;
+  deleteLocalTrackArtwork: (
+    trackId: string
+  ) => Promise<{ ok: boolean; track?: Track; error?: string }>;
+  deleteLocalTrack: (
+    trackId: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  editingLocalTrack: Track | null;
+  openLocalTrackEditor: (track: Track | null) => void;
 
   // Carousel selection
   carouselIndex: number;
@@ -2078,7 +2120,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     spectrumBinRanges: [] as Array<[number, number]>,
     spectrum: new Array(24).fill(0) as number[],
   });
-  const [localAudioTracks, setLocalAudioTracks] = useState<Track[]>([]);
+  const [transientLocalTracks, setTransientLocalTracks] = useState<Track[]>([]);
+  const [serverLocalTracks, setServerLocalTracks] = useState<Track[]>([]);
+  const [localTracksLoading, setLocalTracksLoading] = useState<boolean>(false);
+  const [localLibraryQuota, setLocalLibraryQuota] = useState<{
+    usedBytes: number;
+    quotaBytes: number;
+    maxFileBytes: number;
+    storage: LocalStorageDiagnostics | null;
+  }>({
+    usedBytes: 0,
+    quotaBytes: 250 * 1024 * 1024,
+    maxFileBytes: 30 * 1024 * 1024,
+    storage: null,
+  });
+  const [editingLocalTrack, setEditingLocalTrack] = useState<Track | null>(null);
+  const localAudioTracks = useMemo(
+    () => [...transientLocalTracks, ...serverLocalTracks],
+    [transientLocalTracks, serverLocalTracks]
+  );
   const [audioAnalyserAvailable, setAudioAnalyserAvailable] =
     useState<boolean>(false);
   const loadedLocalTrackIdRef = useRef<string | null>(null);
@@ -2851,6 +2911,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setShareModalTrack(null);
     setShareModalCanvasUrl(null);
     setSavedTrackMap({});
+    setServerLocalTracks([]);
+    setTransientLocalTracks([]);
+    setLocalTracksLoading(false);
+    setLocalLibraryQuota({
+      usedBytes: 0,
+      quotaBytes: 250 * 1024 * 1024,
+      maxFileBytes: 30 * 1024 * 1024,
+      storage: null,
+    });
+    setEditingLocalTrack(null);
     setLyricsOverrides({});
     setMetadataOverrides({});
     setPendingLocalMigration(null);
@@ -3452,10 +3522,51 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             }
           : null;
 
+      let hydratedServerLocalTracks: Track[] = [];
+      try {
+        const localRes = await fetch('/api/local-tracks', {
+          credentials: 'include',
+          cache: 'no-store',
+        });
+        if (localRes.ok) {
+          const localData = (await localRes.json()) as LocalTracksLibraryResponse;
+          if (Array.isArray(localData.tracks)) {
+            hydratedServerLocalTracks = localData.tracks;
+            for (const lt of localData.tracks) {
+              liveRegisteredTracksRef.current.set(lt.id, { ...lt, isPlayable: true });
+            }
+          }
+          setLocalLibraryQuota({
+            usedBytes: Number(localData.usedBytes || 0),
+            quotaBytes: Number(localData.quotaBytes || 250 * 1024 * 1024),
+            maxFileBytes: Number(localData.maxFileBytes || 30 * 1024 * 1024),
+            storage: localData.storage || null,
+          });
+        }
+      } catch {
+        // Non-fatal: personal local tracks remain accessible on retry
+      }
+
+      if (seq !== hydrationSeqRef.current) return;
+      setServerLocalTracks(
+        hydratedServerLocalTracks.map((lt) => ({ ...lt, isPlayable: true }))
+      );
+
+      const serverLocalById = new Map(
+        hydratedServerLocalTracks.map((lt) => [lt.id, { ...lt, isPlayable: true }])
+      );
+
       // Mark restored local tracks that lost ephemeral blob URLs as unavailable (without deleting them!)
+      // while upgrading persistent server local tracks to their fresh authenticated /api/local-tracks/:id/stream URLs.
       const hydratedTrackCache: Record<string, Track> = {};
       for (const [id, rawTr] of Object.entries(resolvedTrackCache)) {
         if (!rawTr || typeof rawTr !== 'object') continue;
+        const freshServerLocal = serverLocalById.get(id);
+        if (freshServerLocal) {
+          hydratedTrackCache[id] = freshServerLocal;
+          liveRegisteredTracksRef.current.set(id, freshServerLocal);
+          continue;
+        }
         const tr: Track = { ...rawTr };
         if (tr.audioUrl?.startsWith('blob:')) delete tr.audioUrl;
         if (tr.videoUrl?.startsWith('blob:')) delete tr.videoUrl;
@@ -3466,6 +3577,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
         hydratedTrackCache[id] = tr;
         liveRegisteredTracksRef.current.set(id, tr);
+      }
+      for (const lt of hydratedServerLocalTracks) {
+        if (!hydratedTrackCache[lt.id]) {
+          hydratedTrackCache[lt.id] = { ...lt, isPlayable: true };
+        }
       }
 
       // Ensure every queued/active track ID always has a resolvable Track object so none are dropped silently
@@ -10685,7 +10801,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           : 'Local Audio File',
         lyrics: null,
       };
-      setLocalAudioTracks((prev) => [localTrack, ...prev]);
+      setTransientLocalTracks((prev) => [localTrack, ...prev]);
       ensureAudioAnalyser();
       shouldAutoPlayLocalRef.current = true;
       setPlaybackError(null);
@@ -10700,6 +10816,336 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setCurrentTrackId(trackId);
     },
     [ensureAudioAnalyser]
+  );
+
+  const openLocalTrackEditor = useCallback((track: Track | null) => {
+    setEditingLocalTrack(track);
+  }, []);
+
+  const syncUpdatedServerLocalTrack = useCallback((nextTrack: Track) => {
+    const normalized: Track = { ...nextTrack, isPlayable: true };
+    liveRegisteredTracksRef.current.set(normalized.id, normalized);
+    setServerLocalTracks((prev) => {
+      const idx = prev.findIndex((t) => t.id === normalized.id);
+      if (idx === -1) return [normalized, ...prev];
+      const next = [...prev];
+      next[idx] = normalized;
+      return next;
+    });
+    setSavedTrackMap((prev) => {
+      if (!prev[normalized.id]) return prev;
+      return { ...prev, [normalized.id]: normalized };
+    });
+    setEditingLocalTrack((prev) =>
+      prev?.id === normalized.id ? normalized : prev
+    );
+  }, []);
+
+  const refreshLocalTracks = useCallback(async (): Promise<Track[]> => {
+    setLocalTracksLoading(true);
+    try {
+      const res = await fetch('/api/local-tracks', {
+        credentials: 'include',
+        cache: 'no-store',
+      });
+      if (!res.ok) return [];
+      const data = (await res.json()) as LocalTracksLibraryResponse;
+      const list = Array.isArray(data.tracks)
+        ? data.tracks.map((tr) => ({ ...tr, isPlayable: true }))
+        : [];
+      for (const tr of list) {
+        liveRegisteredTracksRef.current.set(tr.id, tr);
+      }
+      setServerLocalTracks(list);
+      setLocalLibraryQuota({
+        usedBytes: Number(data.usedBytes || 0),
+        quotaBytes: Number(data.quotaBytes || 250 * 1024 * 1024),
+        maxFileBytes: Number(data.maxFileBytes || 30 * 1024 * 1024),
+        storage: data.storage || null,
+      });
+      return list;
+    } catch {
+      return [];
+    } finally {
+      setLocalTracksLoading(false);
+    }
+  }, []);
+
+  const uploadLocalAudioTrack = useCallback(
+    (
+      file: File,
+      onProgress?: (pct: number) => void,
+      abortSignal?: AbortSignal
+    ): Promise<{ ok: boolean; track?: Track; error?: string }> => {
+      return new Promise((resolve) => {
+        const xhr = new XMLHttpRequest();
+        let settled = false;
+        const finish = (res: { ok: boolean; track?: Track; error?: string }) => {
+          if (settled) return;
+          settled = true;
+          abortSignal?.removeEventListener('abort', onAbort);
+          resolve(res);
+        };
+        const onAbort = () => {
+          try {
+            xhr.abort();
+          } catch {
+            // Ignore abort failure
+          }
+          finish({ ok: false, error: 'Upload cancelled.' });
+        };
+
+        if (abortSignal?.aborted) {
+          finish({ ok: false, error: 'Upload cancelled.' });
+          return;
+        }
+        abortSignal?.addEventListener('abort', onAbort);
+
+        xhr.open('POST', '/api/local-tracks');
+        xhr.withCredentials = true;
+        xhr.setRequestHeader('Content-Type', file.type || 'audio/mpeg');
+        xhr.setRequestHeader('X-Requested-With', 'XMLHttpRequest');
+        xhr.setRequestHeader('X-File-Name', encodeURIComponent(file.name));
+        if (file.type) {
+          xhr.setRequestHeader('X-File-Mime', file.type);
+        }
+
+        xhr.upload.onprogress = (ev) => {
+          if (ev.lengthComputable && ev.total > 0) {
+            onProgress?.(Math.min(99, Math.round((ev.loaded / ev.total) * 100)));
+          }
+        };
+
+        xhr.onload = () => {
+          onProgress?.(100);
+          try {
+            const parsed = JSON.parse(xhr.responseText || '{}') as {
+              track?: Track;
+              usedBytes?: number;
+              quotaBytes?: number;
+              maxFileBytes?: number;
+              storage?: LocalStorageDiagnostics;
+              message?: string;
+            };
+            if (xhr.status >= 200 && xhr.status < 300 && parsed.track) {
+              const normalized: Track = { ...parsed.track, isPlayable: true };
+              syncUpdatedServerLocalTrack(normalized);
+              setLocalLibraryQuota((prev) => ({
+                usedBytes:
+                  typeof parsed.usedBytes === 'number'
+                    ? parsed.usedBytes
+                    : prev.usedBytes + Number(normalized.fileSizeBytes || 0),
+                quotaBytes: parsed.quotaBytes ?? prev.quotaBytes,
+                maxFileBytes: parsed.maxFileBytes ?? prev.maxFileBytes,
+                storage: parsed.storage ?? prev.storage,
+              }));
+              finish({ ok: true, track: normalized });
+              return;
+            }
+            finish({
+              ok: false,
+              error: parsed.message || `Upload failed (${xhr.status})`,
+            });
+          } catch {
+            finish({
+              ok: false,
+              error: `Upload failed (${xhr.status})`,
+            });
+          }
+        };
+
+        xhr.onerror = () => {
+          finish({ ok: false, error: 'Network error while uploading audio file.' });
+        };
+        xhr.onabort = () => {
+          finish({ ok: false, error: 'Upload cancelled.' });
+        };
+
+        xhr.send(file);
+      });
+    },
+    [syncUpdatedServerLocalTrack]
+  );
+
+  const updateLocalTrackMetadata = useCallback(
+    async (
+      trackId: string,
+      patch: {
+        title?: string;
+        artistName?: string;
+        albumTitle?: string;
+        releaseYear?: number | null;
+        trackNumber?: number | null;
+        genre?: string;
+        notes?: string;
+        spotifyArtistId?: string | null;
+        spotifyArtistName?: string | null;
+        spotifyArtistImageUrl?: string | null;
+      }
+    ): Promise<{ ok: boolean; track?: Track; error?: string }> => {
+      try {
+        const res = await fetch(
+          `/api/local-tracks/${encodeURIComponent(trackId)}`,
+          {
+            method: 'PATCH',
+            credentials: 'include',
+            headers: {
+              'Content-Type': 'application/json',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: JSON.stringify(patch),
+          }
+        );
+        const data = (await res.json()) as {
+          track?: Track;
+          message?: string;
+        };
+        if (!res.ok || !data.track) {
+          return {
+            ok: false,
+            error: data.message || `Failed to save metadata (${res.status})`,
+          };
+        }
+        setMetadataOverrides((prev) => {
+          if (!prev[trackId]) return prev;
+          const next = { ...prev };
+          delete next[trackId];
+          return next;
+        });
+        syncUpdatedServerLocalTrack(data.track);
+        return { ok: true, track: data.track };
+      } catch {
+        return { ok: false, error: 'Network error while saving track metadata.' };
+      }
+    },
+    [syncUpdatedServerLocalTrack]
+  );
+
+  const uploadLocalTrackArtwork = useCallback(
+    async (
+      trackId: string,
+      blob: Blob
+    ): Promise<{ ok: boolean; track?: Track; error?: string }> => {
+      try {
+        const res = await fetch(
+          `/api/local-tracks/${encodeURIComponent(trackId)}/artwork`,
+          {
+            method: 'PUT',
+            credentials: 'include',
+            headers: {
+              'Content-Type': blob.type || 'image/webp',
+              'X-Requested-With': 'XMLHttpRequest',
+            },
+            body: blob,
+          }
+        );
+        const data = (await res.json()) as {
+          track?: Track;
+          message?: string;
+        };
+        if (!res.ok || !data.track) {
+          return {
+            ok: false,
+            error: data.message || `Artwork upload failed (${res.status})`,
+          };
+        }
+        syncUpdatedServerLocalTrack(data.track);
+        return { ok: true, track: data.track };
+      } catch {
+        return { ok: false, error: 'Network error while uploading cover artwork.' };
+      }
+    },
+    [syncUpdatedServerLocalTrack]
+  );
+
+  const deleteLocalTrackArtwork = useCallback(
+    async (
+      trackId: string
+    ): Promise<{ ok: boolean; track?: Track; error?: string }> => {
+      try {
+        const res = await fetch(
+          `/api/local-tracks/${encodeURIComponent(trackId)}/artwork`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          }
+        );
+        const data = (await res.json()) as {
+          track?: Track;
+          message?: string;
+        };
+        if (!res.ok || !data.track) {
+          return {
+            ok: false,
+            error: data.message || `Failed to remove artwork (${res.status})`,
+          };
+        }
+        syncUpdatedServerLocalTrack(data.track);
+        return { ok: true, track: data.track };
+      } catch {
+        return { ok: false, error: 'Network error while removing artwork.' };
+      }
+    },
+    [syncUpdatedServerLocalTrack]
+  );
+
+  const deleteLocalTrack = useCallback(
+    async (trackId: string): Promise<{ ok: boolean; error?: string }> => {
+      try {
+        const res = await fetch(
+          `/api/local-tracks/${encodeURIComponent(trackId)}`,
+          {
+            method: 'DELETE',
+            credentials: 'include',
+            headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          }
+        );
+        const data = (await res.json().catch(() => ({}))) as {
+          usedBytes?: number;
+          quotaBytes?: number;
+          message?: string;
+        };
+        if (!res.ok) {
+          return {
+            ok: false,
+            error: data.message || `Delete failed (${res.status})`,
+          };
+        }
+        setServerLocalTracks((prev) => prev.filter((t) => t.id !== trackId));
+        setTransientLocalTracks((prev) => prev.filter((t) => t.id !== trackId));
+        liveRegisteredTracksRef.current.delete(trackId);
+        setSavedTrackMap((prev) => {
+          if (!prev[trackId]) return prev;
+          const next = { ...prev };
+          delete next[trackId];
+          return next;
+        });
+        setFavorites((prev) => prev.filter((id) => id !== trackId));
+        setPlaylists((prev) =>
+          prev.map((pl) =>
+            pl.trackIds.includes(trackId)
+              ? {
+                  ...pl,
+                  trackIds: pl.trackIds.filter((id) => id !== trackId),
+                  updatedAt: Date.now(),
+                }
+              : pl
+          )
+        );
+        setEditingLocalTrack((prev) => (prev?.id === trackId ? null : prev));
+        setLocalLibraryQuota((prev) => ({
+          ...prev,
+          usedBytes:
+            typeof data.usedBytes === 'number' ? data.usedBytes : prev.usedBytes,
+          quotaBytes: data.quotaBytes ?? prev.quotaBytes,
+        }));
+        return { ok: true };
+      } catch {
+        return { ok: false, error: 'Network error while deleting local track.' };
+      }
+    },
+    []
   );
 
   void DEFAULT_LAYOUT_GEOMETRIES;
@@ -11963,6 +12409,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     playLocalMediaFile: loadLocalMediaFile,
     playLocalAudioFile: loadLocalMediaFile,
     registerLocalVideoElement,
+    localLibraryQuota,
+    localTracksLoading,
+    refreshLocalTracks,
+    uploadLocalAudioTrack,
+    updateLocalTrackMetadata,
+    uploadLocalTrackArtwork,
+    deleteLocalTrackArtwork,
+    deleteLocalTrack,
+    editingLocalTrack,
+    openLocalTrackEditor,
     carouselIndex,
     setCarouselIndex,
     favorites,

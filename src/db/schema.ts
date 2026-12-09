@@ -262,6 +262,12 @@ export const rooms = pgTable(
       .notNull()
       .default(0),
     votingEnabled: integer('voting_enabled').notNull().default(1),
+    fullyCollaborative: integer('fully_collaborative').notNull().default(0),
+    queueLocked: integer('queue_locked').notNull().default(0),
+    allowParticipantRemoveOwn: integer('allow_participant_remove_own')
+      .notNull()
+      .default(1),
+    revision: integer('revision').notNull().default(1),
     currentTrackJson: text('current_track_json'),
     playbackPositionMs: integer('playback_position_ms').notNull().default(0),
     isPlaying: integer('is_playing').notNull().default(0),
@@ -312,7 +318,9 @@ export const roomQueue = pgTable(
     moodId: text('mood_id'),
     position: integer('position').notNull(),
     status: text('status').notNull().default('queued'),
+    approvedByUserId: text('approved_by_user_id'),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(0),
   },
   (table) => [
     index('idx_room_queue_room_status_pos').on(
@@ -333,9 +341,69 @@ export const roomVotes = pgTable(
     userId: text('user_id')
       .notNull()
       .references(() => users.id, { onDelete: 'cascade' }),
+    vote: integer('vote').notNull().default(1),
     createdAt: bigint('created_at', { mode: 'number' }).notNull(),
   },
   (table) => [primaryKey({ columns: [table.queueItemId, table.userId] })]
+);
+
+export const roomActivity = pgTable(
+  'room_activity',
+  {
+    id: text('id').primaryKey(),
+    roomId: text('room_id')
+      .notNull()
+      .references(() => rooms.id, { onDelete: 'cascade' }),
+    actorUserId: text('actor_user_id').notNull(),
+    actorName: text('actor_name').notNull(),
+    actionType: text('action_type').notNull(),
+    summary: text('summary').notNull(),
+    targetTrackTitle: text('target_track_title'),
+    revision: integer('revision').notNull().default(1),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_room_activity_room_created').on(table.roomId, table.createdAt),
+  ]
+);
+
+export const localTracks = pgTable(
+  'local_tracks',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    storageProvider: text('storage_provider').notNull(),
+    storageKey: text('storage_key').notNull(),
+    audioMimeType: text('audio_mime_type').notNull().default('audio/mpeg'),
+    fileSizeBytes: integer('file_size_bytes').notNull(),
+    sha256: text('sha256').notNull(),
+    originalFilename: text('original_filename').notNull(),
+    durationSec: integer('duration_sec').notNull().default(0),
+    title: text('title').notNull(),
+    artistName: text('artist_name').notNull(),
+    albumTitle: text('album_title').notNull().default(''),
+    releaseYear: integer('release_year'),
+    trackNumber: integer('track_number'),
+    genre: text('genre').notNull().default('Personal Audio'),
+    notes: text('notes').notNull().default(''),
+    artworkStorageProvider: text('artwork_storage_provider'),
+    artworkStorageKey: text('artwork_storage_key'),
+    artworkMimeType: text('artwork_mime_type'),
+    artworkUpdatedAt: bigint('artwork_updated_at', { mode: 'number' })
+      .notNull()
+      .default(0),
+    spotifyArtistId: text('spotify_artist_id'),
+    spotifyArtistName: text('spotify_artist_name'),
+    spotifyArtistImageUrl: text('spotify_artist_image_url'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_local_tracks_user_created').on(table.userId, table.createdAt),
+    index('idx_local_tracks_user_sha').on(table.userId, table.sha256),
+  ]
 );
 
 export const appConfig = pgTable('app_config', {
@@ -368,6 +436,7 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   moodFeedback: many(moodFeedback),
   hostedRooms: many(rooms),
   roomMemberships: many(roomMembers),
+  localTracks: many(localTracks),
 }));
 
 export const roomsRelations = relations(rooms, ({ one, many }) => ({
@@ -377,6 +446,7 @@ export const roomsRelations = relations(rooms, ({ one, many }) => ({
   }),
   members: many(roomMembers),
   queue: many(roomQueue),
+  activity: many(roomActivity),
 }));
 
 export const roomQueueRelations = relations(roomQueue, ({ one, many }) => ({

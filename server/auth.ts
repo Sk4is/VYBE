@@ -34,6 +34,7 @@ import {
   type VerifiedGoogleIdentity,
 } from './googleOAuth.ts';
 import { getMoodPreferences } from './moods.ts';
+import { deleteAllLocalTracksForUser } from './localAudio.ts';
 import { buildReplaySummaryForUser } from './replay.ts';
 import {
   getPlaylistUsageMapForUser,
@@ -2237,6 +2238,7 @@ export function registerAuthAndAccountRoutes(
       }
 
       clearSpotifyCachesForUser(authUser.id);
+      await deleteAllLocalTracksForUser(authUser.id).catch(() => {});
       await db.delete(users).where(eq(users.id, authUser.id));
 
       clearAuthCookies(req, res);

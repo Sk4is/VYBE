@@ -32,8 +32,10 @@ import {
 } from './server/moods.ts';
 import { registerReplayRoutes, sanitizeGenres } from './server/replay.ts';
 import { fetchProxiedImage } from './server/imageProxy.ts';
+import { registerLocalTrackRoutes } from './server/localAudio.ts';
 import { attachPlaybackSyncWebSocketServer } from './server/playbackSync.ts';
 import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
+import { getStorageDiagnostics } from './server/storage.ts';
 import {
   consumePendingSpotifyAuth,
   deleteUserSpotifyConnection,
@@ -893,7 +895,10 @@ async function createServer() {
     // Allow large-payload routes to use their dedicated parsers without 32kb early rejection
     if (
       req.path === '/api/user/data' ||
+      req.path === '/api/user/playback-state' ||
       req.path === '/api/user/data/import' ||
+      req.path === '/api/local-tracks' ||
+      (req.path.startsWith('/api/local-tracks/') && req.path.endsWith('/artwork')) ||
       (req.path.startsWith('/api/spotify/playlists/') && req.path.endsWith('/images'))
     ) {
       next();
@@ -954,6 +959,7 @@ async function createServer() {
   registerReplayRoutes(app, checkPostOrigin);
   registerMoodPreferenceRoutes(app, checkPostOrigin);
   registerRoomRoutes(app, checkPostOrigin);
+  registerLocalTrackRoutes(app, checkPostOrigin);
 
   // Curated, authorized music-video catalogue. Only add clips with permission
   // to reproduce as a muted looping background; no scraping or third-party previews.
@@ -1098,6 +1104,7 @@ async function createServer() {
           persistentAcrossRedeploys: dbStatus.persistentAcrossRedeploys,
           readOnlyProbe,
         },
+        storage: getStorageDiagnostics(),
         cache: {
           memoryEntries: apiCache.size,
           inflightRequests: inflightRequests.size,

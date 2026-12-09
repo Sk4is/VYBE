@@ -1,4 +1,6 @@
 import {
+  Activity,
+  AlertTriangle,
   ArrowDown,
   ArrowUp,
   Check,
@@ -6,10 +8,15 @@ import {
   Copy,
   Crown,
   Disc3,
+  FileAudio,
   Flame,
+  GripVertical,
   Heart,
+  History,
   Link2,
+  ListMusic,
   Loader2,
+  Lock,
   LogOut,
   Music2,
   Pause,
@@ -19,10 +26,15 @@ import {
   RefreshCw,
   Search,
   Settings2,
+  ShieldAlert,
   SkipForward,
   Sparkles,
   Star,
+  ThumbsDown,
+  ThumbsUp,
   Trash2,
+  Unlock,
+  UserMinus,
   Users,
   Wifi,
   WifiOff,
@@ -63,6 +75,14 @@ const REACTION_BUTTONS: Array<{
   { kind: 'glow', icon: Sparkles, accent: 'text-sky-300' },
 ];
 
+type RoomInsertMode = 'end' | 'next' | 'suggest';
+
+interface DuplicatePromptState {
+  track: Track;
+  moodId?: MoodId;
+  insertMode: RoomInsertMode;
+}
+
 function formatTimeMs(ms: number): string {
   const totalSec = Math.max(0, Math.floor(ms / 1000));
   const m = Math.floor(totalSec / 60);
@@ -70,9 +90,21 @@ function formatTimeMs(ms: number): string {
   return `${m}:${s.toString().padStart(2, '0')}`;
 }
 
+function formatRelativeActivityTime(ts: number): string {
+  const diffSec = Math.max(0, Math.floor((Date.now() - ts) / 1000));
+  if (diffSec < 60) return `${diffSec}s`;
+  const diffMin = Math.floor(diffSec / 60);
+  if (diffMin < 60) return `${diffMin}m`;
+  const diffHr = Math.floor(diffMin / 60);
+  if (diffHr < 24) return `${diffHr}h`;
+  return new Date(ts).toLocaleDateString();
+}
+
 export function RoomsView() {
   const {
     user,
+    localAudioTracks,
+    getTrackById,
     spotifyStatus,
     refreshSpotifyStatus,
     spotifySdkReady,
@@ -99,10 +131,12 @@ export function RoomsView() {
   const [lobbyLoading, setLobbyLoading] = useState(false);
   const [lobbyError, setLobbyError] = useState<string | null>(null);
   const [newRoomTitle, setNewRoomTitle] = useState('');
+  const [optFullyCollab, setOptFullyCollab] = useState(false);
   const [optHostControls, setOptHostControls] = useState(true);
   const [optEveryoneSuggest, setOptEveryoneSuggest] = useState(true);
   const [optEveryoneReorder, setOptEveryoneReorder] = useState(false);
   const [optVoting, setOptVoting] = useState(true);
+  const [optAllowRemoveOwn, setOptAllowRemoveOwn] = useState(true);
   const [includeCurrentTrack, setIncludeCurrentTrack] = useState(true);
   const [creatingRoom, setCreatingRoom] = useState(false);
 
@@ -118,9 +152,28 @@ export function RoomsView() {
   const [showPermissions, setShowPermissions] = useState(false);
   const [reactions, setReactions] = useState<FloatingReaction[]>([]);
 
+  // Collaborative queue tabs & confirmation states
+  const [queueTab, setQueueTab] = useState<
+    'queue' | 'suggestions' | 'history' | 'activity'
+  >('queue');
+  const [confirmClearQueue, setConfirmClearQueue] = useState(false);
+  const [clearingQueue, setClearingQueue] = useState(false);
+  const [confirmKickUserId, setConfirmKickUserId] = useState<string | null>(
+    null
+  );
+  const [confirmTransferUserId, setConfirmTransferUserId] = useState<
+    string | null
+  >(null);
+  const [hostActionBusy, setHostActionBusy] = useState<string | null>(null);
+  const [dragItemId, setDragItemId] = useState<string | null>(null);
+  const [dragOverItemId, setDragOverItemId] = useState<string | null>(null);
+  const [duplicatePrompt, setDuplicatePrompt] =
+    useState<DuplicatePromptState | null>(null);
+
   // Add tracks state
-  const [addTab, setAddTab] = useState<'search' | 'moods'>('search');
+  const [addTab, setAddTab] = useState<'search' | 'local' | 'moods'>('search');
   const [searchQuery, setSearchQuery] = useState('');
+  const [localSearchQuery, setLocalSearchQuery] = useState('');
   const [searchResults, setSearchResults] = useState<Track[]>([]);
   const [searching, setSearching] = useState(false);
   const [addingTrackId, setAddingTrackId] = useState<string | null>(null);
@@ -133,6 +186,22 @@ export function RoomsView() {
   const lastHostBroadcastKeyRef = useRef<string>('');
   const lastHostBroadcastAtRef = useRef<number>(0);
 
+  const persistentLocalTracks = useMemo(
+    () => localAudioTracks.filter((tr) => tr.id.startsWith('local-trk-')),
+    [localAudioTracks]
+  );
+
+  const filteredLocalTracks = useMemo(() => {
+    const q = localSearchQuery.trim().toLowerCase();
+    if (!q) return persistentLocalTracks;
+    return persistentLocalTracks.filter(
+      (tr) =>
+        tr.title.toLowerCase().includes(q) ||
+        tr.artistName.toLowerCase().includes(q) ||
+        tr.albumTitle.toLowerCase().includes(q)
+    );
+  }, [persistentLocalTracks, localSearchQuery]);
+
   const canUseSpotifyPlayback = Boolean(
     spotifyStatus?.authenticated && (spotifySdkReady || activeConnectDevice)
   );
@@ -142,6 +211,38 @@ export function RoomsView() {
       ? 'connected'
       : 'waiting_playback'
     : 'playback_unavailable';
+
+  const handleRevisionOrErrorResponse = useCallback(
+    (
+      status: number,
+      data: {
+        error?: string;
+        message?: string;
+        room?: VybeRoomState;
+      },
+      fallbackMessage: string
+    ): boolean => {
+      if (status === 409 && data.error === 'REVISION_CONFLICT') {
+        if (data.room) setActiveRoom(data.room);
+        showQueueNotice('info', t('rooms.revisionSyncedNotice'));
+        return true;
+      }
+      if (status === 403 && data.error === 'QUEUE_LOCKED') {
+        if (data.room) setActiveRoom(data.room);
+        showQueueNotice('info', t('rooms.queueLockedNotice'));
+        return true;
+      }
+      if (status === 403 && data.error === 'ROOM_ACCESS_DENIED') {
+        setActiveRoom(null);
+        setActiveRoomId(null);
+        showQueueNotice('info', t('rooms.kickedNotice'));
+        return true;
+      }
+      showQueueNotice('error', data.message || fallbackMessage);
+      return true;
+    },
+    [setActiveRoomId, showQueueNotice, t]
+  );
 
   const loadRoomsList = useCallback(async () => {
     setLobbyLoading(true);
@@ -156,7 +257,7 @@ export function RoomsView() {
       setRooms(Array.isArray(data.rooms) ? data.rooms : []);
     } catch (err) {
       setLobbyError(
-        err instanceof Error ? err.message : 'Could not load listening rooms'
+        err instanceof Error ? err.message : t('rooms.loadError')
       );
     } finally {
       setLobbyLoading(false);
@@ -221,7 +322,7 @@ export function RoomsView() {
           message?: string;
         };
         if (!res.ok || !data.room) {
-          setLobbyError(data.message || 'Invalid room invite');
+          setLobbyError(data.message || t('rooms.invalidInvite'));
           return;
         }
         lastAppliedSeqRef.current = 0;
@@ -229,7 +330,7 @@ export function RoomsView() {
         setActiveRoomId(data.room.id);
       } catch (err) {
         setLobbyError(
-          err instanceof Error ? err.message : 'Could not join listening room'
+          err instanceof Error ? err.message : t('rooms.joinError')
         );
       } finally {
         setJoiningRoom(false);
@@ -257,6 +358,13 @@ export function RoomsView() {
             credentials: 'include',
             cache: 'no-store',
           });
+          if (res.status === 403) {
+            showQueueNotice('info', t('rooms.kickedNotice'));
+            setActiveRoom(null);
+            setActiveRoomId(null);
+            void loadRoomsList();
+            return;
+          }
           if (res.status === 404 || res.status === 410) {
             showQueueNotice('info', t('rooms.endedNotice'));
             setActiveRoom(null);
@@ -273,12 +381,12 @@ export function RoomsView() {
         } catch {
           // Keep polling
         }
-      }, 5000);
+      }, 4500);
     };
 
     const connectWs = () => {
       if (disposed) return;
-      setWsStatus(attempt === 0 ? 'reconnecting' : 'reconnecting');
+      setWsStatus('reconnecting');
       const proto = window.location.protocol === 'https:' ? 'wss:' : 'ws:';
       const ws = new WebSocket(
         `${proto}//${window.location.host}/ws/rooms?roomId=${encodeURIComponent(roomId)}`
@@ -327,7 +435,14 @@ export function RoomsView() {
             window.setTimeout(() => {
               setReactions((prev) => prev.filter((r) => r.id !== incoming.id));
             }, 2600);
+          } else if (msg.type === 'room:kicked') {
+            disposed = true;
+            showQueueNotice('info', t('rooms.kickedNotice'));
+            setActiveRoom(null);
+            setActiveRoomId(null);
+            void loadRoomsList();
           } else if (msg.type === 'room:ended') {
+            disposed = true;
             showQueueNotice('info', t('rooms.endedNotice'));
             setActiveRoom(null);
             setActiveRoomId(null);
@@ -385,6 +500,19 @@ export function RoomsView() {
     activeRoom && (activeRoom.isHost || !activeRoom.permissions.hostControlsPlayback)
   );
 
+  // Resolve playback target safely: for local uploads, only owner's own localAudioTracks entry has audioUrl
+  const resolvePlayableRoomTrack = useCallback(
+    (roomTrack: Track | null): Track | null => {
+      if (!roomTrack) return null;
+      if (roomTrack.sourceType === 'local') {
+        const owned = getTrackById(roomTrack.id);
+        return owned && owned.audioUrl ? owned : null;
+      }
+      return canUseSpotifyPlayback ? roomTrack : null;
+    },
+    [canUseSpotifyPlayback, getTrackById]
+  );
+
   // Host broadcast helper
   const pushRoomPlayback = useCallback(
     async (
@@ -394,6 +522,7 @@ export function RoomsView() {
         positionMs?: number;
         isPlaying?: boolean;
         consumeQueueItemId?: string;
+        expectedRevision?: number;
       }
     ) => {
       try {
@@ -409,9 +538,15 @@ export function RoomsView() {
             body: JSON.stringify(payload),
           }
         );
-        if (res.ok) {
-          const data = (await res.json()) as { room?: VybeRoomState };
-          if (data.room) setActiveRoom(data.room);
+        const data = (await res.json()) as {
+          room?: VybeRoomState;
+          error?: string;
+          message?: string;
+        };
+        if (res.ok && data.room) {
+          setActiveRoom(data.room);
+        } else if (res.status === 409 && data.room) {
+          setActiveRoom(data.room);
         }
       } catch {
         // Non-fatal
@@ -420,7 +555,7 @@ export function RoomsView() {
     []
   );
 
-  // Sync host's local Spotify playback changes to the room (throttled)
+  // Sync host's local playback changes to the room (throttled)
   useEffect(() => {
     if (!activeRoom?.id || !activeRoom.isHost) return;
     if (!currentTrack) return;
@@ -454,9 +589,10 @@ export function RoomsView() {
 
   const syncListenerToRoom = useCallback(
     (room: VybeRoomState, manual = false) => {
-      if (!canUseSpotifyPlayback) return;
       const roomTrack = room.playback.currentTrack;
       if (!roomTrack) return;
+      const playable = resolvePlayableRoomTrack(roomTrack);
+      if (!playable) return;
 
       const elapsed = room.playback.isPlaying
         ? Math.max(
@@ -468,14 +604,16 @@ export function RoomsView() {
         : 0;
       const targetMs = Math.max(0, room.playback.positionMs + elapsed);
 
-      registerTracks([roomTrack], false);
-      const localSameTrack = currentTrack?.id === roomTrack.id;
+      if (playable.sourceType === 'spotify') {
+        registerTracks([playable], false);
+      }
+      const localSameTrack = currentTrack?.id === playable.id;
       const snap = getPlaybackTimingSnapshot();
       const localPosMs = Math.max(0, snap.currentTime * 1000);
       const driftMs = Math.abs(localPosMs - targetMs);
 
       if (!localSameTrack) {
-        playTrack(roomTrack.id, [roomTrack.id], roomTrack, 0, room.title);
+        playTrack(playable.id, [playable.id], playable, 0, room.title);
         if (targetMs > 2500) {
           window.setTimeout(() => {
             seek(targetMs / 1000);
@@ -492,12 +630,12 @@ export function RoomsView() {
       }
     },
     [
-      canUseSpotifyPlayback,
       currentTrack?.id,
       getPlaybackTimingSnapshot,
       isPlaying,
       playTrack,
       registerTracks,
+      resolvePlayableRoomTrack,
       seek,
       togglePlay,
     ]
@@ -522,6 +660,14 @@ export function RoomsView() {
   }, [activeRoom, canUseSpotifyPlayback, syncListenerToRoom]);
 
   // Lobby actions
+  const handleToggleCreateFullyCollab = (checked: boolean) => {
+    setOptFullyCollab(checked);
+    if (checked) {
+      setOptEveryoneSuggest(true);
+      setOptEveryoneReorder(true);
+    }
+  };
+
   const handleCreateRoom = async (e: React.FormEvent) => {
     e.preventDefault();
     setCreatingRoom(true);
@@ -537,9 +683,11 @@ export function RoomsView() {
         body: JSON.stringify({
           title: newRoomTitle.trim() || t('rooms.roomNamePlaceholder'),
           hostControlsPlayback: optHostControls,
-          allowEveryoneSuggest: optEveryoneSuggest,
-          allowEveryoneReorder: optEveryoneReorder,
+          allowEveryoneSuggest: optFullyCollab ? true : optEveryoneSuggest,
+          allowEveryoneReorder: optFullyCollab ? true : optEveryoneReorder,
           votingEnabled: optVoting,
+          fullyCollaborative: optFullyCollab,
+          allowParticipantRemoveOwn: optAllowRemoveOwn,
           initialTrack: includeCurrentTrack ? currentTrack : null,
         }),
       });
@@ -548,7 +696,7 @@ export function RoomsView() {
         message?: string;
       };
       if (!res.ok || !data.room) {
-        setLobbyError(data.message || 'Could not create room');
+        setLobbyError(data.message || t('rooms.createError'));
         return;
       }
       lastAppliedSeqRef.current = 0;
@@ -557,7 +705,7 @@ export function RoomsView() {
       setActiveRoomId(data.room.id);
     } catch (err) {
       setLobbyError(
-        err instanceof Error ? err.message : 'Could not create room'
+        err instanceof Error ? err.message : t('rooms.createError')
       );
     } finally {
       setCreatingRoom(false);
@@ -585,7 +733,7 @@ export function RoomsView() {
         message?: string;
       };
       if (!res.ok || !data.room) {
-        setLobbyError(data.message || 'Could not join room');
+        setLobbyError(data.message || t('rooms.joinError'));
         return;
       }
       lastAppliedSeqRef.current = 0;
@@ -593,7 +741,7 @@ export function RoomsView() {
       setActiveRoom(data.room);
       setActiveRoomId(data.room.id);
     } catch (err) {
-      setLobbyError(err instanceof Error ? err.message : 'Could not join room');
+      setLobbyError(err instanceof Error ? err.message : t('rooms.joinError'));
     } finally {
       setJoiningRoom(false);
     }
@@ -660,21 +808,107 @@ export function RoomsView() {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
           },
-          body: JSON.stringify(patch),
+          body: JSON.stringify({
+            ...patch,
+            expectedRevision: activeRoom.revision ?? 1,
+          }),
         }
       );
-      if (res.ok) {
-        const data = (await res.json()) as { room?: VybeRoomState };
-        if (data.room) setActiveRoom(data.room);
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        handleRevisionOrErrorResponse(res.status, data, t('rooms.loadError'));
       }
     } catch {
       // Non-fatal
     }
   };
 
-  const handleAddToRoomQueue = async (track: Track, moodId?: MoodId) => {
+  const handleTransferHost = async (targetUserId: string) => {
+    if (!activeRoom?.isHost) return;
+    setHostActionBusy(`host-${targetUserId}`);
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(activeRoom.id)}/transfer-host`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            targetUserId,
+            expectedRevision: activeRoom.revision ?? 1,
+          }),
+        }
+      );
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      setConfirmTransferUserId(null);
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        handleRevisionOrErrorResponse(res.status, data, t('rooms.loadError'));
+      }
+    } finally {
+      setHostActionBusy(null);
+    }
+  };
+
+  const handleKickParticipant = async (targetUserId: string) => {
+    if (!activeRoom?.isHost) return;
+    setHostActionBusy(`kick-${targetUserId}`);
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(activeRoom.id)}/participants/${encodeURIComponent(
+          targetUserId
+        )}/kick`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            expectedRevision: activeRoom.revision ?? 1,
+          }),
+        }
+      );
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      setConfirmKickUserId(null);
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        handleRevisionOrErrorResponse(res.status, data, t('rooms.loadError'));
+      }
+    } finally {
+      setHostActionBusy(null);
+    }
+  };
+
+  const handleAddToRoomQueue = async (
+    track: Track,
+    moodId?: MoodId,
+    insertMode: RoomInsertMode = 'end',
+    allowDuplicate = false
+  ) => {
     if (!activeRoom) return;
     setAddingTrackId(track.id);
+    setDuplicatePrompt(null);
     try {
       const res = await fetch(
         `/api/rooms/${encodeURIComponent(activeRoom.id)}/queue`,
@@ -685,26 +919,124 @@ export function RoomsView() {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
           },
-          body: JSON.stringify({ track, moodId: moodId || null }),
+          body: JSON.stringify({
+            track,
+            moodId: moodId || null,
+            insertMode,
+            allowDuplicate,
+            expectedRevision: activeRoom.revision ?? 1,
+          }),
         }
       );
       const data = (await res.json()) as {
         room?: VybeRoomState;
+        error?: string;
         message?: string;
       };
-      if (!res.ok) {
-        showQueueNotice('error', data.message || 'Could not add track to room');
+      if (res.status === 409 && data.error === 'DUPLICATE_TRACK') {
+        if (data.room) setActiveRoom(data.room);
+        setDuplicatePrompt({ track, moodId, insertMode });
         return;
       }
-      if (data.room) setActiveRoom(data.room);
+      if (!res.ok) {
+        handleRevisionOrErrorResponse(
+          res.status,
+          data,
+          t('rooms.addTrackError')
+        );
+        return;
+      }
+      if (data.room) {
+        setActiveRoom(data.room);
+        if (insertMode === 'suggest') {
+          setQueueTab('suggestions');
+        }
+      }
     } catch {
-      showQueueNotice('error', 'Could not add track to room');
+      showQueueNotice('error', t('rooms.addTrackError'));
     } finally {
       setAddingTrackId(null);
     }
   };
 
-  const handleVoteQueueItem = async (itemId: string) => {
+  const handleApproveSuggestion = async (
+    itemId: string,
+    insertMode: 'next' | 'end'
+  ) => {
+    if (!activeRoom) return;
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(activeRoom.id)}/queue/${encodeURIComponent(
+          itemId
+        )}/approve`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            insertMode,
+            expectedRevision: activeRoom.revision ?? 1,
+          }),
+        }
+      );
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        handleRevisionOrErrorResponse(
+          res.status,
+          data,
+          t('rooms.addTrackError')
+        );
+      }
+    } catch {
+      showQueueNotice('error', t('rooms.addTrackError'));
+    }
+  };
+
+  const handleClearQueue = async () => {
+    if (!activeRoom) return;
+    setClearingQueue(true);
+    try {
+      const res = await fetch(
+        `/api/rooms/${encodeURIComponent(activeRoom.id)}/queue/clear`,
+        {
+          method: 'POST',
+          credentials: 'include',
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            scope: 'queued',
+            expectedRevision: activeRoom.revision ?? 1,
+          }),
+        }
+      );
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      setConfirmClearQueue(false);
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        handleRevisionOrErrorResponse(res.status, data, t('rooms.loadError'));
+      }
+    } finally {
+      setClearingQueue(false);
+    }
+  };
+
+  const handleVoteQueueItem = async (itemId: string, voteValue: 1 | -1 | 0) => {
     if (!activeRoom) return;
     try {
       const res = await fetch(
@@ -714,12 +1046,25 @@ export function RoomsView() {
         {
           method: 'POST',
           credentials: 'include',
-          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({
+            vote: voteValue,
+            expectedRevision: activeRoom.revision ?? 1,
+          }),
         }
       );
-      if (res.ok) {
-        const data = (await res.json()) as { room?: VybeRoomState };
-        if (data.room) setActiveRoom(data.room);
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        handleRevisionOrErrorResponse(res.status, data, t('rooms.loadError'));
       }
     } catch {
       // Ignore
@@ -729,34 +1074,41 @@ export function RoomsView() {
   const handleRemoveQueueItem = async (itemId: string) => {
     if (!activeRoom) return;
     try {
+      const rev = activeRoom.revision ?? 1;
       const res = await fetch(
         `/api/rooms/${encodeURIComponent(activeRoom.id)}/queue/${encodeURIComponent(
           itemId
-        )}`,
+        )}?expectedRevision=${encodeURIComponent(String(rev))}`,
         {
           method: 'DELETE',
           credentials: 'include',
-          headers: { 'X-Requested-With': 'XMLHttpRequest' },
+          headers: {
+            'Content-Type': 'application/json',
+            'X-Requested-With': 'XMLHttpRequest',
+          },
+          body: JSON.stringify({ expectedRevision: rev }),
         }
       );
-      if (res.ok) {
-        const data = (await res.json()) as { room?: VybeRoomState };
-        if (data.room) setActiveRoom(data.room);
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        handleRevisionOrErrorResponse(res.status, data, t('rooms.loadError'));
       }
     } catch {
       // Ignore
     }
   };
 
-  const handleMoveQueueItem = async (index: number, delta: -1 | 1) => {
+  const commitQueueReorder = async (orderedIds: string[], reordered: RoomQueueItemPayload[]) => {
     if (!activeRoom) return;
-    const next = [...activeRoom.queue];
-    const target = index + delta;
-    if (target < 0 || target >= next.length) return;
-    const [moved] = next.splice(index, 1);
-    next.splice(target, 0, moved);
-    const orderedIds = next.map((q) => q.id);
-    setActiveRoom((prev) => (prev ? { ...prev, queue: next } : prev));
+    const previousQueue = activeRoom.queue;
+    const expectedRevision = activeRoom.revision ?? 1;
+    setActiveRoom((prev) => (prev ? { ...prev, queue: reordered } : prev));
     try {
       const res = await fetch(
         `/api/rooms/${encodeURIComponent(activeRoom.id)}/queue/reorder`,
@@ -767,35 +1119,81 @@ export function RoomsView() {
             'Content-Type': 'application/json',
             'X-Requested-With': 'XMLHttpRequest',
           },
-          body: JSON.stringify({ orderedIds }),
+          body: JSON.stringify({ orderedIds, expectedRevision }),
         }
       );
-      if (res.ok) {
-        const data = (await res.json()) as { room?: VybeRoomState };
-        if (data.room) setActiveRoom(data.room);
+      const data = (await res.json()) as {
+        room?: VybeRoomState;
+        error?: string;
+        message?: string;
+      };
+      if (res.ok && data.room) {
+        setActiveRoom(data.room);
+      } else {
+        setActiveRoom((prev) => (prev ? { ...prev, queue: previousQueue } : prev));
+        handleRevisionOrErrorResponse(res.status, data, t('rooms.loadError'));
       }
     } catch {
-      // Ignore
+      setActiveRoom((prev) => (prev ? { ...prev, queue: previousQueue } : prev));
     }
+  };
+
+  const handleMoveQueueItem = async (index: number, delta: -1 | 1) => {
+    if (!activeRoom) return;
+    const next = [...activeRoom.queue];
+    const target = index + delta;
+    if (target < 0 || target >= next.length) return;
+    const [moved] = next.splice(index, 1);
+    next.splice(target, 0, moved);
+    await commitQueueReorder(
+      next.map((q) => q.id),
+      next
+    );
+  };
+
+  const handleDropOnQueueItem = async (targetItemId: string) => {
+    if (!activeRoom || !dragItemId || dragItemId === targetItemId) {
+      setDragItemId(null);
+      setDragOverItemId(null);
+      return;
+    }
+    const next = [...activeRoom.queue];
+    const fromIdx = next.findIndex((q) => q.id === dragItemId);
+    const toIdx = next.findIndex((q) => q.id === targetItemId);
+    setDragItemId(null);
+    setDragOverItemId(null);
+    if (fromIdx < 0 || toIdx < 0 || fromIdx === toIdx) return;
+    const [moved] = next.splice(fromIdx, 1);
+    next.splice(toIdx, 0, moved);
+    await commitQueueReorder(
+      next.map((q) => q.id),
+      next
+    );
   };
 
   const handlePlayQueueItem = async (item: RoomQueueItemPayload) => {
     if (!activeRoom || !canControlPlayback) return;
-    registerTracks([item.track], false);
-    if (canUseSpotifyPlayback) {
+    const playable = resolvePlayableRoomTrack(item.track);
+    if (playable) {
+      if (playable.sourceType === 'spotify') {
+        registerTracks([playable], false);
+      }
       playTrack(
-        item.track.id,
-        [item.track.id],
-        item.track,
+        playable.id,
+        [playable.id],
+        playable,
         0,
         activeRoom.title
       );
+    } else if (item.track.sourceType === 'local') {
+      showQueueNotice('info', t('rooms.localPrivateNote'));
     }
     await pushRoomPlayback(activeRoom.id, {
       track: item.track,
       positionMs: 0,
       isPlaying: true,
       consumeQueueItemId: item.id,
+      expectedRevision: activeRoom.revision ?? 1,
     });
   };
 
@@ -804,13 +1202,16 @@ export function RoomsView() {
     const activeRoomTrack = activeRoom.playback.currentTrack || currentTrack;
     if (!activeRoomTrack) return;
     const nextIsPlaying = !activeRoom.playback.isPlaying;
-    if (canUseSpotifyPlayback) {
-      if (currentTrack?.id !== activeRoomTrack.id) {
-        registerTracks([activeRoomTrack], false);
+    const playable = resolvePlayableRoomTrack(activeRoomTrack);
+    if (playable) {
+      if (currentTrack?.id !== playable.id) {
+        if (playable.sourceType === 'spotify') {
+          registerTracks([playable], false);
+        }
         playTrack(
-          activeRoomTrack.id,
-          [activeRoomTrack.id],
-          activeRoomTrack,
+          playable.id,
+          [playable.id],
+          playable,
           0,
           activeRoom.title
         );
@@ -823,6 +1224,7 @@ export function RoomsView() {
       track: activeRoomTrack,
       positionMs: Math.max(0, Math.round(snap.currentTime * 1000)),
       isPlaying: nextIsPlaying,
+      expectedRevision: activeRoom.revision ?? 1,
     });
   };
 
@@ -865,16 +1267,35 @@ export function RoomsView() {
     }
   };
 
+  const isQueueLockedForMe = Boolean(
+    activeRoom?.permissions.queueLocked && !activeRoom?.isHost
+  );
   const canSuggest = Boolean(
     activeRoom &&
-      (activeRoom.isHost || activeRoom.permissions.allowEveryoneSuggest)
+      !isQueueLockedForMe &&
+      (activeRoom.isHost ||
+        activeRoom.permissions.allowEveryoneSuggest ||
+        activeRoom.permissions.fullyCollaborative)
   );
   const canReorder = Boolean(
     activeRoom &&
-      (activeRoom.isHost || activeRoom.permissions.allowEveryoneReorder)
+      !isQueueLockedForMe &&
+      (activeRoom.isHost ||
+        activeRoom.permissions.allowEveryoneReorder ||
+        activeRoom.permissions.fullyCollaborative)
+  );
+  const canApproveSuggestions = Boolean(
+    activeRoom &&
+      !isQueueLockedForMe &&
+      (activeRoom.isHost || activeRoom.permissions.fullyCollaborative)
+  );
+  const canClearQueue = Boolean(
+    activeRoom &&
+      activeRoom.queue.length > 0 &&
+      !isQueueLockedForMe &&
+      (activeRoom.isHost || activeRoom.permissions.fullyCollaborative)
   );
 
-  // Estimated live position in room track
   const roomTrackDurationMs = useMemo(() => {
     const sec = activeRoom?.playback.currentTrack?.duration || 0;
     return sec > 0 ? sec * 1000 : 0;
@@ -941,6 +1362,20 @@ export function RoomsView() {
               </div>
 
               <div className="space-y-2 text-xs text-zinc-200">
+                <label className="flex items-center justify-between gap-3 py-1.5 px-2.5 rounded-xl bg-white/[0.04] border border-white/8 cursor-pointer">
+                  <span className="font-medium vybe-adaptive-text">
+                    {t('rooms.permFullyCollab')}
+                  </span>
+                  <input
+                    type="checkbox"
+                    checked={optFullyCollab}
+                    onChange={(e) =>
+                      handleToggleCreateFullyCollab(e.target.checked)
+                    }
+                    style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                    className="w-4 h-4 shrink-0"
+                  />
+                </label>
                 <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
                   <span>{t('rooms.permHostPlayback')}</span>
                   <input
@@ -948,27 +1383,29 @@ export function RoomsView() {
                     checked={optHostControls}
                     onChange={(e) => setOptHostControls(e.target.checked)}
                     style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                    className="w-4 h-4"
+                    className="w-4 h-4 shrink-0"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
                   <span>{t('rooms.permEveryoneSuggest')}</span>
                   <input
                     type="checkbox"
-                    checked={optEveryoneSuggest}
+                    checked={optFullyCollab || optEveryoneSuggest}
+                    disabled={optFullyCollab}
                     onChange={(e) => setOptEveryoneSuggest(e.target.checked)}
                     style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                    className="w-4 h-4"
+                    className="w-4 h-4 shrink-0"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
                   <span>{t('rooms.permEveryoneReorder')}</span>
                   <input
                     type="checkbox"
-                    checked={optEveryoneReorder}
+                    checked={optFullyCollab || optEveryoneReorder}
+                    disabled={optFullyCollab}
                     onChange={(e) => setOptEveryoneReorder(e.target.checked)}
                     style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                    className="w-4 h-4"
+                    className="w-4 h-4 shrink-0"
                   />
                 </label>
                 <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
@@ -978,7 +1415,17 @@ export function RoomsView() {
                     checked={optVoting}
                     onChange={(e) => setOptVoting(e.target.checked)}
                     style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                    className="w-4 h-4"
+                    className="w-4 h-4 shrink-0"
+                  />
+                </label>
+                <label className="flex items-center justify-between gap-3 py-1 cursor-pointer">
+                  <span>{t('rooms.permRemoveOwn')}</span>
+                  <input
+                    type="checkbox"
+                    checked={optAllowRemoveOwn}
+                    onChange={(e) => setOptAllowRemoveOwn(e.target.checked)}
+                    style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                    className="w-4 h-4 shrink-0"
                   />
                 </label>
                 {currentTrack && (
@@ -1085,17 +1532,16 @@ export function RoomsView() {
                             <p className="text-sm font-semibold text-white truncate">
                               {rm.title}
                             </p>
-                            {rm.isHost && (
-                              <span className="text-[10px] px-2 py-0.5 rounded-md vybe-adaptive-subtle border font-semibold">
-                                {t('rooms.hostBadge')}
-                              </span>
-                            )}
                           </div>
-                          <p className="text-[11px] text-zinc-400 mt-0.5 font-mono">
+                          <p className="text-[11px] text-zinc-400 mt-0.5 font-mono-tabular truncate">
                             {rm.inviteCode} ·{' '}
                             {t('rooms.participantsCount', {
                               count: rm.participants.length,
                             })}
+                            {rm.isHost ? ` · ${t('rooms.hostBadge')}` : ''}
+                            {rm.permissions.fullyCollaborative
+                              ? ` · ${t('rooms.modeCollabBadge')}`
+                              : ''}
                           </p>
                         </div>
                         <span className="text-xs font-semibold vybe-adaptive-text shrink-0">
@@ -1115,6 +1561,9 @@ export function RoomsView() {
 
   // ---------------- ACTIVE ROOM VIEW ----------------
   const roomTrack = activeRoom.playback.currentTrack;
+  const pendingSuggestions = activeRoom.suggestions || [];
+  const roomHistory = activeRoom.history || [];
+  const roomActivity = activeRoom.activity || [];
 
   return (
     <div className="w-full h-full overflow-y-auto vybe-scroll px-4 sm:px-8 pt-[max(4.75rem,calc(env(safe-area-inset-top,0px)+4.5rem))] pb-40 sm:pb-44">
@@ -1122,20 +1571,20 @@ export function RoomsView() {
         {/* Room Header */}
         <div className="rounded-3xl vybe-glass-floating border border-white/12 p-4 sm:p-5 flex flex-wrap items-center justify-between gap-4">
           <div className="min-w-0 space-y-1">
-            <div className="flex flex-wrap items-center gap-2">
+            <div className="flex flex-wrap items-center gap-2 text-[11px]">
               <span
-                className={`inline-flex items-center gap-1.5 text-[11px] font-medium px-2.5 py-0.5 rounded-lg border ${
+                className={`inline-flex items-center gap-1.5 font-medium ${
                   wsStatus === 'connected'
-                    ? 'bg-emerald-500/15 border-emerald-400/30 text-emerald-200'
+                    ? 'text-emerald-300'
                     : wsStatus === 'polling'
-                      ? 'bg-amber-500/15 border-amber-400/30 text-amber-200'
-                      : 'bg-white/10 border-white/15 text-zinc-300'
+                      ? 'text-amber-300'
+                      : 'text-zinc-300'
                 }`}
               >
                 {wsStatus === 'connected' ? (
-                  <Wifi className="w-3 h-3" />
+                  <Wifi className="w-3.5 h-3.5" />
                 ) : (
-                  <WifiOff className="w-3 h-3" />
+                  <WifiOff className="w-3.5 h-3.5" />
                 )}
                 <span>
                   {wsStatus === 'connected'
@@ -1145,9 +1594,31 @@ export function RoomsView() {
                       : t('rooms.wsReconnecting')}
                 </span>
               </span>
-              <span className="text-xs font-mono text-zinc-300 bg-white/[0.06] border border-white/10 px-2.5 py-0.5 rounded-lg">
+              <span className="text-zinc-500">·</span>
+              <span className="font-mono-tabular text-zinc-200 tracking-wider">
                 {activeRoom.inviteCode}
               </span>
+              <span className="text-zinc-500">·</span>
+              <span className="font-mono-tabular text-zinc-400">
+                {t('rooms.revisionLabel', { rev: activeRoom.revision ?? 1 })}
+              </span>
+              {activeRoom.permissions.fullyCollaborative && (
+                <>
+                  <span className="text-zinc-500">·</span>
+                  <span className="vybe-adaptive-text font-medium">
+                    {t('rooms.modeCollabBadge')}
+                  </span>
+                </>
+              )}
+              {activeRoom.permissions.queueLocked && (
+                <>
+                  <span className="text-zinc-500">·</span>
+                  <span className="inline-flex items-center gap-1 text-amber-300 font-medium">
+                    <Lock className="w-3 h-3" />
+                    {t('rooms.modeLockedBadge')}
+                  </span>
+                </>
+              )}
             </div>
             <h1 className="font-display text-xl sm:text-2xl font-bold text-white truncate">
               {activeRoom.title}
@@ -1158,7 +1629,7 @@ export function RoomsView() {
             <button
               type="button"
               onClick={() => void handleCopyInvite()}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/18 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/18 text-xs font-semibold text-white flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               {copiedInvite ? (
                 <Check className="w-3.5 h-3.5 text-emerald-300" />
@@ -1171,7 +1642,7 @@ export function RoomsView() {
             <button
               type="button"
               onClick={() => setVisualMode('cinema')}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold flex items-center gap-1.5"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold flex items-center gap-1.5 whitespace-nowrap shrink-0"
             >
               <Clapperboard className="w-3.5 h-3.5" />
               <span>{t('rooms.localCinemaBtn')}</span>
@@ -1181,7 +1652,7 @@ export function RoomsView() {
               <button
                 type="button"
                 onClick={() => setShowPermissions((v) => !v)}
-                className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors ${
+                className={`min-h-[40px] px-3 py-1.5 rounded-xl border text-xs font-medium flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0 ${
                   showPermissions
                     ? 'bg-white/15 border-white/30 text-white'
                     : 'bg-white/[0.06] border-white/10 text-zinc-200 hover:bg-white/12'
@@ -1195,7 +1666,7 @@ export function RoomsView() {
             <button
               type="button"
               onClick={() => void handleLeaveRoom()}
-              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors"
+              className="min-h-[40px] px-3 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/12 text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors whitespace-nowrap shrink-0"
             >
               <LogOut className="w-3.5 h-3.5" />
               <span>{t('rooms.leaveRoom')}</span>
@@ -1205,7 +1676,7 @@ export function RoomsView() {
               <button
                 type="button"
                 onClick={() => void handleEndRoom()}
-                className="min-h-[38px] px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs font-semibold text-rose-200 transition-colors"
+                className="min-h-[40px] px-3 py-1.5 rounded-xl bg-rose-500/20 hover:bg-rose-500/30 border border-rose-400/30 text-xs font-semibold text-rose-200 transition-colors whitespace-nowrap shrink-0"
               >
                 {t('rooms.endRoom')}
               </button>
@@ -1215,8 +1686,45 @@ export function RoomsView() {
 
         {/* Host Permissions Drawer */}
         {activeRoom.isHost && showPermissions && (
-          <div className="rounded-2xl vybe-glass-subtle border border-white/12 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-3 text-xs text-zinc-200">
-            <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] cursor-pointer">
+          <div className="rounded-2xl vybe-glass-subtle border border-white/12 p-4 grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3 text-xs text-zinc-200">
+            <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.05] border border-white/8 cursor-pointer">
+              <span className="font-medium vybe-adaptive-text">
+                {t('rooms.permFullyCollab')}
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(activeRoom.permissions.fullyCollaborative)}
+                onChange={(e) =>
+                  void handleUpdatePermission({
+                    fullyCollaborative: e.target.checked,
+                  })
+                }
+                style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                className="w-4 h-4 shrink-0"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.04] cursor-pointer">
+              <span className="flex items-center gap-1.5">
+                {activeRoom.permissions.queueLocked ? (
+                  <Lock className="w-3.5 h-3.5 text-amber-300" />
+                ) : (
+                  <Unlock className="w-3.5 h-3.5 text-zinc-400" />
+                )}
+                <span>{t('rooms.permQueueLocked')}</span>
+              </span>
+              <input
+                type="checkbox"
+                checked={Boolean(activeRoom.permissions.queueLocked)}
+                onChange={(e) =>
+                  void handleUpdatePermission({
+                    queueLocked: e.target.checked,
+                  })
+                }
+                style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                className="w-4 h-4 shrink-0"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.04] cursor-pointer">
               <span>{t('rooms.permHostPlayback')}</span>
               <input
                 type="checkbox"
@@ -1227,10 +1735,10 @@ export function RoomsView() {
                   })
                 }
                 style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                className="w-4 h-4"
+                className="w-4 h-4 shrink-0"
               />
             </label>
-            <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] cursor-pointer">
+            <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.04] cursor-pointer">
               <span>{t('rooms.permEveryoneSuggest')}</span>
               <input
                 type="checkbox"
@@ -1241,10 +1749,10 @@ export function RoomsView() {
                   })
                 }
                 style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                className="w-4 h-4"
+                className="w-4 h-4 shrink-0"
               />
             </label>
-            <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] cursor-pointer">
+            <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.04] cursor-pointer">
               <span>{t('rooms.permEveryoneReorder')}</span>
               <input
                 type="checkbox"
@@ -1255,10 +1763,10 @@ export function RoomsView() {
                   })
                 }
                 style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                className="w-4 h-4"
+                className="w-4 h-4 shrink-0"
               />
             </label>
-            <label className="flex items-center justify-between gap-2 p-2 rounded-xl bg-white/[0.04] cursor-pointer">
+            <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.04] cursor-pointer">
               <span>{t('rooms.permVoting')}</span>
               <input
                 type="checkbox"
@@ -1269,13 +1777,27 @@ export function RoomsView() {
                   })
                 }
                 style={{ accentColor: 'var(--vybe-accent-primary)' }}
-                className="w-4 h-4"
+                className="w-4 h-4 shrink-0"
+              />
+            </label>
+            <label className="flex items-center justify-between gap-2 p-2.5 rounded-xl bg-white/[0.04] cursor-pointer">
+              <span>{t('rooms.permRemoveOwn')}</span>
+              <input
+                type="checkbox"
+                checked={activeRoom.permissions.allowParticipantRemoveOwn !== false}
+                onChange={(e) =>
+                  void handleUpdatePermission({
+                    allowParticipantRemoveOwn: e.target.checked,
+                  })
+                }
+                style={{ accentColor: 'var(--vybe-accent-primary)' }}
+                className="w-4 h-4 shrink-0"
               />
             </label>
           </div>
         )}
 
-        {/* Honest Spotify Playback Notice */}
+        {/* Honest Spotify Playback Notice (non-blocking — collaboration works for everyone) */}
         {!canUseSpotifyPlayback && (
           <div className="rounded-2xl bg-amber-500/10 border border-amber-400/25 p-4 flex flex-wrap items-center justify-between gap-3">
             <div className="space-y-0.5 max-w-2xl">
@@ -1290,7 +1812,7 @@ export function RoomsView() {
               <button
                 type="button"
                 onClick={() => void handleConnectSpotify()}
-                className="min-h-[38px] px-4 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold shrink-0"
+                className="min-h-[40px] px-4 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold shrink-0 whitespace-nowrap"
               >
                 {t('nav.connectSpotify')}
               </button>
@@ -1298,11 +1820,19 @@ export function RoomsView() {
           </div>
         )}
 
-        {/* Main 2-column Layout: Stage + Participants | Shared Queue + Add */}
+        {/* Queue Locked Notice */}
+        {isQueueLockedForMe && (
+          <div className="rounded-2xl bg-amber-500/10 border border-amber-400/25 px-4 py-2.5 text-xs text-amber-100 flex items-center gap-2">
+            <Lock className="w-4 h-4 text-amber-300 shrink-0" />
+            <span>{t('rooms.queueLockedNotice')}</span>
+          </div>
+        )}
+
+        {/* Main 2-column Layout */}
         <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
-          {/* Left Column: Live Room Stage, Reactions & Participants */}
+          {/* Left Column: Stage & Participants */}
           <div className="lg:col-span-5 space-y-5">
-            {/* Room Now Playing Stage + Floating Reactions */}
+            {/* Now Playing Stage */}
             <div className="relative overflow-hidden rounded-3xl vybe-glass-floating border border-white/12 p-5 space-y-4">
               {/* Floating Reactions Layer */}
               <div
@@ -1365,8 +1895,13 @@ export function RoomsView() {
                   <p className="text-xs sm:text-sm vybe-adaptive-text truncate">
                     {roomTrack?.artistName || activeRoom.title}
                   </p>
+                  {roomTrack?.sourceType === 'local' && (
+                    <p className="text-[11px] text-amber-200/85 truncate">
+                      {t('rooms.localTrackTag')} · {t('rooms.localPrivateNote')}
+                    </p>
+                  )}
                   {roomTrack && roomTrackDurationMs > 0 && (
-                    <p className="text-[11px] tabular-nums text-zinc-400">
+                    <p className="text-[11px] font-mono-tabular text-zinc-400">
                       {formatTimeMs(activeRoom.playback.positionMs)} /{' '}
                       {formatTimeMs(roomTrackDurationMs)}
                     </p>
@@ -1411,7 +1946,7 @@ export function RoomsView() {
                   </>
                 )}
 
-                {canUseSpotifyPlayback && roomTrack && (
+                {Boolean(resolvePlayableRoomTrack(roomTrack)) && (
                   <button
                     type="button"
                     onClick={() => syncListenerToRoom(activeRoom, true)}
@@ -1436,7 +1971,7 @@ export function RoomsView() {
                         key={btn.kind}
                         type="button"
                         onClick={() => void handleSendReaction(btn.kind)}
-                        className="min-w-[38px] min-h-[38px] rounded-xl bg-white/[0.06] hover:bg-white/15 border border-white/10 flex items-center justify-center transition-transform active:scale-90"
+                        className="min-w-[40px] min-h-[40px] rounded-xl bg-white/[0.06] hover:bg-white/15 border border-white/10 flex items-center justify-center transition-transform active:scale-90"
                       >
                         <Icon className={`w-4 h-4 ${btn.accent}`} />
                       </button>
@@ -1446,7 +1981,7 @@ export function RoomsView() {
               </div>
             </div>
 
-            {/* Participants List (NO emails exposed) */}
+            {/* Participants List + Host Controls */}
             <div className="rounded-3xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
               <h2 className="font-display text-sm font-semibold text-white flex items-center justify-between">
                 <span className="flex items-center gap-2">
@@ -1458,7 +1993,7 @@ export function RoomsView() {
                   </span>
                 </span>
               </h2>
-              <div className="space-y-2 max-h-60 overflow-y-auto vybe-scroll pr-1">
+              <div className="space-y-2 max-h-72 overflow-y-auto vybe-scroll pr-1">
                 {activeRoom.participants.map((p) => {
                   const statusText =
                     p.status === 'connected'
@@ -1468,10 +2003,12 @@ export function RoomsView() {
                         : p.status === 'playback_unavailable'
                           ? t('rooms.statusUnavailable')
                           : t('rooms.statusOffline');
+                  const showHostControls =
+                    activeRoom.isHost && p.userId !== user?.id;
                   return (
                     <div
                       key={p.userId}
-                      className="flex items-center justify-between gap-3 p-2.5 rounded-2xl bg-white/[0.03] border border-white/8"
+                      className="flex flex-wrap items-center justify-between gap-2 p-2.5 rounded-2xl bg-white/[0.03] border border-white/8"
                     >
                       <div className="flex items-center gap-2.5 min-w-0">
                         <div
@@ -1496,7 +2033,7 @@ export function RoomsView() {
                               {p.displayName}
                             </p>
                             {p.isHost && (
-                              <Crown className="w-3 h-3 text-amber-300 shrink-0" />
+                              <Crown className="w-3.5 h-3.5 text-amber-300 shrink-0" />
                             )}
                           </div>
                           <p className="text-[10px] text-zinc-400 truncate">
@@ -1504,6 +2041,82 @@ export function RoomsView() {
                           </p>
                         </div>
                       </div>
+
+                      {showHostControls && (
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          {confirmTransferUserId === p.userId ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={
+                                  hostActionBusy === `host-${p.userId}`
+                                }
+                                onClick={() => void handleTransferHost(p.userId)}
+                                className="min-h-[32px] px-2.5 rounded-lg vybe-adaptive-accent text-[11px] font-semibold"
+                              >
+                                {t('rooms.makeHostConfirm')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmTransferUserId(null)}
+                                className="min-h-[32px] px-2 rounded-lg bg-white/10 text-zinc-200 text-[11px]"
+                              >
+                                {t('common.cancel')}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmKickUserId(null);
+                                setConfirmTransferUserId(p.userId);
+                              }}
+                              title={t('rooms.makeHostBtn')}
+                              className="min-h-[32px] px-2 rounded-lg bg-white/[0.06] hover:bg-white/14 text-zinc-200 text-[11px] font-medium flex items-center gap-1 transition-colors"
+                            >
+                              <Crown className="w-3 h-3 text-amber-300" />
+                              <span>{t('rooms.makeHostBtn')}</span>
+                            </button>
+                          )}
+
+                          {confirmKickUserId === p.userId ? (
+                            <div className="flex items-center gap-1">
+                              <button
+                                type="button"
+                                disabled={
+                                  hostActionBusy === `kick-${p.userId}`
+                                }
+                                onClick={() =>
+                                  void handleKickParticipant(p.userId)
+                                }
+                                className="min-h-[32px] px-2.5 rounded-lg bg-rose-500/30 border border-rose-400/40 text-rose-100 text-[11px] font-semibold"
+                              >
+                                {t('rooms.kickConfirm')}
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => setConfirmKickUserId(null)}
+                                className="min-h-[32px] px-2 rounded-lg bg-white/10 text-zinc-200 text-[11px]"
+                              >
+                                {t('common.cancel')}
+                              </button>
+                            </div>
+                          ) : (
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setConfirmTransferUserId(null);
+                                setConfirmKickUserId(p.userId);
+                              }}
+                              title={t('rooms.kickBtn')}
+                              aria-label={t('rooms.kickBtn')}
+                              className="min-h-[32px] min-w-[32px] px-2 rounded-lg bg-white/[0.06] hover:bg-rose-500/20 text-zinc-300 hover:text-rose-200 text-[11px] flex items-center justify-center transition-colors"
+                            >
+                              <UserMinus className="w-3.5 h-3.5" />
+                            </button>
+                          )}
+                        </div>
+                      )}
                     </div>
                   );
                 })}
@@ -1511,121 +2124,568 @@ export function RoomsView() {
             </div>
           </div>
 
-          {/* Right Column: Shared Queue & Add Tracks */}
+          {/* Right Column: Collaborative Queue + Tabs & Add Tracks */}
           <div className="lg:col-span-7 space-y-5">
-            {/* Shared Queue */}
+            {/* Shared Queue / Suggestions / History / Activity */}
             <div className="rounded-3xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-3">
-              <div className="flex items-center justify-between gap-2">
-                <h2 className="font-display text-base font-semibold text-white">
-                  {t('rooms.sharedQueueTitle')} ({activeRoom.queue.length})
-                </h2>
+              <div className="flex flex-wrap items-center justify-between gap-2">
+                <div className="inline-flex flex-wrap rounded-xl bg-black/30 border border-white/10 p-1 gap-1">
+                  <button
+                    type="button"
+                    onClick={() => setQueueTab('queue')}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                      queueTab === 'queue'
+                        ? 'vybe-adaptive-selected'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <ListMusic className="w-3.5 h-3.5" />
+                    <span>
+                      {t('rooms.tabQueue')} ({activeRoom.queue.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueueTab('suggestions')}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                      queueTab === 'suggestions'
+                        ? 'vybe-adaptive-selected'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <Sparkles className="w-3.5 h-3.5" />
+                    <span>
+                      {t('rooms.tabSuggestions')} ({pendingSuggestions.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueueTab('history')}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                      queueTab === 'history'
+                        ? 'vybe-adaptive-selected'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <History className="w-3.5 h-3.5" />
+                    <span>
+                      {t('rooms.tabHistory')} ({roomHistory.length})
+                    </span>
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setQueueTab('activity')}
+                    className={`min-h-[34px] px-2.5 py-1 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                      queueTab === 'activity'
+                        ? 'vybe-adaptive-selected'
+                        : 'text-zinc-300 hover:text-white'
+                    }`}
+                  >
+                    <Activity className="w-3.5 h-3.5" />
+                    <span>{t('rooms.tabActivity')}</span>
+                  </button>
+                </div>
+
+                {queueTab === 'queue' && canClearQueue && (
+                  <div className="flex items-center gap-1.5 shrink-0">
+                    {confirmClearQueue ? (
+                      <>
+                        <button
+                          type="button"
+                          disabled={clearingQueue}
+                          onClick={() => void handleClearQueue()}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-rose-500/25 border border-rose-400/40 text-xs font-semibold text-rose-100"
+                        >
+                          {t('rooms.clearQueueConfirm')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearQueue(false)}
+                          className="min-h-[34px] px-2.5 rounded-lg bg-white/10 text-xs text-zinc-200"
+                        >
+                          {t('common.cancel')}
+                        </button>
+                      </>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() => setConfirmClearQueue(true)}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-white/[0.06] hover:bg-rose-500/20 text-xs text-zinc-300 hover:text-rose-200 flex items-center gap-1.5 transition-colors"
+                      >
+                        <Trash2 className="w-3.5 h-3.5" />
+                        <span>{t('rooms.clearQueueBtn')}</span>
+                      </button>
+                    )}
+                  </div>
+                )}
               </div>
 
-              {activeRoom.queue.length === 0 ? (
-                <p className="text-xs text-zinc-400 py-6 text-center">
-                  {t('rooms.emptyQueue')}
-                </p>
-              ) : (
-                <div className="space-y-2 max-h-80 overflow-y-auto vybe-scroll pr-1">
-                  {activeRoom.queue.map((item, idx) => (
-                    <div
-                      key={item.id}
-                      className="flex items-center gap-3 p-2.5 rounded-2xl bg-white/[0.04] border border-white/8 hover:bg-white/[0.08] transition-colors"
-                    >
-                      <div className="w-11 h-11 rounded-xl overflow-hidden bg-zinc-900 shrink-0">
-                        {item.track.artwork ? (
-                          <img
-                            src={item.track.artwork}
-                            alt=""
-                            className="w-full h-full object-cover"
-                          />
-                        ) : (
-                          <div className="w-full h-full flex items-center justify-center">
-                            <Disc3 className="w-4 h-4 text-zinc-500" />
-                          </div>
-                        )}
-                      </div>
+              {/* TAB 1: UP NEXT QUEUE */}
+              {queueTab === 'queue' && (
+                <>
+                  {canReorder && activeRoom.queue.length > 1 && (
+                    <p className="text-[11px] text-zinc-400">
+                      {t('rooms.dragHint')}
+                    </p>
+                  )}
+                  {activeRoom.queue.length === 0 ? (
+                    <p className="text-xs text-zinc-400 py-6 text-center">
+                      {t('rooms.emptyQueue')}
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-96 overflow-y-auto vybe-scroll pr-1">
+                      {activeRoom.queue.map((item, idx) => {
+                        const isLocalItem = item.track.sourceType === 'local';
+                        const playableItem = resolvePlayableRoomTrack(
+                          item.track
+                        );
+                        const canRemoveItem = Boolean(
+                          !isQueueLockedForMe &&
+                            (activeRoom.isHost ||
+                              (item.addedByUserId === user?.id &&
+                                activeRoom.permissions
+                                  .allowParticipantRemoveOwn !== false) ||
+                              activeRoom.permissions.allowEveryoneReorder ||
+                              activeRoom.permissions.fullyCollaborative)
+                        );
+                        const myVote = item.myVote ?? (item.votedByMe ? 1 : 0);
+                        const isDragTarget =
+                          dragOverItemId === item.id && dragItemId !== item.id;
 
-                      <div className="min-w-0 flex-1">
-                        <p className="text-xs sm:text-sm font-medium text-white truncate">
-                          {item.track.title}
-                        </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {item.track.artistName} ·{' '}
-                          {t('rooms.suggestedBy', { name: item.addedByName })}
-                          {item.moodId
-                            ? ` · ${t(`moods.${item.moodId}.name` as TranslationKey)}`
-                            : ''}
-                        </p>
-                      </div>
-
-                      <div className="flex items-center gap-1 shrink-0">
-                        {activeRoom.permissions.votingEnabled && (
-                          <button
-                            type="button"
-                            onClick={() => void handleVoteQueueItem(item.id)}
-                            className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-semibold tabular-nums flex items-center gap-1 transition-colors ${
-                              item.votedByMe
-                                ? 'vybe-adaptive-subtle'
-                                : 'bg-white/[0.05] border-white/10 text-zinc-300 hover:bg-white/12'
+                        return (
+                          <div
+                            key={item.id}
+                            draggable={canReorder}
+                            onDragStart={() => setDragItemId(item.id)}
+                            onDragOver={(e) => {
+                              if (!canReorder) return;
+                              e.preventDefault();
+                              setDragOverItemId(item.id);
+                            }}
+                            onDrop={(e) => {
+                              e.preventDefault();
+                              void handleDropOnQueueItem(item.id);
+                            }}
+                            onDragEnd={() => {
+                              setDragItemId(null);
+                              setDragOverItemId(null);
+                            }}
+                            className={`flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-2.5 rounded-2xl border transition-colors ${
+                              isDragTarget
+                                ? 'bg-white/[0.14] border-white/35'
+                                : 'bg-white/[0.04] border-white/8 hover:bg-white/[0.08]'
                             }`}
                           >
-                            <ArrowUp className="w-3.5 h-3.5" />
-                            <span>{item.votes}</span>
-                          </button>
-                        )}
+                            {canReorder && (
+                              <span
+                                className="hidden sm:flex text-zinc-500 cursor-grab active:cursor-grabbing shrink-0"
+                                aria-hidden="true"
+                              >
+                                <GripVertical className="w-4 h-4" />
+                              </span>
+                            )}
 
-                        {canControlPlayback && (
-                          <button
-                            type="button"
-                            onClick={() => void handlePlayQueueItem(item)}
-                            aria-label={t('common.play')}
-                            className="min-w-[34px] min-h-[34px] rounded-xl bg-white/10 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
-                          >
-                            <Play className="w-3.5 h-3.5 fill-current" />
-                          </button>
-                        )}
+                            <div className="w-11 h-11 rounded-xl overflow-hidden bg-zinc-900 shrink-0">
+                              {item.track.artwork ||
+                              (playableItem && playableItem.artwork) ? (
+                                <img
+                                  src={
+                                    playableItem?.artwork || item.track.artwork
+                                  }
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center">
+                                  <Disc3 className="w-4 h-4 text-zinc-500" />
+                                </div>
+                              )}
+                            </div>
 
-                        {canReorder && (
-                          <>
-                            <button
-                              type="button"
-                              disabled={idx === 0}
-                              onClick={() => void handleMoveQueueItem(idx, -1)}
-                              className="min-w-[30px] min-h-[34px] rounded-lg hover:bg-white/10 disabled:opacity-30 text-zinc-300 flex items-center justify-center"
-                            >
-                              <ArrowUp className="w-3.5 h-3.5" />
-                            </button>
-                            <button
-                              type="button"
-                              disabled={idx === activeRoom.queue.length - 1}
-                              onClick={() => void handleMoveQueueItem(idx, 1)}
-                              className="min-w-[30px] min-h-[34px] rounded-lg hover:bg-white/10 disabled:opacity-30 text-zinc-300 flex items-center justify-center"
-                            >
-                              <ArrowDown className="w-3.5 h-3.5" />
-                            </button>
-                          </>
-                        )}
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                {item.track.title}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {item.track.artistName} ·{' '}
+                                {t('rooms.suggestedBy', {
+                                  name: item.addedByName,
+                                })}
+                                {isLocalItem
+                                  ? ` · ${t('rooms.localTrackTag')}`
+                                  : ''}
+                                {item.moodId
+                                  ? ` · ${t(`moods.${item.moodId}.name` as TranslationKey)}`
+                                  : ''}
+                              </p>
+                            </div>
 
-                        {(activeRoom.isHost ||
-                          item.addedByUserId === user?.id) && (
-                          <button
-                            type="button"
-                            onClick={() => void handleRemoveQueueItem(item.id)}
-                            aria-label={t('common.remove')}
-                            className="min-w-[34px] min-h-[34px] rounded-xl hover:bg-rose-500/20 text-zinc-400 hover:text-rose-200 flex items-center justify-center transition-colors"
-                          >
-                            <Trash2 className="w-3.5 h-3.5" />
-                          </button>
-                        )}
-                      </div>
+                            <div className="flex items-center gap-1 shrink-0 ml-auto">
+                              {activeRoom.permissions.votingEnabled && (
+                                <div className="inline-flex items-center rounded-xl bg-white/[0.04] border border-white/10 overflow-hidden">
+                                  <button
+                                    type="button"
+                                    aria-label={t('rooms.upvoteAria')}
+                                    onClick={() =>
+                                      void handleVoteQueueItem(
+                                        item.id,
+                                        myVote === 1 ? 0 : 1
+                                      )
+                                    }
+                                    className={`min-w-[34px] min-h-[36px] px-1.5 flex items-center justify-center transition-colors ${
+                                      myVote === 1
+                                        ? 'vybe-adaptive-subtle'
+                                        : 'text-zinc-300 hover:bg-white/10'
+                                    }`}
+                                  >
+                                    <ThumbsUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <span className="px-1.5 text-xs font-semibold font-mono-tabular text-zinc-200 min-w-[22px] text-center">
+                                    {item.votes}
+                                  </span>
+                                  <button
+                                    type="button"
+                                    aria-label={t('rooms.downvoteAria')}
+                                    onClick={() =>
+                                      void handleVoteQueueItem(
+                                        item.id,
+                                        myVote === -1 ? 0 : -1
+                                      )
+                                    }
+                                    className={`min-w-[34px] min-h-[36px] px-1.5 flex items-center justify-center transition-colors ${
+                                      myVote === -1
+                                        ? 'bg-rose-500/25 text-rose-200'
+                                        : 'text-zinc-400 hover:bg-white/10'
+                                    }`}
+                                  >
+                                    <ThumbsDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </div>
+                              )}
+
+                              {canControlPlayback &&
+                                (!isLocalItem || Boolean(playableItem)) && (
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handlePlayQueueItem(item)
+                                    }
+                                    aria-label={t('common.play')}
+                                    className="min-w-[36px] min-h-[36px] rounded-xl bg-white/10 hover:bg-white/25 text-white flex items-center justify-center transition-colors"
+                                  >
+                                    <Play className="w-3.5 h-3.5 fill-current" />
+                                  </button>
+                                )}
+
+                              {canReorder && (
+                                <>
+                                  <button
+                                    type="button"
+                                    disabled={idx === 0}
+                                    aria-label={t('common.moveUp')}
+                                    onClick={() =>
+                                      void handleMoveQueueItem(idx, -1)
+                                    }
+                                    className="min-w-[34px] min-h-[36px] rounded-lg hover:bg-white/10 disabled:opacity-30 text-zinc-300 flex items-center justify-center"
+                                  >
+                                    <ArrowUp className="w-3.5 h-3.5" />
+                                  </button>
+                                  <button
+                                    type="button"
+                                    disabled={
+                                      idx === activeRoom.queue.length - 1
+                                    }
+                                    aria-label={t('common.moveDown')}
+                                    onClick={() =>
+                                      void handleMoveQueueItem(idx, 1)
+                                    }
+                                    className="min-w-[34px] min-h-[36px] rounded-lg hover:bg-white/10 disabled:opacity-30 text-zinc-300 flex items-center justify-center"
+                                  >
+                                    <ArrowDown className="w-3.5 h-3.5" />
+                                  </button>
+                                </>
+                              )}
+
+                              {canRemoveItem && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleRemoveQueueItem(item.id)
+                                  }
+                                  aria-label={t('common.remove')}
+                                  className="min-w-[36px] min-h-[36px] rounded-xl hover:bg-rose-500/20 text-zinc-400 hover:text-rose-200 flex items-center justify-center transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
                     </div>
-                  ))}
-                </div>
+                  )}
+                </>
+              )}
+
+              {/* TAB 2: PENDING SUGGESTIONS */}
+              {queueTab === 'suggestions' && (
+                <>
+                  {pendingSuggestions.length === 0 ? (
+                    <p className="text-xs text-zinc-400 py-6 text-center">
+                      {t('rooms.emptySuggestions')}
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-96 overflow-y-auto vybe-scroll pr-1">
+                      {pendingSuggestions.map((item) => {
+                        const myVote = item.myVote ?? (item.votedByMe ? 1 : 0);
+                        const canDismiss =
+                          !isQueueLockedForMe &&
+                          (canApproveSuggestions ||
+                            (item.addedByUserId === user?.id &&
+                              activeRoom.permissions
+                                .allowParticipantRemoveOwn !== false));
+
+                        return (
+                          <div
+                            key={item.id}
+                            className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-white/[0.04] border border-white/8"
+                          >
+                            <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                              <div className="w-10 h-10 rounded-xl overflow-hidden bg-zinc-900 shrink-0">
+                                {item.track.artwork ? (
+                                  <img
+                                    src={item.track.artwork}
+                                    alt=""
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center">
+                                    <Disc3 className="w-4 h-4 text-zinc-500" />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0">
+                                <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                  {item.track.title}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {item.track.artistName} ·{' '}
+                                  {t('rooms.suggestedByPending', {
+                                    name: item.addedByName,
+                                  })}
+                                </p>
+                              </div>
+                            </div>
+
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0">
+                              {activeRoom.permissions.votingEnabled && (
+                                <button
+                                  type="button"
+                                  aria-label={t('rooms.upvoteAria')}
+                                  onClick={() =>
+                                    void handleVoteQueueItem(
+                                      item.id,
+                                      myVote === 1 ? 0 : 1
+                                    )
+                                  }
+                                  className={`min-h-[34px] px-2.5 rounded-xl border text-xs font-semibold font-mono-tabular flex items-center gap-1 ${
+                                    myVote === 1
+                                      ? 'vybe-adaptive-subtle'
+                                      : 'bg-white/[0.05] border-white/10 text-zinc-300'
+                                  }`}
+                                >
+                                  <ThumbsUp className="w-3.5 h-3.5" />
+                                  <span>{item.votes}</span>
+                                </button>
+                              )}
+
+                              {canApproveSuggestions && (
+                                <>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleApproveSuggestion(
+                                        item.id,
+                                        'next'
+                                      )
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-xl vybe-adaptive-accent text-[11px] font-semibold whitespace-nowrap"
+                                  >
+                                    {t('rooms.approveNext')}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() =>
+                                      void handleApproveSuggestion(
+                                        item.id,
+                                        'end'
+                                      )
+                                    }
+                                    className="min-h-[34px] px-2.5 rounded-xl bg-white/12 hover:bg-white/20 text-white text-[11px] font-semibold whitespace-nowrap"
+                                  >
+                                    {t('rooms.approveEnd')}
+                                  </button>
+                                </>
+                              )}
+
+                              {canDismiss && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void handleRemoveQueueItem(item.id)
+                                  }
+                                  className="min-h-[34px] px-2.5 rounded-xl bg-white/[0.06] hover:bg-rose-500/20 text-zinc-300 hover:text-rose-200 text-[11px] font-medium"
+                                >
+                                  {t('rooms.dismissSuggestion')}
+                                </button>
+                              )}
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* TAB 3: QUEUE HISTORY */}
+              {queueTab === 'history' && (
+                <>
+                  {roomHistory.length === 0 ? (
+                    <p className="text-xs text-zinc-400 py-6 text-center">
+                      {t('rooms.emptyHistory')}
+                    </p>
+                  ) : (
+                    <div className="space-y-2 max-h-96 overflow-y-auto vybe-scroll pr-1">
+                      {roomHistory.map((item) => (
+                        <div
+                          key={item.id}
+                          className="flex items-center justify-between gap-2.5 p-2.5 rounded-2xl bg-white/[0.03] border border-white/8"
+                        >
+                          <div className="flex items-center gap-2.5 min-w-0 flex-1">
+                            <div className="w-10 h-10 rounded-xl overflow-hidden bg-zinc-900 shrink-0">
+                              {item.track.artwork ? (
+                                <img
+                                  src={item.track.artwork}
+                                  alt=""
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <div className="w-full h-full flex items-center justify-center">
+                                  <Disc3 className="w-4 h-4 text-zinc-500" />
+                                </div>
+                              )}
+                            </div>
+                            <div className="min-w-0">
+                              <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                {item.track.title}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {item.track.artistName} ·{' '}
+                                {t('rooms.suggestedBy', {
+                                  name: item.addedByName,
+                                })}
+                              </p>
+                            </div>
+                          </div>
+                          {canSuggest && (
+                            <button
+                              type="button"
+                              disabled={addingTrackId === item.track.id}
+                              onClick={() =>
+                                void handleAddToRoomQueue(
+                                  item.track,
+                                  undefined,
+                                  'end'
+                                )
+                              }
+                              className="min-h-[34px] px-2.5 rounded-xl bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold flex items-center gap-1 shrink-0 whitespace-nowrap"
+                            >
+                              <Plus className="w-3.5 h-3.5" />
+                              <span>{t('rooms.readdBtn')}</span>
+                            </button>
+                          )}
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
+              )}
+
+              {/* TAB 4: ACTIVITY LOG */}
+              {queueTab === 'activity' && (
+                <>
+                  {roomActivity.length === 0 ? (
+                    <p className="text-xs text-zinc-400 py-6 text-center">
+                      {t('rooms.emptyActivity')}
+                    </p>
+                  ) : (
+                    <div className="space-y-1.5 max-h-96 overflow-y-auto vybe-scroll pr-1">
+                      {roomActivity.map((act) => (
+                        <div
+                          key={act.id}
+                          className="flex items-start justify-between gap-3 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/6 text-xs"
+                        >
+                          <div className="min-w-0">
+                            <p className="text-zinc-200 leading-snug">
+                              <span className="font-semibold text-white">
+                                {act.actorName}
+                              </span>{' '}
+                              <span className="text-zinc-300">
+                                {act.summary}
+                              </span>
+                            </p>
+                          </div>
+                          <span className="text-[10px] font-mono-tabular text-zinc-500 shrink-0 whitespace-nowrap">
+                            #{act.revision} ·{' '}
+                            {formatRelativeActivityTime(act.createdAt)}
+                          </span>
+                        </div>
+                      ))}
+                    </div>
+                  )}
+                </>
               )}
             </div>
 
-            {/* Add Tracks Panel (Search + Mood Engine Picker) */}
+            {/* Duplicate Track Confirmation Banner */}
+            {duplicatePrompt && (
+              <div className="rounded-2xl bg-amber-500/15 border border-amber-400/35 p-3.5 flex flex-wrap items-center justify-between gap-3 text-xs">
+                <div className="flex items-center gap-2 text-amber-100 min-w-0">
+                  <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0" />
+                  <span className="truncate font-medium">
+                    {t('rooms.duplicateTitle', {
+                      title: duplicatePrompt.track.title,
+                    })}
+                  </span>
+                </div>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      void handleAddToRoomQueue(
+                        duplicatePrompt.track,
+                        duplicatePrompt.moodId,
+                        duplicatePrompt.insertMode,
+                        true
+                      )
+                    }
+                    className="min-h-[34px] px-3 rounded-lg vybe-adaptive-accent text-xs font-semibold whitespace-nowrap"
+                  >
+                    {t('rooms.addAnyway')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={() => setDuplicatePrompt(null)}
+                    className="min-h-[34px] px-2.5 rounded-lg bg-white/10 hover:bg-white/18 text-zinc-200 text-xs"
+                  >
+                    {t('common.cancel')}
+                  </button>
+                </div>
+              </div>
+            )}
+
+            {/* Add Tracks Panel (Spotify Search + Local Files + Mood Engine) */}
             {canSuggest && (
               <div className="rounded-3xl vybe-glass-subtle border border-white/10 p-4 sm:p-5 space-y-4">
                 <div className="flex flex-wrap items-center justify-between gap-3">
@@ -1633,11 +2693,11 @@ export function RoomsView() {
                     {t('rooms.addTracksTitle')}
                   </h3>
 
-                  <div className="inline-flex rounded-xl bg-black/30 border border-white/10 p-1 gap-1">
+                  <div className="inline-flex flex-wrap rounded-xl bg-black/30 border border-white/10 p-1 gap-1">
                     <button
                       type="button"
                       onClick={() => setAddTab('search')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                         addTab === 'search'
                           ? 'vybe-adaptive-selected'
                           : 'text-zinc-300 hover:text-white'
@@ -1648,8 +2708,22 @@ export function RoomsView() {
                     </button>
                     <button
                       type="button"
+                      onClick={() => setAddTab('local')}
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
+                        addTab === 'local'
+                          ? 'vybe-adaptive-selected'
+                          : 'text-zinc-300 hover:text-white'
+                      }`}
+                    >
+                      <FileAudio className="w-3.5 h-3.5" />
+                      <span>
+                        {t('rooms.tabLocalFiles')} ({persistentLocalTracks.length})
+                      </span>
+                    </button>
+                    <button
+                      type="button"
                       onClick={() => setAddTab('moods')}
-                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all ${
+                      className={`px-3 py-1.5 rounded-lg text-xs font-semibold flex items-center gap-1.5 transition-all whitespace-nowrap ${
                         addTab === 'moods'
                           ? 'vybe-adaptive-selected'
                           : 'text-zinc-300 hover:text-white'
@@ -1661,7 +2735,7 @@ export function RoomsView() {
                   </div>
                 </div>
 
-                {addTab === 'search' ? (
+                {addTab === 'search' && (
                   <div className="space-y-3">
                     <form
                       onSubmit={(e) => void handleSearchTracks(e)}
@@ -1677,7 +2751,7 @@ export function RoomsView() {
                       <button
                         type="submit"
                         disabled={searching || !searchQuery.trim()}
-                        className="min-h-[42px] px-4 rounded-xl vybe-adaptive-accent disabled:opacity-45 text-xs font-semibold flex items-center gap-1.5"
+                        className="min-h-[42px] px-4 rounded-xl vybe-adaptive-accent disabled:opacity-45 text-xs font-semibold flex items-center gap-1.5 shrink-0"
                       >
                         {searching ? (
                           <Loader2 className="w-4 h-4 animate-spin" />
@@ -1689,11 +2763,11 @@ export function RoomsView() {
                     </form>
 
                     {searchResults.length > 0 && (
-                      <div className="space-y-1.5 max-h-64 overflow-y-auto vybe-scroll pr-1">
+                      <div className="space-y-1.5 max-h-72 overflow-y-auto vybe-scroll pr-1">
                         {searchResults.slice(0, 15).map((tr) => (
                           <div
                             key={tr.id}
-                            className="flex items-center gap-3 p-2 rounded-xl bg-white/[0.03] border border-white/8"
+                            className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-2 rounded-xl bg-white/[0.03] border border-white/8"
                           >
                             <img
                               src={tr.artwork}
@@ -1708,21 +2782,149 @@ export function RoomsView() {
                                 {tr.artistName}
                               </p>
                             </div>
-                            <button
-                              type="button"
-                              disabled={addingTrackId === tr.id}
-                              onClick={() => void handleAddToRoomQueue(tr)}
-                              className="min-h-[34px] px-3 py-1 rounded-xl vybe-adaptive-accent disabled:opacity-50 text-xs font-semibold flex items-center gap-1 shrink-0"
-                            >
-                              <Plus className="w-3.5 h-3.5" />
-                              <span>{t('playlist.addBtn')}</span>
-                            </button>
+                            <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
+                              {canReorder && (
+                                <button
+                                  type="button"
+                                  disabled={addingTrackId === tr.id}
+                                  onClick={() =>
+                                    void handleAddToRoomQueue(
+                                      tr,
+                                      undefined,
+                                      'next'
+                                    )
+                                  }
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 text-[11px] font-semibold text-white whitespace-nowrap"
+                                >
+                                  {t('rooms.addNext')}
+                                </button>
+                              )}
+                              <button
+                                type="button"
+                                disabled={addingTrackId === tr.id}
+                                onClick={() =>
+                                  void handleAddToRoomQueue(
+                                    tr,
+                                    undefined,
+                                    'end'
+                                  )
+                                }
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg vybe-adaptive-accent disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                              >
+                                <Plus className="w-3.5 h-3.5" />
+                                <span>{t('rooms.addEnd')}</span>
+                              </button>
+                              <button
+                                type="button"
+                                disabled={addingTrackId === tr.id}
+                                onClick={() =>
+                                  void handleAddToRoomQueue(
+                                    tr,
+                                    undefined,
+                                    'suggest'
+                                  )
+                                }
+                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/14 disabled:opacity-50 text-[11px] font-medium text-zinc-200 whitespace-nowrap"
+                              >
+                                {t('rooms.suggestBtn')}
+                              </button>
+                            </div>
                           </div>
                         ))}
                       </div>
                     )}
                   </div>
-                ) : (
+                )}
+
+                {addTab === 'local' && (
+                  <div className="space-y-3">
+                    <div className="rounded-xl bg-white/[0.04] border border-white/10 px-3 py-2 text-[11px] text-zinc-300 flex items-center gap-2">
+                      <ShieldAlert className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
+                      <span>{t('rooms.localPrivacyNotice')}</span>
+                    </div>
+
+                    {persistentLocalTracks.length === 0 ? (
+                      <p className="text-xs text-zinc-400 py-4 text-center">
+                        {t('rooms.localEmptyHint')}
+                      </p>
+                    ) : (
+                      <>
+                        <input
+                          type="text"
+                          value={localSearchQuery}
+                          onChange={(e) => setLocalSearchQuery(e.target.value)}
+                          placeholder={t('rooms.localSearchPlaceholder')}
+                          className="w-full min-h-[40px] px-3.5 py-2 rounded-xl bg-black/35 border border-white/15 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/50 vybe-adaptive-ring"
+                        />
+                        <div className="space-y-1.5 max-h-64 overflow-y-auto vybe-scroll pr-1">
+                          {filteredLocalTracks.map((tr) => (
+                            <div
+                              key={tr.id}
+                              className="flex flex-wrap sm:flex-nowrap items-center gap-2.5 p-2 rounded-xl bg-white/[0.03] border border-white/8"
+                            >
+                              <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                                {tr.artwork ? (
+                                  <img
+                                    src={tr.artwork}
+                                    alt=""
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <div className="w-full h-full flex items-center justify-center">
+                                    <Disc3 className="w-4 h-4 text-zinc-500" />
+                                  </div>
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs font-medium text-white truncate">
+                                  {tr.title}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {tr.artistName}
+                                </p>
+                              </div>
+                              <div className="flex flex-wrap items-center gap-1.5 shrink-0 ml-auto">
+                                {canReorder && (
+                                  <button
+                                    type="button"
+                                    disabled={addingTrackId === tr.id}
+                                    onClick={() =>
+                                      void handleAddToRoomQueue(
+                                        tr,
+                                        undefined,
+                                        'next'
+                                      )
+                                    }
+                                    className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 disabled:opacity-50 text-[11px] font-semibold text-white whitespace-nowrap"
+                                  >
+                                    {t('rooms.addNext')}
+                                  </button>
+                                )}
+                                <button
+                                  type="button"
+                                  disabled={addingTrackId === tr.id}
+                                  onClick={() =>
+                                    void handleAddToRoomQueue(
+                                      tr,
+                                      undefined,
+                                      'end'
+                                    )
+                                  }
+                                  className="min-h-[34px] px-2.5 py-1 rounded-lg vybe-adaptive-accent disabled:opacity-50 text-[11px] font-semibold flex items-center gap-1 whitespace-nowrap"
+                                >
+                                  <Plus className="w-3.5 h-3.5" />
+                                  <span>{t('rooms.addEnd')}</span>
+                                </button>
+                              </div>
+                            </div>
+                          ))}
+                        </div>
+                      </>
+                    )}
+                  </div>
+                )}
+
+                {addTab === 'moods' && (
                   <MoodEnginePanel
                     compactRoomPicker
                     onAddTrackToRoom={handleAddToRoomQueue}

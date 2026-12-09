@@ -735,6 +735,10 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
     "allow_everyone_suggest" integer DEFAULT 1 NOT NULL,
     "allow_everyone_reorder" integer DEFAULT 0 NOT NULL,
     "voting_enabled" integer DEFAULT 1 NOT NULL,
+    "fully_collaborative" integer DEFAULT 0 NOT NULL,
+    "queue_locked" integer DEFAULT 0 NOT NULL,
+    "allow_participant_remove_own" integer DEFAULT 1 NOT NULL,
+    "revision" integer DEFAULT 1 NOT NULL,
     "current_track_json" text,
     "playback_position_ms" integer DEFAULT 0 NOT NULL,
     "is_playing" integer DEFAULT 0 NOT NULL,
@@ -743,6 +747,10 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
     "ended_at" bigint,
     "created_at" bigint NOT NULL
   )`,
+  `ALTER TABLE "rooms" ADD COLUMN IF NOT EXISTS "fully_collaborative" integer DEFAULT 0 NOT NULL`,
+  `ALTER TABLE "rooms" ADD COLUMN IF NOT EXISTS "queue_locked" integer DEFAULT 0 NOT NULL`,
+  `ALTER TABLE "rooms" ADD COLUMN IF NOT EXISTS "allow_participant_remove_own" integer DEFAULT 1 NOT NULL`,
+  `ALTER TABLE "rooms" ADD COLUMN IF NOT EXISTS "revision" integer DEFAULT 1 NOT NULL`,
   `CREATE INDEX IF NOT EXISTS "idx_rooms_host_created" ON "rooms" ("host_user_id", "created_at")`,
   `CREATE INDEX IF NOT EXISTS "idx_rooms_invite_code" ON "rooms" ("invite_code")`,
 
@@ -765,16 +773,65 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
     "mood_id" text,
     "position" integer NOT NULL,
     "status" text DEFAULT 'queued' NOT NULL,
-    "created_at" bigint NOT NULL
+    "approved_by_user_id" text,
+    "created_at" bigint NOT NULL,
+    "updated_at" bigint DEFAULT 0 NOT NULL
   )`,
+  `ALTER TABLE "room_queue" ADD COLUMN IF NOT EXISTS "approved_by_user_id" text`,
+  `ALTER TABLE "room_queue" ADD COLUMN IF NOT EXISTS "updated_at" bigint DEFAULT 0 NOT NULL`,
   `CREATE INDEX IF NOT EXISTS "idx_room_queue_room_status_pos" ON "room_queue" ("room_id", "status", "position", "created_at")`,
 
   `CREATE TABLE IF NOT EXISTS "room_votes" (
     "queue_item_id" text NOT NULL REFERENCES "room_queue"("id") ON DELETE cascade,
     "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "vote" integer DEFAULT 1 NOT NULL,
     "created_at" bigint NOT NULL,
     PRIMARY KEY("queue_item_id", "user_id")
   )`,
+  `ALTER TABLE "room_votes" ADD COLUMN IF NOT EXISTS "vote" integer DEFAULT 1 NOT NULL`,
+
+  `CREATE TABLE IF NOT EXISTS "room_activity" (
+    "id" text PRIMARY KEY NOT NULL,
+    "room_id" text NOT NULL REFERENCES "rooms"("id") ON DELETE cascade,
+    "actor_user_id" text NOT NULL,
+    "actor_name" text NOT NULL,
+    "action_type" text NOT NULL,
+    "summary" text NOT NULL,
+    "target_track_title" text,
+    "revision" integer DEFAULT 1 NOT NULL,
+    "created_at" bigint NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_room_activity_room_created" ON "room_activity" ("room_id", "created_at")`,
+
+  `CREATE TABLE IF NOT EXISTS "local_tracks" (
+    "id" text PRIMARY KEY NOT NULL,
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "storage_provider" text NOT NULL,
+    "storage_key" text NOT NULL,
+    "audio_mime_type" text DEFAULT 'audio/mpeg' NOT NULL,
+    "file_size_bytes" integer NOT NULL,
+    "sha256" text NOT NULL,
+    "original_filename" text NOT NULL,
+    "duration_sec" integer DEFAULT 0 NOT NULL,
+    "title" text NOT NULL,
+    "artist_name" text NOT NULL,
+    "album_title" text DEFAULT '' NOT NULL,
+    "release_year" integer,
+    "track_number" integer,
+    "genre" text DEFAULT 'Personal Audio' NOT NULL,
+    "notes" text DEFAULT '' NOT NULL,
+    "artwork_storage_provider" text,
+    "artwork_storage_key" text,
+    "artwork_mime_type" text,
+    "artwork_updated_at" bigint DEFAULT 0 NOT NULL,
+    "spotify_artist_id" text,
+    "spotify_artist_name" text,
+    "spotify_artist_image_url" text,
+    "created_at" bigint NOT NULL,
+    "updated_at" bigint NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_created" ON "local_tracks" ("user_id", "created_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_sha" ON "local_tracks" ("user_id", "sha256")`,
 
   `CREATE TABLE IF NOT EXISTS "app_config" (
     "key" text PRIMARY KEY NOT NULL,
@@ -940,6 +997,10 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
     "allow_everyone_suggest" INTEGER NOT NULL DEFAULT 1,
     "allow_everyone_reorder" INTEGER NOT NULL DEFAULT 0,
     "voting_enabled" INTEGER NOT NULL DEFAULT 1,
+    "fully_collaborative" INTEGER NOT NULL DEFAULT 0,
+    "queue_locked" INTEGER NOT NULL DEFAULT 0,
+    "allow_participant_remove_own" INTEGER NOT NULL DEFAULT 1,
+    "revision" INTEGER NOT NULL DEFAULT 1,
     "current_track_json" TEXT,
     "playback_position_ms" INTEGER NOT NULL DEFAULT 0,
     "is_playing" INTEGER NOT NULL DEFAULT 0,
@@ -968,15 +1029,59 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
     "mood_id" TEXT,
     "position" INTEGER NOT NULL,
     "status" TEXT NOT NULL DEFAULT 'queued',
-    "created_at" INTEGER NOT NULL
+    "approved_by_user_id" TEXT,
+    "created_at" INTEGER NOT NULL,
+    "updated_at" INTEGER NOT NULL DEFAULT 0
   )`,
   `CREATE INDEX IF NOT EXISTS "idx_room_queue_room_status_pos" ON "room_queue" ("room_id", "status", "position", "created_at")`,
   `CREATE TABLE IF NOT EXISTS "room_votes" (
     "queue_item_id" TEXT NOT NULL REFERENCES "room_queue"("id") ON DELETE CASCADE,
     "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "vote" INTEGER NOT NULL DEFAULT 1,
     "created_at" INTEGER NOT NULL,
     PRIMARY KEY("queue_item_id", "user_id")
   )`,
+  `CREATE TABLE IF NOT EXISTS "room_activity" (
+    "id" TEXT PRIMARY KEY NOT NULL,
+    "room_id" TEXT NOT NULL REFERENCES "rooms"("id") ON DELETE CASCADE,
+    "actor_user_id" TEXT NOT NULL,
+    "actor_name" TEXT NOT NULL,
+    "action_type" TEXT NOT NULL,
+    "summary" TEXT NOT NULL,
+    "target_track_title" TEXT,
+    "revision" INTEGER NOT NULL DEFAULT 1,
+    "created_at" INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_room_activity_room_created" ON "room_activity" ("room_id", "created_at")`,
+  `CREATE TABLE IF NOT EXISTS "local_tracks" (
+    "id" TEXT PRIMARY KEY NOT NULL,
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "storage_provider" TEXT NOT NULL,
+    "storage_key" TEXT NOT NULL,
+    "audio_mime_type" TEXT NOT NULL DEFAULT 'audio/mpeg',
+    "file_size_bytes" INTEGER NOT NULL,
+    "sha256" TEXT NOT NULL,
+    "original_filename" TEXT NOT NULL,
+    "duration_sec" INTEGER NOT NULL DEFAULT 0,
+    "title" TEXT NOT NULL,
+    "artist_name" TEXT NOT NULL,
+    "album_title" TEXT NOT NULL DEFAULT '',
+    "release_year" INTEGER,
+    "track_number" INTEGER,
+    "genre" TEXT NOT NULL DEFAULT 'Personal Audio',
+    "notes" TEXT NOT NULL DEFAULT '',
+    "artwork_storage_provider" TEXT,
+    "artwork_storage_key" TEXT,
+    "artwork_mime_type" TEXT,
+    "artwork_updated_at" INTEGER NOT NULL DEFAULT 0,
+    "spotify_artist_id" TEXT,
+    "spotify_artist_name" TEXT,
+    "spotify_artist_image_url" TEXT,
+    "created_at" INTEGER NOT NULL,
+    "updated_at" INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_created" ON "local_tracks" ("user_id", "created_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_sha" ON "local_tracks" ("user_id", "sha256")`,
   `CREATE TABLE IF NOT EXISTS "app_config" (
     "key" TEXT PRIMARY KEY NOT NULL,
     "value" TEXT NOT NULL,
@@ -1011,6 +1116,14 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'playlist_sort_prefs_json',
     'state_version',
   ];
+  const requiredRoomCols = [
+    'fully_collaborative',
+    'queue_locked',
+    'allow_participant_remove_own',
+    'revision',
+  ];
+  const requiredRoomQueueCols = ['approved_by_user_id', 'updated_at'];
+  const requiredRoomVoteCols = ['vote'];
 
   const colRes = await pool.query<{ table_name: string; column_name: string }>(
     `SELECT table_name, column_name
@@ -1022,7 +1135,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
          'google_pending_auth',
          'playlist_usage', 'listening_events', 'mood_preferences',
          'mood_feedback', 'rooms', 'room_members', 'room_queue',
-         'room_votes', 'app_config'
+         'room_votes', 'room_activity', 'local_tracks', 'app_config'
        )`
   );
 
@@ -1053,12 +1166,17 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'room_members',
     'room_queue',
     'room_votes',
+    'room_activity',
+    'local_tracks',
     'app_config',
   ];
 
   const userCols = byTable.get('users');
   const sessionCols = byTable.get('user_sessions');
   const userStateCols = byTable.get('user_state');
+  const roomCols = byTable.get('rooms');
+  const roomQueueCols = byTable.get('room_queue');
+  const roomVoteCols = byTable.get('room_votes');
   const allTablesExist = expectedTables.every((t) => byTable.has(t));
   const usersMatch =
     Boolean(userCols) && requiredUserCols.every((c) => userCols!.has(c));
@@ -1068,8 +1186,24 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   const userStateMatch =
     Boolean(userStateCols) &&
     requiredUserStateCols.every((c) => userStateCols!.has(c));
+  const roomsMatch =
+    Boolean(roomCols) && requiredRoomCols.every((c) => roomCols!.has(c));
+  const roomQueueMatch =
+    Boolean(roomQueueCols) &&
+    requiredRoomQueueCols.every((c) => roomQueueCols!.has(c));
+  const roomVotesMatch =
+    Boolean(roomVoteCols) &&
+    requiredRoomVoteCols.every((c) => roomVoteCols!.has(c));
 
-  if (allTablesExist && usersMatch && sessionsMatch && userStateMatch) {
+  if (
+    allTablesExist &&
+    usersMatch &&
+    sessionsMatch &&
+    userStateMatch &&
+    roomsMatch &&
+    roomQueueMatch &&
+    roomVotesMatch
+  ) {
     return;
   }
 
@@ -1095,7 +1229,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     `SELECT table_name, column_name
      FROM information_schema.columns
      WHERE table_schema = 'public'
-       AND table_name IN ('users', 'user_sessions', 'user_state')`
+       AND table_name IN ('users', 'user_sessions', 'user_state', 'rooms', 'room_queue', 'room_votes', 'local_tracks', 'room_activity')`
   );
   const recheckMap = new Map<string, Set<string>>();
   for (const r of recheck.rows) {
@@ -1120,6 +1254,27 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     if (!recheckMap.get('user_state')?.has(c)) {
       missing.push(`user_state.${c}`);
     }
+  }
+  for (const c of requiredRoomCols) {
+    if (!recheckMap.get('rooms')?.has(c)) {
+      missing.push(`rooms.${c}`);
+    }
+  }
+  for (const c of requiredRoomQueueCols) {
+    if (!recheckMap.get('room_queue')?.has(c)) {
+      missing.push(`room_queue.${c}`);
+    }
+  }
+  for (const c of requiredRoomVoteCols) {
+    if (!recheckMap.get('room_votes')?.has(c)) {
+      missing.push(`room_votes.${c}`);
+    }
+  }
+  if (!recheckMap.has('local_tracks')) {
+    missing.push('local_tracks');
+  }
+  if (!recheckMap.has('room_activity')) {
+    missing.push('room_activity');
   }
   if (missing.length > 0) {
     throw new Error(
@@ -1199,6 +1354,47 @@ function verifyAndEnsureSqliteSchema(): void {
       `ALTER TABLE "user_state" ADD COLUMN "state_version" INTEGER NOT NULL DEFAULT 0`
     );
   }
+
+  const roomCols = getCols('rooms');
+  if (!roomCols.has('fully_collaborative')) {
+    sqlite.exec(
+      `ALTER TABLE "rooms" ADD COLUMN "fully_collaborative" INTEGER NOT NULL DEFAULT 0`
+    );
+  }
+  if (!roomCols.has('queue_locked')) {
+    sqlite.exec(
+      `ALTER TABLE "rooms" ADD COLUMN "queue_locked" INTEGER NOT NULL DEFAULT 0`
+    );
+  }
+  if (!roomCols.has('allow_participant_remove_own')) {
+    sqlite.exec(
+      `ALTER TABLE "rooms" ADD COLUMN "allow_participant_remove_own" INTEGER NOT NULL DEFAULT 1`
+    );
+  }
+  if (!roomCols.has('revision')) {
+    sqlite.exec(
+      `ALTER TABLE "rooms" ADD COLUMN "revision" INTEGER NOT NULL DEFAULT 1`
+    );
+  }
+
+  const roomQueueCols = getCols('room_queue');
+  if (!roomQueueCols.has('approved_by_user_id')) {
+    sqlite.exec(
+      `ALTER TABLE "room_queue" ADD COLUMN "approved_by_user_id" TEXT`
+    );
+  }
+  if (!roomQueueCols.has('updated_at')) {
+    sqlite.exec(
+      `ALTER TABLE "room_queue" ADD COLUMN "updated_at" INTEGER NOT NULL DEFAULT 0`
+    );
+  }
+
+  const roomVoteCols = getCols('room_votes');
+  if (!roomVoteCols.has('vote')) {
+    sqlite.exec(
+      `ALTER TABLE "room_votes" ADD COLUMN "vote" INTEGER NOT NULL DEFAULT 1`
+    );
+  }
 }
 
 export async function ensureDatabaseReady(): Promise<void> {
@@ -1248,10 +1444,12 @@ const EXPECTED_PUBLIC_TABLES = [
   'app_config',
   'google_pending_auth',
   'listening_events',
+  'local_tracks',
   'mood_feedback',
   'mood_preferences',
   'password_resets',
   'playlist_usage',
+  'room_activity',
   'room_members',
   'room_queue',
   'room_votes',

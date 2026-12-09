@@ -13,12 +13,14 @@ import {
   isPostgresConfigured,
   resolvePostgresConfig,
   listeningEvents,
+  localTracks,
   moodFeedback,
   moodPreferences,
   passwordResets,
   playlistUsage,
   pool,
   probePostgresReadOnly,
+  roomActivity,
   roomMembers,
   roomQueue,
   rooms,
@@ -43,12 +45,14 @@ export {
   isPostgresConfigured,
   resolvePostgresConfig,
   listeningEvents,
+  localTracks,
   moodFeedback,
   moodPreferences,
   passwordResets,
   playlistUsage,
   pool,
   probePostgresReadOnly,
+  roomActivity,
   roomMembers,
   roomQueue,
   rooms,
@@ -69,7 +73,9 @@ export type DbGooglePendingRow = typeof googlePendingAuth.$inferSelect;
 export type DbUserStateRow = typeof userState.$inferSelect;
 export type DbPlaylistUsageRow = typeof playlistUsage.$inferSelect;
 export type DbListeningEventRow = typeof listeningEvents.$inferSelect;
+export type DbLocalTrackRow = typeof localTracks.$inferSelect;
 export type DbRoomRow = typeof rooms.$inferSelect;
+export type DbRoomActivityRow = typeof roomActivity.$inferSelect;
 
 let legacyMigrationChecked = false;
 let legacyMigrationPromise: Promise<void> | null = null;

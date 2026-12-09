@@ -808,6 +808,10 @@ export async function buildReplaySummaryForUser(
 
   let totalListenedMs = 0;
   let totalPlays = 0;
+  let spotifyMs = 0;
+  let spotifyPlays = 0;
+  let localMs = 0;
+  let localPlays = 0;
 
   const trackAgg = new Map<
     string,
@@ -875,6 +879,13 @@ export async function buildReplaySummaryForUser(
     const startedAt = Number(row.startedAt);
     totalListenedMs += ms;
     totalPlays += playInc;
+    if (row.sourceType === 'local') {
+      localMs += ms;
+      localPlays += playInc;
+    } else {
+      spotifyMs += ms;
+      spotifyPlays += playInc;
+    }
 
     const hour = Math.max(0, Math.min(23, Number(row.hourOfDay || 0)));
     hourlyMs[hour] += ms;
@@ -1163,6 +1174,12 @@ export async function buildReplaySummaryForUser(
       discoveredArtists: discoveredArtistsInRange.size,
       activeDays: dailyMap.size,
       streakDays,
+    },
+    sourceBreakdown: {
+      spotifyMs,
+      spotifyPlays,
+      localMs,
+      localPlays,
     },
     previousTotals:
       prevStartMs !== null

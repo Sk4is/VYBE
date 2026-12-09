@@ -14,6 +14,7 @@ import { LandingPage } from './components/LandingPage';
 import { SpotifyCanvasBackground } from './components/SpotifyCanvasBackground';
 import { LargeClock } from './components/LargeClock';
 import { LayoutEditorStage } from './components/LayoutEditor';
+import { LocalTrackEditorModal } from './components/LocalTrackEditorModal';
 import { LyricsEngine } from './components/LyricsEngine';
 import { MobileNowPlaying } from './components/MobileNowPlaying';
 import { MobileShareSheet } from './components/MobileShareSheet';
@@ -810,6 +811,7 @@ function VybeRoot() {
       <VybeShell />
       <AuthModal />
       <AccountModal />
+      <LocalTrackEditorModal />
       <UnsavedSettingsDialog />
       {shareModalTrack && (
         <MobileShareSheet
