@@ -5706,8 +5706,22 @@ async function createServer() {
     }
   });
 
-  // Ensure PWA manifest & service worker headers stay valid across dev & prod
+  const PWA_ICON_BASENAMES = new Set([
+    'favicon.ico',
+    'favicon-32x32.png',
+    'favicon-192x192.png',
+    'apple-touch-icon.png',
+    'vybe-logo.png',
+    'pwa-192x192.png',
+    'pwa-256x256.png',
+    'pwa-512x512.png',
+    'pwa-maskable-192x192.png',
+    'pwa-maskable-512x512.png',
+  ]);
+
+  // Ensure PWA manifest, icons & service worker headers stay valid across dev & prod
   app.use((req: Request, res: Response, next) => {
+    const reqBase = path.basename(req.path);
     if (req.path === '/manifest.webmanifest' || req.path === '/manifest.json') {
       res.setHeader('Content-Type', 'application/manifest+json; charset=utf-8');
       res.setHeader('Cache-Control', 'no-cache');
@@ -5717,6 +5731,8 @@ async function createServer() {
       req.path === '/registerSW.js'
     ) {
       res.setHeader('Cache-Control', 'no-cache, no-store, must-revalidate');
+    } else if (PWA_ICON_BASENAMES.has(reqBase) && req.path === `/${reqBase}`) {
+      res.setHeader('Cache-Control', 'public, max-age=0, must-revalidate');
     }
     next();
   });
@@ -5749,6 +5765,11 @@ async function createServer() {
             res.setHeader(
               'Cache-Control',
               'no-cache, no-store, must-revalidate'
+            );
+          } else if (PWA_ICON_BASENAMES.has(base)) {
+            res.setHeader(
+              'Cache-Control',
+              'public, max-age=0, must-revalidate'
             );
           } else if (filePath.includes(`${path.sep}assets${path.sep}`)) {
             res.setHeader(
