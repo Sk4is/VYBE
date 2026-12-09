@@ -34,6 +34,7 @@ import { registerReplayRoutes, sanitizeGenres } from './server/replay.ts';
 import { fetchProxiedImage } from './server/imageProxy.ts';
 import { registerLocalTrackRoutes } from './server/localAudio.ts';
 import { attachPlaybackSyncWebSocketServer } from './server/playbackSync.ts';
+import { registerPodcastRoutes } from './server/podcasts.ts';
 import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
 import { getStorageDiagnostics } from './server/storage.ts';
 import { getVyboServerStatus, registerVyboRoutes } from './server/vybo.ts';
@@ -899,6 +900,7 @@ async function createServer() {
       req.path === '/api/user/playback-state' ||
       req.path === '/api/user/data/import' ||
       req.path === '/api/local-tracks' ||
+      req.path.startsWith('/api/podcasts') ||
       req.path === '/api/vybo/interpret' ||
       req.path === '/api/vybo/transcribe' ||
       req.path === '/api/vybo/speak' ||
@@ -964,6 +966,7 @@ async function createServer() {
   registerMoodPreferenceRoutes(app, checkPostOrigin);
   registerRoomRoutes(app, checkPostOrigin);
   registerLocalTrackRoutes(app, checkPostOrigin);
+  registerPodcastRoutes(app, checkPostOrigin);
   registerVyboRoutes(app, checkPostOrigin);
 
   // Curated, authorized music-video catalogue. Only add clips with permission

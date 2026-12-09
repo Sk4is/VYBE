@@ -6,6 +6,8 @@ import {
   buildPgPoolConfig,
   db,
   ensureDatabaseReady,
+  episodeProgress,
+  followedPodcasts,
   formatSafeDbError,
   getDatabaseMode,
   getDatabaseStatusInfo,
@@ -18,6 +20,7 @@ import {
   moodPreferences,
   passwordResets,
   playlistUsage,
+  podcastListeningEvents,
   pool,
   probePostgresReadOnly,
   roomActivity,
@@ -25,6 +28,7 @@ import {
   roomQueue,
   rooms,
   roomVotes,
+  savedEpisodes,
   spotifyConnections,
   spotifyPendingAuth,
   userAvatars,
@@ -38,6 +42,8 @@ export {
   buildPgPoolConfig,
   db,
   ensureDatabaseReady,
+  episodeProgress,
+  followedPodcasts,
   formatSafeDbError,
   getDatabaseMode,
   getDatabaseStatusInfo,
@@ -50,6 +56,7 @@ export {
   moodPreferences,
   passwordResets,
   playlistUsage,
+  podcastListeningEvents,
   pool,
   probePostgresReadOnly,
   roomActivity,
@@ -57,6 +64,7 @@ export {
   roomQueue,
   rooms,
   roomVotes,
+  savedEpisodes,
   spotifyConnections,
   spotifyPendingAuth,
   userAvatars,
@@ -76,6 +84,10 @@ export type DbListeningEventRow = typeof listeningEvents.$inferSelect;
 export type DbLocalTrackRow = typeof localTracks.$inferSelect;
 export type DbRoomRow = typeof rooms.$inferSelect;
 export type DbRoomActivityRow = typeof roomActivity.$inferSelect;
+export type DbFollowedPodcastRow = typeof followedPodcasts.$inferSelect;
+export type DbSavedEpisodeRow = typeof savedEpisodes.$inferSelect;
+export type DbEpisodeProgressRow = typeof episodeProgress.$inferSelect;
+export type DbPodcastListeningEventRow = typeof podcastListeningEvents.$inferSelect;
 
 let legacyMigrationChecked = false;
 let legacyMigrationPromise: Promise<void> | null = null;

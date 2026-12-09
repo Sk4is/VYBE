@@ -153,6 +153,10 @@ import {
   Playlist,
   PlaylistSortPrefsMap,
   PlaylistUsageRecord,
+  PodcastEpisode,
+  PodcastEpisodeProgress,
+  PodcastLibraryResponse,
+  PodcastShowSummary,
   QueueActionResult,
   QueueNotice,
   RepeatMode,
@@ -183,6 +187,16 @@ import {
   VybeSettings,
   VybeUserProfile,
 } from '../types/music';
+import {
+  episodeToPlayableTrack,
+  fetchPodcastLibraryApi,
+  followPodcastApi,
+  postPodcastHeartbeatApi,
+  saveEpisodeProgressApi,
+  savePodcastEpisodeApi,
+  unfollowPodcastApi,
+  unsavePodcastEpisodeApi,
+} from '../services/podcastProvider';
 
 const STORAGE_KEYS = {
   settings: 'vybe_settings_v1',
@@ -369,6 +383,11 @@ const DEFAULT_SETTINGS: VybeSettings = {
   vyboSfxVolume: 0.45,
   vyboTutorialCompleted: false,
   vyboMicDeviceId: '',
+  vyboHandsFreeEnabled: false,
+  vyboHandsFreeConsentGranted: false,
+  vyboMicMuted: false,
+  vyboSilenceTimeoutMs: 1500,
+  podcastPlaybackSpeed: 1,
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -1132,6 +1151,28 @@ export function normalizeVybeSettings(
         typeof parsed.vyboMicDeviceId === 'string'
           ? parsed.vyboMicDeviceId.trim().slice(0, 256)
           : '',
+      vyboHandsFreeEnabled:
+        typeof parsed.vyboHandsFreeEnabled === 'boolean'
+          ? parsed.vyboHandsFreeEnabled
+          : false,
+      vyboHandsFreeConsentGranted:
+        typeof parsed.vyboHandsFreeConsentGranted === 'boolean'
+          ? parsed.vyboHandsFreeConsentGranted
+          : false,
+      vyboMicMuted:
+        typeof parsed.vyboMicMuted === 'boolean' ? parsed.vyboMicMuted : false,
+      vyboSilenceTimeoutMs:
+        typeof parsed.vyboSilenceTimeoutMs === 'number' &&
+        Number.isFinite(parsed.vyboSilenceTimeoutMs)
+          ? Math.round(Math.max(800, Math.min(3000, parsed.vyboSilenceTimeoutMs)))
+          : 1500,
+      podcastPlaybackSpeed:
+        typeof parsed.podcastPlaybackSpeed === 'number' &&
+        Number.isFinite(parsed.podcastPlaybackSpeed)
+          ? Number(
+              Math.max(0.75, Math.min(2, parsed.podcastPlaybackSpeed)).toFixed(2)
+            )
+          : 1,
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };
@@ -1290,6 +1331,8 @@ interface HistoryEntry {
   artistId: string | null;
   artistName: string | null;
   playlistId: string | null;
+  podcastId: string | null;
+  podcastFeedUrl: string | null;
 }
 
 export interface PlaylistContextRef {
@@ -1499,7 +1542,7 @@ interface VybeContextValue {
     duration: number;
     trackSeed: string;
     lastUpdatedPerfMs: number;
-    sourceType: 'spotify' | 'local' | 'none';
+    sourceType: 'spotify' | 'local' | 'podcast' | 'none';
   };
   subscribePlaybackTiming: (listener: () => void) => () => void;
   audioAnalyserAvailable: boolean;
@@ -1614,12 +1657,38 @@ interface VybeContextValue {
     toIndex: number
   ) => void;
 
+  // Podcasts Library & Playback
+  podcastLibrary: PodcastLibraryResponse;
+  podcastLibraryLoading: boolean;
+  refreshPodcastLibrary: () => Promise<PodcastLibraryResponse | null>;
+  followPodcastShow: (podcast: PodcastShowSummary) => Promise<boolean>;
+  unfollowPodcastShow: (podcastId: string) => Promise<boolean>;
+  isPodcastFollowed: (podcastId: string) => boolean;
+  savePodcastEpisodeAction: (
+    episode: PodcastEpisode,
+    podcast?: PodcastShowSummary | null
+  ) => Promise<boolean>;
+  unsavePodcastEpisodeAction: (episodeId: string) => Promise<boolean>;
+  isEpisodeSaved: (episodeId: string) => boolean;
+  getEpisodeProgress: (episodeId: string) => PodcastEpisodeProgress | null;
+  playPodcastEpisode: (
+    episode: PodcastEpisode,
+    queueEpisodes?: PodcastEpisode[],
+    resumeFromSaved?: boolean
+  ) => Promise<void>;
+  skipForwardSec: (sec?: number) => void;
+  skipBackwardSec: (sec?: number) => void;
+  podcastPlaybackSpeed: number;
+  setPodcastPlaybackSpeed: (speed: number) => void;
+
   // Navigation
   activeView: AppView;
   selectedAlbumId: string | null;
   selectedArtistId: string | null;
   selectedArtistName: string | null;
   selectedPlaylistId: string | null;
+  selectedPodcastId: string | null;
+  selectedPodcastFeedUrl: string | null;
   libraryTab: LibraryTabId;
   setLibraryTab: (tab: LibraryTabId) => void;
   searchQuery: string;
@@ -1633,6 +1702,8 @@ interface VybeContextValue {
       artistId?: string;
       artistName?: string;
       playlistId?: string;
+      podcastId?: string;
+      podcastFeedUrl?: string;
       libraryTab?: LibraryTabId;
     }
   ) => void;
@@ -2213,7 +2284,43 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [selectedPlaylistId, setSelectedPlaylistId] = useState<string | null>(
     null
   );
+  const [selectedPodcastId, setSelectedPodcastId] = useState<string | null>(
+    null
+  );
+  const [selectedPodcastFeedUrl, setSelectedPodcastFeedUrl] = useState<
+    string | null
+  >(null);
   const [libraryTab, setLibraryTab] = useState<LibraryTabId>('favorites');
+  const [podcastLibrary, setPodcastLibrary] = useState<PodcastLibraryResponse>({
+    subscriptions: [],
+    savedEpisodes: [],
+    continueListening: [],
+    history: [],
+  });
+  const [podcastLibraryLoading, setPodcastLibraryLoading] = useState(false);
+  const podcastLibraryRef = useRef(podcastLibrary);
+  podcastLibraryRef.current = podcastLibrary;
+  const podcastAudioRef = useRef<HTMLAudioElement | null>(null);
+  const loadedPodcastTrackIdRef = useRef<string | null>(null);
+  const shouldAutoPlayPodcastRef = useRef(false);
+  const restoredEpisodeResumeSecRef = useRef<number | null>(null);
+  const lastSavedPodcastProgressAtRef = useRef<number>(0);
+  const refreshPodcastLibraryRef = useRef<(() => Promise<void>) | null>(null);
+  const [podcastPlaybackSpeed, setPodcastPlaybackSpeedState] = useState<number>(
+    () => {
+      try {
+        const stored = localStorage.getItem('vybe_podcast_speed');
+        const parsed = stored ? Number(stored) : 1;
+        return Number.isFinite(parsed) && parsed >= 0.75 && parsed <= 2
+          ? parsed
+          : 1;
+      } catch {
+        return 1;
+      }
+    }
+  );
+  const podcastPlaybackSpeedRef = useRef(podcastPlaybackSpeed);
+  podcastPlaybackSpeedRef.current = podcastPlaybackSpeed;
   const [searchQuery, setSearchQuery] = useState<string>('');
   const [history, setHistory] = useState<HistoryEntry[]>([]);
   const [activeMoodAtmosphere, setActiveMoodAtmosphere] =
@@ -3018,9 +3125,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (audioRef.current) {
       audioRef.current.pause();
     }
+    if (podcastAudioRef.current) {
+      podcastAudioRef.current.pause();
+      podcastAudioRef.current.src = '';
+    }
     setSpotifyModeSynced('none');
     loadedSpotifyTrackIdRef.current = null;
     loadedLocalTrackIdRef.current = null;
+    loadedPodcastTrackIdRef.current = null;
+    shouldAutoPlayPodcastRef.current = false;
+    restoredEpisodeResumeSecRef.current = null;
+    setSelectedPodcastId(null);
+    setSelectedPodcastFeedUrl(null);
+    setPodcastLibrary({
+      subscriptions: [],
+      savedEpisodes: [],
+      continueListening: [],
+      history: [],
+      progressMap: {},
+    });
     liveRegisteredTracksRef.current.clear();
     queueRef.current = [];
     queueIndexRef.current = -1;
@@ -3916,6 +4039,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setAccountHydrationError(null);
       setAccountSaveStatus('saved');
       setUser(nextUser);
+      void refreshPodcastLibraryRef.current?.();
       await refreshSpotifyStatus();
     },
     [
@@ -4905,7 +5029,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const verifiedSyncedTrackRef = useRef<string | null>(null);
 
   useEffect(() => {
-    if (!currentTrack) {
+    if (!currentTrack || currentTrack.sourceType === 'podcast' || currentTrack.mediaKind === 'podcast') {
       setLyricsState({
         status: 'idle',
         synced: false,
@@ -5014,6 +5138,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     previewAudio.muted = isMutedRef.current;
     previewAudioRef.current = previewAudio;
 
+    // Separate podcast HTML5 audio element WITHOUT crossOrigin="anonymous" or Web Audio createMediaElementSource
+    // so third-party RSS enclosures without CORS headers play cleanly across all browsers.
+    const podcastAudio = new Audio();
+    podcastAudio.preload = 'metadata';
+    podcastAudio.volume = initialGain;
+    podcastAudio.muted = isMutedRef.current;
+    podcastAudio.playbackRate = podcastPlaybackSpeedRef.current;
+    podcastAudioRef.current = podcastAudio;
+
     return () => {
       audio.pause();
       audio.src = '';
@@ -5021,6 +5154,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       previewAudio.pause();
       previewAudio.src = '';
       previewAudioRef.current = null;
+      podcastAudio.pause();
+      podcastAudio.src = '';
+      podcastAudioRef.current = null;
       if (audioCtxRef.current) {
         audioCtxRef.current.close().catch(() => {});
         audioCtxRef.current = null;
@@ -5325,7 +5461,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     duration: number;
     trackSeed: string;
     lastUpdatedPerfMs: number;
-    sourceType: 'spotify' | 'local' | 'none';
+    sourceType: 'spotify' | 'local' | 'podcast' | 'none';
   }>({
     isPlaying: false,
     currentTime: 0,
@@ -5521,6 +5657,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         '0'
       )}-${String(dt.getDate()).padStart(2, '0')}`;
       const nonce = `${now.toString(36)}-${Math.random().toString(36).slice(2, 10)}`;
+
+      if (track.sourceType === 'podcast' || track.mediaKind === 'podcast') {
+        void postPodcastHeartbeatApi({
+          sessionNonce: nonce,
+          podcastId: track.podcastId || track.albumId || '',
+          podcastTitle: track.podcastTitle || track.albumTitle || track.artistName,
+          publisher: track.artistName,
+          podcastArtwork: track.artwork || '',
+          episodeId: track.episodeId || track.id,
+          episodeTitle: track.title,
+          episodeArtwork: track.artwork || '',
+          listenedMs,
+          episodeDurationMs: Math.max(0, Math.round((track.duration || 0) * 1000)),
+          startedAt,
+          endedAt: now,
+          dayKey,
+          hourOfDay: dt.getHours(),
+          isNewPlay,
+        })
+          .then(() => {
+            window.dispatchEvent(
+              new CustomEvent('vybe:replay-updated', {
+                detail: { trackId: track.id, listenedMs, endedAt: now, mediaKind: 'podcast' },
+              })
+            );
+          })
+          .catch(() => {});
+        return;
+      }
 
       const rawGenre = (track.genre || '').trim().toLowerCase();
       const cleanGenres =
@@ -6931,17 +7096,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [clearSdkNearEndTimer, ensureSpotifySdkController, refreshSpotifyCompatibility]
   );
 
-  // Switch cleanly between Spotify SDK / preview and explicit local audio/video files
+  // Switch cleanly between Spotify SDK / preview, explicit local files, and podcast episodes
   const prevSourceSwitchIdRef = useRef<string | null>(null);
   useEffect(() => {
     const audio = audioRef.current;
     const previewAudio = previewAudioRef.current;
+    const podcastAudio = podcastAudioRef.current;
     const videoEl = localVideoElRef.current;
     if (!audio) return;
 
     if (!currentTrack) {
       if (!audio.paused) audio.pause();
       if (previewAudio && !previewAudio.paused) previewAudio.pause();
+      if (podcastAudio && !podcastAudio.paused) podcastAudio.pause();
       if (videoEl && !videoEl.paused) videoEl.pause();
       if (spotifyActiveModeRef.current === 'sdk') {
         void spotifySdkRef.current?.pause();
@@ -6949,6 +7116,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSpotifyModeSynced('none');
       loadedSpotifyTrackIdRef.current = null;
       loadedLocalTrackIdRef.current = null;
+      loadedPodcastTrackIdRef.current = null;
       prevSourceSwitchIdRef.current = null;
       setIsPlaying(false);
       setCurrentTime(0);
@@ -6971,10 +7139,72 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSpotifyRemoteQueue([]);
     }
 
+    if (currentTrack.sourceType !== 'podcast') {
+      loadedPodcastTrackIdRef.current = null;
+      if (podcastAudio && !podcastAudio.paused) {
+        podcastAudio.pause();
+      }
+    }
+
     const pendingResumeSec =
       restoredResumeSeekRef.current?.trackId === currentTrack.id
         ? restoredResumeSeekRef.current.positionSec
         : 0;
+
+    if (currentTrack.sourceType === 'podcast') {
+      if (!audio.paused) audio.pause();
+      if (videoEl && !videoEl.paused) videoEl.pause();
+      loadedLocalTrackIdRef.current = null;
+
+      if (podcastAudio && loadedPodcastTrackIdRef.current !== currentTrack.id) {
+        const url = currentTrack.audioUrl || null;
+        const epResume =
+          restoredEpisodeResumeSecRef.current?.trackId === currentTrack.id
+            ? restoredEpisodeResumeSecRef.current.positionSec
+            : pendingResumeSec;
+        setCurrentTime(epResume);
+        setDuration(currentTrack.duration || 0);
+
+        if (url && currentTrack.isPlayable !== false) {
+          loadedPodcastTrackIdRef.current = currentTrack.id;
+          podcastAudio.src = url;
+          podcastAudio.playbackRate = podcastPlaybackSpeedRef.current;
+          podcastAudio.load();
+          if (shouldAutoPlayPodcastRef.current) {
+            podcastAudio
+              .play()
+              .then(() => {
+                setIsPlaying(true);
+                markPlaybackOutcomeStarted(currentTrack.id);
+              })
+              .catch((err) => {
+                setIsPlaying(false);
+                if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                  setAutoplayBlocked(true);
+                  setPlaybackError(
+                    translate(languageRef.current, 'sync.autoplayBlocked')
+                  );
+                } else {
+                  setPlaybackError(
+                    translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+                      title: currentTrack.title,
+                    })
+                  );
+                }
+              });
+          }
+        } else {
+          loadedPodcastTrackIdRef.current = null;
+          setIsPlaying(false);
+          setPlaybackError(
+            translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+              title: currentTrack.title,
+            })
+          );
+        }
+      }
+      return;
+    }
 
     if (currentTrack.sourceType === 'spotify') {
       if (!audio.paused) audio.pause();
@@ -7079,7 +7309,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const prevEffectiveSettingsVolRef = useRef<number>(effectiveSettings.volume);
 
-  // Sync perceptual volume & mute to audio, Spotify preview/SDK, Spotify Connect, and local HTML5 video
+  // Sync perceptual volume & mute to audio, Spotify preview/SDK, Spotify Connect, local HTML5 video, and podcast audio
   useEffect(() => {
     const safeLinearVol = clampVolume01(effectiveSettings.volume);
     const prevLinearVol = clampVolume01(prevEffectiveSettingsVolRef.current);
@@ -7099,6 +7329,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (previewAudio) {
       previewAudio.volume = perceptualGain;
       previewAudio.muted = isMuted || effectiveLinearVol === 0;
+    }
+    const podcastAudio = podcastAudioRef.current;
+    if (podcastAudio) {
+      podcastAudio.volume = perceptualGain;
+      podcastAudio.muted = isMuted || effectiveLinearVol === 0;
     }
     const videoEl = localVideoElRef.current;
     if (videoEl) {
@@ -7206,6 +7441,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (target.sourceType === 'podcast') {
+        loadedPodcastTrackIdRef.current = null;
+        shouldAutoPlayPodcastRef.current = true;
+        if (target.id === active?.id && podcastAudioRef.current) {
+          podcastAudioRef.current.currentTime = 0;
+          podcastAudioRef.current.playbackRate = podcastPlaybackSpeedRef.current;
+          podcastAudioRef.current
+            .play()
+            .then(() => setIsPlaying(true))
+            .catch(() => setIsPlaying(false));
+          return;
+        }
+        setCurrentTrackId(target.id);
+        return;
+      }
+
       loadedLocalTrackIdRef.current = null;
       shouldAutoPlayLocalRef.current = true;
       if (target.id === active?.id) {
@@ -7277,6 +7528,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (mediaEl) {
           mediaEl.pause();
           mediaEl.currentTime = 0;
+        }
+      } else if (active?.sourceType === 'podcast') {
+        if (podcastAudioRef.current) {
+          podcastAudioRef.current.pause();
+          podcastAudioRef.current.currentTime = 0;
         }
       } else if (active?.sourceType === 'spotify') {
         if (spotifyActiveModeRef.current === 'sdk') {
@@ -7552,6 +7808,281 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, [currentTrack?.sourceType]);
 
+  // Podcast Library & Episode Progress Persistence Helpers
+  const refreshPodcastLibrary = useCallback(async (): Promise<PodcastLibraryResponse | null> => {
+    if (!userRef.current) return null;
+    setPodcastLibraryLoading(true);
+    try {
+      const data = await fetchPodcastLibraryApi();
+      setPodcastLibrary(data);
+      return data;
+    } catch {
+      return null;
+    } finally {
+      setPodcastLibraryLoading(false);
+    }
+  }, []);
+  refreshPodcastLibraryRef.current = refreshPodcastLibrary;
+
+  const persistCurrentPodcastProgress = useCallback(
+    (forceCompleted = false) => {
+      const active = currentTrackRef.current;
+      const podAudio = podcastAudioRef.current;
+      if (!active || active.sourceType !== 'podcast' || !userRef.current) return;
+      const episodeId = active.episodeId || active.id;
+      const pos = podAudio ? podAudio.currentTime : playbackTimeRef.current;
+      const dur =
+        podAudio && Number.isFinite(podAudio.duration) && podAudio.duration > 0
+          ? podAudio.duration
+          : active.duration || 0;
+      const isFinished = forceCompleted || (dur > 15 && pos >= dur - 8);
+      const posSec = Math.max(0, Math.round(isFinished && dur > 0 ? dur : pos));
+      const durSec = Math.max(0, Math.round(dur));
+      const now = Date.now();
+      lastSavedPodcastProgressAtRef.current = now;
+
+      setPodcastLibrary((prev) => ({
+        ...prev,
+        progressMap: {
+          ...prev.progressMap,
+          [episodeId]: {
+            episodeId,
+            podcastId: active.podcastId || active.albumId || '',
+            podcastTitle: active.podcastTitle || active.albumTitle || active.artistName,
+            episodeTitle: active.title,
+            artwork: active.artwork || '',
+            audioUrl: active.audioUrl || '',
+            positionSec: posSec,
+            durationSec: durSec,
+            completed: isFinished,
+            updatedAt: now,
+          },
+        },
+      }));
+
+      void saveEpisodeProgressApi({
+        episodeId,
+        podcastId: active.podcastId || active.albumId || '',
+        podcastTitle: active.podcastTitle || active.albumTitle || active.artistName,
+        episodeTitle: active.title,
+        artwork: active.artwork || '',
+        audioUrl: active.audioUrl || '',
+        positionSec: posSec,
+        durationSec: durSec,
+        completed: isFinished,
+      })
+        .then(() => {
+          if (forceCompleted) {
+            void refreshPodcastLibraryRef.current?.();
+          }
+        })
+        .catch(() => {});
+    },
+    []
+  );
+
+  // Sync playbackRate onto podcastAudio
+  useEffect(() => {
+    if (podcastAudioRef.current) {
+      podcastAudioRef.current.playbackRate = podcastPlaybackSpeed;
+    }
+  }, [podcastPlaybackSpeed]);
+
+  // Bind HTML5 podcast audio events
+  useEffect(() => {
+    const podAudio = podcastAudioRef.current;
+    if (!podAudio) return;
+
+    const onTimeUpdate = () => {
+      if (currentTrackRef.current?.sourceType !== 'podcast') return;
+      setCurrentTime(podAudio.currentTime);
+      const now = Date.now();
+      if (now - lastSavedPodcastProgressAtRef.current >= 10_000) {
+        persistCurrentPodcastProgress(false);
+      }
+    };
+    const onLoadedMetadata = () => {
+      const active = currentTrackRef.current;
+      if (active?.sourceType !== 'podcast') return;
+      podAudio.playbackRate = podcastPlaybackSpeedRef.current;
+      if (Number.isFinite(podAudio.duration) && podAudio.duration > 0) {
+        setDuration(podAudio.duration);
+        bumpMediaSessionSync();
+      }
+      const pendingEpSeek =
+        restoredEpisodeResumeSecRef.current?.trackId === active.id
+          ? restoredEpisodeResumeSecRef.current.positionSec
+          : restoredResumeSeekRef.current?.trackId === active.id
+            ? restoredResumeSeekRef.current.positionSec
+            : 0;
+      if (pendingEpSeek > 1) {
+        const dur =
+          Number.isFinite(podAudio.duration) && podAudio.duration > 0
+            ? podAudio.duration
+            : active.duration || 0;
+        const clampedPos =
+          dur > 5 ? Math.min(pendingEpSeek, Math.max(0, dur - 2)) : pendingEpSeek;
+        restoredEpisodeResumeSecRef.current = null;
+        restoredResumeSeekRef.current = null;
+        podAudio.currentTime = clampedPos;
+        persistedPlaybackPosRef.current = clampedPos;
+        setCurrentTime(clampedPos);
+      }
+    };
+    const onEnded = () => {
+      if (currentTrackRef.current?.sourceType !== 'podcast') return;
+      persistCurrentPodcastProgress(true);
+      if (repeatRef.current === 'one') {
+        podAudio.currentTime = 0;
+        podAudio
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
+      } else {
+        nextTrackFnRef.current();
+      }
+    };
+    const onPlay = () => {
+      if (currentTrackRef.current?.sourceType === 'podcast') {
+        podAudio.playbackRate = podcastPlaybackSpeedRef.current;
+        setIsPlaying(true);
+        bumpMediaSessionSync();
+      }
+    };
+    const onPause = () => {
+      if (currentTrackRef.current?.sourceType === 'podcast') {
+        setIsPlaying(false);
+        persistCurrentPodcastProgress(false);
+      }
+    };
+    const onError = () => {
+      const active = currentTrackRef.current;
+      if (!active || active.sourceType !== 'podcast') return;
+      loadedPodcastTrackIdRef.current = null;
+      shouldAutoPlayPodcastRef.current = false;
+      setIsPlaying(false);
+      setPlaybackError(
+        translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+          title: active.title,
+        })
+      );
+    };
+    const onPageHide = () => {
+      if (currentTrackRef.current?.sourceType === 'podcast') {
+        persistCurrentPodcastProgress(false);
+      }
+    };
+
+    podAudio.addEventListener('timeupdate', onTimeUpdate);
+    podAudio.addEventListener('loadedmetadata', onLoadedMetadata);
+    podAudio.addEventListener('ended', onEnded);
+    podAudio.addEventListener('play', onPlay);
+    podAudio.addEventListener('pause', onPause);
+    podAudio.addEventListener('error', onError);
+    window.addEventListener('pagehide', onPageHide);
+
+    return () => {
+      podAudio.removeEventListener('timeupdate', onTimeUpdate);
+      podAudio.removeEventListener('loadedmetadata', onLoadedMetadata);
+      podAudio.removeEventListener('ended', onEnded);
+      podAudio.removeEventListener('play', onPlay);
+      podAudio.removeEventListener('pause', onPause);
+      podAudio.removeEventListener('error', onError);
+      window.removeEventListener('pagehide', onPageHide);
+    };
+  }, [bumpMediaSessionSync, persistCurrentPodcastProgress]);
+
+  const followPodcastShow = useCallback(
+    async (podcast: PodcastShowSummary): Promise<boolean> => {
+      if (!userRef.current) return false;
+      try {
+        await followPodcastApi(podcast);
+        await refreshPodcastLibrary();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [refreshPodcastLibrary]
+  );
+
+  const unfollowPodcastShow = useCallback(
+    async (podcastId: string): Promise<boolean> => {
+      if (!userRef.current) return false;
+      try {
+        await unfollowPodcastApi(podcastId);
+        await refreshPodcastLibrary();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [refreshPodcastLibrary]
+  );
+
+  const isPodcastFollowed = useCallback(
+    (podcastId: string): boolean => {
+      if (!podcastId) return false;
+      return podcastLibrary.subscriptions.some((s) => s.podcastId === podcastId);
+    },
+    [podcastLibrary.subscriptions]
+  );
+
+  const savePodcastEpisodeAction = useCallback(
+    async (
+      episode: PodcastEpisode,
+      podcast?: PodcastShowSummary | null
+    ): Promise<boolean> => {
+      if (!userRef.current) return false;
+      try {
+        await savePodcastEpisodeApi(episode, podcast);
+        await refreshPodcastLibrary();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [refreshPodcastLibrary]
+  );
+
+  const unsavePodcastEpisodeAction = useCallback(
+    async (episodeId: string): Promise<boolean> => {
+      if (!userRef.current) return false;
+      try {
+        await unsavePodcastEpisodeApi(episodeId);
+        await refreshPodcastLibrary();
+        return true;
+      } catch {
+        return false;
+      }
+    },
+    [refreshPodcastLibrary]
+  );
+
+  const isEpisodeSaved = useCallback(
+    (episodeId: string): boolean => {
+      if (!episodeId) return false;
+      return podcastLibrary.savedEpisodes.some((s) => s.episodeId === episodeId);
+    },
+    [podcastLibrary.savedEpisodes]
+  );
+
+  const getEpisodeProgress = useCallback(
+    (episodeId: string): PodcastEpisodeProgress | null => {
+      if (!episodeId) return null;
+      return podcastLibrary.progressMap[episodeId] ?? null;
+    },
+    [podcastLibrary.progressMap]
+  );
+
+  const setPodcastPlaybackSpeed = useCallback((speed: number) => {
+    const clamped = Number(Math.max(0.75, Math.min(2, speed)).toFixed(2));
+    if (podcastAudioRef.current) {
+      podcastAudioRef.current.playbackRate = clamped;
+    }
+    setSettings((prev) => ({ ...prev, podcastPlaybackSpeed: clamped }));
+  }, []);
+
   const togglePlay = useCallback(() => {
     if (!currentTrack) return;
     setPlaybackError(null);
@@ -7659,6 +8190,56 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       };
       loadedSpotifyTrackIdRef.current = currentTrack.id;
       void startSpotifyPlayback(currentTrack);
+      return;
+    }
+
+    if (currentTrack.sourceType === 'podcast') {
+      const podAudio = podcastAudioRef.current;
+      if (!podAudio) return;
+      if (podAudio.paused) {
+        if (!currentTrack.audioUrl) {
+          setIsPlaying(false);
+          setPlaybackError(
+            translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+              title: currentTrack.title,
+            })
+          );
+          return;
+        }
+        playbackOutcomeRef.current = {
+          seq: ++playbackOutcomeSeqRef.current,
+          trackId: currentTrack.id,
+          status: 'pending',
+          errorMessage: null,
+        };
+        shouldAutoPlayPodcastRef.current = true;
+        podAudio.playbackRate = podcastPlaybackSpeedRef.current;
+        podAudio
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            markPlaybackOutcomeStarted(currentTrack.id);
+          })
+          .catch((err) => {
+            setIsPlaying(false);
+            if (err instanceof DOMException && err.name === 'NotAllowedError') {
+              setAutoplayBlocked(true);
+              setPlaybackError(
+                translate(languageRef.current, 'sync.autoplayBlocked')
+              );
+            } else {
+              setPlaybackError(
+                translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+                  title: currentTrack.title,
+                })
+              );
+            }
+          });
+      } else {
+        shouldAutoPlayPodcastRef.current = false;
+        podAudio.pause();
+        setIsPlaying(false);
+      }
       return;
     }
 
@@ -7809,6 +8390,40 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (active.sourceType === 'podcast') {
+      const podAudio = podcastAudioRef.current;
+      if (!podAudio) return;
+      shouldAutoPlayPodcastRef.current = true;
+      podAudio.playbackRate = podcastPlaybackSpeedRef.current;
+      if (podAudio.paused) {
+        podAudio
+          .play()
+          .then(() => {
+            setIsPlaying(true);
+            markPlaybackOutcomeStarted(active.id);
+          })
+          .catch((err) => {
+            setIsPlaying(false);
+            if (err instanceof DOMException && err.name === 'NotAllowedError') {
+              setAutoplayBlocked(true);
+              setPlaybackError(
+                translate(languageRef.current, 'sync.autoplayBlocked')
+              );
+            } else {
+              setPlaybackError(
+                translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+                  title: active.title,
+                })
+              );
+            }
+          });
+      } else {
+        setIsPlaying(true);
+        markPlaybackOutcomeStarted(active.id);
+      }
+      return;
+    }
+
     if (!active.videoUrl && !active.audioUrl) {
       setIsPlaying(false);
       setPlaybackError(
@@ -7901,6 +8516,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    if (active.sourceType === 'podcast') {
+      shouldAutoPlayPodcastRef.current = false;
+      if (podcastAudioRef.current && !podcastAudioRef.current.paused) {
+        podcastAudioRef.current.pause();
+      }
+      setIsPlaying(false);
+      return;
+    }
+
     const mediaEl: HTMLMediaElement | null = active.videoUrl
       ? localVideoElRef.current
       : audioRef.current;
@@ -7916,6 +8540,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     const active = currentTrackRef.current;
     shouldAutoPlaySpotifyRef.current = false;
     shouldAutoPlayLocalRef.current = false;
+    shouldAutoPlayPodcastRef.current = false;
     clearSdkNearEndTimer();
     if (spotifyActiveModeRef.current === 'sdk') {
       void spotifySdkRef.current?.pause();
@@ -7925,6 +8550,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
     if (audioRef.current && !audioRef.current.paused) {
       audioRef.current.pause();
+    }
+    if (podcastAudioRef.current && !podcastAudioRef.current.paused) {
+      podcastAudioRef.current.pause();
     }
     if (localVideoElRef.current && !localVideoElRef.current.paused) {
       localVideoElRef.current.pause();
@@ -8680,6 +9308,56 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      if (target.sourceType === 'podcast') {
+        if (!target.audioUrl || target.isPlayable === false) {
+          setCurrentTrackId(trackId);
+          setIsPlaying(false);
+          setPlaybackError(
+            translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+              title: target.title,
+            })
+          );
+          return;
+        }
+        const podAudio = podcastAudioRef.current;
+        if (trackId === currentTrack?.id && podAudio) {
+          const epResume =
+            restoredEpisodeResumeSecRef.current?.trackId === target.id
+              ? restoredEpisodeResumeSecRef.current.positionSec
+              : 0;
+          restoredEpisodeResumeSecRef.current = null;
+          podAudio.currentTime = epResume;
+          podAudio.playbackRate = podcastPlaybackSpeedRef.current;
+          shouldAutoPlayPodcastRef.current = true;
+          podAudio
+            .play()
+            .then(() => {
+              setIsPlaying(true);
+              markPlaybackOutcomeStarted(target.id);
+            })
+            .catch((err) => {
+              setIsPlaying(false);
+              if (err instanceof DOMException && err.name === 'NotAllowedError') {
+                setAutoplayBlocked(true);
+                setPlaybackError(
+                  translate(languageRef.current, 'sync.autoplayBlocked')
+                );
+              } else {
+                setPlaybackError(
+                  translate(languageRef.current, 'podcast.errEpisodeUnavailable', {
+                    title: target.title,
+                  })
+                );
+              }
+            });
+          return;
+        }
+        loadedPodcastTrackIdRef.current = null;
+        shouldAutoPlayPodcastRef.current = true;
+        setCurrentTrackId(trackId);
+        return;
+      }
+
       if (
         target.sourceType === 'local' &&
         (target.isPlayable === false ||
@@ -8932,6 +9610,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         } else if (previewAudioRef.current) {
           previewAudioRef.current.currentTime = 0;
         }
+      } else if (active.sourceType === 'podcast') {
+        if (podcastAudioRef.current) podcastAudioRef.current.currentTime = 0;
       } else {
         const mediaEl: HTMLMediaElement | null = active.videoUrl
           ? localVideoElRef.current
@@ -9024,6 +9704,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           setCurrentTrackId(prevId);
           return;
         }
+        if (prevHistTarget.sourceType === 'podcast') {
+          loadedPodcastTrackIdRef.current = null;
+          shouldAutoPlayPodcastRef.current = true;
+          setCurrentTrackId(prevId);
+          return;
+        }
         loadedLocalTrackIdRef.current = null;
         shouldAutoPlayLocalRef.current = true;
         setCurrentTrackId(prevId);
@@ -9078,6 +9764,21 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         loadedSpotifyTrackIdRef.current = prevTarget.id;
         shouldAutoPlaySpotifyRef.current = false;
         void startSpotifyPlayback(prevTarget);
+        return;
+      }
+      setCurrentTrackId(prevId);
+      return;
+    }
+
+    if (prevTarget.sourceType === 'podcast') {
+      loadedPodcastTrackIdRef.current = null;
+      shouldAutoPlayPodcastRef.current = true;
+      if (prevId === active.id && podcastAudioRef.current) {
+        podcastAudioRef.current.currentTime = 0;
+        podcastAudioRef.current
+          .play()
+          .then(() => setIsPlaying(true))
+          .catch(() => setIsPlaying(false));
         return;
       }
       setCurrentTrackId(prevId);
@@ -9145,6 +9846,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         } else if (previewAudioRef.current) {
           previewAudioRef.current.currentTime = clamped;
         }
+      } else if (currentTrack.sourceType === 'podcast') {
+        restoredResumeSeekRef.current = null;
+        if (podcastAudioRef.current) {
+          podcastAudioRef.current.currentTime = clamped;
+        }
+        persistCurrentPodcastProgress(false);
       } else {
         restoredResumeSeekRef.current = null;
         const mediaEl: HTMLMediaElement | null = currentTrack.videoUrl
@@ -9155,7 +9862,65 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setQueuePositionCommitTick((t) => t + 1);
       emitWsPlaybackUpdate('seek', isPlayingRef.current);
     },
-    [clearSdkNearEndTimer, currentTrack, duration, emitWsPlaybackUpdate]
+    [clearSdkNearEndTimer, currentTrack, duration, emitWsPlaybackUpdate, persistCurrentPodcastProgress]
+  );
+
+  const playPodcastEpisode = useCallback(
+    async (
+      episode: PodcastEpisode,
+      queueEpisodes?: PodcastEpisode[],
+      resumeFromSaved = true
+    ) => {
+      const targetTrack = episodeToPlayableTrack(episode);
+      const list =
+        queueEpisodes && queueEpisodes.length > 0
+          ? queueEpisodes.map(episodeToPlayableTrack)
+          : [targetTrack];
+      registerTracks(list, true);
+
+      const savedProg =
+        podcastLibraryRef.current.progressMap[episode.id] ?? null;
+      const resumeSec =
+        resumeFromSaved &&
+        savedProg &&
+        !savedProg.completed &&
+        savedProg.positionSec > 5
+          ? savedProg.positionSec
+          : 0;
+      restoredEpisodeResumeSecRef.current =
+        resumeSec > 0
+          ? { trackId: targetTrack.id, positionSec: resumeSec }
+          : null;
+
+      const idx = Math.max(
+        0,
+        list.findIndex((t) => t.id === targetTrack.id)
+      );
+      playTrack(
+        targetTrack.id,
+        list.map((t) => t.id),
+        targetTrack,
+        idx,
+        episode.podcastTitle || episode.publisher || 'Podcast'
+      );
+    },
+    [playTrack, registerTracks]
+  );
+
+  const skipForwardSec = useCallback(
+    (sec = 30) => {
+      const cur = playbackTimeRef.current;
+      seek(cur + sec);
+    },
+    [seek]
+  );
+
+  const skipBackwardSec = useCallback(
+    (sec = 15) => {
+      const cur = playbackTimeRef.current;
+      seek(Math.max(0, cur - sec));
+    },
+    [seek]
   );
 
   const toggleShuffle = useCallback(() => setShuffle((s) => !s), []);
@@ -10019,6 +10784,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         artistId?: string;
         artistName?: string;
         playlistId?: string;
+        podcastId?: string;
+        podcastFeedUrl?: string;
         libraryTab?: LibraryTabId;
       }
     ) => {
@@ -10030,6 +10797,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           artistId: selectedArtistId,
           artistName: selectedArtistName,
           playlistId: selectedPlaylistId,
+          podcastId: selectedPodcastId,
+          podcastFeedUrl: selectedPodcastFeedUrl,
         },
       ]);
       setActiveView(view);
@@ -10037,6 +10806,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedArtistId(params?.artistId ?? null);
       setSelectedArtistName(params?.artistName ?? null);
       setSelectedPlaylistId(params?.playlistId ?? null);
+      setSelectedPodcastId(params?.podcastId ?? null);
+      setSelectedPodcastFeedUrl(params?.podcastFeedUrl ?? null);
       if (view === 'library' && params?.libraryTab) {
         setLibraryTab(params.libraryTab);
       }
@@ -10061,6 +10832,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       selectedArtistId,
       selectedArtistName,
       selectedPlaylistId,
+      selectedPodcastId,
+      selectedPodcastFeedUrl,
       settings.visualMode,
     ]
   );
@@ -10076,6 +10849,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         artistId?: string;
         artistName?: string;
         playlistId?: string;
+        podcastId?: string;
+        podcastFeedUrl?: string;
         libraryTab?: LibraryTabId;
       }
     ) => {
@@ -10101,6 +10876,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setSelectedArtistId(null);
         setSelectedArtistName(null);
         setSelectedPlaylistId(null);
+        setSelectedPodcastId(null);
+        setSelectedPodcastFeedUrl(null);
         return prev;
       }
       const last = prev[prev.length - 1];
@@ -10109,6 +10886,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedArtistId(last.artistId);
       setSelectedArtistName(last.artistName);
       setSelectedPlaylistId(last.playlistId);
+      setSelectedPodcastId(last.podcastId ?? null);
+      setSelectedPodcastFeedUrl(last.podcastFeedUrl ?? null);
       return prev.slice(0, -1);
     });
     setAutoHidden(false);
@@ -12719,7 +13498,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const mediaPlaybackMode: PlaybackSourceMode = currentTrack
-    ? currentTrack.sourceType === 'local'
+    ? currentTrack.sourceType === 'local' || currentTrack.sourceType === 'podcast'
       ? 'local'
       : spotifyActiveModeState
     : 'none';
@@ -13023,11 +13802,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     addTracksToPlaylist,
     removeTrackFromPlaylist,
     movePlaylistTrack,
+    podcastLibrary,
+    podcastLibraryLoading,
+    refreshPodcastLibrary,
+    followPodcastShow,
+    unfollowPodcastShow,
+    isPodcastFollowed,
+    savePodcastEpisodeAction,
+    unsavePodcastEpisodeAction,
+    isEpisodeSaved,
+    getEpisodeProgress,
+    playPodcastEpisode,
+    skipForwardSec,
+    skipBackwardSec,
+    podcastPlaybackSpeed,
+    setPodcastPlaybackSpeed,
     activeView,
     selectedAlbumId,
     selectedArtistId,
     selectedArtistName,
     selectedPlaylistId,
+    selectedPodcastId,
+    selectedPodcastFeedUrl,
     libraryTab,
     setLibraryTab,
     searchQuery,

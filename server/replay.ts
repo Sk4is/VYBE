@@ -4,8 +4,10 @@ import type { Express, Request, Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
 import {
   db,
+  episodeProgress,
   formatSafeDbError,
   listeningEvents,
+  podcastListeningEvents,
   type DbListeningEventRow,
 } from './db.ts';
 import { getUserSpotifyConnection, parseJsonSafe } from './userData.ts';
@@ -29,9 +31,9 @@ const EXCLUDED_GENRES = new Set([
 // Lightweight per-user SSE subscribers for live Replay 2.0 updates
 const replaySubscribers = new Map<string, Set<Response>>();
 
-function notifyReplayListeners(
+export function notifyReplayListeners(
   userId: string,
-  payload: { listenedMs: number; trackId: string; endedAt: number }
+  payload: { listenedMs: number; trackId: string; endedAt: number; kind?: 'music' | 'podcast' }
 ): void {
   const subs = replaySubscribers.get(userId);
   if (!subs || subs.size === 0) return;
@@ -1153,6 +1155,127 @@ export async function buildReplaySummaryForUser(
     weekdayMs,
   });
 
+  // Aggregate separate podcast stats from podcast_listening_events & episode_progress
+  const [allPodcastEvents, userEpisodeProgressRows] = await Promise.all([
+    db
+      .select()
+      .from(podcastListeningEvents)
+      .where(eq(podcastListeningEvents.userId, userId))
+      .orderBy(asc(podcastListeningEvents.endedAt)),
+    db
+      .select()
+      .from(episodeProgress)
+      .where(eq(episodeProgress.userId, userId)),
+  ]);
+
+  const completedEpisodeSet = new Set<string>();
+  for (const epProg of userEpisodeProgressRows) {
+    if (Number(epProg.completed || 0) > 0) {
+      completedEpisodeSet.add(epProg.episodeId);
+    }
+  }
+
+  const rangedPodcastEvents = allPodcastEvents.filter(
+    (ev) => Number(ev.endedAt) >= rangeStartMs
+  );
+  let podcastTotalMs = 0;
+  let podcastPlays = 0;
+  let podcastWeeklyMs = 0;
+
+  const podcastAgg = new Map<
+    string,
+    {
+      podcastId: string;
+      podcastTitle: string;
+      publisher: string;
+      artwork: string;
+      listenedMs: number;
+      plays: number;
+      episodeIds: Set<string>;
+    }
+  >();
+
+  const episodeAgg = new Map<
+    string,
+    {
+      episodeId: string;
+      podcastId: string;
+      podcastTitle: string;
+      title: string;
+      artwork: string;
+      listenedMs: number;
+      plays: number;
+      completed: boolean;
+      lastPlayedAt: number;
+    }
+  >();
+
+  for (const ev of allPodcastEvents) {
+    if (Number(ev.endedAt) >= weekStartMs) {
+      podcastWeeklyMs += Math.max(0, Number(ev.listenedMs || 0));
+    }
+  }
+
+  for (const ev of rangedPodcastEvents) {
+    const ms = Math.max(0, Number(ev.listenedMs || 0));
+    const playInc = Number(ev.isNewPlay || 0) > 0 ? 1 : 0;
+    const endedAt = Number(ev.endedAt || 0);
+    podcastTotalMs += ms;
+    podcastPlays += playInc;
+
+    const pEntry = podcastAgg.get(ev.podcastId) || {
+      podcastId: ev.podcastId,
+      podcastTitle: ev.podcastTitle,
+      publisher: ev.publisher,
+      artwork: ev.artwork,
+      listenedMs: 0,
+      plays: 0,
+      episodeIds: new Set<string>(),
+    };
+    pEntry.listenedMs += ms;
+    pEntry.plays += playInc;
+    pEntry.episodeIds.add(ev.episodeId);
+    if (!pEntry.artwork && ev.artwork) pEntry.artwork = ev.artwork;
+    if (!pEntry.publisher && ev.publisher) pEntry.publisher = ev.publisher;
+    podcastAgg.set(ev.podcastId, pEntry);
+
+    const eEntry = episodeAgg.get(ev.episodeId) || {
+      episodeId: ev.episodeId,
+      podcastId: ev.podcastId,
+      podcastTitle: ev.podcastTitle,
+      title: ev.episodeTitle,
+      artwork: ev.artwork,
+      listenedMs: 0,
+      plays: 0,
+      completed: completedEpisodeSet.has(ev.episodeId),
+      lastPlayedAt: 0,
+    };
+    eEntry.listenedMs += ms;
+    eEntry.plays += playInc;
+    if (endedAt >= eEntry.lastPlayedAt) {
+      eEntry.lastPlayedAt = endedAt;
+      if (ev.artwork) eEntry.artwork = ev.artwork;
+    }
+    episodeAgg.set(ev.episodeId, eEntry);
+  }
+
+  const topPodcasts = Array.from(podcastAgg.values())
+    .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
+    .slice(0, 12)
+    .map((p) => ({
+      podcastId: p.podcastId,
+      podcastTitle: p.podcastTitle,
+      publisher: p.publisher,
+      artwork: p.artwork,
+      listenedMs: p.listenedMs,
+      plays: p.plays,
+      uniqueEpisodes: p.episodeIds.size,
+    }));
+
+  const topEpisodes = Array.from(episodeAgg.values())
+    .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
+    .slice(0, 12);
+
   return {
     range,
     activeScope,
@@ -1227,6 +1350,15 @@ export async function buildReplaySummaryForUser(
       tracksThisWeek: thisWeekRankAgg.tracks,
     },
     artistTopTracks: allTimeRankAgg.artistTopTracks,
+    podcastStats: {
+      totalListenedMs: podcastTotalMs,
+      weeklyListenedMs: podcastWeeklyMs,
+      totalPlays: podcastPlays,
+      completedEpisodes: completedEpisodeSet.size,
+      uniquePodcasts: podcastAgg.size,
+      topPodcasts,
+      topEpisodes,
+    },
   };
 }
 

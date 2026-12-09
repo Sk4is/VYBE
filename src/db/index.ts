@@ -833,6 +833,79 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
   `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_created" ON "local_tracks" ("user_id", "created_at")`,
   `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_sha" ON "local_tracks" ("user_id", "sha256")`,
 
+  `CREATE TABLE IF NOT EXISTS "followed_podcasts" (
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "podcast_id" text NOT NULL,
+    "feed_url" text NOT NULL,
+    "title" text NOT NULL,
+    "publisher" text DEFAULT '' NOT NULL,
+    "artwork" text DEFAULT '' NOT NULL,
+    "description" text DEFAULT '' NOT NULL,
+    "categories_json" text DEFAULT '[]' NOT NULL,
+    "language" text,
+    "episode_count" integer,
+    "followed_at" bigint NOT NULL,
+    PRIMARY KEY("user_id", "podcast_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_followed_podcasts_user_at" ON "followed_podcasts" ("user_id", "followed_at")`,
+
+  `CREATE TABLE IF NOT EXISTS "saved_episodes" (
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "episode_id" text NOT NULL,
+    "podcast_id" text NOT NULL,
+    "podcast_title" text NOT NULL,
+    "publisher" text DEFAULT '' NOT NULL,
+    "feed_url" text NOT NULL,
+    "title" text NOT NULL,
+    "description" text DEFAULT '' NOT NULL,
+    "artwork" text DEFAULT '' NOT NULL,
+    "enclosure_url" text NOT NULL,
+    "duration_sec" integer DEFAULT 0 NOT NULL,
+    "published_at" bigint,
+    "saved_at" bigint NOT NULL,
+    PRIMARY KEY("user_id", "episode_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_saved_episodes_user_at" ON "saved_episodes" ("user_id", "saved_at")`,
+
+  `CREATE TABLE IF NOT EXISTS "episode_progress" (
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "episode_id" text NOT NULL,
+    "podcast_id" text NOT NULL,
+    "podcast_title" text NOT NULL,
+    "episode_title" text NOT NULL,
+    "artwork" text DEFAULT '' NOT NULL,
+    "enclosure_url" text DEFAULT '' NOT NULL,
+    "feed_url" text DEFAULT '' NOT NULL,
+    "position_sec" integer DEFAULT 0 NOT NULL,
+    "duration_sec" integer DEFAULT 0 NOT NULL,
+    "completion_pct" integer DEFAULT 0 NOT NULL,
+    "completed" integer DEFAULT 0 NOT NULL,
+    "last_played_at" bigint NOT NULL,
+    PRIMARY KEY("user_id", "episode_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_episode_progress_user_last" ON "episode_progress" ("user_id", "last_played_at")`,
+
+  `CREATE TABLE IF NOT EXISTS "podcast_listening_events" (
+    "id" text PRIMARY KEY NOT NULL,
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "podcast_id" text NOT NULL,
+    "podcast_title" text NOT NULL,
+    "publisher" text DEFAULT '' NOT NULL,
+    "episode_id" text NOT NULL,
+    "episode_title" text NOT NULL,
+    "artwork" text DEFAULT '' NOT NULL,
+    "listened_ms" integer NOT NULL,
+    "episode_duration_ms" integer DEFAULT 0 NOT NULL,
+    "started_at" bigint NOT NULL,
+    "ended_at" bigint NOT NULL,
+    "day_key" text NOT NULL,
+    "hour_of_day" integer NOT NULL,
+    "session_nonce" text NOT NULL,
+    "is_new_play" integer DEFAULT 1 NOT NULL
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "idx_podcast_events_nonce" ON "podcast_listening_events" ("user_id", "session_nonce")`,
+  `CREATE INDEX IF NOT EXISTS "idx_podcast_events_user_ended" ON "podcast_listening_events" ("user_id", "ended_at")`,
+
   `CREATE TABLE IF NOT EXISTS "app_config" (
     "key" text PRIMARY KEY NOT NULL,
     "value" text NOT NULL,
@@ -1082,6 +1155,75 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
   )`,
   `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_created" ON "local_tracks" ("user_id", "created_at")`,
   `CREATE INDEX IF NOT EXISTS "idx_local_tracks_user_sha" ON "local_tracks" ("user_id", "sha256")`,
+  `CREATE TABLE IF NOT EXISTS "followed_podcasts" (
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "podcast_id" TEXT NOT NULL,
+    "feed_url" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "publisher" TEXT NOT NULL DEFAULT '',
+    "artwork" TEXT NOT NULL DEFAULT '',
+    "description" TEXT NOT NULL DEFAULT '',
+    "categories_json" TEXT NOT NULL DEFAULT '[]',
+    "language" TEXT,
+    "episode_count" INTEGER,
+    "followed_at" INTEGER NOT NULL,
+    PRIMARY KEY("user_id", "podcast_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_followed_podcasts_user_at" ON "followed_podcasts" ("user_id", "followed_at")`,
+  `CREATE TABLE IF NOT EXISTS "saved_episodes" (
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "episode_id" TEXT NOT NULL,
+    "podcast_id" TEXT NOT NULL,
+    "podcast_title" TEXT NOT NULL,
+    "publisher" TEXT NOT NULL DEFAULT '',
+    "feed_url" TEXT NOT NULL,
+    "title" TEXT NOT NULL,
+    "description" TEXT NOT NULL DEFAULT '',
+    "artwork" TEXT NOT NULL DEFAULT '',
+    "enclosure_url" TEXT NOT NULL,
+    "duration_sec" INTEGER NOT NULL DEFAULT 0,
+    "published_at" INTEGER,
+    "saved_at" INTEGER NOT NULL,
+    PRIMARY KEY("user_id", "episode_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_saved_episodes_user_at" ON "saved_episodes" ("user_id", "saved_at")`,
+  `CREATE TABLE IF NOT EXISTS "episode_progress" (
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "episode_id" TEXT NOT NULL,
+    "podcast_id" TEXT NOT NULL,
+    "podcast_title" TEXT NOT NULL,
+    "episode_title" TEXT NOT NULL,
+    "artwork" TEXT NOT NULL DEFAULT '',
+    "enclosure_url" TEXT NOT NULL DEFAULT '',
+    "feed_url" TEXT NOT NULL DEFAULT '',
+    "position_sec" INTEGER NOT NULL DEFAULT 0,
+    "duration_sec" INTEGER NOT NULL DEFAULT 0,
+    "completion_pct" INTEGER NOT NULL DEFAULT 0,
+    "completed" INTEGER NOT NULL DEFAULT 0,
+    "last_played_at" INTEGER NOT NULL,
+    PRIMARY KEY("user_id", "episode_id")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_episode_progress_user_last" ON "episode_progress" ("user_id", "last_played_at")`,
+  `CREATE TABLE IF NOT EXISTS "podcast_listening_events" (
+    "id" TEXT PRIMARY KEY NOT NULL,
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "podcast_id" TEXT NOT NULL,
+    "podcast_title" TEXT NOT NULL,
+    "publisher" TEXT NOT NULL DEFAULT '',
+    "episode_id" TEXT NOT NULL,
+    "episode_title" TEXT NOT NULL,
+    "artwork" TEXT NOT NULL DEFAULT '',
+    "listened_ms" INTEGER NOT NULL,
+    "episode_duration_ms" INTEGER NOT NULL DEFAULT 0,
+    "started_at" INTEGER NOT NULL,
+    "ended_at" INTEGER NOT NULL,
+    "day_key" TEXT NOT NULL,
+    "hour_of_day" INTEGER NOT NULL,
+    "session_nonce" TEXT NOT NULL,
+    "is_new_play" INTEGER NOT NULL DEFAULT 1
+  )`,
+  `CREATE UNIQUE INDEX IF NOT EXISTS "idx_podcast_events_nonce" ON "podcast_listening_events" ("user_id", "session_nonce")`,
+  `CREATE INDEX IF NOT EXISTS "idx_podcast_events_user_ended" ON "podcast_listening_events" ("user_id", "ended_at")`,
   `CREATE TABLE IF NOT EXISTS "app_config" (
     "key" TEXT PRIMARY KEY NOT NULL,
     "value" TEXT NOT NULL,
@@ -1129,14 +1271,16 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     `SELECT table_name, column_name
      FROM information_schema.columns
      WHERE table_schema = 'public'
-       AND table_name IN (
-         'users', 'user_sessions', 'user_state', 'user_avatars',
-         'password_resets', 'spotify_connections', 'spotify_pending_auth',
-         'google_pending_auth',
-         'playlist_usage', 'listening_events', 'mood_preferences',
-         'mood_feedback', 'rooms', 'room_members', 'room_queue',
-         'room_votes', 'room_activity', 'local_tracks', 'app_config'
-       )`
+         AND table_name IN (
+           'users', 'user_sessions', 'user_state', 'user_avatars',
+           'password_resets', 'spotify_connections', 'spotify_pending_auth',
+           'google_pending_auth',
+           'playlist_usage', 'listening_events', 'mood_preferences',
+           'mood_feedback', 'rooms', 'room_members', 'room_queue',
+           'room_votes', 'room_activity', 'local_tracks',
+           'followed_podcasts', 'saved_episodes', 'episode_progress',
+           'podcast_listening_events', 'app_config'
+         )`
   );
 
   const byTable = new Map<string, Set<string>>();
@@ -1168,6 +1312,10 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'room_votes',
     'room_activity',
     'local_tracks',
+    'followed_podcasts',
+    'saved_episodes',
+    'episode_progress',
+    'podcast_listening_events',
     'app_config',
   ];
 
@@ -1229,7 +1377,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     `SELECT table_name, column_name
      FROM information_schema.columns
      WHERE table_schema = 'public'
-       AND table_name IN ('users', 'user_sessions', 'user_state', 'rooms', 'room_queue', 'room_votes', 'local_tracks', 'room_activity')`
+       AND table_name IN ('users', 'user_sessions', 'user_state', 'rooms', 'room_queue', 'room_votes', 'local_tracks', 'room_activity', 'followed_podcasts', 'saved_episodes', 'episode_progress', 'podcast_listening_events')`
   );
   const recheckMap = new Map<string, Set<string>>();
   for (const r of recheck.rows) {
@@ -1275,6 +1423,18 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   }
   if (!recheckMap.has('room_activity')) {
     missing.push('room_activity');
+  }
+  if (!recheckMap.has('followed_podcasts')) {
+    missing.push('followed_podcasts');
+  }
+  if (!recheckMap.has('saved_episodes')) {
+    missing.push('saved_episodes');
+  }
+  if (!recheckMap.has('episode_progress')) {
+    missing.push('episode_progress');
+  }
+  if (!recheckMap.has('podcast_listening_events')) {
+    missing.push('podcast_listening_events');
   }
   if (missing.length > 0) {
     throw new Error(
@@ -1442,6 +1602,8 @@ export interface PostgresReadOnlyProbe {
 
 const EXPECTED_PUBLIC_TABLES = [
   'app_config',
+  'episode_progress',
+  'followed_podcasts',
   'google_pending_auth',
   'listening_events',
   'local_tracks',
@@ -1449,11 +1611,13 @@ const EXPECTED_PUBLIC_TABLES = [
   'mood_preferences',
   'password_resets',
   'playlist_usage',
+  'podcast_listening_events',
   'room_activity',
   'room_members',
   'room_queue',
   'room_votes',
   'rooms',
+  'saved_episodes',
   'spotify_connections',
   'spotify_pending_auth',
   'user_avatars',

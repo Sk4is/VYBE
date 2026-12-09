@@ -406,6 +406,107 @@ export const localTracks = pgTable(
   ]
 );
 
+export const followedPodcasts = pgTable(
+  'followed_podcasts',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    podcastId: text('podcast_id').notNull(),
+    feedUrl: text('feed_url').notNull(),
+    title: text('title').notNull(),
+    publisher: text('publisher').notNull().default(''),
+    artwork: text('artwork').notNull().default(''),
+    description: text('description').notNull().default(''),
+    categoriesJson: text('categories_json').notNull().default('[]'),
+    language: text('language'),
+    episodeCount: integer('episode_count'),
+    followedAt: bigint('followed_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.podcastId] }),
+    index('idx_followed_podcasts_user_at').on(table.userId, table.followedAt),
+  ]
+);
+
+export const savedEpisodes = pgTable(
+  'saved_episodes',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    episodeId: text('episode_id').notNull(),
+    podcastId: text('podcast_id').notNull(),
+    podcastTitle: text('podcast_title').notNull(),
+    publisher: text('publisher').notNull().default(''),
+    feedUrl: text('feed_url').notNull(),
+    title: text('title').notNull(),
+    description: text('description').notNull().default(''),
+    artwork: text('artwork').notNull().default(''),
+    enclosureUrl: text('enclosure_url').notNull(),
+    durationSec: integer('duration_sec').notNull().default(0),
+    publishedAt: bigint('published_at', { mode: 'number' }),
+    savedAt: bigint('saved_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.episodeId] }),
+    index('idx_saved_episodes_user_at').on(table.userId, table.savedAt),
+  ]
+);
+
+export const episodeProgress = pgTable(
+  'episode_progress',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    episodeId: text('episode_id').notNull(),
+    podcastId: text('podcast_id').notNull(),
+    podcastTitle: text('podcast_title').notNull(),
+    episodeTitle: text('episode_title').notNull(),
+    artwork: text('artwork').notNull().default(''),
+    enclosureUrl: text('enclosure_url').notNull().default(''),
+    feedUrl: text('feed_url').notNull().default(''),
+    positionSec: integer('position_sec').notNull().default(0),
+    durationSec: integer('duration_sec').notNull().default(0),
+    completionPct: integer('completion_pct').notNull().default(0),
+    completed: integer('completed').notNull().default(0),
+    lastPlayedAt: bigint('last_played_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.episodeId] }),
+    index('idx_episode_progress_user_last').on(table.userId, table.lastPlayedAt),
+  ]
+);
+
+export const podcastListeningEvents = pgTable(
+  'podcast_listening_events',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    podcastId: text('podcast_id').notNull(),
+    podcastTitle: text('podcast_title').notNull(),
+    publisher: text('publisher').notNull().default(''),
+    episodeId: text('episode_id').notNull(),
+    episodeTitle: text('episode_title').notNull(),
+    artwork: text('artwork').notNull().default(''),
+    listenedMs: integer('listened_ms').notNull(),
+    episodeDurationMs: integer('episode_duration_ms').notNull().default(0),
+    startedAt: bigint('started_at', { mode: 'number' }).notNull(),
+    endedAt: bigint('ended_at', { mode: 'number' }).notNull(),
+    dayKey: text('day_key').notNull(),
+    hourOfDay: integer('hour_of_day').notNull(),
+    sessionNonce: text('session_nonce').notNull(),
+    isNewPlay: integer('is_new_play').notNull().default(1),
+  },
+  (table) => [
+    uniqueIndex('idx_podcast_events_nonce').on(table.userId, table.sessionNonce),
+    index('idx_podcast_events_user_ended').on(table.userId, table.endedAt),
+  ]
+);
+
 export const appConfig = pgTable('app_config', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),
@@ -437,6 +538,10 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   hostedRooms: many(rooms),
   roomMemberships: many(roomMembers),
   localTracks: many(localTracks),
+  followedPodcasts: many(followedPodcasts),
+  savedEpisodes: many(savedEpisodes),
+  episodeProgress: many(episodeProgress),
+  podcastListeningEvents: many(podcastListeningEvents),
 }));
 
 export const roomsRelations = relations(rooms, ({ one, many }) => ({

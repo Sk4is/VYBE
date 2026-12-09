@@ -10,7 +10,13 @@ export type CanvasBackgroundMode = 'spotify-canvas' | 'reactive';
 
 export type BackgroundMode = 'visualizer' | 'static-artwork' | 'video';
 
-export type LibraryTabId = 'favorites' | 'playlists' | 'albums' | 'history' | 'local';
+export type LibraryTabId =
+  | 'favorites'
+  | 'playlists'
+  | 'albums'
+  | 'history'
+  | 'local'
+  | 'podcasts';
 
 export type VisibilityMode =
   | 'always'
@@ -32,6 +38,7 @@ export type AppView =
   | 'album'
   | 'artist'
   | 'playlist'
+  | 'podcast'
   | 'replay'
   | 'rooms'
   | 'settings';
@@ -181,7 +188,7 @@ export interface SynthProfile {
   warmth: number;
 }
 
-export type TrackSourceType = 'spotify' | 'local';
+export type TrackSourceType = 'spotify' | 'local' | 'podcast';
 
 export interface SpotifyArtistRef {
   id: string;
@@ -225,7 +232,13 @@ export interface Track {
   lyrics: LyricLine[] | null;
   audioUrl?: string;
   videoUrl?: string;
-  mediaKind?: 'audio' | 'video';
+  mediaKind?: 'audio' | 'video' | 'podcast';
+  podcastId?: string;
+  podcastTitle?: string;
+  episodeGuid?: string;
+  feedUrl?: string;
+  publishedAt?: number | null;
+  episodeDescription?: string;
   releaseYear?: number | null;
   notes?: string;
   sha256?: string;
@@ -363,7 +376,113 @@ export type SpotifySearchFilter =
   | 'songs'
   | 'artists'
   | 'albums'
+  | 'podcasts'
+  | 'episodes'
   | 'playlists';
+
+export interface PodcastShowSummary {
+  id: string;
+  appleId?: string | null;
+  feedUrl: string;
+  title: string;
+  publisher: string;
+  description: string;
+  artwork: string;
+  categories: string[];
+  language?: string | null;
+  episodeCount: number | null;
+  explicit?: boolean;
+  externalUrl?: string | null;
+}
+
+export interface PodcastEpisode {
+  id: string;
+  podcastId: string;
+  podcastTitle: string;
+  publisher: string;
+  feedUrl: string;
+  guid: string;
+  title: string;
+  description: string;
+  artwork: string;
+  enclosureUrl: string;
+  enclosureType?: string;
+  durationSec: number;
+  publishedAt: number | null;
+  releaseDateIso?: string | null;
+  categories?: string[];
+  language?: string | null;
+  episodeNumber?: number | null;
+  seasonNumber?: number | null;
+  explicit?: boolean;
+  playable: boolean;
+}
+
+export interface PodcastEpisodeProgress {
+  episodeId: string;
+  podcastId: string;
+  podcastTitle: string;
+  episodeTitle: string;
+  artwork: string;
+  enclosureUrl: string;
+  feedUrl: string;
+  positionSec: number;
+  durationSec: number;
+  completionPct: number;
+  completed: boolean;
+  lastPlayedAt: number;
+}
+
+export interface FollowedPodcast {
+  podcastId: string;
+  feedUrl: string;
+  title: string;
+  publisher: string;
+  artwork: string;
+  description: string;
+  categories: string[];
+  language?: string | null;
+  episodeCount: number | null;
+  followedAt: number;
+}
+
+export interface SavedPodcastEpisode {
+  episodeId: string;
+  podcastId: string;
+  podcastTitle: string;
+  publisher: string;
+  feedUrl: string;
+  title: string;
+  description: string;
+  artwork: string;
+  enclosureUrl: string;
+  durationSec: number;
+  publishedAt: number | null;
+  savedAt: number;
+}
+
+export interface PodcastDetailData {
+  show: PodcastShowSummary;
+  episodes: PodcastEpisode[];
+  isFollowing: boolean;
+  savedEpisodeIds: string[];
+  progressByEpisodeId: Record<string, PodcastEpisodeProgress>;
+  feedUnavailableReason?: string | null;
+}
+
+export interface PodcastLibraryResponse {
+  followed: FollowedPodcast[];
+  savedEpisodes: SavedPodcastEpisode[];
+  continueListening: PodcastEpisodeProgress[];
+  history: PodcastEpisodeProgress[];
+}
+
+export interface PodcastSearchResponse {
+  query: string;
+  shows: PodcastShowSummary[];
+  episodes: PodcastEpisode[];
+  source: string;
+}
 
 export type SpotifyTopResult =
   | { type: 'artist'; item: SpotifyArtistSummary }
@@ -785,6 +904,11 @@ export interface VybeSettings {
   vyboSfxVolume?: number;
   vyboTutorialCompleted?: boolean;
   vyboMicDeviceId?: string;
+  vyboHandsFreeEnabled?: boolean;
+  vyboHandsFreeConsentGranted?: boolean;
+  vyboMicMuted?: boolean;
+  vyboSilenceTimeoutMs?: number;
+  podcastPlaybackSpeed?: number;
   [key: string]: unknown;
 }
 
@@ -1248,6 +1372,33 @@ export interface ReplaySummaryResponse {
       plays: number;
     }>
   >;
+  podcastStats?: {
+    totalListenedMs: number;
+    weeklyListenedMs: number;
+    totalPlays: number;
+    completedEpisodes: number;
+    uniquePodcasts: number;
+    topPodcasts: Array<{
+      podcastId: string;
+      podcastTitle: string;
+      publisher: string;
+      artwork: string;
+      listenedMs: number;
+      plays: number;
+      uniqueEpisodes: number;
+    }>;
+    topEpisodes: Array<{
+      episodeId: string;
+      podcastId: string;
+      podcastTitle: string;
+      title: string;
+      artwork: string;
+      listenedMs: number;
+      plays: number;
+      completed: boolean;
+      lastPlayedAt: number;
+    }>;
+  };
 }
 
 export type RoomPresenceStatus =
@@ -1356,11 +1507,13 @@ export type VyboIntentAction =
   | 'set_repeat'
   | 'toggle_favorite'
   | 'playlist_action'
+  | 'podcast_action'
   | 'navigate'
   | 'set_visual_mode'
   | 'room_action'
   | 'replay_query'
   | 'answer_now_playing'
+  | 'dismiss_vybo'
   | 'clarify'
   | 'not_understood'
   | 'unsupported';
@@ -1374,6 +1527,10 @@ export interface VyboConversationContext {
   lastAlbum?: string;
   lastPlaylistId?: string;
   lastPlaylistName?: string;
+  lastPodcastId?: string;
+  lastPodcastTitle?: string;
+  lastEpisodeId?: string;
+  lastEpisodeTitle?: string;
   lastRoomId?: string;
   lastRoomTitle?: string;
   lastSearchTrackIds?: string[];
@@ -1381,6 +1538,8 @@ export interface VyboConversationContext {
     | 'artist'
     | 'track'
     | 'playlist'
+    | 'podcast'
+    | 'episode'
     | 'room'
     | 'candidate'
     | 'confirm_track'
@@ -1395,7 +1554,7 @@ export interface VyboStructuredIntent {
   query?: string;
   artistQuery?: string;
   trackQuery?: string;
-  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'any';
+  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'podcast' | 'episode' | 'any';
   source?: 'any' | 'spotify' | 'local';
   shuffle?: boolean;
   excludeCurrentTrack?: boolean;
@@ -1428,11 +1587,27 @@ export interface VyboStructuredIntent {
     | 'play_favorites'
     | 'search_in_playlists';
   playlistName?: string;
+  podcastAction?:
+    | 'search'
+    | 'play_latest'
+    | 'play_another'
+    | 'continue_listening'
+    | 'open_library'
+    | 'open_saved'
+    | 'open_detail'
+    | 'follow'
+    | 'unfollow'
+    | 'save_episode'
+    | 'set_speed'
+    | 'remaining_time';
+  podcastQuery?: string;
+  playbackSpeed?: number;
   view?:
     | 'home'
     | 'discover'
     | 'search'
     | 'library'
+    | 'podcast'
     | 'replay'
     | 'rooms'
     | 'settings';
@@ -1479,7 +1654,15 @@ export interface VyboClarificationOption {
   sourceLabel?: string;
   playCount?: number;
   listenedMinutes?: number;
-  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'room' | 'action';
+  itemType?:
+    | 'track'
+    | 'artist'
+    | 'album'
+    | 'playlist'
+    | 'podcast'
+    | 'episode'
+    | 'room'
+    | 'action';
   payload?: {
     track?: Track;
     trackId?: string;
@@ -1489,6 +1672,8 @@ export interface VyboClarificationOption {
     playlistId?: string;
     playlistName?: string;
     isSpotifyPlaylist?: boolean;
+    podcast?: PodcastShowSummary;
+    episode?: PodcastEpisode;
     repeatMode?: 'off' | 'all' | 'one';
     roomId?: string;
     roomTitle?: string;
@@ -1503,6 +1688,7 @@ export interface VyboPendingClarification {
     | 'confirm_track'
     | 'artist_followup'
     | 'playlist_choice'
+    | 'podcast_choice'
     | 'room_choice'
     | 'confirm_repeat'
     | 'generic';
@@ -1512,7 +1698,7 @@ export interface VyboPendingClarification {
 }
 
 export interface VyboResultCard {
-  kind: 'track' | 'artist' | 'playlist' | 'room' | 'stat';
+  kind: 'track' | 'artist' | 'playlist' | 'podcast' | 'episode' | 'room' | 'stat';
   id: string;
   title: string;
   subtitle: string;
@@ -1527,6 +1713,8 @@ export interface VyboResultCard {
   artistName?: string;
   playlistId?: string;
   isSpotifyPlaylist?: boolean;
+  podcast?: PodcastShowSummary;
+  episode?: PodcastEpisode;
   roomId?: string;
 }
 
@@ -1535,6 +1723,7 @@ export interface VyboExecutionResult {
   expression: VyboExpression;
   message: string;
   autoClose: boolean;
+  dismiss?: boolean;
   pendingClarification?: VyboPendingClarification | null;
   resultCards?: VyboResultCard[];
   resultCardsTitle?: string;
