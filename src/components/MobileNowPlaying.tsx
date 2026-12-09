@@ -1,5 +1,7 @@
 import {
   AlignLeft,
+  Bookmark,
+  BookmarkCheck,
   ChevronDown,
   ChevronRight,
   Clapperboard,
@@ -15,9 +17,12 @@ import {
   Music2,
   Pause,
   Play,
+  Radio,
   RefreshCw,
   Repeat,
   Repeat1,
+  RotateCcw,
+  RotateCw,
   Settings,
   Share2,
   Shuffle,
@@ -44,6 +49,7 @@ import {
   fetchSpotifyArtistProfile,
 } from '../services/spotifyProvider';
 import {
+  PodcastEpisode,
   SpotifyAlbumDetailData,
   SpotifyArtistProfileData,
   Track,
@@ -54,18 +60,55 @@ import { ArtworkImage } from './ArtworkImage';
 import { LyricsEngine } from './LyricsEngine';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
 
+const PODCAST_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
+
+function trackToPodcastEpisodeFallback(t: Track): PodcastEpisode {
+  return {
+    id: t.id,
+    podcastId: t.podcastId || t.albumId || '',
+    podcastTitle: t.podcastTitle || t.albumTitle || t.artistName,
+    publisher: t.artistName,
+    feedUrl: t.feedUrl || '',
+    guid: t.episodeGuid || t.id,
+    title: t.title,
+    description: t.episodeDescription || '',
+    artwork: t.artwork,
+    enclosureUrl: t.audioUrl || '',
+    durationSec: t.duration || 0,
+    publishedAt: t.publishedAt ?? null,
+    playable: Boolean(t.audioUrl),
+  };
+}
+
+function cleanPlainDescription(raw?: string | null): string {
+  if (!raw) return '';
+  return raw
+    .replace(/<[^>]+>/g, ' ')
+    .replace(/&nbsp;/gi, ' ')
+    .replace(/&amp;/gi, '&')
+    .replace(/&lt;/gi, '<')
+    .replace(/&gt;/gi, '>')
+    .replace(/&quot;/gi, '"')
+    .replace(/&#39;/gi, "'")
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 function MobileSeekProgressBar({
   track,
   duration,
   seek,
+  isPodcast = false,
 }: {
   track: Track;
   duration: number;
   seek: (seconds: number) => void;
+  isPodcast?: boolean;
 }) {
   const { t } = useTranslation();
   const currentTime = usePlaybackTime(true, 150);
   const safeDuration = duration > 0 ? duration : track.duration || 0;
+  const remainingSec = Math.max(0, safeDuration - currentTime);
   const pct =
     safeDuration > 0
       ? Math.min(100, Math.max(0, (currentTime / safeDuration) * 100))
@@ -105,7 +148,11 @@ function MobileSeekProgressBar({
         style={{ color: 'var(--music-text-secondary)' }}
       >
         <span>{formatTime(currentTime)}</span>
-        <span>{formatTime(safeDuration)}</span>
+        <span data-testid="mobile-np-right-time">
+          {isPodcast && safeDuration > 0
+            ? `-${formatTime(remainingSec)}`
+            : formatTime(safeDuration)}
+        </span>
       </div>
     </div>
   );
@@ -156,6 +203,13 @@ export function MobileNowPlaying() {
     shareModalTrack,
     openShareTrack,
     closeShareModal,
+    skipForwardSec,
+    skipBackwardSec,
+    podcastPlaybackSpeed,
+    setPodcastPlaybackSpeed,
+    isEpisodeSaved,
+    savePodcastEpisodeAction,
+    unsavePodcastEpisodeAction,
   } = useVybe();
   const { t, locale } = useTranslation();
 
@@ -467,14 +521,38 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
   );
   const hasAnyLyrics = hasSyncedLyrics || hasPlainLyrics;
 
+  const isPodcast = currentTrack?.sourceType === 'podcast';
+
   const sourceHeading = useMemo(() => {
     if (!currentTrack) return '';
+    if (isPodcast) {
+      return currentTrack.podcastTitle || currentTrack.albumTitle || currentTrack.artistName;
+    }
     if (currentTrack.albumTitle) return currentTrack.albumTitle;
     if (lastPlaylistContext?.kind === 'spotify') return t('playlist.spotifyBadge');
     return currentTrack.sourceLabel || 'VYBE';
-  }, [currentTrack, lastPlaylistContext, t]);
+  }, [currentTrack, isPodcast, lastPlaylistContext, t]);
 
   const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
+  const episodeSaved =
+    isPodcast && currentTrack ? isEpisodeSaved(currentTrack.id) : false;
+
+  const cyclePodcastSpeed = () => {
+    const idx = PODCAST_SPEEDS.findIndex(
+      (s) => Math.abs(s - podcastPlaybackSpeed) < 0.01
+    );
+    const nextSpeed = PODCAST_SPEEDS[(idx + 1) % PODCAST_SPEEDS.length];
+    setPodcastPlaybackSpeed(nextSpeed);
+  };
+
+  const toggleEpisodeSaved = () => {
+    if (!currentTrack || !isPodcast) return;
+    if (episodeSaved) {
+      void unsavePodcastEpisodeAction(currentTrack.id);
+    } else {
+      void savePodcastEpisodeAction(trackToPodcastEpisodeFallback(currentTrack));
+    }
+  };
 
   const moreReleases = useMemo(() => {
     if (!artistProfile) return [];
@@ -501,8 +579,22 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
     fn();
   };
 
+  const openPodcastPage = () => {
+    if (!currentTrack) return;
+    navigateAway(() =>
+      navigateTo('podcast', {
+        podcastId: currentTrack.podcastId || currentTrack.albumId || undefined,
+        podcastFeedUrl: currentTrack.feedUrl || undefined,
+      })
+    );
+  };
+
   const openArtistPage = () => {
     if (!currentTrack) return;
+    if (isPodcast) {
+      openPodcastPage();
+      return;
+    }
     navigateAway(() =>
       navigateTo('artist', {
         artistId: currentTrack.artistId || artistProfile?.id || undefined,
@@ -512,6 +604,10 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
   };
 
   const openAlbumPage = (albumIdOverride?: string) => {
+    if (isPodcast && !albumIdOverride) {
+      openPodcastPage();
+      return;
+    }
     const targetAlb = albumIdOverride || currentTrack?.albumId;
     if (!targetAlb || !targetAlb.startsWith('sp-alb-')) {
       openArtistPage();
@@ -881,7 +977,11 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                         />
                       ) : (
                         <div className="w-full h-full flex items-center justify-center">
-                          <Disc3 className="w-5 h-5 text-white/70" />
+                          {isPodcast ? (
+                            <Radio className="w-5 h-5 text-white/70" />
+                          ) : (
+                            <Disc3 className="w-5 h-5 text-white/70" />
+                          )}
                         </div>
                       )}
                     </button>
@@ -899,26 +999,49 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                         style={{ color: 'var(--music-text-secondary)' }}
                         className="text-xs font-medium hover:text-white truncate max-w-full block text-left mt-0.5 transition-colors"
                       >
-                        {currentTrack.artistName}
+                        {isPodcast
+                          ? currentTrack.podcastTitle || currentTrack.artistName
+                          : currentTrack.artistName}
                       </button>
                     </div>
 
-                    <button
-                      type="button"
-                      onClick={() =>
-                        toggleFavoriteTrack(currentTrack.id, currentTrack)
-                      }
-                      aria-label={
-                        liked ? t('common.removeFavorite') : t('common.favorite')
-                      }
-                      className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
-                    >
-                      <Heart
-                        className={`w-5 h-5 transition-colors ${
-                          liked ? 'fill-rose-400 text-rose-400' : 'text-zinc-200'
-                        }`}
-                      />
-                    </button>
+                    {isPodcast ? (
+                      <button
+                        type="button"
+                        data-testid="mobile-np-podcast-bookmark-btn"
+                        onClick={toggleEpisodeSaved}
+                        aria-pressed={episodeSaved}
+                        aria-label={
+                          episodeSaved
+                            ? t('podcast.savedEpisode')
+                            : t('podcast.saveEpisode')
+                        }
+                        className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
+                      >
+                        {episodeSaved ? (
+                          <BookmarkCheck className="w-5 h-5 text-amber-300" />
+                        ) : (
+                          <Bookmark className="w-5 h-5 text-zinc-200" />
+                        )}
+                      </button>
+                    ) : (
+                      <button
+                        type="button"
+                        onClick={() =>
+                          toggleFavoriteTrack(currentTrack.id, currentTrack)
+                        }
+                        aria-label={
+                          liked ? t('common.removeFavorite') : t('common.favorite')
+                        }
+                        className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
+                      >
+                        <Heart
+                          className={`w-5 h-5 transition-colors ${
+                            liked ? 'fill-rose-400 text-rose-400' : 'text-zinc-200'
+                          }`}
+                        />
+                      </button>
+                    )}
                   </div>
 
                   {playbackOwnership.hasOtherActiveOwner &&
@@ -952,108 +1075,178 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     track={currentTrack}
                     duration={duration}
                     seek={seek}
+                    isPodcast={isPodcast}
                   />
 
                   {/* Main Transport Controls */}
-                  <div
-                    className="flex items-center justify-between gap-2 pt-0.5"
-                    data-no-immersive="true"
-                  >
-                    <button
-                      type="button"
-                      onClick={toggleShuffle}
-                      aria-pressed={shuffle}
-                      aria-label={
-                        shuffle ? t('player.shuffleOn') : t('player.shuffleOff')
-                      }
-                      style={
-                        shuffle
-                          ? {
-                              backgroundColor: 'var(--music-accent-soft)',
-                              borderColor: 'var(--music-border)',
-                              color: 'var(--music-accent)',
-                            }
-                          : undefined
-                      }
-                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
-                        shuffle
-                          ? ''
-                          : 'text-white/65 hover:text-white border-transparent'
-                      }`}
+                  {isPodcast ? (
+                    <div
+                      className="flex items-center justify-between gap-2 pt-0.5"
+                      data-no-immersive="true"
                     >
-                      <Shuffle className="w-5 h-5" />
-                    </button>
+                      <button
+                        type="button"
+                        data-testid="mobile-np-podcast-speed-btn"
+                        onClick={cyclePodcastSpeed}
+                        aria-label={`${t('podcast.speedLabel')}: ${podcastPlaybackSpeed}x`}
+                        className="min-w-[48px] min-h-[44px] px-2 rounded-full flex items-center justify-center text-xs font-mono-tabular font-semibold border border-white/15 bg-white/[0.08] text-white active:scale-95 transition-all"
+                      >
+                        {podcastPlaybackSpeed}x
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={prevTrack}
-                      aria-label={t('player.previous')}
-                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
-                    >
-                      <SkipBack className="w-6 h-6 fill-current" />
-                    </button>
+                      <button
+                        type="button"
+                        data-testid="mobile-np-podcast-back15-btn"
+                        onClick={() => skipBackwardSec(15)}
+                        aria-label={t('podcast.skipBack15')}
+                        className="min-w-[48px] min-h-[48px] px-2 rounded-full flex items-center justify-center gap-0.5 text-white hover:bg-white/10 active:scale-95 transition-all"
+                      >
+                        <RotateCcw className="w-5 h-5" />
+                        <span className="text-xs font-mono-tabular font-semibold">15</span>
+                      </button>
 
-                    <button
-                      type="button"
-                      data-testid="mobile-np-play-btn"
-                      onClick={togglePlay}
-                      aria-label={isPlaying ? t('common.pause') : t('common.play')}
-                      style={{
-                        backgroundColor: 'var(--music-accent)',
-                        color: 'var(--music-accent-contrast)',
-                        boxShadow:
-                          'inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 30px -6px rgba(var(--music-accent-rgb), 0.48), 0 8px 22px rgba(0,0,0,0.45)',
-                      }}
-                      className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center active:scale-95 transition-[transform,background-color,color,box-shadow] duration-300"
-                    >
-                      {isPlaying ? (
-                        <Pause className="w-6 h-6 fill-current" />
-                      ) : (
-                        <Play className="w-6 h-6 fill-current ml-0.5" />
-                      )}
-                    </button>
+                      <button
+                        type="button"
+                        data-testid="mobile-np-play-btn"
+                        onClick={togglePlay}
+                        aria-label={isPlaying ? t('common.pause') : t('common.play')}
+                        style={{
+                          backgroundColor: 'var(--music-accent)',
+                          color: 'var(--music-accent-contrast)',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 30px -6px rgba(var(--music-accent-rgb), 0.48), 0 8px 22px rgba(0,0,0,0.45)',
+                        }}
+                        className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center active:scale-95 transition-[transform,background-color,color,box-shadow] duration-300"
+                      >
+                        {isPlaying ? (
+                          <Pause className="w-6 h-6 fill-current" />
+                        ) : (
+                          <Play className="w-6 h-6 fill-current ml-0.5" />
+                        )}
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={nextTrack}
-                      aria-label={t('player.next')}
-                      className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
-                    >
-                      <SkipForward className="w-6 h-6 fill-current" />
-                    </button>
+                      <button
+                        type="button"
+                        data-testid="mobile-np-podcast-fwd30-btn"
+                        onClick={() => skipForwardSec(30)}
+                        aria-label={t('podcast.skipForward30')}
+                        className="min-w-[48px] min-h-[48px] px-2 rounded-full flex items-center justify-center gap-0.5 text-white hover:bg-white/10 active:scale-95 transition-all"
+                      >
+                        <span className="text-xs font-mono-tabular font-semibold">30</span>
+                        <RotateCw className="w-5 h-5" />
+                      </button>
 
-                    <button
-                      type="button"
-                      onClick={cycleRepeat}
-                      aria-label={
-                        repeat === 'one'
-                          ? t('player.repeatOne')
-                          : repeat === 'all'
-                            ? t('player.repeatAll')
-                            : t('player.repeatOff')
-                      }
-                      style={
-                        repeat !== 'off'
-                          ? {
-                              backgroundColor: 'var(--music-accent-soft)',
-                              borderColor: 'var(--music-border)',
-                              color: 'var(--music-accent)',
-                            }
-                          : undefined
-                      }
-                      className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
-                        repeat !== 'off'
-                          ? ''
-                          : 'text-white/65 hover:text-white border-transparent'
-                      }`}
+                      <button
+                        type="button"
+                        data-testid="mobile-np-podcast-show-btn"
+                        onClick={openPodcastPage}
+                        aria-label={t('podcast.openShow')}
+                        className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center text-white/80 hover:text-white hover:bg-white/10 transition-colors"
+                      >
+                        <Radio className="w-5 h-5" />
+                      </button>
+                    </div>
+                  ) : (
+                    <div
+                      className="flex items-center justify-between gap-2 pt-0.5"
+                      data-no-immersive="true"
                     >
-                      {repeat === 'one' ? (
-                        <Repeat1 className="w-5 h-5" />
-                      ) : (
-                        <Repeat className="w-5 h-5" />
-                      )}
-                    </button>
-                  </div>
+                      <button
+                        type="button"
+                        onClick={toggleShuffle}
+                        aria-pressed={shuffle}
+                        aria-label={
+                          shuffle ? t('player.shuffleOn') : t('player.shuffleOff')
+                        }
+                        style={
+                          shuffle
+                            ? {
+                                backgroundColor: 'var(--music-accent-soft)',
+                                borderColor: 'var(--music-border)',
+                                color: 'var(--music-accent)',
+                              }
+                            : undefined
+                        }
+                        className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
+                          shuffle
+                            ? ''
+                            : 'text-white/65 hover:text-white border-transparent'
+                        }`}
+                      >
+                        <Shuffle className="w-5 h-5" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={prevTrack}
+                        aria-label={t('player.previous')}
+                        className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
+                      >
+                        <SkipBack className="w-6 h-6 fill-current" />
+                      </button>
+
+                      <button
+                        type="button"
+                        data-testid="mobile-np-play-btn"
+                        onClick={togglePlay}
+                        aria-label={isPlaying ? t('common.pause') : t('common.play')}
+                        style={{
+                          backgroundColor: 'var(--music-accent)',
+                          color: 'var(--music-accent-contrast)',
+                          boxShadow:
+                            'inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 30px -6px rgba(var(--music-accent-rgb), 0.48), 0 8px 22px rgba(0,0,0,0.45)',
+                        }}
+                        className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center active:scale-95 transition-[transform,background-color,color,box-shadow] duration-300"
+                      >
+                        {isPlaying ? (
+                          <Pause className="w-6 h-6 fill-current" />
+                        ) : (
+                          <Play className="w-6 h-6 fill-current ml-0.5" />
+                        )}
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={nextTrack}
+                        aria-label={t('player.next')}
+                        className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
+                      >
+                        <SkipForward className="w-6 h-6 fill-current" />
+                      </button>
+
+                      <button
+                        type="button"
+                        onClick={cycleRepeat}
+                        aria-label={
+                          repeat === 'one'
+                            ? t('player.repeatOne')
+                            : repeat === 'all'
+                              ? t('player.repeatAll')
+                              : t('player.repeatOff')
+                        }
+                        style={
+                          repeat !== 'off'
+                            ? {
+                                backgroundColor: 'var(--music-accent-soft)',
+                                borderColor: 'var(--music-border)',
+                                color: 'var(--music-accent)',
+                              }
+                            : undefined
+                        }
+                        className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
+                          repeat !== 'off'
+                            ? ''
+                            : 'text-white/65 hover:text-white border-transparent'
+                        }`}
+                      >
+                        {repeat === 'one' ? (
+                          <Repeat1 className="w-5 h-5" />
+                        ) : (
+                          <Repeat className="w-5 h-5" />
+                        )}
+                      </button>
+                    </div>
+                  )}
 
                   {/* Secondary Cluster: Quick Lyrics Toggle + Direct View Switcher + Share + Queue */}
                   <div
@@ -1245,7 +1438,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
         </section>
 
               {/* =============================================================== */}
-              {/* SECTION 2: REAL SPOTIFY ARTIST, RELEASE & TRACK INFO            */}
+              {/* SECTION 2: PODCAST SHOW DETAILS OR SPOTIFY ARTIST & TRACK INFO  */}
               {/* =============================================================== */}
               <section
                 data-testid="mobile-np-artist-section"
@@ -1254,8 +1447,83 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   effectiveHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
                 }`}
               >
-                {/* About the Artist Card (Real Spotify metadata only) */}
-                {artistProfile ? (
+                {isPodcast ? (
+                  <div
+                    data-testid="mobile-np-podcast-details-card"
+                    className="rounded-3xl vybe-liquid-glass-card p-5 space-y-4 shadow-xl"
+                    style={{ borderColor: 'var(--music-border)' }}
+                  >
+                    <div className="flex items-center gap-3.5 min-w-0">
+                      <div className="w-16 h-16 rounded-2xl overflow-hidden bg-white/[0.06] shrink-0 ring-1 ring-white/15">
+                        {currentTrack.artwork ? (
+                          <ArtworkImage
+                            src={currentTrack.artwork}
+                            alt={currentTrack.title}
+                            className="w-full h-full object-cover"
+                          />
+                        ) : (
+                          <div className="w-full h-full flex items-center justify-center">
+                            <Radio className="w-6 h-6 text-white/65" />
+                          </div>
+                        )}
+                      </div>
+                      <div className="min-w-0 flex-1 space-y-0.5">
+                        <p
+                          className="text-[11px] font-semibold uppercase tracking-[0.14em]"
+                          style={{ color: 'var(--music-text-secondary)' }}
+                        >
+                          {t('podcast.aboutShow')}
+                        </p>
+                        <h2
+                          className="font-display text-base font-bold truncate"
+                          style={{ color: 'var(--music-text-primary)' }}
+                        >
+                          {currentTrack.podcastTitle || currentTrack.albumTitle}
+                        </h2>
+                        <p
+                          className="text-xs truncate"
+                          style={{ color: 'var(--music-text-secondary)' }}
+                        >
+                          {[
+                            currentTrack.artistName,
+                            formatTime(duration || currentTrack.duration),
+                          ]
+                            .filter(Boolean)
+                            .join(' · ')}
+                        </p>
+                      </div>
+                    </div>
+
+                    {cleanPlainDescription(currentTrack.episodeDescription) && (
+                      <p
+                        className="text-xs leading-relaxed whitespace-pre-line"
+                        style={{ color: 'var(--music-text-secondary)' }}
+                      >
+                        {cleanPlainDescription(currentTrack.episodeDescription)}
+                      </p>
+                    )}
+
+                    <button
+                      type="button"
+                      onClick={openPodcastPage}
+                      style={{
+                        backgroundColor: 'var(--music-accent-soft)',
+                        borderColor: 'var(--music-border)',
+                        color: 'var(--music-text-primary)',
+                      }}
+                      className="w-full min-h-[44px] px-4 rounded-xl border text-xs font-semibold flex items-center justify-between hover:brightness-110 transition-all"
+                    >
+                      <span>{t('podcast.openShow')}</span>
+                      <ChevronRight
+                        className="w-4 h-4"
+                        style={{ color: 'var(--music-accent)' }}
+                      />
+                    </button>
+                  </div>
+                ) : (
+                  <>
+                    {/* About the Artist Card (Real Spotify metadata only) */}
+                    {artistProfile ? (
                   <div
                     className="rounded-3xl vybe-liquid-glass-card overflow-hidden shadow-xl"
                     style={{ borderColor: 'var(--music-border)' }}
@@ -1559,6 +1827,8 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     </div>
                   </div>
                 )}
+                  </>
+                )}
               </section>
             </div>
 
@@ -1629,120 +1899,188 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
               </div>
 
               {/* Background Source Switch (Canvas vs Reactive) */}
-              <div className="space-y-1.5">
-                <p
-                  className="text-[11px] font-semibold uppercase tracking-wider"
-                  style={{ color: 'var(--music-text-secondary)' }}
-                >
-                  {t('canvasBg.backgroundType')}
-                </p>
-                <div className="grid grid-cols-2 gap-2">
-                  <button
-                    type="button"
-                    onClick={() => setCanvasBackgroundMode('spotify-canvas')}
-                    style={
-                      wantsSpotifyCanvas
-                        ? {
-                            backgroundColor: 'var(--music-accent-soft)',
-                            borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
-                            color: '#FFFFFF',
-                          }
-                        : undefined
-                    }
-                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border transition-colors ${
-                      wantsSpotifyCanvas
-                        ? ''
-                        : 'bg-white/[0.06] border-white/10 text-zinc-200'
-                    }`}
+              {!isPodcast && (
+                <div className="space-y-1.5">
+                  <p
+                    className="text-[11px] font-semibold uppercase tracking-wider"
+                    style={{ color: 'var(--music-text-secondary)' }}
                   >
-                    <Film
-                      className="w-4 h-4 shrink-0"
-                      style={wantsSpotifyCanvas ? { color: 'var(--music-accent)' } : undefined}
-                    />
-                    <span className="truncate">{t('canvasBg.spotifyCanvas')}</span>
-                  </button>
-                  <button
-                    type="button"
-                    onClick={() => setCanvasBackgroundMode('reactive')}
-                    style={
-                      !wantsSpotifyCanvas
-                        ? {
-                            backgroundColor: 'var(--music-accent-soft)',
-                            borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
-                            color: '#FFFFFF',
-                          }
-                        : undefined
-                    }
-                    className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border transition-colors ${
-                      !wantsSpotifyCanvas
-                        ? ''
-                        : 'bg-white/[0.06] border-white/10 text-zinc-200'
-                    }`}
-                  >
-                    <Sparkles
-                      className="w-4 h-4 shrink-0"
-                      style={!wantsSpotifyCanvas ? { color: 'var(--music-accent)' } : undefined}
-                    />
-                    <span className="truncate">{t('canvasBg.reactive')}</span>
-                  </button>
+                    {t('canvasBg.backgroundType')}
+                  </p>
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={() => setCanvasBackgroundMode('spotify-canvas')}
+                      style={
+                        wantsSpotifyCanvas
+                          ? {
+                              backgroundColor: 'var(--music-accent-soft)',
+                              borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
+                              color: '#FFFFFF',
+                            }
+                          : undefined
+                      }
+                      className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border transition-colors ${
+                        wantsSpotifyCanvas
+                          ? ''
+                          : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                      }`}
+                    >
+                      <Film
+                        className="w-4 h-4 shrink-0"
+                        style={wantsSpotifyCanvas ? { color: 'var(--music-accent)' } : undefined}
+                      />
+                      <span className="truncate">{t('canvasBg.spotifyCanvas')}</span>
+                    </button>
+                    <button
+                      type="button"
+                      onClick={() => setCanvasBackgroundMode('reactive')}
+                      style={
+                        !wantsSpotifyCanvas
+                          ? {
+                              backgroundColor: 'var(--music-accent-soft)',
+                              borderColor: 'rgba(var(--music-accent-rgb), 0.45)',
+                              color: '#FFFFFF',
+                            }
+                          : undefined
+                      }
+                      className={`min-h-[44px] px-3 rounded-xl flex items-center justify-center gap-2 text-xs font-medium border transition-colors ${
+                        !wantsSpotifyCanvas
+                          ? ''
+                          : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                      }`}
+                    >
+                      <Sparkles
+                        className="w-4 h-4 shrink-0"
+                        style={!wantsSpotifyCanvas ? { color: 'var(--music-accent)' } : undefined}
+                      />
+                      <span className="truncate">{t('canvasBg.reactive')}</span>
+                    </button>
+                  </div>
                 </div>
-              </div>
+              )}
 
               {/* Quick Actions */}
-              <div className="grid grid-cols-2 gap-2">
-                <div className="min-h-[44px] rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center px-2">
-                  <AddToPlaylistButton
-                    trackId={currentTrack.id}
-                    trackObj={currentTrack}
-                  />
+              {isPodcast ? (
+                <div className="space-y-3">
+                  <div className="space-y-1.5">
+                    <p
+                      className="text-[11px] font-semibold uppercase tracking-wider"
+                      style={{ color: 'var(--music-text-secondary)' }}
+                    >
+                      {t('podcast.speedLabel')}
+                    </p>
+                    <div className="grid grid-cols-3 gap-2">
+                      {PODCAST_SPEEDS.map((spd) => {
+                        const activeSpd = Math.abs(podcastPlaybackSpeed - spd) < 0.01;
+                        return (
+                          <button
+                            key={spd}
+                            type="button"
+                            onClick={() => setPodcastPlaybackSpeed(spd)}
+                            aria-pressed={activeSpd}
+                            className={`min-h-[40px] rounded-xl text-xs font-mono-tabular font-semibold border transition-colors ${
+                              activeSpd
+                                ? 'bg-white text-zinc-950 border-white'
+                                : 'bg-white/[0.06] border-white/10 text-zinc-200'
+                            }`}
+                          >
+                            {spd}x
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-2 gap-2">
+                    <button
+                      type="button"
+                      onClick={toggleEpisodeSaved}
+                      aria-pressed={episodeSaved}
+                      className={`min-h-[44px] px-3 rounded-xl border text-xs font-medium flex items-center justify-center gap-2 ${
+                        episodeSaved
+                          ? 'bg-amber-500/20 border-amber-400/35 text-amber-100'
+                          : 'bg-white/[0.06] border-white/10 text-white'
+                      }`}
+                    >
+                      {episodeSaved ? (
+                        <BookmarkCheck className="w-4 h-4 text-amber-300" />
+                      ) : (
+                        <Bookmark className="w-4 h-4" />
+                      )}
+                      <span className="truncate">
+                        {episodeSaved
+                          ? t('podcast.savedEpisode')
+                          : t('podcast.saveEpisode')}
+                      </span>
+                    </button>
+
+                    <button
+                      type="button"
+                      onClick={openPodcastPage}
+                      className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                    >
+                      <Radio className="w-4 h-4 text-white/75" />
+                      <span className="truncate">{t('podcast.openShow')}</span>
+                    </button>
+                  </div>
                 </div>
+              ) : (
+                <div className="grid grid-cols-2 gap-2">
+                  <div className="min-h-[44px] rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center px-2">
+                    <AddToPlaylistButton
+                      trackId={currentTrack.id}
+                      trackObj={currentTrack}
+                    />
+                  </div>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOverflowOpen(false);
-                    openShareTrack(currentTrack, activeCanvasUrl);
-                  }}
-                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
-                >
-                  <Share2 className="w-4 h-4 text-white/75" />
-                  <span className="truncate">{t('mobileShare.title')}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      openShareTrack(currentTrack, activeCanvasUrl);
+                    }}
+                    className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                  >
+                    <Share2 className="w-4 h-4 text-white/75" />
+                    <span className="truncate">{t('mobileShare.title')}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={openArtistPage}
-                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
-                >
-                  <User className="w-4 h-4 text-white/75" />
-                  <span className="truncate">{t('songMenu.viewArtist')}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={openArtistPage}
+                    className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                  >
+                    <User className="w-4 h-4 text-white/75" />
+                    <span className="truncate">{t('songMenu.viewArtist')}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => openAlbumPage()}
-                  className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
-                >
-                  <Disc3 className="w-4 h-4 text-white/75" />
-                  <span className="truncate">{t('songMenu.viewAlbum')}</span>
-                </button>
+                  <button
+                    type="button"
+                    onClick={() => openAlbumPage()}
+                    className="min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                  >
+                    <Disc3 className="w-4 h-4 text-white/75" />
+                    <span className="truncate">{t('songMenu.viewAlbum')}</span>
+                  </button>
 
-                <button
-                  type="button"
-                  onClick={() => {
-                    setOverflowOpen(false);
-                    setVisualMode('cinema');
-                    closeMobileNowPlaying();
-                  }}
-                  className="col-span-2 min-h-[44px] px-3 rounded-xl vybe-adaptive-subtle border text-xs font-semibold flex items-center justify-center gap-2"
-                >
-                  <Clapperboard className="w-4 h-4" />
-                  <span className="truncate">{t('cinema.title')}</span>
-                </button>
-              </div>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      setVisualMode('cinema');
+                      closeMobileNowPlaying();
+                    }}
+                    className="col-span-2 min-h-[44px] px-3 rounded-xl vybe-adaptive-subtle border text-xs font-semibold flex items-center justify-center gap-2"
+                  >
+                    <Clapperboard className="w-4 h-4" />
+                    <span className="truncate">{t('cinema.title')}</span>
+                  </button>
+                </div>
+              )}
 
               {/* Spotify Connect Devices */}
-              {spotifyStatus?.authenticated && (
+              {!isPodcast && spotifyStatus?.authenticated && (
                 <div className="rounded-2xl bg-white/[0.05] border border-white/10 p-3 space-y-2">
                   <div className="flex items-center justify-between gap-2">
                     <span className="text-xs font-semibold text-white flex items-center gap-1.5">

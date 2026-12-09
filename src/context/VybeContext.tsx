@@ -2292,7 +2292,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   >(null);
   const [libraryTab, setLibraryTab] = useState<LibraryTabId>('favorites');
   const [podcastLibrary, setPodcastLibrary] = useState<PodcastLibraryResponse>({
-    subscriptions: [],
+    followed: [],
     savedEpisodes: [],
     continueListening: [],
     history: [],
@@ -2303,9 +2303,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const podcastAudioRef = useRef<HTMLAudioElement | null>(null);
   const loadedPodcastTrackIdRef = useRef<string | null>(null);
   const shouldAutoPlayPodcastRef = useRef(false);
-  const restoredEpisodeResumeSecRef = useRef<number | null>(null);
+  const restoredEpisodeResumeSecRef = useRef<{
+    trackId: string;
+    positionSec: number;
+  } | null>(null);
   const lastSavedPodcastProgressAtRef = useRef<number>(0);
-  const refreshPodcastLibraryRef = useRef<(() => Promise<void>) | null>(null);
+  const refreshPodcastLibraryRef = useRef<
+    (() => Promise<PodcastLibraryResponse | null>) | null
+  >(null);
   const [podcastPlaybackSpeed, setPodcastPlaybackSpeedState] = useState<number>(
     () => {
       try {
@@ -3138,11 +3143,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setSelectedPodcastId(null);
     setSelectedPodcastFeedUrl(null);
     setPodcastLibrary({
-      subscriptions: [],
+      followed: [],
       savedEpisodes: [],
       continueListening: [],
       history: [],
-      progressMap: {},
     });
     liveRegisteredTracksRef.current.clear();
     queueRef.current = [];
@@ -3970,6 +3974,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       if (appliedServerState) {
         setSettings(resolvedSettings);
+        if (
+          typeof resolvedSettings.podcastPlaybackSpeed === 'number' &&
+          Number.isFinite(resolvedSettings.podcastPlaybackSpeed)
+        ) {
+          const clampedSpd = Number(
+            Math.max(0.75, Math.min(2, resolvedSettings.podcastPlaybackSpeed)).toFixed(2)
+          );
+          setPodcastPlaybackSpeedState(clampedSpd);
+          if (podcastAudioRef.current) {
+            podcastAudioRef.current.playbackRate = clampedSpd;
+          }
+        }
         setFavorites(resolvedFavorites);
         setSavedAlbums(resolvedSavedAlbums);
         setPlaylists(resolvedPlaylists);
@@ -5664,10 +5680,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           podcastId: track.podcastId || track.albumId || '',
           podcastTitle: track.podcastTitle || track.albumTitle || track.artistName,
           publisher: track.artistName,
-          podcastArtwork: track.artwork || '',
-          episodeId: track.episodeId || track.id,
+          episodeId: track.id,
           episodeTitle: track.title,
-          episodeArtwork: track.artwork || '',
+          artwork: track.artwork || '',
           listenedMs,
           episodeDurationMs: Math.max(0, Math.round((track.duration || 0) * 1000)),
           startedAt,
@@ -7829,7 +7844,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const active = currentTrackRef.current;
       const podAudio = podcastAudioRef.current;
       if (!active || active.sourceType !== 'podcast' || !userRef.current) return;
-      const episodeId = active.episodeId || active.id;
+      const episodeId = active.id;
       const pos = podAudio ? podAudio.currentTime : playbackTimeRef.current;
       const dur =
         podAudio && Number.isFinite(podAudio.duration) && podAudio.duration > 0
@@ -7838,35 +7853,53 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const isFinished = forceCompleted || (dur > 15 && pos >= dur - 8);
       const posSec = Math.max(0, Math.round(isFinished && dur > 0 ? dur : pos));
       const durSec = Math.max(0, Math.round(dur));
+      const completionPct =
+        durSec > 0 ? Math.min(100, Math.round((posSec / durSec) * 100)) : 0;
       const now = Date.now();
       lastSavedPodcastProgressAtRef.current = now;
 
-      setPodcastLibrary((prev) => ({
-        ...prev,
-        progressMap: {
-          ...prev.progressMap,
-          [episodeId]: {
-            episodeId,
-            podcastId: active.podcastId || active.albumId || '',
-            podcastTitle: active.podcastTitle || active.albumTitle || active.artistName,
-            episodeTitle: active.title,
-            artwork: active.artwork || '',
-            audioUrl: active.audioUrl || '',
-            positionSec: posSec,
-            durationSec: durSec,
-            completed: isFinished,
-            updatedAt: now,
-          },
-        },
-      }));
+      const updatedProgress: PodcastEpisodeProgress = {
+        episodeId,
+        podcastId: active.podcastId || active.albumId || '',
+        podcastTitle:
+          active.podcastTitle || active.albumTitle || active.artistName,
+        episodeTitle: active.title,
+        artwork: active.artwork || '',
+        enclosureUrl: active.audioUrl || '',
+        feedUrl: active.feedUrl || '',
+        positionSec: posSec,
+        durationSec: durSec,
+        completionPct,
+        completed: isFinished,
+        lastPlayedAt: now,
+      };
+
+      setPodcastLibrary((prev) => {
+        const nextHistory = [
+          updatedProgress,
+          ...prev.history.filter((p) => p.episodeId !== episodeId),
+        ].slice(0, 60);
+        const nextContinue = !isFinished && posSec >= 5
+          ? [
+              updatedProgress,
+              ...prev.continueListening.filter((p) => p.episodeId !== episodeId),
+            ]
+          : prev.continueListening.filter((p) => p.episodeId !== episodeId);
+        return {
+          ...prev,
+          continueListening: nextContinue,
+          history: nextHistory,
+        };
+      });
 
       void saveEpisodeProgressApi({
         episodeId,
-        podcastId: active.podcastId || active.albumId || '',
-        podcastTitle: active.podcastTitle || active.albumTitle || active.artistName,
-        episodeTitle: active.title,
-        artwork: active.artwork || '',
-        audioUrl: active.audioUrl || '',
+        podcastId: updatedProgress.podcastId,
+        podcastTitle: updatedProgress.podcastTitle,
+        episodeTitle: updatedProgress.episodeTitle,
+        artwork: updatedProgress.artwork,
+        enclosureUrl: updatedProgress.enclosureUrl,
+        feedUrl: updatedProgress.feedUrl,
         positionSec: posSec,
         durationSec: durSec,
         completed: isFinished,
@@ -8023,19 +8056,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const isPodcastFollowed = useCallback(
     (podcastId: string): boolean => {
       if (!podcastId) return false;
-      return podcastLibrary.subscriptions.some((s) => s.podcastId === podcastId);
+      return podcastLibrary.followed.some((s) => s.podcastId === podcastId);
     },
-    [podcastLibrary.subscriptions]
+    [podcastLibrary.followed]
   );
 
   const savePodcastEpisodeAction = useCallback(
     async (
       episode: PodcastEpisode,
-      podcast?: PodcastShowSummary | null
+      _podcast?: PodcastShowSummary | null
     ): Promise<boolean> => {
       if (!userRef.current) return false;
       try {
-        await savePodcastEpisodeApi(episode, podcast);
+        await savePodcastEpisodeApi(episode);
         await refreshPodcastLibrary();
         return true;
       } catch {
@@ -8070,13 +8103,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const getEpisodeProgress = useCallback(
     (episodeId: string): PodcastEpisodeProgress | null => {
       if (!episodeId) return null;
-      return podcastLibrary.progressMap[episodeId] ?? null;
+      return (
+        podcastLibrary.history.find((p) => p.episodeId === episodeId) ??
+        podcastLibrary.continueListening.find((p) => p.episodeId === episodeId) ??
+        null
+      );
     },
-    [podcastLibrary.progressMap]
+    [podcastLibrary.continueListening, podcastLibrary.history]
   );
 
   const setPodcastPlaybackSpeed = useCallback((speed: number) => {
     const clamped = Number(Math.max(0.75, Math.min(2, speed)).toFixed(2));
+    setPodcastPlaybackSpeedState(clamped);
+    try {
+      localStorage.setItem('vybe_podcast_speed', String(clamped));
+    } catch {
+      // Ignore storage access errors
+    }
     if (podcastAudioRef.current) {
       podcastAudioRef.current.playbackRate = clamped;
     }
@@ -9879,7 +9922,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       registerTracks(list, true);
 
       const savedProg =
-        podcastLibraryRef.current.progressMap[episode.id] ?? null;
+        podcastLibraryRef.current.continueListening.find(
+          (p) => p.episodeId === episode.id
+        ) ??
+        podcastLibraryRef.current.history.find(
+          (p) => p.episodeId === episode.id
+        ) ??
+        null;
       const resumeSec =
         resumeFromSaved &&
         savedProg &&

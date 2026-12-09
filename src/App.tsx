@@ -37,6 +37,7 @@ import { ArtistProfileView } from './components/views/ArtistProfileView';
 import { DiscoverView } from './components/views/DiscoverView';
 import { LibraryView } from './components/views/LibraryView';
 import { PlaylistView } from './components/views/PlaylistView';
+import { PodcastDetailsView } from './components/views/PodcastDetailsView';
 import { ReplayView } from './components/views/ReplayView';
 import { RoomsView } from './components/views/RoomsView';
 import { SearchView } from './components/views/SearchView';
@@ -335,6 +336,8 @@ function VybeShell() {
         return <LibraryView />;
       case 'playlist':
         return <PlaylistView />;
+      case 'podcast':
+        return <PodcastDetailsView />;
       case 'replay':
         return <ReplayView />;
       case 'rooms':

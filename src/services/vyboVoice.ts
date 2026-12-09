@@ -153,6 +153,36 @@ export async function unlockMicrophoneLabelsWithPermission(): Promise<{
   }
 }
 
+export type MicrophonePermissionState =
+  | 'granted'
+  | 'denied'
+  | 'prompt'
+  | 'unknown';
+
+export async function checkMicrophonePermissionState(): Promise<MicrophonePermissionState> {
+  if (
+    typeof navigator === 'undefined' ||
+    !navigator.permissions?.query
+  ) {
+    return 'unknown';
+  }
+  try {
+    const status = await navigator.permissions.query({
+      name: 'microphone' as PermissionName,
+    });
+    if (
+      status.state === 'granted' ||
+      status.state === 'denied' ||
+      status.state === 'prompt'
+    ) {
+      return status.state;
+    }
+    return 'unknown';
+  } catch {
+    return 'unknown';
+  }
+}
+
 export function subscribeVyboAudioDeviceChanges(
   onChange: () => void
 ): () => void {
@@ -173,7 +203,10 @@ export interface ListeningSessionCallbacks {
   language: AppLanguage;
   serverTranscriptionAvailable: boolean;
   preferredDeviceId?: string;
+  silenceTimeoutMs?: number;
+  handsFreeMode?: boolean;
   onAmplitude: (rms01: number) => void;
+  onSpeechStateChange?: (hearingSpeech: boolean) => void;
   onInterimText: (text: string) => void;
   onFinalTranscript: (text: string) => void;
   onNotice?: (message: string) => void;
@@ -232,7 +265,13 @@ export async function startVyboListening(
     language,
     serverTranscriptionAvailable,
     preferredDeviceId = '',
+    silenceTimeoutMs = 1500,
+    handsFreeMode = false,
   } = callbacks;
+  const effectiveSilenceMs = Math.max(
+    1200,
+    Math.min(2500, Math.round(silenceTimeoutMs || 1500))
+  );
   const SpeechCtor = getSpeechRecognitionCtor();
   const wantsSpecificDevice = Boolean(
     preferredDeviceId &&
@@ -263,21 +302,35 @@ export async function startVyboListening(
   let cancelled = false;
   let latestSpeechText = '';
   let speechErroredFatal = false;
-  let silenceTimer: number | null = null;
+  let safetyTimer: number | null = null;
+  let srEndDebounceTimer: number | null = null;
   let usingDedicatedDeviceRecorderOnly = false;
   let detectedSpeechAtMs = 0;
   let lastVoiceActivityMs = 0;
+  let lastReportedSpeech = false;
   let autoEndTriggered = false;
 
+  const setHearingSpeech = (active: boolean) => {
+    if (lastReportedSpeech !== active) {
+      lastReportedSpeech = active;
+      callbacks.onSpeechStateChange?.(active);
+    }
+  };
+
   const cleanupHardware = () => {
-    if (silenceTimer !== null) {
-      window.clearTimeout(silenceTimer);
-      silenceTimer = null;
+    if (safetyTimer !== null) {
+      window.clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+    if (srEndDebounceTimer !== null) {
+      window.clearTimeout(srEndDebounceTimer);
+      srEndDebounceTimer = null;
     }
     if (rafId) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
+    setHearingSpeech(false);
     callbacks.onAmplitude(0);
     if (recognition) {
       recognition.onresult = null;
@@ -553,16 +606,29 @@ export async function startVyboListening(
           const scaled = Math.min(1, Math.max(0, (rms - 0.012) * 5.2));
           callbacks.onAmplitude(scaled);
 
-          // Automatic silence end-of-utterance detection when capturing via selected device recorder
-          if (usingDedicatedDeviceRecorderOnly && !autoEndTriggered) {
-            const now = performance.now();
-            if (scaled > 0.08) {
-              if (!detectedSpeechAtMs) detectedSpeechAtMs = now;
-              lastVoiceActivityMs = now;
-            } else if (
+          const now = performance.now();
+          if (scaled > 0.08) {
+            if (!detectedSpeechAtMs) detectedSpeechAtMs = now;
+            lastVoiceActivityMs = now;
+            setHearingSpeech(true);
+            // Reset safety timeout while speaker is actively talking so long requests aren't clipped mid-sentence
+            if (safetyTimer !== null) {
+              window.clearTimeout(safetyTimer);
+              safetyTimer = window.setTimeout(() => {
+                if (!finished && !cancelled) stopNow();
+              }, handsFreeMode ? 18_000 : 12_000);
+            }
+          } else {
+            if (lastVoiceActivityMs > 0 && now - lastVoiceActivityMs > 550) {
+              setHearingSpeech(false);
+            }
+            // Automatic silence end-of-utterance detection when capturing via selected device recorder
+            if (
+              usingDedicatedDeviceRecorderOnly &&
+              !autoEndTriggered &&
               detectedSpeechAtMs > 0 &&
-              now - detectedSpeechAtMs > 650 &&
-              now - lastVoiceActivityMs > 1650
+              now - detectedSpeechAtMs > 550 &&
+              now - lastVoiceActivityMs > effectiveSilenceMs
             ) {
               autoEndTriggered = true;
               stopNow();
@@ -579,12 +645,20 @@ export async function startVyboListening(
     }
   }
 
+  const finalizeSpeechTranscript = (transcript: string) => {
+    const clean = transcript.trim();
+    if (!clean || finished || cancelled) return;
+    finished = true;
+    cleanupHardware();
+    callbacks.onFinalTranscript(clean);
+  };
+
   // 2. Start live browser SpeechRecognition when appropriate (system default or when server transcription isn't available)
   if (SpeechCtor && !usingDedicatedDeviceRecorderOnly) {
     try {
       const sr = new SpeechCtor();
       recognition = sr;
-      sr.continuous = false;
+      sr.continuous = Boolean(handsFreeMode);
       sr.interimResults = true;
       sr.maxAlternatives = 1;
       sr.lang = language === 'en' ? 'en-US' : 'es-ES';
@@ -596,18 +670,34 @@ export async function startVyboListening(
         for (let i = 0; i < ev.results.length; i++) {
           const item = ev.results[i];
           if (item && item[0]?.transcript) {
-            combined += item[0].transcript;
+            combined += (combined ? ' ' : '') + item[0].transcript.trim();
             if (item.isFinal) hasFinal = true;
           }
         }
-        latestSpeechText = combined.trim();
+        latestSpeechText = combined.replace(/\s+/g, ' ').trim();
         if (latestSpeechText) {
+          setHearingSpeech(true);
           callbacks.onInterimText(latestSpeechText);
-        }
-        if (hasFinal && latestSpeechText) {
-          finished = true;
-          cleanupHardware();
-          callbacks.onFinalTranscript(latestSpeechText);
+          if (srEndDebounceTimer !== null) {
+            window.clearTimeout(srEndDebounceTimer);
+          }
+          // Wait configured pause sensitivity after speech before committing, unless in single-shot mode with final
+          const waitMs = handsFreeMode
+            ? hasFinal
+              ? Math.max(700, Math.round(effectiveSilenceMs * 0.65))
+              : effectiveSilenceMs
+            : hasFinal
+              ? 180
+              : effectiveSilenceMs;
+          if (!handsFreeMode && hasFinal) {
+            finalizeSpeechTranscript(latestSpeechText);
+          } else {
+            srEndDebounceTimer = window.setTimeout(() => {
+              if (!finished && !cancelled && latestSpeechText) {
+                finalizeSpeechTranscript(latestSpeechText);
+              }
+            }, waitMs);
+          }
         }
       };
 
@@ -615,6 +705,16 @@ export async function startVyboListening(
         if (finished || cancelled) return;
         if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
           speechErroredFatal = true;
+          finished = true;
+          cleanupHardware();
+          callbacks.onError(
+            'MIC_PERMISSION_DENIED',
+            tx(
+              language,
+              'Permiso de micrófono denegado. Puedes escribir tu petición abajo o habilitar el micrófono.',
+              'Microphone permission was denied. You can type your request below or enable the mic.'
+            )
+          );
         } else if (ev.error === 'network') {
           speechErroredFatal = true;
         }
@@ -623,17 +723,15 @@ export async function startVyboListening(
       sr.onend = () => {
         if (finished || cancelled) return;
         if (latestSpeechText && !speechErroredFatal) {
-          finished = true;
-          cleanupHardware();
-          callbacks.onFinalTranscript(latestSpeechText);
+          finalizeSpeechTranscript(latestSpeechText);
           return;
         }
-        if (recorder && recorder.state !== 'inactive') {
+        if (recorder && recorder.state !== 'inactive' && !handsFreeMode) {
           recorder.onstop = () => {
             void transcribeRecordedBlob();
           };
           recorder.stop();
-        } else if (recordedChunks.length > 0) {
+        } else if (recordedChunks.length > 0 && !handsFreeMode) {
           void transcribeRecordedBlob();
         } else {
           finished = true;
@@ -658,9 +756,7 @@ export async function startVyboListening(
   const stopNow = () => {
     if (finished || cancelled) return;
     if (latestSpeechText) {
-      finished = true;
-      cleanupHardware();
-      callbacks.onFinalTranscript(latestSpeechText);
+      finalizeSpeechTranscript(latestSpeechText);
       return;
     }
     if (recognition) {
@@ -690,12 +786,12 @@ export async function startVyboListening(
     );
   };
 
-  // Max listening window safety timeout (11 seconds)
-  silenceTimer = window.setTimeout(() => {
+  // Max listening window safety timeout (longer in hands-free mode when idle so user can think naturally)
+  safetyTimer = window.setTimeout(() => {
     if (!finished && !cancelled) {
       stopNow();
     }
-  }, 11_000);
+  }, handsFreeMode ? 18_000 : 12_000);
 
   return {
     stop: stopNow,

@@ -10,6 +10,7 @@ import {
   History,
   ListPlus,
   Play,
+  Radio,
   RefreshCw,
   Search,
   Share2,
@@ -291,7 +292,12 @@ export function ReplayView() {
   );
 
   const hasActivity = Boolean(
-    summary && (summary.totals.listenedMs > 0 || summary.totals.plays > 0)
+    summary &&
+      (summary.totals.listenedMs > 0 ||
+        summary.totals.plays > 0 ||
+        (summary.podcastStats &&
+          (summary.podcastStats.totalListenedMs > 0 ||
+            summary.podcastStats.totalPlays > 0)))
   );
 
   const animatedListenedMs = useAnimatedNumber(
@@ -1505,6 +1511,194 @@ export function ReplayView() {
                 )}
               </div>
             </div>
+
+            {/* Podcast Replay Summary */}
+            {summary.podcastStats &&
+              (summary.podcastStats.totalListenedMs > 0 ||
+                summary.podcastStats.totalPlays > 0) && (
+                <section
+                  data-testid="replay-podcast-section"
+                  className="rounded-3xl vybe-glass-subtle p-4 sm:p-6 space-y-5 border"
+                  style={{ borderColor: theme.cardBorderColor }}
+                >
+                  <div className="flex flex-wrap items-center justify-between gap-3">
+                    <div className="flex items-center gap-2.5">
+                      <div
+                        className="w-9 h-9 rounded-xl flex items-center justify-center border"
+                        style={{
+                          backgroundColor: `rgba(${theme.primaryStr}, 0.2)`,
+                          borderColor: `rgba(${theme.accentStr}, 0.35)`,
+                          color: theme.accentHex,
+                        }}
+                      >
+                        <Radio className="w-4 h-4" />
+                      </div>
+                      <h2 className="font-display text-base sm:text-lg font-semibold text-white">
+                        {t('podcast.replaySectionTitle')}
+                      </h2>
+                    </div>
+                    <button
+                      type="button"
+                      onClick={() =>
+                        navigateTo('library', { libraryTab: 'podcasts' })
+                      }
+                      className="text-xs font-medium hover:text-white transition-colors"
+                      style={{ color: theme.accentHex }}
+                    >
+                      {t('nav.podcasts')}
+                    </button>
+                  </div>
+
+                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
+                      <p className="text-[11px] text-zinc-400">
+                        {t('replay.statListeningTime')}
+                      </p>
+                      <p className="font-display text-xl sm:text-2xl font-bold text-white font-mono-tabular mt-1">
+                        {formatReplayDuration(
+                          summary.podcastStats.totalListenedMs,
+                          t
+                        )}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
+                      <p className="text-[11px] text-zinc-400">
+                        {t('replay.range7d')}
+                      </p>
+                      <p className="font-display text-xl sm:text-2xl font-bold text-white font-mono-tabular mt-1">
+                        {formatReplayDuration(
+                          summary.podcastStats.weeklyListenedMs,
+                          t
+                        )}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
+                      <p className="text-[11px] text-zinc-400">
+                        {t('podcast.completed')}
+                      </p>
+                      <p className="font-display text-xl sm:text-2xl font-bold text-white font-mono-tabular mt-1">
+                        {summary.podcastStats.completedEpisodes}
+                      </p>
+                    </div>
+                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
+                      <p className="text-[11px] text-zinc-400">
+                        {t('nav.podcasts')}
+                      </p>
+                      <p
+                        className="font-display text-xl sm:text-2xl font-bold font-mono-tabular mt-1"
+                        style={{ color: theme.accentHex }}
+                      >
+                        {summary.podcastStats.uniquePodcasts}
+                      </p>
+                    </div>
+                  </div>
+
+                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                    {summary.podcastStats.topPodcasts.length > 0 && (
+                      <div className="space-y-2.5">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                          {t('podcast.followedShows')}
+                        </h3>
+                        <div className="space-y-2">
+                          {summary.podcastStats.topPodcasts
+                            .slice(0, 5)
+                            .map((pod, idx) => (
+                              <button
+                                key={pod.podcastId}
+                                type="button"
+                                onClick={() =>
+                                  navigateTo('podcast', {
+                                    podcastId: pod.podcastId,
+                                  })
+                                }
+                                className="w-full min-h-[52px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center gap-3 text-left transition-colors"
+                              >
+                                <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                                  {pod.artwork ? (
+                                    <ArtworkImage
+                                      src={pod.artwork}
+                                      alt={pod.podcastTitle}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Radio className="w-4 h-4 text-zinc-400" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                    {pod.podcastTitle}
+                                  </p>
+                                  <p className="text-[11px] text-zinc-400 truncate">
+                                    {pod.publisher}
+                                  </p>
+                                </div>
+                                <span className="text-xs font-mono-tabular text-zinc-200 shrink-0">
+                                  {formatReplayDuration(pod.listenedMs, t)}
+                                </span>
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+
+                    {summary.podcastStats.topEpisodes.length > 0 && (
+                      <div className="space-y-2.5">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                          {t('podcast.episodesHeading')}
+                        </h3>
+                        <div className="space-y-2">
+                          {summary.podcastStats.topEpisodes
+                            .slice(0, 5)
+                            .map((ep, idx) => (
+                              <button
+                                key={ep.episodeId}
+                                type="button"
+                                onClick={() =>
+                                  navigateTo('podcast', {
+                                    podcastId: ep.podcastId,
+                                  })
+                                }
+                                className="w-full min-h-[52px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center gap-3 text-left transition-colors"
+                              >
+                                <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                                  {ep.artwork ? (
+                                    <ArtworkImage
+                                      src={ep.artwork}
+                                      alt={ep.title}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Radio className="w-4 h-4 text-zinc-400" />
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                    {ep.title}
+                                  </p>
+                                  <p className="text-[11px] text-zinc-400 truncate">
+                                    {ep.podcastTitle}
+                                    {ep.completed
+                                      ? ` · ${t('podcast.completed')}`
+                                      : ''}
+                                  </p>
+                                </div>
+                                <span className="text-xs font-mono-tabular text-zinc-200 shrink-0">
+                                  {formatReplayDuration(ep.listenedMs, t)}
+                                </span>
+                              </button>
+                            ))}
+                        </div>
+                      </div>
+                    )}
+                  </div>
+                </section>
+              )}
           </>
         )}
 

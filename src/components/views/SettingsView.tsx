@@ -341,6 +341,7 @@ export function SettingsView() {
   const [vyboMicSupported, setVyboMicSupported] = useState(true);
   const [vyboMicLabelsOk, setVyboMicLabelsOk] = useState(false);
   const [vyboMicError, setVyboMicError] = useState<string | null>(null);
+  const [vyboConsentPromptOpen, setVyboConsentPromptOpen] = useState(false);
   const [vyboServerTranscribeReady, setVyboServerTranscribeReady] =
     useState(false);
 
@@ -4336,6 +4337,136 @@ export function SettingsView() {
                       }`}
                     />
                   </button>
+                </div>
+                {/* Hands-Free Conversational Mode & Silence Sensitivity */}
+                <div className="p-4 space-y-4">
+                  <div className="flex items-center justify-between gap-4">
+                    <div className="min-w-0">
+                      <p className="text-sm font-medium text-white">
+                        {t('vybo.settingsHandsFreeTitle')}
+                      </p>
+                      <p className="text-xs text-zinc-400">
+                        {t('vybo.settingsHandsFreeDesc')}
+                      </p>
+                    </div>
+                    <button
+                      type="button"
+                      role="switch"
+                      aria-checked={Boolean(draft.vyboHandsFreeEnabled)}
+                      aria-label={t('vybo.settingsHandsFreeTitle')}
+                      data-testid="settings-vybo-handsfree-toggle"
+                      onClick={() => {
+                        if (draft.vyboHandsFreeEnabled) {
+                          setVyboConsentPromptOpen(false);
+                          updateDraft({ vyboHandsFreeEnabled: false });
+                        } else if (draft.vyboHandsFreeConsentGranted) {
+                          updateDraft({ vyboHandsFreeEnabled: true });
+                        } else {
+                          setVyboConsentPromptOpen((v) => !v);
+                        }
+                      }}
+                      className={`w-11 h-6 rounded-full transition-colors p-0.5 shrink-0 ${
+                        draft.vyboHandsFreeEnabled ? 'bg-white/85' : 'bg-white/15'
+                      }`}
+                    >
+                      <span
+                        className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                          draft.vyboHandsFreeEnabled
+                            ? 'translate-x-5'
+                            : 'translate-x-0'
+                        }`}
+                      />
+                    </button>
+                  </div>
+
+                  {vyboConsentPromptOpen && !draft.vyboHandsFreeConsentGranted && (
+                    <div className="rounded-xl bg-white/[0.06] border border-white/15 p-3.5 space-y-2.5">
+                      <p className="text-xs font-semibold text-white">
+                        {t('vybo.consentTitle')}
+                      </p>
+                      <p className="text-xs text-zinc-300 leading-relaxed">
+                        {t('vybo.consentBody')}
+                      </p>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <button
+                          type="button"
+                          onClick={() => {
+                            updateDraft({
+                              vyboHandsFreeConsentGranted: true,
+                              vyboHandsFreeEnabled: true,
+                            });
+                            setVyboConsentPromptOpen(false);
+                          }}
+                          className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                        >
+                          {t('vybo.consentEnable')}
+                        </button>
+                        <button
+                          type="button"
+                          onClick={() => setVyboConsentPromptOpen(false)}
+                          className="min-h-[36px] px-3.5 py-1.5 rounded-xl bg-white/10 text-zinc-200 text-xs font-medium hover:bg-white/15 transition-colors"
+                        >
+                          {t('vybo.consentManualOnly')}
+                        </button>
+                      </div>
+                    </div>
+                  )}
+
+                  <label className="block space-y-1.5 text-xs text-zinc-300">
+                    <div className="flex justify-between gap-2">
+                      <span>{t('vybo.settingsSilenceTimeout')}</span>
+                      <span className="font-mono-tabular">
+                        {((draft.vyboSilenceTimeoutMs ?? 1500) / 1000).toFixed(1)} s
+                      </span>
+                    </div>
+                    <input
+                      type="range"
+                      min={1200}
+                      max={2500}
+                      step={100}
+                      value={Math.max(
+                        1200,
+                        Math.min(2500, draft.vyboSilenceTimeoutMs ?? 1500)
+                      )}
+                      aria-label={t('vybo.settingsSilenceTimeout')}
+                      data-testid="settings-vybo-silence-slider"
+                      onChange={(e) =>
+                        updateDraft({
+                          vyboSilenceTimeoutMs: Number(e.target.value),
+                        })
+                      }
+                      className="w-full accent-white"
+                    />
+                    <p className="text-[11px] text-zinc-400">
+                      {t('vybo.settingsSilenceTimeoutDesc')}
+                    </p>
+                  </label>
+
+                  <div className="flex flex-wrap items-center justify-between gap-2 pt-1 border-t border-white/10 text-xs">
+                    <div className="text-zinc-300">
+                      <span>{t('vybo.settingsConsentStatus')}: </span>
+                      <span className="font-medium text-white">
+                        {draft.vyboHandsFreeConsentGranted
+                          ? t('vybo.settingsConsentGranted')
+                          : t('vybo.settingsConsentNotGranted')}
+                      </span>
+                    </div>
+                    {draft.vyboHandsFreeConsentGranted && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setVyboConsentPromptOpen(false);
+                          updateDraft({
+                            vyboHandsFreeConsentGranted: false,
+                            vyboHandsFreeEnabled: false,
+                          });
+                        }}
+                        className="px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/15 text-[11px] text-zinc-200 transition-colors"
+                      >
+                        {t('common.reset')}
+                      </button>
+                    )}
+                  </div>
                 </div>
               </div>
             </section>

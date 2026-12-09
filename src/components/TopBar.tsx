@@ -255,10 +255,24 @@ export function TopBar() {
       active:
         activeView === 'library' &&
         libraryTab !== 'playlists' &&
-        libraryTab !== 'favorites',
+        libraryTab !== 'favorites' &&
+        libraryTab !== 'podcasts',
       onClick: () => {
         cancelPreviewLayoutPreset();
         navigateTo('library', { libraryTab: 'albums' });
+        closeMobileMenu();
+      },
+    },
+    {
+      id: 'podcasts',
+      label: t('nav.podcasts'),
+      icon: Radio,
+      active:
+        activeView === 'podcast' ||
+        (activeView === 'library' && libraryTab === 'podcasts'),
+      onClick: () => {
+        cancelPreviewLayoutPreset();
+        navigateTo('library', { libraryTab: 'podcasts' });
         closeMobileMenu();
       },
     },
@@ -848,15 +862,32 @@ export function TopBar() {
               type="button"
               onClick={() => {
                 cancelPreviewLayoutPreset();
-                navigateTo('library');
+                navigateTo('library', { libraryTab: 'albums' });
               }}
               className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
-                activeView === 'library' || activeView === 'playlist'
+                (activeView === 'library' && libraryTab !== 'podcasts') ||
+                activeView === 'playlist'
                   ? 'text-white border-white/75'
                   : 'text-zinc-300/75 border-transparent hover:text-white'
               }`}
             >
               {t('nav.library')}
+            </button>
+            <button
+              type="button"
+              data-testid="desktop-nav-podcasts"
+              onClick={() => {
+                cancelPreviewLayoutPreset();
+                navigateTo('library', { libraryTab: 'podcasts' });
+              }}
+              className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
+                activeView === 'podcast' ||
+                (activeView === 'library' && libraryTab === 'podcasts')
+                  ? 'text-white border-white/75'
+                  : 'text-zinc-300/75 border-transparent hover:text-white'
+              }`}
+            >
+              {t('nav.podcasts')}
             </button>
 
             {user && !isEditingLayout && (

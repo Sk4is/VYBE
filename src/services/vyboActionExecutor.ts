@@ -4,6 +4,9 @@ import {
   LayoutPresetId,
   LibraryTabId,
   Playlist,
+  PodcastEpisode,
+  PodcastLibraryResponse,
+  PodcastShowSummary,
   RepeatMode,
   ReplayRange,
   ReplaySummaryResponse,
@@ -23,6 +26,11 @@ import {
   VyboStructuredIntent,
 } from '../types/music';
 import { normalizeCompareKey } from './musicSearchService';
+import {
+  episodeToPlayableTrack,
+  fetchPodcastDetailApi,
+  searchPodcastsApi,
+} from './podcastProvider';
 import {
   addTracksToSpotifyPlaylist,
   fetchSpotifyAlbum,
@@ -112,6 +120,8 @@ export interface VyboActionContext {
       artistId?: string;
       artistName?: string;
       playlistId?: string;
+      podcastId?: string;
+      podcastFeedUrl?: string;
       libraryTab?: LibraryTabId;
     }
   ) => void;
@@ -127,6 +137,24 @@ export interface VyboActionContext {
     expectedTrackId?: string,
     timeoutMs?: number
   ) => Promise<{ ok: boolean; error?: string | null }>;
+  podcastLibrary?: PodcastLibraryResponse;
+  refreshPodcastLibrary?: () => Promise<PodcastLibraryResponse | null>;
+  followPodcastShow?: (podcast: PodcastShowSummary) => Promise<boolean>;
+  unfollowPodcastShow?: (podcastId: string) => Promise<boolean>;
+  savePodcastEpisodeAction?: (
+    episode: PodcastEpisode,
+    podcast?: PodcastShowSummary | null
+  ) => Promise<boolean>;
+  unsavePodcastEpisodeAction?: (episodeId: string) => Promise<boolean>;
+  playPodcastEpisode?: (
+    episode: PodcastEpisode,
+    queueEpisodes?: PodcastEpisode[],
+    resumeFromSaved?: boolean
+  ) => Promise<void>;
+  skipForwardSec?: (sec?: number) => void;
+  skipBackwardSec?: (sec?: number) => void;
+  podcastPlaybackSpeed?: number;
+  setPodcastPlaybackSpeed?: (speed: number) => void;
   conversationContext?: VyboConversationContext | null;
 }
 
@@ -148,6 +176,68 @@ function trackToOption(
       t.sourceLabel || (t.sourceType === 'local' ? 'Local' : 'Spotify'),
     itemType: 'track',
     payload: { track: t, trackId: t.id, artistName: t.artistName },
+  };
+}
+
+function formatDurationShort(sec: number): string {
+  const safe = Math.max(0, Math.round(sec));
+  const h = Math.floor(safe / 3600);
+  const m = Math.floor((safe % 3600) / 60);
+  const s = safe % 60;
+  if (h > 0) return `${h}:${String(m).padStart(2, '0')}:${String(s).padStart(2, '0')}`;
+  return `${m}:${String(s).padStart(2, '0')}`;
+}
+
+function trackToPodcastFallbackEpisode(tr: Track): PodcastEpisode {
+  return {
+    id: tr.id,
+    podcastId: tr.podcastId || tr.albumId || tr.artistId,
+    podcastTitle: tr.podcastTitle || tr.albumTitle || tr.artistName,
+    publisher: tr.sourceLabel || tr.artistName,
+    feedUrl: tr.feedUrl || '',
+    guid: tr.episodeGuid || tr.id,
+    title: tr.title,
+    description: tr.episodeDescription || '',
+    artwork: tr.officialArtwork || tr.artwork,
+    enclosureUrl: tr.audioUrl || '',
+    mimeType: 'audio/mpeg',
+    durationSec: tr.duration || 0,
+    publishedAt: tr.publishedAt ?? null,
+    releaseDateIso: tr.releaseDate || '',
+    playable: tr.isPlayable !== false && Boolean(tr.audioUrl),
+  };
+}
+
+function podcastShowToResultCard(
+  show: PodcastShowSummary,
+  lang: AppLanguage
+): VyboResultCard {
+  return {
+    kind: 'podcast',
+    id: `pod-${show.id}`,
+    title: show.title,
+    subtitle: show.publisher || tx(lang, 'Podcast', 'Podcast'),
+    artwork: show.artwork,
+    sourceLabel: tx(lang, 'Podcast', 'Podcast'),
+    podcast: show,
+  };
+}
+
+function podcastEpisodeToResultCard(
+  ep: PodcastEpisode,
+  lang: AppLanguage
+): VyboResultCard {
+  const dur = ep.durationSec > 0 ? ` · ${formatDurationShort(ep.durationSec)}` : '';
+  return {
+    kind: 'episode',
+    id: `ep-${ep.id}`,
+    title: ep.title,
+    subtitle: `${ep.podcastTitle}${dur}`,
+    artwork: ep.artwork,
+    sourceLabel: tx(lang, 'Episodio', 'Episode'),
+    track: episodeToPlayableTrack(ep),
+    trackId: ep.id,
+    episode: ep,
   };
 }
 
@@ -233,7 +323,7 @@ async function confirmPlaybackStarted(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message: successMessage,
       contextPatch,
     };
@@ -559,6 +649,23 @@ export async function executeVyboIntent(
   const lang: AppLanguage = intent.language || ctx.language || 'es';
   const spConnected = Boolean(ctx.spotifyStatus?.authenticated);
 
+  // 0. Explicit dismissal ("adiós", "cierra vybo", "goodbye", "close vybo")
+  if (intent.action === 'dismiss_vybo') {
+    return {
+      ok: true,
+      expression: 'idle',
+      autoClose: false,
+      dismiss: true,
+      pendingClarification: null,
+      resultCards: [],
+      message: tx(
+        lang,
+        '¡Hasta pronto! Aquí estaré cuando me necesites.',
+        'See you soon! I will be right here when you need me.'
+      ),
+    };
+  }
+
   // 1. Clarification handling (cancel, reject/retry, or selecting an option)
   if (intent.action === 'clarify') {
     if (intent.clarificationRejection === 'cancel') {
@@ -714,6 +821,74 @@ export async function executeVyboIntent(
 
       if (chosen.itemType === 'playlist') {
         return resolvePlaylistAndPlay(chosen, ctx, lang, intent.shuffle);
+      }
+
+      if (chosen.itemType === 'podcast' && chosen.payload?.podcast) {
+        const pod = chosen.payload.podcast;
+        ctx.setVisualMode('normal');
+        ctx.navigateTo('podcast', {
+          podcastId: pod.id,
+          podcastFeedUrl: pod.feedUrl,
+        });
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          pendingClarification: null,
+          message: tx(
+            lang,
+            `Abriendo podcast «${pod.title}».`,
+            `Opening podcast "${pod.title}".`
+          ),
+          contextPatch: {
+            lastPodcastId: pod.id,
+            lastPodcastTitle: pod.title,
+            awaitingField: undefined,
+          },
+        };
+      }
+
+      if (chosen.itemType === 'episode' && chosen.payload?.episode) {
+        const ep = chosen.payload.episode;
+        if (!ep.playable || !ep.enclosureUrl) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            pendingClarification: null,
+            message: tx(
+              lang,
+              `El episodio «${ep.title}» no tiene audio disponible ahora mismo.`,
+              `Episode "${ep.title}" does not have an audio stream available right now.`
+            ),
+          };
+        }
+        if (ctx.playPodcastEpisode) {
+          await ctx.playPodcastEpisode(ep, [ep], true);
+        } else {
+          const epTrack = episodeToPlayableTrack(ep);
+          ctx.registerTracks([epTrack]);
+          ctx.playTrack(epTrack.id, undefined, epTrack);
+        }
+        return confirmPlaybackStarted(
+          ctx,
+          lang,
+          ep.id,
+          tx(
+            lang,
+            `Reproduciendo episodio «${ep.title}» de ${ep.podcastTitle}.`,
+            `Playing episode "${ep.title}" from ${ep.podcastTitle}.`
+          ),
+          {
+            lastPodcastId: ep.podcastId,
+            lastPodcastTitle: ep.podcastTitle,
+            lastEpisodeId: ep.id,
+            lastEpisodeTitle: ep.title,
+            lastTrackId: ep.id,
+            lastTrackTitle: ep.title,
+            awaitingField: undefined,
+          }
+        );
       }
 
       if (chosen.payload?.track) {
@@ -884,9 +1059,29 @@ export async function executeVyboIntent(
         autoClose: false,
         message: tx(
           lang,
-          'No hay ninguna canción en reproducción ahora mismo.',
+          'No hay ninguna canción o episodio en reproducción ahora mismo.',
           'Nothing is playing right now.'
         ),
+      };
+    }
+    if (ctx.currentTrack.sourceType === 'podcast') {
+      const ep = trackToPodcastFallbackEpisode(ctx.currentTrack);
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Suena el episodio «${ep.title}» de ${ep.podcastTitle}.`,
+          `Playing episode "${ep.title}" from ${ep.podcastTitle}.`
+        ),
+        resultCards: [podcastEpisodeToResultCard(ep, lang)],
+        contextPatch: {
+          lastPodcastId: ep.podcastId,
+          lastPodcastTitle: ep.podcastTitle,
+          lastEpisodeId: ep.id,
+          lastEpisodeTitle: ep.title,
+        },
       };
     }
     return {

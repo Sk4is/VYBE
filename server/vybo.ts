@@ -21,11 +21,13 @@ export type VyboIntentAction =
   | 'set_repeat'
   | 'toggle_favorite'
   | 'playlist_action'
+  | 'podcast_action'
   | 'navigate'
   | 'set_visual_mode'
   | 'room_action'
   | 'replay_query'
   | 'answer_now_playing'
+  | 'dismiss_vybo'
   | 'clarify'
   | 'not_understood'
   | 'unsupported';
@@ -39,7 +41,7 @@ export interface VyboStructuredIntent {
   query?: string;
   artistQuery?: string;
   trackQuery?: string;
-  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'any';
+  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'podcast' | 'episode' | 'any';
   source?: 'any' | 'spotify' | 'local';
   shuffle?: boolean;
   excludeCurrentTrack?: boolean;
@@ -76,12 +78,30 @@ export interface VyboStructuredIntent {
     | 'play_favorites'
     | 'search_in_playlists';
   playlistName?: string;
+  // podcast
+  podcastAction?:
+    | 'search'
+    | 'play_latest'
+    | 'play_another'
+    | 'continue_listening'
+    | 'open_library'
+    | 'open_saved'
+    | 'open_detail'
+    | 'follow'
+    | 'unfollow'
+    | 'save_episode'
+    | 'unsave_episode'
+    | 'set_speed'
+    | 'remaining_time';
+  podcastQuery?: string;
+  playbackSpeed?: number;
   // navigate
   view?:
     | 'home'
     | 'discover'
     | 'search'
     | 'library'
+    | 'podcast'
     | 'replay'
     | 'rooms'
     | 'settings';
@@ -91,7 +111,8 @@ export interface VyboStructuredIntent {
     | 'playlists'
     | 'albums'
     | 'history'
-    | 'local';
+    | 'local'
+    | 'podcasts';
   replayRange?: 'today' | '7d' | '30d' | 'year' | 'all';
   // visual mode & layout
   visualMode?: 'normal' | 'canvas-lyrics' | 'lyrics-only' | 'cinema';
@@ -138,6 +159,7 @@ export interface VyboContextSummary {
   isMuted?: boolean;
   shuffle?: boolean;
   repeat?: string;
+  podcastPlaybackSpeed?: number;
   spotifyAuthenticated?: boolean;
   activeRoomId?: string | null;
   currentTrack?: {
@@ -146,6 +168,9 @@ export interface VyboContextSummary {
     artist: string;
     album: string;
     sourceType?: string;
+    podcastTitle?: string;
+    positionSec?: number;
+    durationSec?: number;
   } | null;
   playlistNames?: string[];
   localTrackCount?: number;
@@ -156,6 +181,10 @@ export interface VyboContextSummary {
     lastTrackId?: string;
     lastTrackTitle?: string;
     lastPlaylistName?: string;
+    lastPodcastId?: string;
+    lastPodcastTitle?: string;
+    lastEpisodeId?: string;
+    lastEpisodeTitle?: string;
     lastRoomTitle?: string;
     awaitingField?: string;
   } | null;
@@ -167,6 +196,7 @@ export interface VyboPendingClarification {
     | 'confirm_track'
     | 'artist_followup'
     | 'playlist_choice'
+    | 'podcast_choice'
     | 'room_choice'
     | 'confirm_repeat'
     | 'generic';
@@ -176,7 +206,15 @@ export interface VyboPendingClarification {
     id: string;
     label: string;
     subtitle?: string;
-    itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'room' | 'action';
+    itemType?:
+      | 'track'
+      | 'artist'
+      | 'album'
+      | 'playlist'
+      | 'podcast'
+      | 'episode'
+      | 'room'
+      | 'action';
   }>;
 }
 
@@ -260,7 +298,7 @@ const VYBO_INTENT_SCHEMA = {
     action: {
       type: Type.STRING,
       description:
-        'Exactly one supported VYBE action: play_music, queue_track, playback_control, set_volume, toggle_shuffle, set_repeat, toggle_favorite, playlist_action, navigate, set_visual_mode, room_action, replay_query, answer_now_playing, clarify, not_understood, unsupported.',
+        'Exactly one supported VYBE action: play_music, queue_track, playback_control, set_volume, toggle_shuffle, set_repeat, toggle_favorite, playlist_action, podcast_action, navigate, set_visual_mode, room_action, replay_query, answer_now_playing, dismiss_vybo, clarify, not_understood, unsupported.',
     },
     language: {
       type: Type.STRING,
@@ -283,7 +321,7 @@ const VYBO_INTENT_SCHEMA = {
     trackQuery: { type: Type.STRING },
     itemType: {
       type: Type.STRING,
-      description: 'track | artist | album | playlist | any',
+      description: 'track | artist | album | playlist | podcast | episode | any',
     },
     source: {
       type: Type.STRING,
@@ -331,10 +369,17 @@ const VYBO_INTENT_SCHEMA = {
         'create | add_current | add_query | open | play | play_favorites | search_in_playlists',
     },
     playlistName: { type: Type.STRING },
+    podcastAction: {
+      type: Type.STRING,
+      description:
+        'search | play_latest | play_another | continue_listening | open_library | open_saved | open_detail | follow | unfollow | save_episode | unsave_episode | set_speed | remaining_time',
+    },
+    podcastQuery: { type: Type.STRING },
+    playbackSpeed: { type: Type.NUMBER },
     view: {
       type: Type.STRING,
       description:
-        'home | discover | search | library | replay | rooms | settings',
+        'home | discover | search | library | podcast | replay | rooms | settings',
     },
     homeSurface: {
       type: Type.STRING,
@@ -342,7 +387,7 @@ const VYBO_INTENT_SCHEMA = {
     },
     libraryTab: {
       type: Type.STRING,
-      description: 'favorites | playlists | albums | history | local',
+      description: 'favorites | playlists | albums | history | local | podcasts',
     },
     replayRange: {
       type: Type.STRING,
@@ -398,11 +443,13 @@ const ALLOWED_VYBO_ACTIONS = new Set<VyboIntentAction>([
   'set_repeat',
   'toggle_favorite',
   'playlist_action',
+  'podcast_action',
   'navigate',
   'set_visual_mode',
   'room_action',
   'replay_query',
   'answer_now_playing',
+  'dismiss_vybo',
   'clarify',
   'not_understood',
   'unsupported',
@@ -516,18 +563,19 @@ async function interpretWithGemini(params: {
         .join('; ')}.`
     : 'None.';
 
-  const systemInstruction = `You are VYBO's structured command interpreter for VYBE (an interactive music player).
+  const systemInstruction = `You are VYBO's structured command interpreter for VYBE (an interactive music and podcast player).
 Map the user's natural-language voice or text utterance to ONE real, supported VYBE action.
 
 CRITICAL RULES:
-1. CLASSIFY APP INTENT BEFORE MUSIC SEARCH! NEVER treat app navigation, controls, stats, rooms, or playlist commands ("abre el replay", "enséñame mis favoritos", "repetición activada", "abre mis salas", "quiero ver mis estadísticas") as music search queries.
-2. NEVER invent tracks, artists, playlists, statistics, or unsupported capabilities.
+1. CLASSIFY APP INTENT BEFORE MUSIC SEARCH! NEVER treat app navigation, podcast commands, controls, stats, rooms, or playlist commands ("abre el replay", "enséñame mis favoritos", "repetición activada", "abre mis salas", "busca podcasts de historia") as music song queries.
+2. NEVER invent tracks, artists, podcasts, episodes, playlists, statistics, or unsupported capabilities.
 3. "otra canción de <artist>" / "algo más de <artist>" / "another song by <artist>" is an INSTRUCTION meaning: play a DIFFERENT track by <artist> (action="play_music", itemType="artist", artistQuery="<artist>", excludeCurrentTrack=true, selectionStrategy="artist_other"). NEVER extract "Otra Canción" as trackQuery!
 4. "otra del mismo artista" / "otra canción suya" means referenceLastArtist=true, excludeCurrentTrack=true, itemType="artist", selectionStrategy="artist_other".
 5. Detect the user's language (Spanish "es" or English "en"; default to "${params.language}") and reply concisely (max 18 words) in that same language.
 6. If the utterance is gibberish, incomplete, noisy transcript fragments, or ambiguous (e.g. "play that song", "pon algo"), use action="not_understood" or action="clarify" with a short helpful prompt.
 7. If there is an active clarification with numbered options and the user picks by number/ordinal/artist/name, emit action="clarify" with clarificationChoiceIndex (0-based). If they reject ("ninguna", "busca otra"), emit action="clarify" with clarificationRejection="none_retry". If they cancel, emit clarificationRejection="cancel".
-8. Supported VYBE features ONLY:
+8. Use action="dismiss_vybo" ONLY when the user explicitly dismisses VYBO or says farewell to VYBO alone ("adiós", "hasta luego", "nos vemos", "vete", "cierra vybo", "bye", "goodbye", "see you", "close vybo"). NEVER emit dismiss_vybo when the user is asking for a song or podcast containing those words (e.g. "Pon Adiós de Gustavo Cerati" or "Play Goodbye by Billie Eilish" MUST be play_music!).
+9. Supported VYBE features ONLY:
    - play_music: play a track, artist, album, or playlist (from Spotify or local files). Set itemType accurately when the user says "artist", "album", "playlist", or "song/track". Set source="local" if user mentions local files / mp3 / uploaded files.
    - queue_track: add a song next ("pon después / play next" -> queueMode="next") or to the end of queue ("agrega a la cola / add to queue" -> queueMode="end"); set queueTarget="room" if they say "to the room / a la sala".
    - playback_control: pause, resume, toggle, next, previous, restart, seek_relative (seekSeconds + or -), seek_to (seekSeconds).
@@ -535,19 +583,27 @@ CRITICAL RULES:
    - toggle_shuffle / set_repeat: shuffleEnabled true/false (or omit to toggle), repeatMode off|all|one|cycle. Set needsConfirmation=true for status-like phrases such as "repetición activada".
    - toggle_favorite: like, unlike, or toggle current track.
    - playlist_action: create (playlistName), add_current (add current song to playlistName), add_query (add trackQuery to playlistName), open (playlistName), play (playlistName), play_favorites, search_in_playlists (query).
-   - navigate: home (stage or feed), discover, search (set query if searching visually), library (libraryTab: favorites|playlists|albums|history|local), replay (with optional replayRange: today|7d|30d|year|all), rooms, settings.
+   - podcast_action: search (podcastQuery for podcasts/topics/creators/categories), play_latest (podcastQuery show name), play_another (podcastQuery), continue_listening (resume unfinished podcast episode), open_library, open_saved (saved episodes), open_detail (podcastQuery), follow, unfollow, save_episode, unsave_episode, set_speed (playbackSpeed 0.75..2.0), remaining_time.
+   - navigate: home (stage or feed), discover, search (set query if searching visually), library (libraryTab: favorites|playlists|albums|history|local|podcasts), podcast, replay (with optional replayRange: today|7d|30d|year|all), rooms, settings.
    - set_visual_mode: visualMode (normal|canvas-lyrics|lyrics-only|cinema), cinemaSubMode (canvas|ambient|lyrics), layoutPreset (cinematic-minimal|ultra-minimal|aether|nocturne|orbit-player|floating-studio|music-hub), toggleQueue, showLyrics.
    - room_action: open_lobby, open_mine, create (roomTitle), join (inviteCode or roomTitle), leave, add_current_track, show_queue, list_participants, vote_current (voteValue: up|down).
    - replay_query: user asks about their listening stats (summary, top_artist, top_track, top_tracks, top_artists, top_favorites, streak) for replayRange (today|7d|30d|year|all) and replayFocus.
-   - answer_now_playing: user asks what song/artist/album is currently playing.
+   - answer_now_playing: user asks what song/podcast/artist is currently playing.
+   - dismiss_vybo: explicit user request to close/dismiss VYBO only.
    - unsupported: user requests something outside VYBE (e.g. weather, alarms, buying tickets, external apps).`;
 
   const userPrompt = `Current VYBE state:
 - Active view: ${ctx.activeView || 'home'}, Visual mode: ${ctx.visualMode || 'normal'}, Layout preset: ${ctx.layoutPreset || 'cinematic-minimal'}
-- Playing: ${ctx.isPlaying ? 'yes' : 'no'}, Volume: ${ctx.volumePct ?? 75}%, Muted: ${ctx.isMuted ? 'yes' : 'no'}, Shuffle: ${ctx.shuffle ? 'on' : 'off'}, Repeat: ${ctx.repeat || 'off'}
+- Playing: ${ctx.isPlaying ? 'yes' : 'no'}, Volume: ${ctx.volumePct ?? 75}%, Muted: ${ctx.isMuted ? 'yes' : 'no'}, Shuffle: ${ctx.shuffle ? 'on' : 'off'}, Repeat: ${ctx.repeat || 'off'}, Podcast speed: ${ctx.podcastPlaybackSpeed ?? 1}x
 - Spotify connected: ${ctx.spotifyAuthenticated ? 'yes' : 'no'}, Local tracks count: ${ctx.localTrackCount ?? 0}
 - Active listening room: ${ctx.activeRoomId || 'none'}
-- Current track: ${ctx.currentTrack ? `"${ctx.currentTrack.title}" by ${ctx.currentTrack.artist} (${ctx.currentTrack.album})` : 'none'}
+- Current item: ${
+    ctx.currentTrack
+      ? ctx.currentTrack.sourceType === 'podcast'
+        ? `Podcast episode "${ctx.currentTrack.title}" from "${ctx.currentTrack.podcastTitle || ctx.currentTrack.artist}" (${ctx.currentTrack.positionSec ?? 0}s / ${ctx.currentTrack.durationSec ?? 0}s)`
+        : `"${ctx.currentTrack.title}" by ${ctx.currentTrack.artist} (${ctx.currentTrack.album})`
+      : 'none'
+  }
 - User playlists: ${(ctx.playlistNames || []).slice(0, 20).join(', ') || 'none'}
 - Conversational memory: ${ctx.conversationContext ? JSON.stringify(ctx.conversationContext) : 'none'}
 - Pending clarification: ${clarificationText}

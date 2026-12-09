@@ -2,6 +2,7 @@ import {
   AlertTriangle,
   ArrowUpDown,
   Bookmark,
+  BookmarkCheck,
   CheckCircle2,
   ChevronDown,
   Clock,
@@ -15,6 +16,7 @@ import {
   Pencil,
   Play,
   Plus,
+  Radio,
   RefreshCw,
   Sparkles,
   Trash2,
@@ -26,10 +28,12 @@ import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime, formatTotalDuration } from '../../services/musicProvider';
+import { inspectPodcastByRssApi } from '../../services/podcastProvider';
 import { startSpotifyAuthPopup } from '../../services/spotifyProvider';
 import {
   LibraryPlaylistSortMode,
   Playlist,
+  PodcastEpisode,
   SpotifyAlbumSummary,
   SpotifyPlaylistSummary,
   Track,
@@ -40,7 +44,13 @@ import { PlaylistArtwork } from '../PlaylistArtwork';
 import { PlaylistEditorModal } from '../PlaylistEditorModal';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
-type LibraryTab = 'playlists' | 'favorites' | 'albums' | 'history' | 'local';
+type LibraryTab =
+  | 'playlists'
+  | 'favorites'
+  | 'albums'
+  | 'history'
+  | 'local'
+  | 'podcasts';
 
 interface UnifiedPlaylistCard {
   id: string;
@@ -67,7 +77,8 @@ function readInitialLibraryTab(): LibraryTab {
         stored === 'favorites' ||
         stored === 'albums' ||
         stored === 'history' ||
-        stored === 'local'
+        stored === 'local' ||
+        stored === 'podcasts'
       ) {
         return stored;
       }
@@ -115,6 +126,14 @@ export function LibraryView() {
     deleteLocalTrack,
     openLocalTrackEditor,
     isFavoriteTrack,
+    podcastLibrary,
+    podcastLibraryLoading,
+    refreshPodcastLibrary,
+    unfollowPodcastShow,
+    savePodcastEpisodeAction,
+    unsavePodcastEpisodeAction,
+    isEpisodeSaved,
+    playPodcastEpisode,
   } = useVybe();
   const { t, formatPlayedAt } = useTranslation();
 
@@ -142,6 +161,10 @@ export function LibraryView() {
   const [creatorOpen, setCreatorOpen] = useState(false);
   const [dragOverLocal, setDragOverLocal] = useState(false);
   const [spotifyTipOpen, setSpotifyTipOpen] = useState(false);
+  const [rssOpen, setRssOpen] = useState(false);
+  const [rssUrl, setRssUrl] = useState('');
+  const [rssLoading, setRssLoading] = useState(false);
+  const [rssError, setRssError] = useState<string | null>(null);
   const [confirmDeleteLocalId, setConfirmDeleteLocalId] = useState<string | null>(null);
   const [repairTargetTrackId, setRepairTargetTrackId] = useState<string | null>(null);
   const [uploadQueue, setUploadQueue] = useState<
@@ -159,6 +182,31 @@ export function LibraryView() {
   const localFileInputRef = useRef<HTMLInputElement | null>(null);
   const replaceFileInputRef = useRef<HTMLInputElement | null>(null);
   const spAuthenticated = Boolean(spotifyStatus?.authenticated);
+
+  const handleImportRssFeed = async () => {
+    const clean = rssUrl.trim();
+    if (!/^https?:\/\/\S+/i.test(clean)) {
+      setRssError(t('podcast.addRssInvalid'));
+      return;
+    }
+    setRssLoading(true);
+    setRssError(null);
+    try {
+      const res = await inspectPodcastByRssApi(clean);
+      setRssOpen(false);
+      setRssUrl('');
+      navigateTo('podcast', {
+        podcastId: res.show.id,
+        podcastFeedUrl: res.show.feedUrl || clean,
+      });
+    } catch (err) {
+      setRssError(
+        err instanceof Error ? err.message : t('podcast.addRssInvalid')
+      );
+    } finally {
+      setRssLoading(false);
+    }
+  };
 
   const enqueueAudioUpload = async (
     af: File,
@@ -380,6 +428,7 @@ export function LibraryView() {
     { id: 'playlists', label: t('library.tabPlaylists') },
     { id: 'favorites', label: t('library.tabFavorites') },
     { id: 'albums', label: t('library.tabAlbums') },
+    { id: 'podcasts', label: t('library.tabPodcasts') },
     { id: 'history', label: t('library.tabHistory') },
     { id: 'local', label: t('library.tabLocal') },
   ];
@@ -1444,6 +1493,466 @@ export function LibraryView() {
                 </div>
               )}
             </div>
+          </div>
+        )}
+
+        {tab === 'podcasts' && (
+          <div className="space-y-6">
+            {/* Toolbar: RSS import + Refresh + Discover */}
+            <div className="flex flex-wrap items-center justify-between gap-3">
+              <div className="flex flex-wrap items-center gap-2">
+                <button
+                  type="button"
+                  onClick={() => void refreshPodcastLibrary()}
+                  disabled={podcastLibraryLoading}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/15 border border-white/12 text-xs font-medium text-zinc-200 flex items-center gap-1.5 disabled:opacity-50 transition-colors"
+                >
+                  <RefreshCw
+                    className={`w-3.5 h-3.5 ${
+                      podcastLibraryLoading ? 'animate-spin' : ''
+                    }`}
+                  />
+                  <span>{t('common.refresh')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => {
+                    setRssOpen((v) => !v);
+                    setRssError(null);
+                  }}
+                  aria-expanded={rssOpen}
+                  className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/15 border border-white/12 text-xs font-medium text-zinc-200 flex items-center gap-1.5 transition-colors"
+                >
+                  <Link2 className="w-3.5 h-3.5" />
+                  <span>{t('podcast.addRssToggle')}</span>
+                </button>
+              </div>
+              <button
+                type="button"
+                onClick={() => navigateTo('search')}
+                className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
+              >
+                <Radio className="w-3.5 h-3.5" />
+                <span>{t('podcast.discoverCta')}</span>
+              </button>
+            </div>
+
+            {rssOpen && (
+              <div className="rounded-2xl vybe-glass-subtle border border-white/15 p-3.5 space-y-2.5">
+                <div className="flex flex-col sm:flex-row gap-2">
+                  <input
+                    type="url"
+                    value={rssUrl}
+                    onChange={(e) => setRssUrl(e.target.value)}
+                    onKeyDown={(e) => {
+                      if (e.key === 'Enter') {
+                        e.preventDefault();
+                        void handleImportRssFeed();
+                      }
+                    }}
+                    placeholder={t('podcast.addRssPlaceholder')}
+                    aria-label={t('podcast.addRssToggle')}
+                    className="flex-1 min-h-[40px] px-3.5 rounded-xl bg-black/35 border border-white/15 text-xs text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/35"
+                  />
+                  <button
+                    type="button"
+                    disabled={rssLoading || !rssUrl.trim()}
+                    onClick={() => void handleImportRssFeed()}
+                    className="min-h-[40px] px-4 rounded-xl bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 disabled:opacity-50 flex items-center justify-center gap-1.5 shrink-0"
+                  >
+                    {rssLoading && <Loader2 className="w-3.5 h-3.5 animate-spin" />}
+                    <span>{t('podcast.addRssSubmit')}</span>
+                  </button>
+                </div>
+                {rssError && (
+                  <p className="text-xs text-amber-300">{rssError}</p>
+                )}
+              </div>
+            )}
+
+            {podcastLibrary.continueListening.length === 0 &&
+            podcastLibrary.followed.length === 0 &&
+            podcastLibrary.savedEpisodes.length === 0 &&
+            podcastLibrary.history.length === 0 ? (
+              <div className="py-12 px-4 text-center vybe-glass-subtle rounded-2xl space-y-3">
+                <div className="w-12 h-12 rounded-2xl mx-auto flex items-center justify-center bg-white/[0.07] border border-white/12 text-zinc-300">
+                  <Radio className="w-6 h-6" />
+                </div>
+                <p className="text-sm font-semibold text-white">
+                  {t('podcast.emptyTitle')}
+                </p>
+                <p className="text-xs text-zinc-400 max-w-md mx-auto">
+                  {t('podcast.emptyDesc')}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => navigateTo('search')}
+                  className="min-h-[40px] px-5 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                >
+                  {t('podcast.discoverCta')}
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* 1. Continue Listening */}
+                {podcastLibrary.continueListening.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-sm sm:text-base font-semibold text-white">
+                      {t('podcast.continueListening')}
+                    </h2>
+                    <div className="space-y-2">
+                      {podcastLibrary.continueListening.map((prog) => {
+                        const ep: PodcastEpisode = {
+                          id: prog.episodeId,
+                          podcastId: prog.podcastId,
+                          podcastTitle: prog.podcastTitle,
+                          publisher: prog.podcastTitle,
+                          feedUrl: prog.feedUrl,
+                          guid: prog.episodeId,
+                          title: prog.episodeTitle,
+                          description: '',
+                          artwork: prog.artwork,
+                          enclosureUrl: prog.enclosureUrl,
+                          durationSec: prog.durationSec,
+                          publishedAt: prog.lastPlayedAt,
+                          playable: Boolean(prog.enclosureUrl),
+                        };
+                        const active = currentTrack?.id === ep.id;
+                        const remainingSec = Math.max(
+                          0,
+                          (prog.durationSec || 0) - (prog.positionSec || 0)
+                        );
+                        const saved = isEpisodeSaved(ep.id);
+                        return (
+                          <div
+                            key={prog.episodeId}
+                            onClick={() =>
+                              active
+                                ? togglePlay()
+                                : void playPodcastEpisode(ep, undefined, true)
+                            }
+                            className={`group flex items-center justify-between gap-3 p-3 rounded-2xl border cursor-pointer transition-colors ${
+                              active
+                                ? 'vybe-adaptive-subtle'
+                                : 'vybe-glass-subtle border-white/10 hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <div className="relative w-12 h-12 rounded-xl overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                                {prog.artwork ? (
+                                  <ArtworkImage
+                                    src={prog.artwork}
+                                    alt={prog.episodeTitle}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Radio className="w-5 h-5 text-zinc-400" />
+                                )}
+                                <div
+                                  className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                    active
+                                      ? 'opacity-100'
+                                      : 'opacity-0 group-hover:opacity-100'
+                                  }`}
+                                >
+                                  {active && isPlaying ? (
+                                    <Pause className="w-4 h-4 text-white fill-white" />
+                                  ) : (
+                                    <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="min-w-0 flex-1 space-y-1">
+                                <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                                  {prog.episodeTitle}
+                                </p>
+                                <div className="flex flex-wrap items-center gap-1.5 text-[11px] text-zinc-400">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      navigateTo('podcast', {
+                                        podcastId: prog.podcastId,
+                                        podcastFeedUrl: prog.feedUrl,
+                                      });
+                                    }}
+                                    className="hover:text-white truncate max-w-[200px] text-left"
+                                  >
+                                    {prog.podcastTitle}
+                                  </button>
+                                  {remainingSec > 0 && (
+                                    <>
+                                      <span>·</span>
+                                      <span className="font-mono-tabular">
+                                        {t('podcast.timeLeft', {
+                                          time: formatTime(remainingSec),
+                                        })}
+                                      </span>
+                                    </>
+                                  )}
+                                </div>
+                                <div className="h-1 w-full max-w-xs rounded-full bg-white/10 overflow-hidden">
+                                  <div
+                                    className="h-full rounded-full"
+                                    style={{
+                                      width: `${Math.min(100, Math.max(4, prog.completionPct))}%`,
+                                      background: 'var(--vybe-accent-text)',
+                                    }}
+                                  />
+                                </div>
+                              </div>
+                            </div>
+
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                if (saved) {
+                                  void unsavePodcastEpisodeAction(ep.id);
+                                } else {
+                                  void savePodcastEpisodeAction(ep);
+                                }
+                              }}
+                              aria-label={
+                                saved
+                                  ? t('podcast.savedEpisode')
+                                  : t('podcast.saveEpisode')
+                              }
+                              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 shrink-0"
+                            >
+                              {saved ? (
+                                <BookmarkCheck className="w-4 h-4 vybe-adaptive-text" />
+                              ) : (
+                                <Bookmark className="w-4 h-4" />
+                              )}
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* 2. Followed Shows */}
+                {podcastLibrary.followed.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-sm sm:text-base font-semibold text-white">
+                      {t('podcast.followedShows')}
+                    </h2>
+                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 gap-3.5">
+                      {podcastLibrary.followed.map((show) => (
+                        <div
+                          key={show.podcastId}
+                          onClick={() =>
+                            navigateTo('podcast', {
+                              podcastId: show.podcastId,
+                              podcastFeedUrl: show.feedUrl,
+                            })
+                          }
+                          className="group relative vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-3 cursor-pointer transition-all space-y-2 border border-white/10"
+                        >
+                          <div className="aspect-square rounded-xl overflow-hidden bg-white/[0.06] flex items-center justify-center">
+                            {show.artwork ? (
+                              <ArtworkImage
+                                src={show.artwork}
+                                alt={show.title}
+                                className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
+                              />
+                            ) : (
+                              <Radio className="w-8 h-8 text-zinc-400" />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs font-semibold text-white truncate">
+                              {show.title}
+                            </p>
+                            <p className="text-[11px] text-zinc-400 truncate mt-0.5">
+                              {show.publisher}
+                            </p>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={(e) => {
+                              e.stopPropagation();
+                              void unfollowPodcastShow(show.podcastId);
+                            }}
+                            className="w-full min-h-[34px] rounded-xl bg-white/[0.06] hover:bg-white/15 text-[11px] font-medium text-zinc-300 hover:text-white transition-colors"
+                          >
+                            {t('podcast.unfollow')}
+                          </button>
+                        </div>
+                      ))}
+                    </div>
+                  </section>
+                )}
+
+                {/* 3. Saved Episodes */}
+                {podcastLibrary.savedEpisodes.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-sm sm:text-base font-semibold text-white">
+                      {t('podcast.savedEpisodes')}
+                    </h2>
+                    <div className="space-y-2">
+                      {podcastLibrary.savedEpisodes.map((epRow) => {
+                        const ep: PodcastEpisode = {
+                          id: epRow.episodeId,
+                          podcastId: epRow.podcastId,
+                          podcastTitle: epRow.podcastTitle,
+                          publisher: epRow.publisher,
+                          feedUrl: epRow.feedUrl,
+                          guid: epRow.episodeId,
+                          title: epRow.title,
+                          description: epRow.description,
+                          artwork: epRow.artwork,
+                          enclosureUrl: epRow.enclosureUrl,
+                          durationSec: epRow.durationSec,
+                          publishedAt: epRow.publishedAt,
+                          playable: Boolean(epRow.enclosureUrl),
+                        };
+                        const active = currentTrack?.id === ep.id;
+                        return (
+                          <div
+                            key={epRow.episodeId}
+                            onClick={() =>
+                              active
+                                ? togglePlay()
+                                : void playPodcastEpisode(ep, undefined, true)
+                            }
+                            className={`group flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl border cursor-pointer transition-colors ${
+                              active
+                                ? 'vybe-adaptive-subtle'
+                                : 'vybe-glass-subtle border-white/10 hover:bg-white/[0.08]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                                {ep.artwork ? (
+                                  <ArtworkImage
+                                    src={ep.artwork}
+                                    alt={ep.title}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Radio className="w-5 h-5 text-zinc-400" />
+                                )}
+                                <div
+                                  className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                    active
+                                      ? 'opacity-100'
+                                      : 'opacity-0 group-hover:opacity-100'
+                                  }`}
+                                >
+                                  {active && isPlaying ? (
+                                    <Pause className="w-4 h-4 text-white fill-white" />
+                                  ) : (
+                                    <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                  )}
+                                </div>
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                  {ep.title}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {ep.podcastTitle}
+                                  {ep.durationSec > 0
+                                    ? ` · ${formatTime(ep.durationSec)}`
+                                    : ''}
+                                </p>
+                              </div>
+                            </div>
+                            <button
+                              type="button"
+                              onClick={(e) => {
+                                e.stopPropagation();
+                                void unsavePodcastEpisodeAction(ep.id);
+                              }}
+                              aria-label={t('podcast.savedEpisode')}
+                              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center vybe-adaptive-text hover:bg-white/10 shrink-0"
+                            >
+                              <BookmarkCheck className="w-4 h-4" />
+                            </button>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+
+                {/* 4. Podcast History */}
+                {podcastLibrary.history.length > 0 && (
+                  <section className="space-y-3">
+                    <h2 className="font-display text-sm sm:text-base font-semibold text-white">
+                      {t('podcast.historyTitle')}
+                    </h2>
+                    <div className="space-y-2">
+                      {podcastLibrary.history.slice(0, 20).map((item) => {
+                        const ep: PodcastEpisode = {
+                          id: item.episodeId,
+                          podcastId: item.podcastId,
+                          podcastTitle: item.podcastTitle,
+                          publisher: item.podcastTitle,
+                          feedUrl: item.feedUrl,
+                          guid: item.episodeId,
+                          title: item.episodeTitle,
+                          description: '',
+                          artwork: item.artwork,
+                          enclosureUrl: item.enclosureUrl,
+                          durationSec: item.durationSec,
+                          publishedAt: item.lastPlayedAt,
+                          playable: Boolean(item.enclosureUrl),
+                        };
+                        const active = currentTrack?.id === ep.id;
+                        return (
+                          <div
+                            key={`${item.episodeId}-${item.lastPlayedAt}`}
+                            onClick={() =>
+                              active
+                                ? togglePlay()
+                                : void playPodcastEpisode(ep, undefined, !item.completed)
+                            }
+                            className="flex items-center justify-between gap-3 px-3 py-2.5 rounded-2xl vybe-glass-subtle border border-white/10 hover:bg-white/[0.08] cursor-pointer transition-colors"
+                          >
+                            <div className="flex items-center gap-3 min-w-0 flex-1">
+                              <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                                {item.artwork ? (
+                                  <ArtworkImage
+                                    src={item.artwork}
+                                    alt={item.episodeTitle}
+                                    className="w-full h-full object-cover"
+                                  />
+                                ) : (
+                                  <Radio className="w-4 h-4 text-zinc-400" />
+                                )}
+                              </div>
+                              <div className="min-w-0 flex-1">
+                                <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                  {item.episodeTitle}
+                                </p>
+                                <p className="text-[11px] text-zinc-400 truncate">
+                                  {item.podcastTitle}
+                                  {item.completed
+                                    ? ` · ${t('podcast.completed')}`
+                                    : item.completionPct > 0
+                                      ? ` · ${t('podcast.percentPlayed', {
+                                          pct: item.completionPct,
+                                        })}`
+                                      : ''}
+                                  {item.lastPlayedAt
+                                    ? ` · ${formatPlayedAt(new Date(item.lastPlayedAt).toISOString())}`
+                                    : ''}
+                                </p>
+                              </div>
+                            </div>
+                          </div>
+                        );
+                      })}
+                    </div>
+                  </section>
+                )}
+              </>
+            )}
           </div>
         )}
       </div>

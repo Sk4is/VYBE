@@ -1598,6 +1598,7 @@ export interface VyboStructuredIntent {
     | 'follow'
     | 'unfollow'
     | 'save_episode'
+    | 'unsave_episode'
     | 'set_speed'
     | 'remaining_time';
   podcastQuery?: string;
