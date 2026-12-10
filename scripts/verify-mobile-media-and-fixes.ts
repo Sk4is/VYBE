@@ -13,7 +13,12 @@ import {
   buildMediaMetadataPayload,
   computeValidPositionState,
   getMediaSessionCapabilities,
+  isMobileDeviceContext,
 } from '../src/services/mediaSessionService';
+import {
+  buildBlockedVoiceError,
+  getVoiceEnvironmentDiagnostics,
+} from '../src/services/vyboVoice';
 import { formatCompactCount } from '../src/utils/musicHubData';
 import { translate } from '../src/i18n/translations';
 
@@ -312,6 +317,197 @@ function testMediaSessionMetadataCapabilitiesAndArtworkSafety() {
   );
 }
 
+function testPodcastAndMobileMediaSessionExpansion() {
+  // 1. Audio podcast metadata upgrades http artwork on HTTPS origin and uses podcastTitle as album
+  const audioPodcast = makeTrack('pod-ep-1', {
+    sourceType: 'podcast',
+    title: 'La Historia Secreta #42',
+    artistName: '',
+    podcastTitle: 'Black Mango Podcast',
+    albumTitle: '',
+    duration: 3600,
+    artwork: 'http://cdn.podcast.example.com/show-cover.jpg',
+  });
+
+  const audioMeta = buildMediaMetadataPayload(
+    audioPodcast,
+    'https://vybe-music-player.ai.studio'
+  );
+  assert.ok(audioMeta);
+  assert.equal(audioMeta.title, 'La Historia Secreta #42');
+  assert.equal(audioMeta.artist, 'Black Mango Podcast');
+  assert.equal(audioMeta.album, 'Black Mango Podcast');
+  assert.equal(
+    audioMeta.artwork[0]?.src,
+    'https://cdn.podcast.example.com/show-cover.jpg',
+    'HTTP podcast artwork should upgrade cleanly to HTTPS on secure origins'
+  );
+
+  // 2. Podcast capabilities for audio, RSS video, and YouTube iframe modes use 15s/30s jumps
+  for (const mode of ['podcast-audio', 'podcast-video', 'podcast-youtube'] as const) {
+    const caps = getMediaSessionCapabilities({
+      track: audioPodcast,
+      playbackMode: mode,
+      duration: 3600,
+    });
+    assert.equal(caps.supportsPlayPause, true);
+    assert.equal(caps.supportsPrevNext, true);
+    assert.equal(caps.canSeek, true);
+    assert.equal(caps.seekBackwardSec, 15);
+    assert.equal(caps.seekForwardSec, 30);
+    assert.equal(caps.effectiveDuration, 3600);
+  }
+
+  // 3. Local track missing file disables play/pause & seeking cleanly
+  const brokenLocal = makeTrack('local-broken', {
+    sourceType: 'local',
+    audioUrl: undefined,
+    videoUrl: undefined,
+    isPlayable: false,
+    mediaAvailable: false,
+  });
+  const brokenCaps = getMediaSessionCapabilities({
+    track: brokenLocal,
+    playbackMode: 'local',
+    duration: 180,
+  });
+  assert.equal(brokenCaps.supportsPlayPause, false);
+  assert.equal(brokenCaps.canSeek, false);
+
+  // 4. Playback speed propagates cleanly into Media Session position state
+  const podPos = computeValidPositionState({
+    duration: 3600,
+    currentTime: 912.5,
+    isPlaying: true,
+    playbackRate: 1.5,
+  });
+  assert.deepEqual(podPos, {
+    duration: 3600,
+    playbackRate: 1.5,
+    position: 912.5,
+  });
+
+  // 5. Desktop non-touch context returns false from isMobileDeviceContext when viewport=false
+  assert.equal(isMobileDeviceContext(false), false);
+  assert.equal(isMobileDeviceContext(true), true);
+
+  // 6. Hook and VybeContext wiring assertions
+  const hookSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/hooks/useMobileMediaSession.ts'),
+    'utf8'
+  );
+  assert.ok(
+    hookSrc.includes('syncActionHandlersNow();') &&
+      hookSrc.includes('syncMetadataNow(true);\n        syncActionHandlersNow();'),
+    'useMobileMediaSession must re-assert BOTH metadata and action handlers on delayed checkpoints to survive SDK/YouTube hijacks'
+  );
+  assert.ok(
+    hookSrc.includes('playbackRate'),
+    'useMobileMediaSession must accept and apply playbackRate'
+  );
+
+  const ctxSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/context/VybeContext.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    ctxSrc.includes("'podcast-youtube'") &&
+      ctxSrc.includes("'podcast-video'") &&
+      ctxSrc.includes("'podcast-audio'"),
+    'VybeContext must distinguish podcast-audio, podcast-video, and podcast-youtube playback modes'
+  );
+  assert.ok(
+    ctxSrc.includes("playbackRate: currentTrack?.sourceType === 'podcast' ? podcastPlaybackSpeed : 1"),
+    'VybeContext must forward podcastPlaybackSpeed to useMobileMediaSession'
+  );
+}
+
+function testMobileVoiceDiagnosticsAndPermissionsPolicy() {
+  // 1. Safe Node fallback for environment diagnostics & actionable localized errors
+  const nodeDiag = getVoiceEnvironmentDiagnostics();
+  assert.equal(nodeDiag.blockingReason, 'unsupported');
+  const blockedEs = buildBlockedVoiceError(
+    {
+      ...nodeDiag,
+      isSecureContext: true,
+      isEmbeddedIframe: true,
+      microphonePolicyAllowed: false,
+      blockingReason: 'iframe_policy_blocked',
+    },
+    'es'
+  );
+  assert.ok(blockedEs);
+  assert.equal(blockedEs.code, 'MIC_POLICY_BLOCKED');
+  assert.equal(blockedEs.state, 'unavailable');
+  assert.ok(blockedEs.message.includes('vista integrada'));
+
+  const blockedEn = buildBlockedVoiceError(
+    {
+      ...nodeDiag,
+      isSecureContext: false,
+      blockingReason: 'insecure_context',
+    },
+    'en'
+  );
+  assert.ok(blockedEn);
+  assert.equal(blockedEn.code, 'MIC_POLICY_BLOCKED');
+  assert.equal(blockedEn.state, 'unavailable');
+  assert.ok(blockedEn.message.includes('HTTPS'));
+
+  // 2. Server sets Permissions-Policy allowing self microphone & autoplay
+  const serverSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'server.ts'),
+    'utf8'
+  );
+  assert.ok(
+    serverSrc.includes("'Permissions-Policy'") &&
+      serverSrc.includes('microphone=(self), autoplay=(self)'),
+    'server.ts must emit Permissions-Policy microphone=(self), autoplay=(self)'
+  );
+
+  // 3. vyboVoice resolves Android hardware mic contention & cleans up streams
+  const voiceSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/vyboVoice.ts'),
+    'utf8'
+  );
+  assert.ok(
+    voiceSrc.includes('if (diag.isMobile || diag.isAndroid)') &&
+      voiceSrc.includes('releaseMeterAndRecorder();'),
+    'vyboVoice must release getUserMedia tracks before SpeechRecognition starts on Android/mobile'
+  );
+  assert.ok(
+    voiceSrc.includes('sr.continuous = !diag.isAndroid && !diag.isMobile && Boolean(handsFreeMode);'),
+    'vyboVoice must disable unreliable continuous=true SpeechRecognition on Android/mobile'
+  );
+  assert.ok(
+    voiceSrc.includes("'X-Requested-With': 'XMLHttpRequest'"),
+    'vyboVoice API POSTs must include X-Requested-With for CSRF protection'
+  );
+
+  // 4. VyboCompanion & VyboOverlay expose real states, Retry button, and background cleanup
+  const companionSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/vybo/VyboCompanion.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    companionSrc.includes("visibilitychange") && companionSrc.includes("pagehide"),
+    'VyboCompanion must stop active mic capture when tab/PWA enters background'
+  );
+  assert.ok(
+    companionSrc.includes("setVoiceState('requesting_permission')"),
+    'VyboCompanion must display requesting_permission instead of faking listening before mic startup'
+  );
+
+  const overlaySrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/vybo/VyboOverlay.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    overlaySrc.includes('data-testid="vybo-mic-retry-btn"'),
+    'VyboOverlay must render an explicit Retry control for recoverable mobile mic errors'
+  );
+}
+
 async function runAll() {
   testPlaylistSelectionWithEarlierUnplayableTracks();
   testDuplicateTrackOccurrencesInPlaylist();
@@ -320,7 +516,9 @@ async function runAll() {
   testArtistFollowersOnlyAndLanguageFormatting();
   testMobileDrawerDarkerGlassScopedOnlyToMobileSidebar();
   testMediaSessionMetadataCapabilitiesAndArtworkSafety();
-  console.log('ALL MOBILE TRACK SELECTION, FOLLOWERS-ONLY, DRAWER & MEDIA SESSION CHECKS PASSED');
+  testPodcastAndMobileMediaSessionExpansion();
+  testMobileVoiceDiagnosticsAndPermissionsPolicy();
+  console.log('ALL MOBILE TRACK SELECTION, FOLLOWERS-ONLY, DRAWER, VOICE MIC & MEDIA SESSION CHECKS PASSED');
 }
 
 void runAll();

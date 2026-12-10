@@ -32,12 +32,47 @@ interface BrowserSpeechRecognition extends EventTarget {
   start(): void;
   stop(): void;
   abort(): void;
+  onstart: (() => void) | null;
+  onaudiostart: (() => void) | null;
+  onspeechstart: (() => void) | null;
+  onspeechend: (() => void) | null;
+  onnomatch: (() => void) | null;
   onresult: ((ev: BrowserSpeechRecognitionEvent) => void) | null;
   onerror: ((ev: BrowserSpeechRecognitionErrorEvent) => void) | null;
   onend: (() => void) | null;
 }
 
 type SpeechRecognitionCtor = new () => BrowserSpeechRecognition;
+
+export type VyboVoiceState =
+  | 'idle'
+  | 'requesting_permission'
+  | 'listening'
+  | 'processing'
+  | 'unavailable'
+  | 'error';
+
+export type VyboVoiceErrorCode =
+  | 'MIC_PERMISSION_DENIED'
+  | 'MIC_POLICY_BLOCKED'
+  | 'MIC_UNAVAILABLE'
+  | 'NO_SPEECH_DETECTED'
+  | 'TRANSCRIPTION_UNAVAILABLE'
+  | 'TRANSCRIPTION_FAILED'
+  | 'ABORTED';
+
+export interface VoiceEnvironmentDiagnostics {
+  isSecureContext: boolean;
+  isStandalonePwa: boolean;
+  isEmbeddedIframe: boolean;
+  hasGetUserMedia: boolean;
+  hasSpeechRecognition: boolean;
+  hasMediaRecorder: boolean;
+  microphonePolicyAllowed: boolean;
+  isAndroid: boolean;
+  isMobile: boolean;
+  blockingReason: 'insecure_context' | 'iframe_policy_blocked' | 'unsupported' | null;
+}
 
 function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   if (typeof window === 'undefined') return null;
@@ -48,11 +83,90 @@ function getSpeechRecognitionCtor(): SpeechRecognitionCtor | null {
   return w.SpeechRecognition || w.webkitSpeechRecognition || null;
 }
 
-export function isVoiceRecordingSupported(): boolean {
-  if (typeof navigator === 'undefined') return false;
-  return Boolean(
-    navigator.mediaDevices?.getUserMedia || getSpeechRecognitionCtor()
+export function getVoiceEnvironmentDiagnostics(): VoiceEnvironmentDiagnostics {
+  if (typeof window === 'undefined' || typeof navigator === 'undefined') {
+    return {
+      isSecureContext: false,
+      isStandalonePwa: false,
+      isEmbeddedIframe: false,
+      hasGetUserMedia: false,
+      hasSpeechRecognition: false,
+      hasMediaRecorder: false,
+      microphonePolicyAllowed: false,
+      isAndroid: false,
+      isMobile: false,
+      blockingReason: 'unsupported',
+    };
+  }
+
+  const ua = navigator.userAgent || '';
+  const isAndroid = /android/i.test(ua);
+  const isMobile =
+    isAndroid ||
+    /iphone|ipad|ipod|mobile|tablet/i.test(ua) ||
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches);
+
+  const isSecureContext = Boolean(window.isSecureContext);
+  const isStandalonePwa = Boolean(
+    window.matchMedia?.('(display-mode: standalone)').matches ||
+      (navigator as unknown as { standalone?: boolean }).standalone === true
   );
+
+  let isEmbeddedIframe = false;
+  try {
+    isEmbeddedIframe = window.self !== window.top;
+  } catch {
+    isEmbeddedIframe = true;
+  }
+
+  let microphonePolicyAllowed = true;
+  try {
+    const doc = document as unknown as {
+      permissionsPolicy?: { allowsFeature?: (name: string) => boolean };
+      featurePolicy?: { allowsFeature?: (name: string) => boolean };
+    };
+    const checker = doc.permissionsPolicy?.allowsFeature
+      ? doc.permissionsPolicy
+      : doc.featurePolicy?.allowsFeature
+        ? doc.featurePolicy
+        : null;
+    if (checker?.allowsFeature) {
+      microphonePolicyAllowed = checker.allowsFeature('microphone') !== false;
+    }
+  } catch {
+    microphonePolicyAllowed = true;
+  }
+
+  const hasGetUserMedia = Boolean(navigator.mediaDevices?.getUserMedia);
+  const hasSpeechRecognition = Boolean(getSpeechRecognitionCtor());
+  const hasMediaRecorder = typeof MediaRecorder !== 'undefined';
+
+  let blockingReason: VoiceEnvironmentDiagnostics['blockingReason'] = null;
+  if (!isSecureContext) {
+    blockingReason = 'insecure_context';
+  } else if (!microphonePolicyAllowed) {
+    blockingReason = 'iframe_policy_blocked';
+  } else if (!hasGetUserMedia && !hasSpeechRecognition) {
+    blockingReason = 'unsupported';
+  }
+
+  return {
+    isSecureContext,
+    isStandalonePwa,
+    isEmbeddedIframe,
+    hasGetUserMedia,
+    hasSpeechRecognition,
+    hasMediaRecorder,
+    microphonePolicyAllowed,
+    isAndroid,
+    isMobile,
+    blockingReason,
+  };
+}
+
+export function isVoiceRecordingSupported(): boolean {
+  const diag = getVoiceEnvironmentDiagnostics();
+  return diag.hasGetUserMedia || diag.hasSpeechRecognition;
 }
 
 export function canBrowserSpeechRecognitionSelectDevice(): boolean {
@@ -86,7 +200,11 @@ export async function enumerateVyboAudioInputs(
     let genericIdx = 1;
 
     for (const dev of inputs) {
-      if (!dev.deviceId || dev.deviceId === 'default' || dev.deviceId === 'communications') {
+      if (
+        !dev.deviceId ||
+        dev.deviceId === 'default' ||
+        dev.deviceId === 'communications'
+      ) {
         continue;
       }
       if (seenIds.has(dev.deviceId)) continue;
@@ -118,8 +236,12 @@ export async function enumerateVyboAudioInputs(
 
 export async function unlockMicrophoneLabelsWithPermission(): Promise<{
   ok: boolean;
-  errorCode?: 'MIC_PERMISSION_DENIED' | 'MIC_UNAVAILABLE';
+  errorCode?: 'MIC_PERMISSION_DENIED' | 'MIC_POLICY_BLOCKED' | 'MIC_UNAVAILABLE';
 }> {
+  const diag = getVoiceEnvironmentDiagnostics();
+  if (diag.blockingReason === 'iframe_policy_blocked' || !diag.isSecureContext) {
+    return { ok: false, errorCode: 'MIC_POLICY_BLOCKED' };
+  }
   if (
     typeof navigator === 'undefined' ||
     !navigator.mediaDevices?.getUserMedia
@@ -160,10 +282,7 @@ export type MicrophonePermissionState =
   | 'unknown';
 
 export async function checkMicrophonePermissionState(): Promise<MicrophonePermissionState> {
-  if (
-    typeof navigator === 'undefined' ||
-    !navigator.permissions?.query
-  ) {
+  if (typeof navigator === 'undefined' || !navigator.permissions?.query) {
     return 'unknown';
   }
   try {
@@ -205,6 +324,7 @@ export interface ListeningSessionCallbacks {
   preferredDeviceId?: string;
   silenceTimeoutMs?: number;
   handsFreeMode?: boolean;
+  onStateChange?: (state: VyboVoiceState) => void;
   onAmplitude: (rms01: number) => void;
   onSpeechStateChange?: (hearingSpeech: boolean) => void;
   onInterimText: (text: string) => void;
@@ -212,14 +332,6 @@ export interface ListeningSessionCallbacks {
   onNotice?: (message: string) => void;
   onError: (code: VyboVoiceErrorCode, message: string) => void;
 }
-
-export type VyboVoiceErrorCode =
-  | 'MIC_PERMISSION_DENIED'
-  | 'MIC_UNAVAILABLE'
-  | 'NO_SPEECH_DETECTED'
-  | 'TRANSCRIPTION_UNAVAILABLE'
-  | 'TRANSCRIPTION_FAILED'
-  | 'ABORTED';
 
 export interface ActiveListeningController {
   stop: () => void;
@@ -258,6 +370,52 @@ function pickSupportedRecorderMime(): string | undefined {
   return undefined;
 }
 
+export function buildBlockedVoiceError(
+  diag: VoiceEnvironmentDiagnostics,
+  language: AppLanguage
+): { code: VyboVoiceErrorCode; message: string; state: VyboVoiceState } | null {
+  if (!diag.isSecureContext) {
+    return {
+      code: 'MIC_POLICY_BLOCKED',
+      state: 'unavailable',
+      message: tx(
+        language,
+        'El micrófono requiere una conexión segura (HTTPS). Puedes escribir tu petición abajo.',
+        'Microphone access requires a secure HTTPS connection. You can type your request below.'
+      ),
+    };
+  }
+  if (!diag.microphonePolicyAllowed) {
+    return {
+      code: 'MIC_POLICY_BLOCKED',
+      state: 'unavailable',
+      message: diag.isEmbeddedIframe
+        ? tx(
+            language,
+            'Esta vista integrada bloquea el permiso de micrófono. Abre VYBE en su propia pestaña o usa el texto.',
+            'This embedded preview blocks microphone access. Open VYBE in its own tab or type below.'
+          )
+        : tx(
+            language,
+            'La política de permisos del navegador bloqueó el micrófono.',
+            'Browser Permissions Policy blocked microphone access.'
+          ),
+    };
+  }
+  if (!diag.hasGetUserMedia && !diag.hasSpeechRecognition) {
+    return {
+      code: 'MIC_UNAVAILABLE',
+      state: 'unavailable',
+      message: tx(
+        language,
+        'Tu navegador no permite capturar audio del micrófono.',
+        'Microphone capture is not supported in this browser.'
+      ),
+    };
+  }
+  return null;
+}
+
 export async function startVyboListening(
   callbacks: ListeningSessionCallbacks
 ): Promise<ActiveListeningController> {
@@ -272,6 +430,7 @@ export async function startVyboListening(
     1200,
     Math.min(2500, Math.round(silenceTimeoutMs || 1500))
   );
+  const diag = getVoiceEnvironmentDiagnostics();
   const SpeechCtor = getSpeechRecognitionCtor();
   const wantsSpecificDevice = Boolean(
     preferredDeviceId &&
@@ -279,13 +438,22 @@ export async function startVyboListening(
       preferredDeviceId !== 'communications'
   );
 
-  if (!navigator.mediaDevices?.getUserMedia && !SpeechCtor) {
+  const envBlocked = buildBlockedVoiceError(diag, language);
+  if (envBlocked) {
+    callbacks.onStateChange?.(envBlocked.state);
+    callbacks.onError(envBlocked.code, envBlocked.message);
+    return { stop: () => {}, cancel: () => {} };
+  }
+
+  // If browser lacks Web Speech API AND server transcription is not available, fail honestly
+  if (!SpeechCtor && !serverTranscriptionAvailable) {
+    callbacks.onStateChange?.('unavailable');
     callbacks.onError(
-      'MIC_UNAVAILABLE',
+      'TRANSCRIPTION_UNAVAILABLE',
       tx(
         language,
-        'Tu navegador no permite capturar audio del micrófono.',
-        'Microphone capture is not supported in this browser.'
+        'El reconocimiento de voz no está disponible en este navegador. Usa el cuadro de texto.',
+        'Browser speech recognition is unavailable here. Use the text input below.'
       )
     );
     return { stop: () => {}, cancel: () => {} };
@@ -301,14 +469,14 @@ export async function startVyboListening(
   let finished = false;
   let cancelled = false;
   let latestSpeechText = '';
-  let speechErroredFatal = false;
   let safetyTimer: number | null = null;
   let srEndDebounceTimer: number | null = null;
-  let usingDedicatedDeviceRecorderOnly = false;
+  let srStartGuardTimer: number | null = null;
   let detectedSpeechAtMs = 0;
   let lastVoiceActivityMs = 0;
   let lastReportedSpeech = false;
   let autoEndTriggered = false;
+  let activeMode: 'speech_recognition' | 'recorder' = 'speech_recognition';
 
   const setHearingSpeech = (active: boolean) => {
     if (lastReportedSpeech !== active) {
@@ -317,38 +485,22 @@ export async function startVyboListening(
     }
   };
 
-  const cleanupHardware = () => {
-    if (safetyTimer !== null) {
-      window.clearTimeout(safetyTimer);
-      safetyTimer = null;
-    }
-    if (srEndDebounceTimer !== null) {
-      window.clearTimeout(srEndDebounceTimer);
-      srEndDebounceTimer = null;
-    }
+  const releaseMeterAndRecorder = () => {
     if (rafId) {
       window.cancelAnimationFrame(rafId);
       rafId = 0;
     }
-    setHearingSpeech(false);
-    callbacks.onAmplitude(0);
-    if (recognition) {
-      recognition.onresult = null;
-      recognition.onerror = null;
-      recognition.onend = null;
+    if (recorder) {
       try {
-        recognition.abort();
+        recorder.ondataavailable = null;
+        recorder.onstop = null;
+        if (recorder.state !== 'inactive') {
+          recorder.stop();
+        }
       } catch {
         // ignore
       }
-      recognition = null;
-    }
-    if (recorder && recorder.state !== 'inactive') {
-      try {
-        recorder.stop();
-      } catch {
-        // ignore
-      }
+      recorder = null;
     }
     if (stream) {
       for (const track of stream.getTracks()) {
@@ -365,6 +517,216 @@ export async function startVyboListening(
       audioCtx = null;
       analyser = null;
     }
+    callbacks.onAmplitude(0);
+  };
+
+  const releaseRecognition = () => {
+    if (srStartGuardTimer !== null) {
+      window.clearTimeout(srStartGuardTimer);
+      srStartGuardTimer = null;
+    }
+    if (srEndDebounceTimer !== null) {
+      window.clearTimeout(srEndDebounceTimer);
+      srEndDebounceTimer = null;
+    }
+    if (recognition) {
+      recognition.onstart = null;
+      recognition.onaudiostart = null;
+      recognition.onspeechstart = null;
+      recognition.onspeechend = null;
+      recognition.onnomatch = null;
+      recognition.onresult = null;
+      recognition.onerror = null;
+      recognition.onend = null;
+      try {
+        recognition.abort();
+      } catch {
+        // ignore
+      }
+      recognition = null;
+    }
+  };
+
+  const cleanupHardware = () => {
+    if (safetyTimer !== null) {
+      window.clearTimeout(safetyTimer);
+      safetyTimer = null;
+    }
+    setHearingSpeech(false);
+    releaseRecognition();
+    releaseMeterAndRecorder();
+  };
+
+  const acquireUserMediaStream = async (): Promise<{
+    ok: true;
+    stream: MediaStream;
+    acquiredSpecificDevice: boolean;
+  } | {
+    ok: false;
+    code: VyboVoiceErrorCode;
+    message: string;
+  }> => {
+    if (!navigator.mediaDevices?.getUserMedia) {
+      return {
+        ok: false,
+        code: 'MIC_UNAVAILABLE',
+        message: tx(
+          language,
+          'Tu navegador no expone acceso directo al micrófono.',
+          'Your browser does not expose microphone device capture.'
+        ),
+      };
+    }
+
+    try {
+      if (wantsSpecificDevice) {
+        try {
+          const s = await navigator.mediaDevices.getUserMedia({
+            audio: {
+              deviceId: { exact: preferredDeviceId },
+              echoCancellation: true,
+              noiseSuppression: true,
+              autoGainControl: true,
+            },
+          });
+          return { ok: true, stream: s, acquiredSpecificDevice: true };
+        } catch (devErr) {
+          const devErrName = devErr instanceof DOMException ? devErr.name : '';
+          if (
+            devErrName === 'NotFoundError' ||
+            devErrName === 'OverconstrainedError'
+          ) {
+            const s = await navigator.mediaDevices.getUserMedia({
+              audio: {
+                echoCancellation: true,
+                noiseSuppression: true,
+                autoGainControl: true,
+              },
+            });
+            callbacks.onNotice?.(
+              tx(
+                language,
+                'El micrófono elegido no está conectado; usando el predeterminado del sistema.',
+                'Selected microphone is unavailable; falling back to system default.'
+              )
+            );
+            return { ok: true, stream: s, acquiredSpecificDevice: false };
+          }
+          throw devErr;
+        }
+      }
+
+      const s = await navigator.mediaDevices.getUserMedia({
+        audio: {
+          echoCancellation: true,
+          noiseSuppression: true,
+          autoGainControl: true,
+        },
+      });
+      return { ok: true, stream: s, acquiredSpecificDevice: false };
+    } catch (err) {
+      const errName = err instanceof DOMException ? err.name : '';
+      const denied =
+        errName === 'NotAllowedError' ||
+        errName === 'PermissionDeniedError' ||
+        errName === 'SecurityError';
+      if (denied) {
+        return {
+          ok: false,
+          code: 'MIC_PERMISSION_DENIED',
+          message: diag.isEmbeddedIframe
+            ? tx(
+                language,
+                'Permiso de micrófono denegado o bloqueado en esta vista integrada. Habilítalo en tu navegador o escribe abajo.',
+                'Microphone permission denied or blocked inside this embedded view. Allow mic access in browser settings or type below.'
+              )
+            : tx(
+                language,
+                'Permiso de micrófono denegado. Habilita el micrófono en la configuración del navegador o escribe abajo.',
+                'Microphone permission denied. Allow mic access in browser settings or type below.'
+              ),
+        };
+      }
+      return {
+        ok: false,
+        code: 'MIC_UNAVAILABLE',
+        message: tx(
+          language,
+          'No se detectó ningún micrófono disponible o está siendo usado por otra aplicación.',
+          'No usable microphone was detected or another app holds exclusive access.'
+        ),
+      };
+    }
+  };
+
+  const attachRmsMeter = async (
+    targetStream: MediaStream,
+    enableRecorderSilenceStop: boolean
+  ) => {
+    try {
+      const AudioCtxCtor =
+        window.AudioContext ||
+        (window as unknown as { webkitAudioContext: typeof AudioContext })
+          .webkitAudioContext;
+      if (!AudioCtxCtor) return;
+
+      audioCtx = new AudioCtxCtor();
+      if (audioCtx.state === 'suspended') {
+        await audioCtx.resume().catch(() => {});
+      }
+      const source = audioCtx.createMediaStreamSource(targetStream);
+      analyser = audioCtx.createAnalyser();
+      analyser.fftSize = 256;
+      analyser.smoothingTimeConstant = 0.72;
+      source.connect(analyser);
+      const timeDomain = new Uint8Array(analyser.fftSize);
+
+      const tickAmp = () => {
+        if (finished || cancelled || !analyser) return;
+        analyser.getByteTimeDomainData(timeDomain);
+        let sumSq = 0;
+        for (let i = 0; i < timeDomain.length; i++) {
+          const centered = (timeDomain[i] - 128) / 128;
+          sumSq += centered * centered;
+        }
+        const rms = Math.sqrt(sumSq / timeDomain.length);
+        const scaled = Math.min(1, Math.max(0, (rms - 0.012) * 5.2));
+        callbacks.onAmplitude(scaled);
+
+        const now = performance.now();
+        if (scaled > 0.08) {
+          if (!detectedSpeechAtMs) detectedSpeechAtMs = now;
+          lastVoiceActivityMs = now;
+          setHearingSpeech(true);
+          if (safetyTimer !== null) {
+            window.clearTimeout(safetyTimer);
+            safetyTimer = window.setTimeout(() => {
+              if (!finished && !cancelled) stopNow();
+            }, handsFreeMode ? 18_000 : 12_000);
+          }
+        } else {
+          if (lastVoiceActivityMs > 0 && now - lastVoiceActivityMs > 550) {
+            setHearingSpeech(false);
+          }
+          if (
+            enableRecorderSilenceStop &&
+            !autoEndTriggered &&
+            detectedSpeechAtMs > 0 &&
+            now - detectedSpeechAtMs > 550 &&
+            now - lastVoiceActivityMs > effectiveSilenceMs
+          ) {
+            autoEndTriggered = true;
+            stopNow();
+            return;
+          }
+        }
+
+        rafId = window.requestAnimationFrame(tickAmp);
+      };
+      rafId = window.requestAnimationFrame(tickAmp);
+    } catch {
+      // Non-fatal: voice input works without analyser
+    }
   };
 
   const transcribeRecordedBlob = async (): Promise<void> => {
@@ -374,6 +736,7 @@ export async function startVyboListening(
     if (chunks.length === 0) {
       finished = true;
       cleanupHardware();
+      callbacks.onStateChange?.('error');
       callbacks.onError(
         'NO_SPEECH_DETECTED',
         tx(
@@ -388,6 +751,7 @@ export async function startVyboListening(
     if (!serverTranscriptionAvailable) {
       finished = true;
       cleanupHardware();
+      callbacks.onStateChange?.('unavailable');
       callbacks.onError(
         'TRANSCRIPTION_UNAVAILABLE',
         tx(
@@ -404,6 +768,7 @@ export async function startVyboListening(
     if (blob.size < 600) {
       finished = true;
       cleanupHardware();
+      callbacks.onStateChange?.('error');
       callbacks.onError(
         'NO_SPEECH_DETECTED',
         tx(
@@ -415,11 +780,17 @@ export async function startVyboListening(
       return;
     }
 
+    callbacks.onStateChange?.('processing');
+    releaseMeterAndRecorder();
+
     try {
       const audioBase64 = await blobToBase64(blob);
       const res = await fetch('/api/vybo/transcribe', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         credentials: 'include',
         body: JSON.stringify({ audioBase64, mimeType, language }),
       });
@@ -435,6 +806,7 @@ export async function startVyboListening(
       cleanupHardware();
 
       if (!res.ok) {
+        callbacks.onStateChange?.(res.status === 503 ? 'unavailable' : 'error');
         callbacks.onError(
           res.status === 503 ? 'TRANSCRIPTION_UNAVAILABLE' : 'TRANSCRIPTION_FAILED',
           data?.message ||
@@ -449,6 +821,7 @@ export async function startVyboListening(
 
       const transcript = (data?.transcript || '').trim();
       if (!transcript) {
+        callbacks.onStateChange?.('error');
         callbacks.onError(
           'NO_SPEECH_DETECTED',
           tx(
@@ -464,6 +837,7 @@ export async function startVyboListening(
       if (cancelled || finished) return;
       finished = true;
       cleanupHardware();
+      callbacks.onStateChange?.('error');
       callbacks.onError(
         'TRANSCRIPTION_FAILED',
         tx(
@@ -475,282 +849,439 @@ export async function startVyboListening(
     }
   };
 
-  let acquiredSpecificDevice = false;
-
-  // 1. Request explicit microphone permission & wire selected deviceId if configured
-  if (navigator.mediaDevices?.getUserMedia) {
-    try {
-      if (wantsSpecificDevice) {
-        try {
-          stream = await navigator.mediaDevices.getUserMedia({
-            audio: {
-              deviceId: { exact: preferredDeviceId },
-              echoCancellation: true,
-              noiseSuppression: true,
-              autoGainControl: true,
-            },
+  const startRecorderCaptureMode = async (
+    preAcquiredStream?: MediaStream
+  ): Promise<boolean> => {
+    if (cancelled || finished) return false;
+    activeMode = 'recorder';
+    let targetStream = preAcquiredStream ?? null;
+    if (!targetStream) {
+      callbacks.onStateChange?.('requesting_permission');
+      const acq = await acquireUserMediaStream();
+      if (cancelled || finished) {
+        if (acq.ok) {
+          acq.stream.getTracks().forEach((t) => {
+            try {
+              t.stop();
+            } catch {
+              // ignore
+            }
           });
-          acquiredSpecificDevice = true;
-        } catch (devErr) {
-          const devErrName = devErr instanceof DOMException ? devErr.name : '';
-          if (
-            devErrName === 'NotFoundError' ||
-            devErrName === 'OverconstrainedError'
-          ) {
-            // Selected device was disconnected or unavailable; fall back cleanly to system default
-            stream = await navigator.mediaDevices.getUserMedia({
-              audio: {
-                echoCancellation: true,
-                noiseSuppression: true,
-                autoGainControl: true,
-              },
-            });
-            callbacks.onNotice?.(
-              tx(
-                language,
-                'El micrófono elegido no está conectado; usando el predeterminado del sistema.',
-                'Selected microphone is unavailable; falling back to system default.'
-              )
-            );
-          } else {
-            throw devErr;
-          }
         }
-      } else {
-        stream = await navigator.mediaDevices.getUserMedia({
-          audio: {
-            echoCancellation: true,
-            noiseSuppression: true,
-            autoGainControl: true,
-          },
-        });
+        return false;
       }
-    } catch (err) {
-      const errName = err instanceof DOMException ? err.name : '';
-      const denied =
-        errName === 'NotAllowedError' ||
-        errName === 'PermissionDeniedError' ||
-        errName === 'SecurityError';
-      callbacks.onError(
-        denied ? 'MIC_PERMISSION_DENIED' : 'MIC_UNAVAILABLE',
-        denied
-          ? tx(
-              language,
-              'Permiso de micrófono denegado. Puedes escribir tu petición abajo o habilitar el micrófono.',
-              'Microphone permission was denied. You can type your request below or enable the mic.'
-            )
-          : tx(
-              language,
-              'No se detectó ningún micrófono disponible.',
-              'No usable microphone device was detected.'
-            )
-      );
-      return { stop: () => {}, cancel: () => {} };
+      if (!acq.ok) {
+        finished = true;
+        cleanupHardware();
+        callbacks.onStateChange?.('error');
+        callbacks.onError(acq.code, acq.message);
+        return false;
+      }
+      targetStream = acq.stream;
     }
 
-    // Attach MediaRecorder when supported (required for dedicated device capture & Safari/Firefox fallback)
+    stream = targetStream;
+    recordedChunks = [];
+    detectedSpeechAtMs = 0;
+    lastVoiceActivityMs = 0;
+    autoEndTriggered = false;
+
     try {
-      if (typeof MediaRecorder !== 'undefined' && stream) {
-        const mime = pickSupportedRecorderMime();
-        recorder = mime
-          ? new MediaRecorder(stream, { mimeType: mime })
-          : new MediaRecorder(stream);
-        recorder.ondataavailable = (ev) => {
-          if (ev.data && ev.data.size > 0) {
-            recordedChunks.push(ev.data);
-          }
-        };
-        recorder.start(250);
+      if (typeof MediaRecorder === 'undefined') {
+        throw new Error('MediaRecorder unsupported');
       }
+      const mime = pickSupportedRecorderMime();
+      recorder = mime
+        ? new MediaRecorder(targetStream, { mimeType: mime })
+        : new MediaRecorder(targetStream);
+      recorder.ondataavailable = (ev) => {
+        if (ev.data && ev.data.size > 0) {
+          recordedChunks.push(ev.data);
+        }
+      };
+      recorder.start(250);
     } catch {
-      recorder = null;
-    }
-
-    // When user explicitly selected a non-default device AND server transcription is ready,
-    // use the dedicated MediaRecorder stream from that exact device rather than letting browser SpeechRecognition hijack the system default mic.
-    if (acquiredSpecificDevice && recorder && serverTranscriptionAvailable) {
-      usingDedicatedDeviceRecorderOnly = true;
-    } else if (acquiredSpecificDevice && SpeechCtor && !serverTranscriptionAvailable) {
-      callbacks.onNotice?.(
+      finished = true;
+      cleanupHardware();
+      callbacks.onStateChange?.('unavailable');
+      callbacks.onError(
+        'TRANSCRIPTION_UNAVAILABLE',
         tx(
           language,
-          'El reconocimiento rápido del navegador usa el micrófono del sistema; la captura visual responde al elegido.',
-          'Browser live dictation uses the system default mic; visual metering uses your selected device.'
+          'Este navegador no soporta grabación de voz compatible.',
+          'This browser does not support compatible voice recording.'
         )
       );
+      return false;
     }
 
-    // Real Web Audio API RMS metering (no fake levels)
-    try {
-      const AudioCtxCtor =
-        window.AudioContext ||
-        (window as unknown as { webkitAudioContext: typeof AudioContext })
-          .webkitAudioContext;
-      if (AudioCtxCtor && stream) {
-        audioCtx = new AudioCtxCtor();
-        const source = audioCtx.createMediaStreamSource(stream);
-        analyser = audioCtx.createAnalyser();
-        analyser.fftSize = 256;
-        analyser.smoothingTimeConstant = 0.72;
-        source.connect(analyser);
-        const timeDomain = new Uint8Array(analyser.fftSize);
-        const tickAmp = () => {
-          if (finished || cancelled || !analyser) return;
-          analyser.getByteTimeDomainData(timeDomain);
-          let sumSq = 0;
-          for (let i = 0; i < timeDomain.length; i++) {
-            const centered = (timeDomain[i] - 128) / 128;
-            sumSq += centered * centered;
-          }
-          const rms = Math.sqrt(sumSq / timeDomain.length);
-          const scaled = Math.min(1, Math.max(0, (rms - 0.012) * 5.2));
-          callbacks.onAmplitude(scaled);
-
-          const now = performance.now();
-          if (scaled > 0.08) {
-            if (!detectedSpeechAtMs) detectedSpeechAtMs = now;
-            lastVoiceActivityMs = now;
-            setHearingSpeech(true);
-            // Reset safety timeout while speaker is actively talking so long requests aren't clipped mid-sentence
-            if (safetyTimer !== null) {
-              window.clearTimeout(safetyTimer);
-              safetyTimer = window.setTimeout(() => {
-                if (!finished && !cancelled) stopNow();
-              }, handsFreeMode ? 18_000 : 12_000);
-            }
-          } else {
-            if (lastVoiceActivityMs > 0 && now - lastVoiceActivityMs > 550) {
-              setHearingSpeech(false);
-            }
-            // Automatic silence end-of-utterance detection when capturing via selected device recorder
-            if (
-              usingDedicatedDeviceRecorderOnly &&
-              !autoEndTriggered &&
-              detectedSpeechAtMs > 0 &&
-              now - detectedSpeechAtMs > 550 &&
-              now - lastVoiceActivityMs > effectiveSilenceMs
-            ) {
-              autoEndTriggered = true;
-              stopNow();
-              return;
-            }
-          }
-
-          rafId = window.requestAnimationFrame(tickAmp);
-        };
-        rafId = window.requestAnimationFrame(tickAmp);
-      }
-    } catch {
-      // Non-fatal: voice input still works if Web Audio analyser cannot attach
+    await attachRmsMeter(targetStream, true);
+    if (!finished && !cancelled) {
+      callbacks.onStateChange?.('listening');
     }
-  }
+    return true;
+  };
 
   const finalizeSpeechTranscript = (transcript: string) => {
     const clean = transcript.trim();
     if (!clean || finished || cancelled) return;
     finished = true;
     cleanupHardware();
+    callbacks.onStateChange?.('processing');
     callbacks.onFinalTranscript(clean);
   };
 
-  // 2. Start live browser SpeechRecognition when appropriate (system default or when server transcription isn't available)
-  if (SpeechCtor && !usingDedicatedDeviceRecorderOnly) {
-    try {
-      const sr = new SpeechCtor();
-      recognition = sr;
-      sr.continuous = Boolean(handsFreeMode);
-      sr.interimResults = true;
-      sr.maxAlternatives = 1;
-      sr.lang = language === 'en' ? 'en-US' : 'es-ES';
+  // Start flow cleanly:
+  // Step 1: Request mic permission via getUserMedia when available so Android shows & persists
+  // the real OS/site permission grant and enumerates devices cleanly.
+  callbacks.onStateChange?.('requesting_permission');
 
-      sr.onresult = (ev) => {
-        if (finished || cancelled) return;
-        let combined = '';
-        let hasFinal = false;
-        for (let i = 0; i < ev.results.length; i++) {
-          const item = ev.results[i];
-          if (item && item[0]?.transcript) {
-            combined += (combined ? ' ' : '') + item[0].transcript.trim();
-            if (item.isFinal) hasFinal = true;
+  const permState = await checkMicrophonePermissionState();
+  if (permState === 'denied') {
+    callbacks.onStateChange?.('error');
+    callbacks.onError(
+      'MIC_PERMISSION_DENIED',
+      tx(
+        language,
+        'Permiso de micrófono denegado. Habilita el micrófono en la configuración del navegador o escribe abajo.',
+        'Microphone permission is denied. Enable mic access in browser settings or type below.'
+      )
+    );
+    return { stop: () => {}, cancel: () => {} };
+  }
+
+  let acquiredSpecificDevice = false;
+  if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function') {
+    const acq = await acquireUserMediaStream();
+    if (cancelled) {
+      if (acq.ok) {
+        acq.stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
           }
-        }
-        latestSpeechText = combined.replace(/\s+/g, ' ').trim();
-        if (latestSpeechText) {
-          setHearingSpeech(true);
-          callbacks.onInterimText(latestSpeechText);
-          if (srEndDebounceTimer !== null) {
-            window.clearTimeout(srEndDebounceTimer);
+        });
+      }
+      return { stop: () => {}, cancel: () => {} };
+    }
+    if (!acq.ok) {
+      callbacks.onStateChange?.('error');
+      callbacks.onError(acq.code, acq.message);
+      return { stop: () => {}, cancel: () => {} };
+    }
+    stream = acq.stream;
+    acquiredSpecificDevice = acq.acquiredSpecificDevice;
+  }
+
+  // Decide capture mode cleanly WITHOUT Android hardware contention:
+  // 1) If user picked a specific non-default mic AND server transcription is ready, stay on recorder mode with that exact stream.
+  // 2) If browser lacks SpeechRecognition, use recorder mode (requires server transcription).
+  // 3) Otherwise use SpeechRecognition:
+  //    CRITICAL ANDROID FIX: Release the getUserMedia stream BEFORE calling sr.start() on mobile/Android!
+  //    On Android Chrome & installed PWAs, holding an active getUserMedia/AudioContext stream blocks Android's
+  //    Google Speech Services from capturing microphone audio (causing silent onend or audio-capture errors).
+  const preferDedicatedRecorder = Boolean(
+    (!SpeechCtor || (acquiredSpecificDevice && serverTranscriptionAvailable)) &&
+      stream &&
+      diag.hasMediaRecorder &&
+      serverTranscriptionAvailable
+  );
+
+  if (preferDedicatedRecorder && stream) {
+    const started = await startRecorderCaptureMode(stream);
+    if (!started && !finished && !cancelled) {
+      finished = true;
+      cleanupHardware();
+    }
+  } else if (SpeechCtor) {
+    activeMode = 'speech_recognition';
+
+    if (diag.isMobile || diag.isAndroid) {
+      // Release getUserMedia stream before SpeechRecognition acquires Android hardware mic
+      releaseMeterAndRecorder();
+    } else if (stream) {
+      // Desktop browsers allow simultaneous AudioContext RMS metering without mic contention
+      await attachRmsMeter(stream, false);
+    }
+
+    if (acquiredSpecificDevice && !serverTranscriptionAvailable) {
+      callbacks.onNotice?.(
+        tx(
+          language,
+          'El reconocimiento rápido del navegador usa el micrófono del sistema.',
+          'Browser live dictation uses the system default microphone.'
+        )
+      );
+    }
+
+    const startBrowserSpeechRecognition = () => {
+      if (finished || cancelled) return;
+      try {
+        const sr = new SpeechCtor();
+        recognition = sr;
+        // Android Chrome & PWAs handle continuous=true unreliably (stalls/drops audio);
+        // single-utterance mode re-armed cleanly by hands-free loop is reliable on Android.
+        sr.continuous = !diag.isAndroid && !diag.isMobile && Boolean(handsFreeMode);
+        sr.interimResults = true;
+        sr.maxAlternatives = 1;
+        sr.lang = language === 'en' ? 'en-US' : 'es-ES';
+
+        let recognitionStarted = false;
+        let fatalSpeechError: string | null = null;
+
+        srStartGuardTimer = window.setTimeout(() => {
+          srStartGuardTimer = null;
+          if (!recognitionStarted && !finished && !cancelled) {
+            // Recognition engine stalled before opening audio
+            releaseRecognition();
+            if (serverTranscriptionAvailable && diag.hasGetUserMedia && diag.hasMediaRecorder) {
+              void startRecorderCaptureMode();
+            } else {
+              finished = true;
+              cleanupHardware();
+              callbacks.onStateChange?.('error');
+              callbacks.onError(
+                'MIC_UNAVAILABLE',
+                tx(
+                  language,
+                  'El servicio de voz del navegador no respondió. Pulsa reintentar o escribe abajo.',
+                  'Browser speech service did not start. Tap Retry or type below.'
+                )
+              );
+            }
           }
-          // Wait configured pause sensitivity after speech before committing, unless in single-shot mode with final
-          const waitMs = handsFreeMode
-            ? hasFinal
-              ? Math.max(700, Math.round(effectiveSilenceMs * 0.65))
-              : effectiveSilenceMs
-            : hasFinal
-              ? 180
-              : effectiveSilenceMs;
-          if (!handsFreeMode && hasFinal) {
+        }, 4000);
+
+        sr.onstart = () => {
+          recognitionStarted = true;
+          if (srStartGuardTimer !== null) {
+            window.clearTimeout(srStartGuardTimer);
+            srStartGuardTimer = null;
+          }
+          if (!finished && !cancelled) {
+            callbacks.onStateChange?.('listening');
+          }
+        };
+
+        sr.onaudiostart = () => {
+          recognitionStarted = true;
+          if (srStartGuardTimer !== null) {
+            window.clearTimeout(srStartGuardTimer);
+            srStartGuardTimer = null;
+          }
+          if (!finished && !cancelled) {
+            callbacks.onStateChange?.('listening');
+          }
+        };
+
+        sr.onspeechstart = () => {
+          if (!finished && !cancelled) {
+            setHearingSpeech(true);
+            if (diag.isAndroid || diag.isMobile) {
+              callbacks.onAmplitude(0.55);
+            }
+          }
+        };
+
+        sr.onspeechend = () => {
+          if (!finished && !cancelled) {
+            setHearingSpeech(false);
+            if (diag.isAndroid || diag.isMobile) {
+              callbacks.onAmplitude(0);
+            }
+          }
+        };
+
+        sr.onresult = (ev) => {
+          if (finished || cancelled) return;
+          let combined = '';
+          let hasFinal = false;
+          for (let i = 0; i < ev.results.length; i++) {
+            const item = ev.results[i];
+            if (item && item[0]?.transcript) {
+              combined += (combined ? ' ' : '') + item[0].transcript.trim();
+              if (item.isFinal) hasFinal = true;
+            }
+          }
+          latestSpeechText = combined.replace(/\s+/g, ' ').trim();
+          if (latestSpeechText) {
+            setHearingSpeech(true);
+            if (diag.isAndroid || diag.isMobile) {
+              callbacks.onAmplitude(0.68);
+            }
+            callbacks.onInterimText(latestSpeechText);
+            if (srEndDebounceTimer !== null) {
+              window.clearTimeout(srEndDebounceTimer);
+            }
+            const waitMs = handsFreeMode
+              ? hasFinal
+                ? Math.max(700, Math.round(effectiveSilenceMs * 0.65))
+                : effectiveSilenceMs
+              : hasFinal
+                ? 180
+                : effectiveSilenceMs;
+            if (!handsFreeMode && hasFinal) {
+              finalizeSpeechTranscript(latestSpeechText);
+            } else {
+              srEndDebounceTimer = window.setTimeout(() => {
+                if (!finished && !cancelled && latestSpeechText) {
+                  finalizeSpeechTranscript(latestSpeechText);
+                }
+              }, waitMs);
+            }
+          }
+        };
+
+        sr.onnomatch = () => {
+          if (!finished && !cancelled) {
+            setHearingSpeech(false);
+          }
+        };
+
+        sr.onerror = (ev) => {
+          if (finished || cancelled) return;
+          fatalSpeechError = ev.error;
+          if (srStartGuardTimer !== null) {
+            window.clearTimeout(srStartGuardTimer);
+            srStartGuardTimer = null;
+          }
+
+          if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
+            finished = true;
+            cleanupHardware();
+            callbacks.onStateChange?.('error');
+            callbacks.onError(
+              'MIC_PERMISSION_DENIED',
+              tx(
+                language,
+                'Permiso de reconocimiento de voz denegado o servicio bloqueado. Habilítalo en ajustes o escribe abajo.',
+                'Speech recognition permission denied or service blocked. Enable mic access in settings or type below.'
+              )
+            );
+            return;
+          }
+
+          if (ev.error === 'audio-capture') {
+            // Hardware mic unavailable or locked by another component -> fall back to MediaRecorder if server transcription is ready
+            releaseRecognition();
+            if (serverTranscriptionAvailable && diag.hasGetUserMedia && diag.hasMediaRecorder) {
+              void startRecorderCaptureMode();
+            } else {
+              finished = true;
+              cleanupHardware();
+              callbacks.onStateChange?.('error');
+              callbacks.onError(
+                'MIC_UNAVAILABLE',
+                tx(
+                  language,
+                  'No se pudo capturar audio desde el micrófono en este dispositivo.',
+                  'Could not capture microphone audio on this device.'
+                )
+              );
+            }
+            return;
+          }
+
+          if (ev.error === 'network') {
+            releaseRecognition();
+            if (serverTranscriptionAvailable && diag.hasGetUserMedia && diag.hasMediaRecorder) {
+              void startRecorderCaptureMode();
+            } else {
+              finished = true;
+              cleanupHardware();
+              callbacks.onStateChange?.('error');
+              callbacks.onError(
+                'TRANSCRIPTION_FAILED',
+                tx(
+                  language,
+                  'Error de red en el reconocimiento de voz del navegador.',
+                  'Browser speech recognition network error.'
+                )
+              );
+            }
+            return;
+          }
+
+          if (ev.error === 'aborted') {
+            finished = true;
+            cleanupHardware();
+            callbacks.onStateChange?.('idle');
+            callbacks.onError(
+              'ABORTED',
+              tx(language, 'Escucha cancelada.', 'Listening cancelled.')
+            );
+          }
+        };
+
+        sr.onend = () => {
+          if (srStartGuardTimer !== null) {
+            window.clearTimeout(srStartGuardTimer);
+            srStartGuardTimer = null;
+          }
+          if (finished || cancelled) return;
+          if (latestSpeechText && !fatalSpeechError) {
             finalizeSpeechTranscript(latestSpeechText);
-          } else {
-            srEndDebounceTimer = window.setTimeout(() => {
-              if (!finished && !cancelled && latestSpeechText) {
-                finalizeSpeechTranscript(latestSpeechText);
-              }
-            }, waitMs);
+            return;
           }
-        }
-      };
-
-      sr.onerror = (ev) => {
-        if (finished || cancelled) return;
-        if (ev.error === 'not-allowed' || ev.error === 'service-not-allowed') {
-          speechErroredFatal = true;
+          if (
+            fatalSpeechError &&
+            fatalSpeechError !== 'no-speech' &&
+            serverTranscriptionAvailable &&
+            diag.hasGetUserMedia &&
+            diag.hasMediaRecorder
+          ) {
+            releaseRecognition();
+            void startRecorderCaptureMode();
+            return;
+          }
           finished = true;
           cleanupHardware();
-          callbacks.onError(
-            'MIC_PERMISSION_DENIED',
-            tx(
-              language,
-              'Permiso de micrófono denegado. Puedes escribir tu petición abajo o habilitar el micrófono.',
-              'Microphone permission was denied. You can type your request below or enable the mic.'
-            )
-          );
-        } else if (ev.error === 'network') {
-          speechErroredFatal = true;
-        }
-      };
-
-      sr.onend = () => {
-        if (finished || cancelled) return;
-        if (latestSpeechText && !speechErroredFatal) {
-          finalizeSpeechTranscript(latestSpeechText);
-          return;
-        }
-        if (recorder && recorder.state !== 'inactive' && !handsFreeMode) {
-          recorder.onstop = () => {
-            void transcribeRecordedBlob();
-          };
-          recorder.stop();
-        } else if (recordedChunks.length > 0 && !handsFreeMode) {
-          void transcribeRecordedBlob();
-        } else {
-          finished = true;
-          cleanupHardware();
+          callbacks.onStateChange?.('error');
           callbacks.onError(
             'NO_SPEECH_DETECTED',
             tx(
               language,
-              'No detecté voz. Toca el micrófono e inténtalo de nuevo.',
-              'No voice detected. Tap the mic and try again.'
+              'No detecté voz clara. Toca reintentar o habla más cerca del micrófono.',
+              'No clear speech detected. Tap Retry or speak closer to the mic.'
+            )
+          );
+        };
+
+        sr.start();
+      } catch {
+        releaseRecognition();
+        if (serverTranscriptionAvailable && diag.hasGetUserMedia && diag.hasMediaRecorder) {
+          void startRecorderCaptureMode();
+        } else {
+          finished = true;
+          cleanupHardware();
+          callbacks.onStateChange?.('unavailable');
+          callbacks.onError(
+            'TRANSCRIPTION_UNAVAILABLE',
+            tx(
+              language,
+              'No se pudo iniciar el reconocimiento de voz en este navegador.',
+              'Could not start speech recognition in this browser.'
             )
           );
         }
-      };
+      }
+    };
 
-      sr.start();
-    } catch {
-      recognition = null;
-    }
+    startBrowserSpeechRecognition();
+  } else {
+    cleanupHardware();
+    callbacks.onStateChange?.('unavailable');
+    callbacks.onError(
+      'TRANSCRIPTION_UNAVAILABLE',
+      tx(
+        language,
+        'El reconocimiento de voz no es compatible con este navegador. Usa el cuadro de texto.',
+        'Voice recognition is not supported in this browser. Use the text input below.'
+      )
+    );
+    return { stop: () => {}, cancel: () => {} };
   }
 
   const stopNow = () => {
@@ -759,12 +1290,12 @@ export async function startVyboListening(
       finalizeSpeechTranscript(latestSpeechText);
       return;
     }
-    if (recognition) {
+    if (activeMode === 'speech_recognition' && recognition) {
       try {
         recognition.stop();
         return;
       } catch {
-        // fall through to recorder stop
+        // fall through
       }
     }
     if (recorder && recorder.state !== 'inactive') {
@@ -780,13 +1311,13 @@ export async function startVyboListening(
     }
     finished = true;
     cleanupHardware();
+    callbacks.onStateChange?.('error');
     callbacks.onError(
       'NO_SPEECH_DETECTED',
       tx(language, 'No se detectó audio.', 'No speech was captured.')
     );
   };
 
-  // Max listening window safety timeout (longer in hands-free mode when idle so user can think naturally)
   safetyTimer = window.setTimeout(() => {
     if (!finished && !cancelled) {
       stopNow();
@@ -799,6 +1330,7 @@ export async function startVyboListening(
       cancelled = true;
       finished = true;
       cleanupHardware();
+      callbacks.onStateChange?.('idle');
     },
   };
 }
@@ -861,7 +1393,10 @@ export async function speakVyboReply(options: {
     try {
       const res = await fetch('/api/vybo/speak', {
         method: 'POST',
-        headers: { 'Content-Type': 'application/json' },
+        headers: {
+          'Content-Type': 'application/json',
+          'X-Requested-With': 'XMLHttpRequest',
+        },
         credentials: 'include',
         body: JSON.stringify({
           text: cleanText,
@@ -889,7 +1424,8 @@ export async function speakVyboReply(options: {
             audio.onplay = () => {
               notify?.(true, 0.7);
               activePulseTimer = window.setInterval(() => {
-                const wave = 0.55 + Math.abs(Math.sin(performance.now() * 0.012)) * 0.45;
+                const wave =
+                  0.55 + Math.abs(Math.sin(performance.now() * 0.012)) * 0.45;
                 notify?.(true, wave);
               }, 70);
             };
@@ -938,7 +1474,8 @@ export async function speakVyboReply(options: {
       utter.onstart = () => {
         notify?.(true, 0.7);
         activePulseTimer = window.setInterval(() => {
-          const wave = 0.52 + Math.abs(Math.sin(performance.now() * 0.011)) * 0.45;
+          const wave =
+            0.52 + Math.abs(Math.sin(performance.now() * 0.011)) * 0.45;
           notify?.(true, wave);
         }, 70);
       };

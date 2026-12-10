@@ -13,11 +13,14 @@ import {
   ActiveListeningController,
   cancelVyboSpeech,
   enumerateVyboAudioInputs,
+  getVoiceEnvironmentDiagnostics,
   isVoiceRecordingSupported,
   speakVyboReply,
   startVyboListening,
   subscribeVyboAudioDeviceChanges,
   unlockMicrophoneLabelsWithPermission,
+  VyboVoiceErrorCode,
+  VyboVoiceState,
 } from '../../services/vyboVoice';
 import {
   AppLanguage,
@@ -67,6 +70,9 @@ export function VyboCompanion() {
   const [promptText, setPromptText] = useState<string>('');
   const [inputValue, setInputValue] = useState<string>('');
   const [isListening, setIsListening] = useState(false);
+  const [voiceState, setVoiceState] = useState<VyboVoiceState>('idle');
+  const [voiceErrorCode, setVoiceErrorCode] =
+    useState<VyboVoiceErrorCode | null>(null);
   const [hearingSpeech, setHearingSpeech] = useState(false);
   const [micLevel, setMicLevel] = useState(0);
   const [isSpeaking, setIsSpeaking] = useState(false);
@@ -88,6 +94,7 @@ export function VyboCompanion() {
   );
   const [consentPromptOpen, setConsentPromptOpen] = useState(false);
   const [handsFreeCycleNonce, setHandsFreeCycleNonce] = useState(0);
+  const handsFreeEmptyRetryRef = useRef(0);
 
   // Interactive tutorial state
   const [tutorialMode, setTutorialMode] = useState<
@@ -115,6 +122,7 @@ export function VyboCompanion() {
   // Idle prompt rotation index
   const idlePromptIndexRef = useRef(0);
 
+  const voiceEnvDiag = useMemo(() => getVoiceEnvironmentDiagnostics(), []);
   const micSupported = isVoiceRecordingSupported();
   const reducedMotion = Boolean(vybe.settings.reducedMotion);
   const autoSpeakEnabled = Boolean(vybe.settings.vyboVoiceAutoSpeak);
@@ -145,14 +153,39 @@ export function VyboCompanion() {
     [vybe.settings.vyboSfxEnabled, vybe.settings.vyboSfxVolume]
   );
 
-  // Track browser tab visibility so hands-free mic pauses cleanly when backgrounded
+  // Track browser tab visibility so mic capture & speech cancel immediately when backgrounded
   useEffect(() => {
     if (typeof document === 'undefined') return;
     const onVis = () => {
-      setIsTabHidden(document.visibilityState === 'hidden');
+      const hidden = document.visibilityState === 'hidden';
+      setIsTabHidden(hidden);
+      if (hidden && listeningCtrlRef.current) {
+        listeningCtrlRef.current.cancel();
+        listeningCtrlRef.current = null;
+        listeningIsHandsFreeRef.current = false;
+        setIsListening(false);
+        setVoiceState('idle');
+        setHearingSpeech(false);
+        setMicLevel(0);
+      }
+    };
+    const onPageHide = () => {
+      if (listeningCtrlRef.current) {
+        listeningCtrlRef.current.cancel();
+        listeningCtrlRef.current = null;
+        listeningIsHandsFreeRef.current = false;
+        setIsListening(false);
+        setVoiceState('idle');
+        setHearingSpeech(false);
+        setMicLevel(0);
+      }
     };
     document.addEventListener('visibilitychange', onVis);
-    return () => document.removeEventListener('visibilitychange', onVis);
+    window.addEventListener('pagehide', onPageHide);
+    return () => {
+      document.removeEventListener('visibilitychange', onVis);
+      window.removeEventListener('pagehide', onPageHide);
+    };
   }, []);
 
   // Keep shared context open flag synced with TopBar launcher eyes
@@ -267,6 +300,7 @@ export function VyboCompanion() {
     }
     listeningIsHandsFreeRef.current = false;
     setIsListening(false);
+    setVoiceState('idle');
     setHearingSpeech(false);
     setMicLevel(0);
     cancelVyboSpeech();
@@ -575,6 +609,10 @@ export function VyboCompanion() {
     setInputValue('');
     setIsInputFocused(false);
     setConsentPromptOpen(false);
+    setMicPermissionError(null);
+    setVoiceErrorCode(null);
+    setVoiceState('idle');
+    handsFreeEmptyRetryRef.current = 0;
     setPhase(reducedMotion ? 'open' : 'entering');
     setIsOpen(true);
     playSfx('open');
@@ -1096,6 +1134,7 @@ export function VyboCompanion() {
     phase === 'open' &&
     tutorialMode === 'none' &&
     micSupported &&
+    !voiceEnvDiag.blockingReason &&
     handsFreeEnabled &&
     handsFreeConsentGranted &&
     !micMuted &&
@@ -1116,6 +1155,7 @@ export function VyboCompanion() {
         listeningCtrlRef.current = null;
         listeningIsHandsFreeRef.current = false;
         setIsListening(false);
+        setVoiceState('idle');
         setHearingSpeech(false);
         setMicLevel(0);
       }
@@ -1132,7 +1172,8 @@ export function VyboCompanion() {
 
       void (async () => {
         listeningIsHandsFreeRef.current = true;
-        setIsListening(true);
+        setVoiceState('requesting_permission');
+        setVoiceErrorCode(null);
         setHearingSpeech(false);
         setMicPermissionError(null);
 
@@ -1144,10 +1185,20 @@ export function VyboCompanion() {
           preferredDeviceId: vybe.settings.vyboMicDeviceId || '',
           handsFreeMode: true,
           silenceTimeoutMs,
+          onStateChange: (nextState) => {
+            if (cancelled) return;
+            setVoiceState(nextState);
+            if (nextState === 'listening') {
+              setIsListening(true);
+            } else {
+              setIsListening(false);
+            }
+          },
           onSpeechStateChange: (hearing) => {
             if (!cancelled) {
               setHearingSpeech(hearing);
               if (hearing) {
+                handsFreeEmptyRetryRef.current = 0;
                 setExpression((cur) => (cur === 'idle' ? 'listening' : cur));
               }
             }
@@ -1156,7 +1207,10 @@ export function VyboCompanion() {
             if (!cancelled) setMicLevel(rms);
           },
           onInterimText: (text) => {
-            if (!cancelled) setInputValue(text);
+            if (!cancelled) {
+              handsFreeEmptyRetryRef.current = 0;
+              setInputValue(text);
+            }
           },
           onNotice: (msg) => {
             if (!cancelled) setMicPermissionError(msg);
@@ -1164,7 +1218,10 @@ export function VyboCompanion() {
           onFinalTranscript: (transcript) => {
             listeningCtrlRef.current = null;
             listeningIsHandsFreeRef.current = false;
+            handsFreeEmptyRetryRef.current = 0;
             setIsListening(false);
+            setVoiceState('processing');
+            setVoiceErrorCode(null);
             setHearingSpeech(false);
             setMicLevel(0);
             if (!cancelled) {
@@ -1180,22 +1237,47 @@ export function VyboCompanion() {
             setMicLevel(0);
             if (cancelled) return;
 
+            setVoiceErrorCode(code);
+
             if (code === 'NO_SPEECH_DETECTED') {
-              // Silent continuous standby: seamlessly re-arm without overwriting reply or blinking worried
-              setHandsFreeCycleNonce((n) => n + 1);
+              // Avoid infinite mic spin loops on mobile/PWA if SpeechRecognition ends repeatedly with 0 audio
+              handsFreeEmptyRetryRef.current += 1;
+              if (handsFreeEmptyRetryRef.current <= (voiceEnvDiag.isMobile ? 2 : 5)) {
+                setVoiceState('idle');
+                setHandsFreeCycleNonce((n) => n + 1);
+                return;
+              }
+              vybe.updateSettings({ vyboHandsFreeEnabled: false });
+              setVoiceState('error');
+              setMicPermissionError(msg);
               return;
             }
-            if (code === 'MIC_PERMISSION_DENIED' || code === 'MIC_UNAVAILABLE') {
+            if (
+              code === 'MIC_PERMISSION_DENIED' ||
+              code === 'MIC_POLICY_BLOCKED' ||
+              code === 'MIC_UNAVAILABLE' ||
+              code === 'TRANSCRIPTION_UNAVAILABLE'
+            ) {
               vybe.updateSettings({ vyboHandsFreeEnabled: false });
               playSfx('worried');
               setExpression('worried');
+              setVoiceState(
+                code === 'MIC_POLICY_BLOCKED' || code === 'TRANSCRIPTION_UNAVAILABLE'
+                  ? 'unavailable'
+                  : 'error'
+              );
               setMicPermissionError(msg);
               setPromptText(
                 code === 'MIC_PERMISSION_DENIED' ? t('vybo.handsFreePermDenied') : msg
               );
               return;
             }
-            setHandsFreeCycleNonce((n) => n + 1);
+            if (code === 'ABORTED') {
+              setVoiceState('idle');
+              return;
+            }
+            setVoiceState('error');
+            setMicPermissionError(msg);
           },
         });
 
@@ -1225,15 +1307,25 @@ export function VyboCompanion() {
     runUtterance,
     silenceTimeoutMs,
     t,
+    voiceEnvDiag.isMobile,
     vybe,
   ]);
 
   const handleToggleListening = useCallback(async () => {
     if (tutorialModeRef.current !== 'none') return;
 
-    if (isListening) {
+    if (isListening || voiceState === 'requesting_permission') {
       playSfx('listening_stop');
-      listeningCtrlRef.current?.stop();
+      if (listeningCtrlRef.current) {
+        if (voiceState === 'requesting_permission') {
+          listeningCtrlRef.current.cancel();
+          listeningCtrlRef.current = null;
+          setIsListening(false);
+          setVoiceState('idle');
+        } else {
+          listeningCtrlRef.current.stop();
+        }
+      }
       return;
     }
 
@@ -1250,14 +1342,19 @@ export function VyboCompanion() {
     setIsSpeaking(false);
     setSpeakingPulse(0);
     setMicPermissionError(null);
+    setVoiceErrorCode(null);
     listeningIsHandsFreeRef.current = false;
-    setIsListening(true);
+    handsFreeEmptyRetryRef.current = 0;
+
+    // Show honest requesting_permission state UNTIL actual capture/SpeechRecognition starts!
+    setIsListening(false);
+    setVoiceState('requesting_permission');
     setHearingSpeech(false);
-    setExpression('listening');
     setHasActiveResponseLock(true);
-    setPromptText(t('vybo.listeningPrompt'));
+    setPromptText(t('vybo.micRequestingPermission'));
     setInputValue('');
-    playSfx('listening_start');
+
+    let startedSoundPlayed = false;
 
     const ctrl = await startVyboListening({
       language: resolvedVoiceLang,
@@ -1266,6 +1363,24 @@ export function VyboCompanion() {
       ),
       preferredDeviceId: vybe.settings.vyboMicDeviceId || '',
       silenceTimeoutMs,
+      onStateChange: (nextState) => {
+        setVoiceState(nextState);
+        if (nextState === 'listening') {
+          setIsListening(true);
+          setExpression('listening');
+          setPromptText(t('vybo.listeningPrompt'));
+          if (!startedSoundPlayed) {
+            startedSoundPlayed = true;
+            playSfx('listening_start');
+          }
+        } else if (nextState === 'processing') {
+          setIsListening(false);
+          setExpression('processing');
+          setPromptText(t('vybo.processing'));
+        } else {
+          setIsListening(false);
+        }
+      },
       onSpeechStateChange: (hearing) => setHearingSpeech(hearing),
       onAmplitude: (rms) => setMicLevel(rms),
       onInterimText: (text) => setInputValue(text),
@@ -1274,6 +1389,8 @@ export function VyboCompanion() {
         listeningCtrlRef.current = null;
         listeningIsHandsFreeRef.current = false;
         setIsListening(false);
+        setVoiceState('processing');
+        setVoiceErrorCode(null);
         setHearingSpeech(false);
         setMicLevel(0);
         playSfx('listening_stop');
@@ -1285,10 +1402,19 @@ export function VyboCompanion() {
         setIsListening(false);
         setHearingSpeech(false);
         setMicLevel(0);
-        playSfx(code === 'NO_SPEECH_DETECTED' ? 'confused' : 'worried');
-        setExpression(
-          code === 'NO_SPEECH_DETECTED' ? 'confused' : 'worried'
+        if (code === 'ABORTED') {
+          setVoiceState('idle');
+          return;
+        }
+        setVoiceErrorCode(code);
+        setVoiceState(
+          code === 'MIC_POLICY_BLOCKED' || code === 'TRANSCRIPTION_UNAVAILABLE'
+            ? 'unavailable'
+            : 'error'
         );
+        setMicPermissionError(msg);
+        playSfx(code === 'NO_SPEECH_DETECTED' ? 'confused' : 'worried');
+        setExpression(code === 'NO_SPEECH_DETECTED' ? 'confused' : 'worried');
         setPromptText(msg);
       },
     });
@@ -1307,6 +1433,7 @@ export function VyboCompanion() {
     runUtterance,
     silenceTimeoutMs,
     t,
+    voiceState,
     vybe,
   ]);
 
@@ -1317,6 +1444,7 @@ export function VyboCompanion() {
       listeningCtrlRef.current = null;
       listeningIsHandsFreeRef.current = false;
       setIsListening(false);
+      setVoiceState('idle');
       setHearingSpeech(false);
       setMicLevel(0);
     }
@@ -1643,9 +1771,12 @@ export function VyboCompanion() {
       onInputFocusChange={setIsInputFocused}
       onSubmitText={(override) => void runUtterance(override ?? inputValue)}
       isListening={isListening}
+      voiceState={voiceState}
+      voiceErrorCode={voiceErrorCode}
       hearingSpeech={hearingSpeech}
       micSupported={micSupported}
       onToggleListening={() => void handleToggleListening()}
+      onRetryListening={() => void handleToggleListening()}
       micLevel={micLevel}
       isSpeaking={isSpeaking}
       speakingPulse={speakingPulse}
@@ -1690,6 +1821,7 @@ export function VyboCompanion() {
       selectedMicDeviceId={vybe.settings.vyboMicDeviceId || ''}
       onSelectMicDevice={(deviceId) => {
         setMicPermissionError(null);
+        setVoiceErrorCode(null);
         vybe.updateSettings({ vyboMicDeviceId: deviceId });
       }}
       onRefreshMicDevices={() => void handleExplicitMicDetect()}

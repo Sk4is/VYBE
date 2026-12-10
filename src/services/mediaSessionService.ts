@@ -26,13 +26,24 @@ const GENERIC_SITE_ICON_RE =
   /(?:^|\/)(?:vybe-logo|vybe_dba3f1ca|favicon|pwa-(?:maskable-)?\d+x\d+|apple-touch-icon)(?:\.[a-z0-9]+)?(?:\?.*)?$/i;
 
 /**
- * Determines whether the current runtime represents a mobile device context.
- * Desktop browsers (width >= 768 and non-mobile UA) return false so desktop
+ * Determines whether the current runtime represents a mobile/tablet device or PWA context.
+ * Desktop browsers (non-touch mouse monitors >= 768px) return false so desktop
  * media & UI behavior stays untouched.
  */
 export function isMobileDeviceContext(isMobileViewport?: boolean): boolean {
   if (isMobileViewport) return true;
   if (typeof navigator === 'undefined') return false;
+
+  const navWithUaData = navigator as unknown as {
+    userAgentData?: { mobile?: boolean; platform?: string };
+  };
+  if (navWithUaData.userAgentData?.mobile) {
+    return true;
+  }
+  if (/android/i.test(navWithUaData.userAgentData?.platform || '')) {
+    return true;
+  }
+
   const ua = navigator.userAgent || '';
   if (/android|iphone|ipad|ipod|mobile|tablet/i.test(ua)) {
     return true;
@@ -40,11 +51,19 @@ export function isMobileDeviceContext(isMobileViewport?: boolean): boolean {
   if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
     return true;
   }
+  // Handle Chrome Android "Desktop site" mode on touch phones/tablets
+  if (
+    typeof window !== 'undefined' &&
+    navigator.maxTouchPoints > 0 &&
+    Boolean(window.matchMedia?.('(pointer: coarse)').matches)
+  ) {
+    return true;
+  }
   return false;
 }
 
 /**
- * Formats track artist metadata cleanly for system media controls without
+ * Formats track artist / creator metadata cleanly for system media controls without
  * duplicating featured artists.
  */
 export function formatTrackArtistForMediaSession(track: Track): string {
@@ -69,6 +88,10 @@ export function formatTrackArtistForMediaSession(track: Track): string {
     }
   }
 
+  if (!baseArtist && track.sourceType === 'podcast') {
+    return (track.podcastTitle || track.sourceLabel || '').trim();
+  }
+
   return baseArtist;
 }
 
@@ -89,12 +112,18 @@ function normalizeArtworkUrl(rawUrl: string, origin?: string): string | null {
       (typeof window !== 'undefined' && window.location?.origin
         ? window.location.origin
         : 'https://vybe.app');
-    const resolved = new URL(trimmed, base);
+    const baseUrl = new URL(base);
+    const resolved = new URL(trimmed, baseUrl);
     if (resolved.protocol !== 'https:' && resolved.protocol !== 'http:') {
       return null;
     }
     if (GENERIC_SITE_ICON_RE.test(resolved.pathname)) {
       return null;
+    }
+    // Upgrade insecure http:// podcast cover art to https:// when running under HTTPS
+    // so Android Chrome / PWAs never block MediaMetadata artwork as mixed content.
+    if (resolved.protocol === 'http:' && baseUrl.protocol === 'https:') {
+      resolved.protocol = 'https:';
     }
     return resolved.href;
   } catch {
@@ -103,7 +132,7 @@ function normalizeArtworkUrl(rawUrl: string, origin?: string): string | null {
 }
 
 /**
- * Builds valid, high-resolution MediaImage artwork entries for the active track.
+ * Builds valid, high-resolution MediaImage artwork entries for the active track/episode.
  * Preserves aspect ratio, prefers genuine Spotify CDN artwork sizes, and never
  * substitutes the generic VYBE site logo as song cover art.
  */
@@ -113,7 +142,10 @@ export function buildMediaArtworkList(
 ): MediaArtworkEntry[] {
   if (!track) return [];
 
-  const rawCandidates = [track.officialArtwork || '', track.artwork || '']
+  const rawCandidates = [
+    track.officialArtwork || '',
+    track.artwork || '',
+  ]
     .map((u) => normalizeArtworkUrl(u, origin))
     .filter((u): u is string => Boolean(u));
 
@@ -131,7 +163,6 @@ export function buildMediaArtworkList(
     if (spotifyMatch) {
       const prefix = spotifyMatch[1];
       const hash = spotifyMatch[2];
-      // Provide high-res -> medium -> small standard square Spotify cover sizes
       pushEntry({
         src: `${prefix}b273${hash}`,
         sizes: '640x640',
@@ -148,8 +179,6 @@ export function buildMediaArtworkList(
         type: 'image/jpeg',
       });
     } else {
-      // Omit sizes/type for arbitrary external or embedded images so Android/OS
-      // preserves original aspect ratio without distortion.
       pushEntry({ src: url });
     }
   }
@@ -157,15 +186,27 @@ export function buildMediaArtworkList(
   return entries;
 }
 
-export type PlaybackSourceMode = 'none' | 'local' | 'sdk' | 'preview' | 'connect';
+export type PlaybackSourceMode =
+  | 'none'
+  | 'local'
+  | 'sdk'
+  | 'preview'
+  | 'connect'
+  | 'podcast-audio'
+  | 'podcast-video'
+  | 'podcast-youtube';
 
 export interface MediaSessionCapabilities {
   canSeek: boolean;
   effectiveDuration: number;
+  supportsPlayPause: boolean;
+  supportsPrevNext: boolean;
+  seekBackwardSec: number;
+  seekForwardSec: number;
 }
 
 /**
- * Resolves honest playback duration and seek support for the active provider.
+ * Resolves honest playback duration, seek support, and skip increments for the active provider.
  * In 30-second Spotify preview mode, avoids reporting the full 3+ minute catalog
  * duration before `<audio>` loadedmetadata resolves the real ~30s preview length.
  */
@@ -175,9 +216,24 @@ export function getMediaSessionCapabilities(params: {
   duration: number;
 }): MediaSessionCapabilities {
   const { track, playbackMode, duration } = params;
-  if (!track) {
-    return { canSeek: false, effectiveDuration: 0 };
+  if (!track || playbackMode === 'none') {
+    return {
+      canSeek: false,
+      effectiveDuration: 0,
+      supportsPlayPause: false,
+      supportsPrevNext: false,
+      seekBackwardSec: 10,
+      seekForwardSec: 10,
+    };
   }
+
+  const isPodcast =
+    track.sourceType === 'podcast' ||
+    playbackMode === 'podcast-audio' ||
+    playbackMode === 'podcast-video' ||
+    playbackMode === 'podcast-youtube';
+  const seekBackwardSec = isPodcast ? 15 : 10;
+  const seekForwardSec = isPodcast ? 30 : 10;
 
   const safeDur = Number.isFinite(duration) && duration > 0 ? duration : 0;
   const catalogDur =
@@ -188,6 +244,10 @@ export function getMediaSessionCapabilities(params: {
     return {
       canSeek: previewDur > 0,
       effectiveDuration: previewDur,
+      supportsPlayPause: true,
+      supportsPrevNext: true,
+      seekBackwardSec,
+      seekForwardSec,
     };
   }
 
@@ -195,6 +255,10 @@ export function getMediaSessionCapabilities(params: {
     return {
       canSeek: false,
       effectiveDuration: catalogDur,
+      supportsPlayPause: false,
+      supportsPrevNext: true,
+      seekBackwardSec,
+      seekForwardSec,
     };
   }
 
@@ -202,11 +266,15 @@ export function getMediaSessionCapabilities(params: {
   return {
     canSeek: effectiveDuration > 0,
     effectiveDuration,
+    supportsPlayPause: true,
+    supportsPrevNext: true,
+    seekBackwardSec,
+    seekForwardSec,
   };
 }
 
 /**
- * Builds MediaMetadata payload strictly from the active track's real metadata.
+ * Builds MediaMetadata payload strictly from the active track/episode's real metadata.
  * Never exposes the page title ("VYBE — ...") as the song title.
  */
 export function buildMediaMetadataPayload(
@@ -216,7 +284,10 @@ export function buildMediaMetadataPayload(
   if (!track) return null;
   const rawTitle = (track.title || '').trim();
   const artist = formatTrackArtistForMediaSession(track);
-  const album = (track.albumTitle || '').trim();
+  const album =
+    track.sourceType === 'podcast'
+      ? (track.podcastTitle || track.albumTitle || track.sourceLabel || '').trim()
+      : (track.albumTitle || '').trim();
   const artwork = buildMediaArtworkList(track, origin);
 
   if (!rawTitle && !artist) return null;
@@ -236,17 +307,24 @@ export function buildMediaMetadataPayload(
 export function computeValidPositionState(params: {
   duration: number;
   currentTime: number;
+  playbackRate?: number;
   isPlaying?: boolean;
 }): MediaPositionPayload | null {
-  const { duration, currentTime } = params;
+  const { duration, currentTime, playbackRate } = params;
   if (!Number.isFinite(duration) || duration <= 0) {
     return null;
   }
   const safeCurrent = Number.isFinite(currentTime) ? currentTime : 0;
   const clampedPos = Math.max(0, Math.min(duration, safeCurrent));
+  const safeRate =
+    typeof playbackRate === 'number' &&
+    Number.isFinite(playbackRate) &&
+    playbackRate > 0
+      ? Math.max(0.25, Math.min(4, playbackRate))
+      : 1;
   return {
     duration,
-    playbackRate: 1,
+    playbackRate: safeRate,
     position: clampedPos,
   };
 }
@@ -281,7 +359,6 @@ export function computeMobileStatusBarThemeColor(options: {
   const primary = options.activePalette.primary ?? [118, 132, 156];
   const secondary = options.activePalette.secondary ?? [28, 32, 44];
 
-  // Blend subtle top ambient hue while capping brightness low enough for white status icons
   const primaryWeight = options.isCanvasVideoActive ? 0.16 : 0.24;
   const secondaryWeight = options.isCanvasVideoActive ? 0.18 : 0.24;
   const deepWeight = 1 - primaryWeight - secondaryWeight;
@@ -292,7 +369,6 @@ export function computeMobileStatusBarThemeColor(options: {
     deep[2] * deepWeight + secondary[2] * secondaryWeight + primary[2] * primaryWeight,
   ];
 
-  // Clamp peak luminance so status bar stays deep atmospheric (readable white clock/icons)
   const maxChannel = Math.max(blended[0], blended[1], blended[2], 1);
   const maxAllowed = 56;
   const scale = maxChannel > maxAllowed ? maxAllowed / maxChannel : 1;

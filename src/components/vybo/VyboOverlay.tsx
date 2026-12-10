@@ -7,6 +7,7 @@ import {
   CornerDownLeft,
   Disc3,
   ExternalLink,
+  Loader2,
   Mic,
   MicOff,
   Play,
@@ -22,6 +23,10 @@ import {
 import React, { useEffect, useLayoutEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useTranslation } from '../../i18n/useTranslation';
+import type {
+  VyboVoiceErrorCode,
+  VyboVoiceState,
+} from '../../services/vyboVoice';
 import {
   RGBTuple,
   VyboAudioInputDevice,
@@ -47,9 +52,12 @@ interface VyboOverlayProps {
   onInputFocusChange: (focused: boolean) => void;
   onSubmitText: (overrideText?: string) => void;
   isListening: boolean;
+  voiceState?: VyboVoiceState;
+  voiceErrorCode?: VyboVoiceErrorCode | null;
   hearingSpeech: boolean;
   micSupported: boolean;
   onToggleListening: () => void;
+  onRetryListening?: () => void;
   micLevel: number;
   isSpeaking: boolean;
   speakingPulse: number;
@@ -107,9 +115,12 @@ export function VyboOverlay({
   onInputFocusChange,
   onSubmitText,
   isListening,
+  voiceState = 'idle',
+  voiceErrorCode = null,
   hearingSpeech,
   micSupported,
   onToggleListening,
+  onRetryListening,
   micLevel,
   isSpeaking,
   speakingPulse,
@@ -706,9 +717,11 @@ export function VyboOverlay({
               onBlur={() => onInputFocusChange(false)}
               readOnly={tutorialActive}
               placeholder={
-                isListening
-                  ? t('vybo.listeningPlaceholder')
-                  : t('vybo.inputPlaceholder')
+                voiceState === 'requesting_permission'
+                  ? t('vybo.micRequestingPlaceholder')
+                  : isListening
+                    ? t('vybo.listeningPlaceholder')
+                    : t('vybo.inputPlaceholder')
               }
               aria-label={t('vybo.inputAria')}
               data-testid="vybo-text-input"
@@ -742,6 +755,7 @@ export function VyboOverlay({
                 }}
                 disabled={!tutorialActive && expression === 'processing'}
                 aria-pressed={isListening}
+                aria-busy={voiceState === 'requesting_permission'}
                 aria-label={
                   isListening ? t('vybo.stopMicAria') : t('vybo.startMicAria')
                 }
@@ -749,12 +763,18 @@ export function VyboOverlay({
                 className={`relative min-w-[44px] min-h-[44px] rounded-[18px] flex items-center justify-center shrink-0 transition-all active:scale-95 disabled:opacity-50 ${
                   tutorialActive && tutorialFocus === 'mic'
                     ? 'bg-white/25 text-white border border-white/75 ring-2 ring-white/50 shadow-[0_0_24px_rgba(var(--vybe-glow),0.65)]'
-                    : isListening
-                      ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/70 shadow-[0_0_20px_rgba(64,221,242,0.5)]'
-                      : 'bg-white/[0.09] hover:bg-white/[0.16] text-white border border-white/15'
+                    : voiceState === 'requesting_permission'
+                      ? 'bg-amber-400/20 text-amber-100 border border-amber-300/60'
+                      : isListening
+                        ? 'bg-cyan-400/25 text-cyan-100 border border-cyan-300/70 shadow-[0_0_20px_rgba(64,221,242,0.5)]'
+                        : voiceState === 'error' || voiceState === 'unavailable'
+                          ? 'bg-amber-500/15 hover:bg-amber-500/25 text-amber-100 border border-amber-300/45'
+                          : 'bg-white/[0.09] hover:bg-white/[0.16] text-white border border-white/15'
                 }`}
               >
-                {isListening ? (
+                {voiceState === 'requesting_permission' ? (
+                  <Loader2 className="w-4.5 h-4.5 animate-spin" />
+                ) : isListening ? (
                   <>
                     <Square className="w-4 h-4 fill-current" />
                     {!reducedMotion && (
@@ -880,35 +900,65 @@ export function VyboOverlay({
             </div>
           )}
 
-          {/* Subtle Hands-Free / Mute Live Status Line (unboxed text, zero pills) */}
-          {!tutorialActive && !consentPromptOpen && (micMuted || (handsFreeEnabled && handsFreeConsentGranted)) && (
-            <p
-              data-testid="vybo-voice-status-line"
-              className={`mt-1 text-center text-[11px] font-medium px-2 truncate max-w-full ${
-                micMuted
-                  ? 'text-amber-200/90'
-                  : hearingSpeech
-                    ? 'text-cyan-200'
-                    : isSpeaking
-                      ? 'text-emerald-200/85'
-                      : 'text-zinc-400'
-              }`}
-            >
-              {micMuted
-                ? t('vybo.micMutedBanner')
-                : isTabHidden
-                  ? t('vybo.handsFreeTabHidden')
-                  : isInputFocused
-                    ? t('vybo.handsFreeTypingPaused')
-                    : expression === 'processing'
-                      ? t('vybo.handsFreeProcessing')
-                      : isSpeaking
-                        ? t('vybo.handsFreeResponding')
+          {/* Subtle Hands-Free / Mute / Retry Voice Status Line (unboxed text, zero pills) */}
+          {!tutorialActive &&
+            !consentPromptOpen &&
+            (micMuted ||
+              voiceState === 'requesting_permission' ||
+              voiceState === 'error' ||
+              voiceState === 'unavailable' ||
+              (handsFreeEnabled && handsFreeConsentGranted)) && (
+              <div className="mt-1 flex flex-wrap items-center justify-center gap-2 max-w-full px-2">
+                <p
+                  data-testid="vybo-voice-status-line"
+                  className={`text-center text-[11px] font-medium truncate max-w-full ${
+                    micMuted || voiceState === 'error' || voiceState === 'unavailable'
+                      ? 'text-amber-200/90'
+                      : voiceState === 'requesting_permission'
+                        ? 'text-amber-100/90'
                         : hearingSpeech
-                          ? t('vybo.handsFreeHearingSpeech')
-                          : t('vybo.handsFreeWaitingSpeech')}
-            </p>
-          )}
+                          ? 'text-cyan-200'
+                          : isSpeaking
+                            ? 'text-emerald-200/85'
+                            : 'text-zinc-400'
+                  }`}
+                >
+                  {micMuted
+                    ? t('vybo.micMutedBanner')
+                    : voiceState === 'requesting_permission'
+                      ? t('vybo.micRequestingPermission')
+                      : voiceState === 'error' || voiceState === 'unavailable'
+                        ? voiceErrorCode === 'MIC_POLICY_BLOCKED'
+                          ? t('vybo.micPolicyBlocked')
+                          : micPermissionError || t('vybo.micUnavailableBanner')
+                        : isTabHidden
+                          ? t('vybo.handsFreeTabHidden')
+                          : isInputFocused
+                            ? t('vybo.handsFreeTypingPaused')
+                            : expression === 'processing'
+                              ? t('vybo.handsFreeProcessing')
+                              : isSpeaking
+                                ? t('vybo.handsFreeResponding')
+                                : hearingSpeech
+                                  ? t('vybo.handsFreeHearingSpeech')
+                                  : t('vybo.handsFreeWaitingSpeech')}
+                </p>
+                {onRetryListening &&
+                  (voiceState === 'error' || voiceState === 'unavailable') &&
+                  voiceErrorCode !== 'MIC_POLICY_BLOCKED' &&
+                  voiceErrorCode !== 'TRANSCRIPTION_UNAVAILABLE' && (
+                    <button
+                      type="button"
+                      onClick={onRetryListening}
+                      data-testid="vybo-mic-retry-btn"
+                      className="min-h-[30px] px-2.5 py-0.5 rounded-xl bg-white/12 hover:bg-white/20 text-[11px] font-semibold text-white inline-flex items-center gap-1 transition-colors shrink-0"
+                    >
+                      <RefreshCw className="w-3 h-3" />
+                      <span>{t('vybo.micRetry')}</span>
+                    </button>
+                  )}
+              </div>
+            )}
 
           {/* Explicit Hands-Free Microphone Consent Prompt */}
           <AnimatePresence>

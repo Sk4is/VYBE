@@ -892,6 +892,10 @@ async function createServer() {
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
+  app.use((_req: Request, res: Response, next) => {
+    res.setHeader('Permissions-Policy', 'microphone=(self), autoplay=(self)');
+    next();
+  });
   const defaultJsonParser = express.json({ limit: '32kb' });
   app.use((req: Request, res: Response, next) => {
     // Allow large-payload routes to use their dedicated parsers without 32kb early rejection

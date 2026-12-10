@@ -2163,6 +2163,11 @@ export const EN_TRANSLATIONS = {
   'vybo.settingsConsentGranted': 'Granted',
   'vybo.settingsConsentNotGranted': 'Not enabled yet',
   'vybo.settingsRevokeConsent': 'Reset consent',
+  'vybo.micRequestingPermission': 'Allow microphone access when prompted…',
+  'vybo.micRequestingPlaceholder': 'Requesting microphone…',
+  'vybo.micRetry': 'Retry mic',
+  'vybo.micPolicyBlocked': 'Microphone access is blocked in this context. Open VYBE in its own browser tab or type below.',
+  'vybo.micUnavailableBanner': 'Voice input is unavailable here. You can still type your command below.',
 
   // Podcasts Discovery, Library, Details & Player
   'nav.podcasts': 'Podcasts',
@@ -4457,6 +4462,11 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'vybo.settingsConsentGranted': 'Concedido',
   'vybo.settingsConsentNotGranted': 'Aún no activado',
   'vybo.settingsRevokeConsent': 'Restablecer permiso',
+  'vybo.micRequestingPermission': 'Acepta el permiso del micrófono cuando aparezca…',
+  'vybo.micRequestingPlaceholder': 'Solicitando micrófono…',
+  'vybo.micRetry': 'Reintentar mic',
+  'vybo.micPolicyBlocked': 'El micrófono está bloqueado en esta vista. Abre VYBE en su propia pestaña o escribe abajo.',
+  'vybo.micUnavailableBanner': 'La voz no está disponible aquí. Puedes escribir tu petición abajo.',
 
   // Podcasts Discovery, Library, Details & Player
   'nav.podcasts': 'Podcasts',

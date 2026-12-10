@@ -2581,6 +2581,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     'none' | 'sdk' | 'preview' | 'connect'
   >('none');
   const [mediaSessionSyncTick, setMediaSessionSyncTick] = useState<number>(0);
+  const [podcastExternalBackend, setPodcastExternalBackend] = useState<
+    'none' | 'youtube'
+  >('none');
   const setSpotifyModeSynced = useCallback(
     (mode: 'none' | 'sdk' | 'preview' | 'connect') => {
       spotifyActiveModeRef.current = mode;
@@ -8655,7 +8658,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
     podcastExternalControllerRef.current?.setPlaybackRate?.(clamped);
     setSettings((prev) => ({ ...prev, podcastPlaybackSpeed: clamped }));
-  }, []);
+    bumpMediaSessionSync();
+  }, [bumpMediaSessionSync]);
 
   const clearPodcastHistory = useCallback(async (): Promise<boolean> => {
     if (!userRef.current) return false;
@@ -8691,6 +8695,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const registerPodcastExternalController = useCallback(
     (ctrl: PodcastExternalController | null) => {
       podcastExternalControllerRef.current = ctrl;
+      setPodcastExternalBackend(ctrl?.type === 'youtube' ? 'youtube' : 'none');
       if (ctrl) {
         ctrl.setPlaybackRate?.(podcastPlaybackSpeedRef.current);
         ctrl.setVolume?.(clampVolume01(volumeRef.current));
@@ -8698,8 +8703,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       } else {
         podcastExternalPlayingRef.current = false;
       }
+      bumpMediaSessionSync();
     },
-    []
+    [bumpMediaSessionSync]
   );
 
   const reportExternalPodcastPlaybackState = useCallback(
@@ -8746,12 +8752,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           if (podcastVideoElRef.current && !podcastVideoElRef.current.paused) {
             podcastVideoElRef.current.pause();
           }
+          podcastExternalControllerRef.current?.setPlaybackRate?.(
+            podcastPlaybackSpeedRef.current
+          );
           setPodcastVideoError(null);
           setIsPlaying(true);
           markPlaybackOutcomeStarted(update.trackId);
           bumpMediaSessionSync();
         } else {
           setIsPlaying(false);
+          bumpMediaSessionSync();
           persistCurrentPodcastProgress(false);
         }
       }
@@ -8917,24 +8927,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [resolveVideoForCurrentPodcast]
   );
 
-  const selectPodcastVideoSource = useCallback((sourceId: string) => {
-    const active = currentTrackRef.current;
-    if (!active || active.sourceType !== 'podcast') return;
-    const extTime = podcastExternalControllerRef.current?.getCurrentTime?.();
-    const snapPos =
-      podcastVideoElRef.current && podcastVideoElRef.current.currentTime > 0
-        ? podcastVideoElRef.current.currentTime
-        : typeof extTime === 'number' && Number.isFinite(extTime) && extTime >= 0
-          ? extTime
-          : playbackTimeRef.current;
-    playbackTimeRef.current = snapPos;
-    setCurrentTime(snapPos);
-    podcastVideoElRef.current?.pause();
-    podcastExternalControllerRef.current?.pause();
-    podcastExternalPlayingRef.current = false;
-    setPodcastVideoError(null);
-    setSelectedPodcastVideoSourceId(sourceId);
-  }, []);
+  const selectPodcastVideoSource = useCallback(
+    (sourceId: string) => {
+      const active = currentTrackRef.current;
+      if (!active || active.sourceType !== 'podcast') return;
+      const extTime = podcastExternalControllerRef.current?.getCurrentTime?.();
+      const snapPos =
+        podcastVideoElRef.current && podcastVideoElRef.current.currentTime > 0
+          ? podcastVideoElRef.current.currentTime
+          : typeof extTime === 'number' && Number.isFinite(extTime) && extTime >= 0
+            ? extTime
+            : playbackTimeRef.current;
+      playbackTimeRef.current = snapPos;
+      setCurrentTime(snapPos);
+      podcastVideoElRef.current?.pause();
+      podcastExternalControllerRef.current?.pause();
+      podcastExternalPlayingRef.current = false;
+      setPodcastVideoError(null);
+      setSelectedPodcastVideoSourceId(sourceId);
+      bumpMediaSessionSync();
+    },
+    [bumpMediaSessionSync]
+  );
 
   const setPodcastMediaMode = useCallback(
     (mode: 'audio' | 'video', options?: { autoPlay?: boolean }) => {
@@ -8978,6 +8992,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         setPodcastVideoError(null);
         podcastMediaModeRef.current = 'video';
         setPodcastMediaModeState('video');
+        bumpMediaSessionSync();
         if (podcastVideoResolutionRef.current?.episodeId !== active.id) {
           void resolveVideoForCurrentPodcast(active);
         }
@@ -9002,9 +9017,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       podcastExternalPlayingRef.current = false;
       podcastMediaModeRef.current = 'audio';
       setPodcastMediaModeState('audio');
+      setPodcastExternalBackend('none');
       setPodcastVideoError(null);
       playbackTimeRef.current = pos;
       setCurrentTime(pos);
+      bumpMediaSessionSync();
       if (podAudio && active?.sourceType === 'podcast' && active.audioUrl) {
         if (pos > 0.5) {
           restoredEpisodeResumeSecRef.current = {
@@ -9031,12 +9048,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             .then(() => {
               setIsPlaying(true);
               markPlaybackOutcomeStarted(active.id);
+              bumpMediaSessionSync();
             })
             .catch(() => setIsPlaying(false));
         }
       }
     },
-    [markPlaybackOutcomeStarted, resolveVideoForCurrentPodcast]
+    [bumpMediaSessionSync, markPlaybackOutcomeStarted, resolveVideoForCurrentPodcast]
   );
 
   // Auto-resolve video availability whenever the active podcast episode changes so Video controls never advertise dead links
@@ -10952,9 +10970,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (mediaEl) mediaEl.currentTime = clamped;
       }
       setQueuePositionCommitTick((t) => t + 1);
+      bumpMediaSessionSync();
       emitWsPlaybackUpdate('seek', isPlayingRef.current);
     },
-    [clearSdkNearEndTimer, currentTrack, duration, emitWsPlaybackUpdate, persistCurrentPodcastProgress]
+    [
+      bumpMediaSessionSync,
+      clearSdkNearEndTimer,
+      currentTrack,
+      duration,
+      emitWsPlaybackUpdate,
+      persistCurrentPodcastProgress,
+    ]
   );
 
   const playPodcastEpisode = useCallback(
@@ -14684,11 +14710,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     []
   );
 
-  const mediaPlaybackMode: PlaybackSourceMode = currentTrack
-    ? currentTrack.sourceType === 'local' || currentTrack.sourceType === 'podcast'
+  const mediaPlaybackMode: PlaybackSourceMode = !currentTrack
+    ? 'none'
+    : currentTrack.sourceType === 'local'
       ? 'local'
-      : spotifyActiveModeState
-    : 'none';
+      : currentTrack.sourceType === 'podcast'
+        ? podcastMediaMode === 'video'
+          ? podcastExternalBackend === 'youtube'
+            ? 'podcast-youtube'
+            : 'podcast-video'
+          : 'podcast-audio'
+        : spotifyActiveModeState;
 
   useMobileMediaSession({
     enabled: Boolean(user),
@@ -14696,6 +14728,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     currentTrack,
     isPlaying,
     duration,
+    playbackRate: currentTrack?.sourceType === 'podcast' ? podcastPlaybackSpeed : 1,
     playbackMode: mediaPlaybackMode,
     mediaSyncTick: mediaSessionSyncTick,
     getCurrentTime: getCurrentPlaybackTimeForMedia,
