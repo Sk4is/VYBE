@@ -80,6 +80,7 @@ export async function resolvePodcastEpisodeVideoApi(
     youtubeVideoId?: string;
     spotifyEpisodeUri?: string;
     videoSources?: PodcastVideoSource[];
+    forceRefresh?: boolean;
   },
   signal?: AbortSignal
 ): Promise<PodcastVideoResolutionResponse> {

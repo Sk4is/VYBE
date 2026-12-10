@@ -801,6 +801,7 @@ export function VyboCompanion() {
       setPodcastPlaybackSpeed: vybe.setPodcastPlaybackSpeed,
       podcastMediaMode: vybe.podcastMediaMode,
       setPodcastMediaMode: vybe.setPodcastMediaMode,
+      setPodcastVideoCompact: vybe.setPodcastVideoCompact,
       podcastVideoResolution: vybe.podcastVideoResolution,
       resolveVideoForCurrentPodcast: vybe.resolveVideoForCurrentPodcast,
       selectPodcastVideoSource: vybe.selectPodcastVideoSource,

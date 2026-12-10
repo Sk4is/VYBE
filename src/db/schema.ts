@@ -508,6 +508,27 @@ export const podcastListeningEvents = pgTable(
   ]
 );
 
+export const podcastVideoCache = pgTable(
+  'podcast_video_cache',
+  {
+    cacheKey: text('cache_key').primaryKey(),
+    episodeId: text('episode_id').notNull(),
+    podcastId: text('podcast_id').notNull().default(''),
+    podcastTitle: text('podcast_title').notNull().default(''),
+    episodeTitle: text('episode_title').notNull().default(''),
+    status: text('status').notNull().default('unchecked'),
+    payloadJson: text('payload_json').notNull(),
+    matchedVideoId: text('matched_video_id'),
+    sourceType: text('source_type'),
+    verifiedAt: bigint('verified_at', { mode: 'number' }).notNull(),
+    expiresAt: bigint('expires_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_podcast_video_cache_ep').on(table.episodeId),
+    index('idx_podcast_video_cache_exp').on(table.expiresAt),
+  ]
+);
+
 export const appConfig = pgTable('app_config', {
   key: text('key').primaryKey(),
   value: text('value').notNull(),

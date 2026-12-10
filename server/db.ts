@@ -21,6 +21,7 @@ import {
   passwordResets,
   playlistUsage,
   podcastListeningEvents,
+  podcastVideoCache,
   pool,
   probePostgresReadOnly,
   roomActivity,
@@ -57,6 +58,7 @@ export {
   passwordResets,
   playlistUsage,
   podcastListeningEvents,
+  podcastVideoCache,
   pool,
   probePostgresReadOnly,
   roomActivity,
@@ -88,6 +90,7 @@ export type DbFollowedPodcastRow = typeof followedPodcasts.$inferSelect;
 export type DbSavedEpisodeRow = typeof savedEpisodes.$inferSelect;
 export type DbEpisodeProgressRow = typeof episodeProgress.$inferSelect;
 export type DbPodcastListeningEventRow = typeof podcastListeningEvents.$inferSelect;
+export type DbPodcastVideoCacheRow = typeof podcastVideoCache.$inferSelect;
 
 let legacyMigrationChecked = false;
 let legacyMigrationPromise: Promise<void> | null = null;

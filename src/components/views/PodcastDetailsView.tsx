@@ -252,7 +252,7 @@ export function PodcastDetailsView() {
 
   if (loading && !detail) {
     return (
-      <div className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))] space-y-6">
+      <div className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(9rem,calc(env(safe-area-inset-bottom,0px)+8.5rem))] sm:pb-[max(12.5rem,calc(env(safe-area-inset-bottom,0px)+12rem),20vh)] space-y-6">
         <div className="max-w-5xl mx-auto space-y-6">
           <div className="h-9 w-24 rounded-xl bg-white/[0.08] animate-pulse" />
           <div className="rounded-3xl vybe-glass-subtle p-6 flex flex-col sm:flex-row gap-6">
@@ -270,7 +270,7 @@ export function PodcastDetailsView() {
 
   if (!show) {
     return (
-      <div className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]">
+      <div className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(9rem,calc(env(safe-area-inset-bottom,0px)+8.5rem))] sm:pb-[max(12.5rem,calc(env(safe-area-inset-bottom,0px)+12rem),20vh)]">
         <div className="max-w-3xl mx-auto space-y-4">
           <button
             type="button"
@@ -327,7 +327,7 @@ export function PodcastDetailsView() {
   return (
     <div
       data-testid="podcast-details-view"
-      className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
+      className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(9rem,calc(env(safe-area-inset-bottom,0px)+8.5rem))] sm:pb-[max(12.5rem,calc(env(safe-area-inset-bottom,0px)+12rem),20vh)]"
     >
       <div className="max-w-5xl mx-auto space-y-6">
         <div className="flex items-center justify-between gap-3">
@@ -696,8 +696,9 @@ export function PodcastDetailsView() {
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
                       {playable &&
-                        (ep.hasVideo ||
-                          podcastVideoCache[ep.id]?.hasPlayableVideo) && (
+                        (podcastVideoCache[ep.id]
+                          ? podcastVideoCache[ep.id].hasPlayableVideo
+                          : Boolean(ep.hasVideo)) && (
                         <button
                           type="button"
                           onClick={() =>

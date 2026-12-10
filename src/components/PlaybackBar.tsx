@@ -122,6 +122,161 @@ function resolveBarRgb(
   };
 }
 
+function ScrollingTitleMarquee({
+  text,
+  reducedMotion = false,
+  align = 'left',
+  className = '',
+  style,
+  testId,
+}: {
+  text: string;
+  reducedMotion?: boolean;
+  align?: 'left' | 'center';
+  className?: string;
+  style?: React.CSSProperties;
+  testId?: string;
+}) {
+  const containerRef = useRef<HTMLSpanElement | null>(null);
+  const measureRef = useRef<HTMLSpanElement | null>(null);
+  const trackRef = useRef<HTMLSpanElement | null>(null);
+  const animRef = useRef<Animation | null>(null);
+  const [overflowPx, setOverflowPx] = useState(0);
+  const [sysReducedMotion, setSysReducedMotion] = useState(false);
+
+  useEffect(() => {
+    if (typeof window === 'undefined' || !window.matchMedia) return;
+    const mq = window.matchMedia('(prefers-reduced-motion: reduce)');
+    const sync = () => setSysReducedMotion(mq.matches);
+    sync();
+    mq.addEventListener?.('change', sync);
+    return () => mq.removeEventListener?.('change', sync);
+  }, []);
+
+  const isReduced = reducedMotion || sysReducedMotion;
+
+  const measure = useCallback(() => {
+    const container = containerRef.current;
+    const textEl = measureRef.current;
+    if (!container || !textEl) return;
+    const containerW = Math.floor(container.clientWidth);
+    const contentW = Math.ceil(textEl.scrollWidth);
+    const delta = Math.max(0, contentW - containerW);
+    setOverflowPx(delta > 2 ? delta : 0);
+  }, []);
+
+  useLayoutEffect(() => {
+    measure();
+    if (typeof ResizeObserver === 'undefined') return;
+    const ro = new ResizeObserver(() => measure());
+    if (containerRef.current) ro.observe(containerRef.current);
+    if (measureRef.current) ro.observe(measureRef.current);
+    return () => ro.disconnect();
+  }, [text, measure]);
+
+  useEffect(() => {
+    if (animRef.current) {
+      try {
+        animRef.current.cancel();
+      } catch {
+        // Ignore
+      }
+      animRef.current = null;
+    }
+
+    const track = trackRef.current;
+    if (!track) return;
+    track.style.transform = 'translate3d(0px, 0, 0)';
+
+    if (isReduced || overflowPx <= 2 || typeof track.animate !== 'function') {
+      return;
+    }
+
+    // Calm timeline: pause start -> scroll to end -> pause end -> smooth return -> pause
+    const pxPerSec = 30;
+    const returnPxPerSec = 36;
+    const startPauseMs = 1350;
+    const endPauseMs = 1500;
+    const resetPauseMs = 700;
+    const scrollOutMs = Math.max(1800, Math.round((overflowPx / pxPerSec) * 1000));
+    const returnMs = Math.max(1200, Math.round((overflowPx / returnPxPerSec) * 1000));
+    const totalMs = startPauseMs + scrollOutMs + endPauseMs + returnMs + resetPauseMs;
+
+    const p1 = startPauseMs / totalMs;
+    const p2 = (startPauseMs + scrollOutMs) / totalMs;
+    const p3 = (startPauseMs + scrollOutMs + endPauseMs) / totalMs;
+    const p4 = (startPauseMs + scrollOutMs + endPauseMs + returnMs) / totalMs;
+
+    const anim = track.animate(
+      [
+        { transform: 'translate3d(0px, 0, 0)', offset: 0 },
+        { transform: 'translate3d(0px, 0, 0)', offset: p1, easing: 'ease-in-out' },
+        {
+          transform: `translate3d(-${overflowPx}px, 0, 0)`,
+          offset: p2,
+          easing: 'linear',
+        },
+        {
+          transform: `translate3d(-${overflowPx}px, 0, 0)`,
+          offset: p3,
+          easing: 'ease-in-out',
+        },
+        { transform: 'translate3d(0px, 0, 0)', offset: p4, easing: 'ease-in-out' },
+        { transform: 'translate3d(0px, 0, 0)', offset: 1 },
+      ],
+      {
+        duration: totalMs,
+        iterations: Infinity,
+      }
+    );
+
+    animRef.current = anim;
+
+    return () => {
+      try {
+        anim.cancel();
+      } catch {
+        // Ignore
+      }
+      if (animRef.current === anim) animRef.current = null;
+    };
+  }, [text, overflowPx, isReduced]);
+
+  const shouldAnimate = !isReduced && overflowPx > 2;
+
+  return (
+    <span
+      ref={containerRef}
+      data-testid={testId}
+      data-marquee-active={shouldAnimate ? 'true' : 'false'}
+      style={style}
+      className={`relative block w-full overflow-hidden whitespace-nowrap ${
+        align === 'center' && !shouldAnimate ? 'text-center' : 'text-left'
+      } ${className}`}
+    >
+      {/* Hidden natural-width probe for reliable overflow measurement */}
+      <span
+        ref={measureRef}
+        aria-hidden="true"
+        className="pointer-events-none invisible absolute left-0 top-0 whitespace-nowrap"
+      >
+        {text}
+      </span>
+
+      <span
+        ref={trackRef}
+        className={
+          shouldAnimate
+            ? 'inline-block whitespace-nowrap will-change-transform'
+            : 'block w-full truncate'
+        }
+      >
+        {text}
+      </span>
+    </span>
+  );
+}
+
 export function PlaybackProgressBar({
   embedded = false,
   configOverride,
@@ -435,12 +590,13 @@ function MobileExpandableMiniPlayer() {
           )}
         </div>
         <div className="min-w-0 flex-1 text-left">
-          <p
-            className="font-display text-[13px] font-semibold truncate leading-tight"
+          <ScrollingTitleMarquee
+            testId="mobile-mini-title-marquee"
+            text={displayTitle}
+            reducedMotion={settings.reducedMotion}
+            className="font-display text-[13px] font-semibold leading-tight"
             style={{ color: 'var(--music-text-primary)' }}
-          >
-            {displayTitle}
-          </p>
+          />
           <p
             className="text-[11px] truncate leading-tight mt-0.5"
             style={{ color: 'var(--music-text-secondary)' }}
@@ -1033,9 +1189,14 @@ export function PlaybackControlsCapsule({
               <button
                 type="button"
                 onClick={openAlbumOrDetails}
-                className={`block ${titleFontClass} text-white truncate hover:underline underline-offset-2 max-w-full`}
+                className={`block ${titleFontClass} text-white hover:underline underline-offset-2 max-w-full w-full overflow-hidden`}
               >
-                {displayTitle}
+                <ScrollingTitleMarquee
+                  testId="desktop-player-title-marquee"
+                  text={displayTitle}
+                  reducedMotion={settings.reducedMotion}
+                  align={cfg.infoAlign === 'center' ? 'center' : 'left'}
+                />
               </button>
               <button
                 type="button"

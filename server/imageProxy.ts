@@ -82,8 +82,27 @@ export function isDisallowedIp(rawIp: string): boolean {
   return true;
 }
 
+function isPrivateOrInternalHostname(hostname: string): boolean {
+  const host = hostname.trim().toLowerCase().replace(/\.$/, '');
+  if (!host) return true;
+  if (
+    host === 'localhost' ||
+    host.endsWith('.localhost') ||
+    host.endsWith('.local') ||
+    host.endsWith('.internal') ||
+    host.endsWith('.localdomain')
+  ) {
+    return true;
+  }
+  if (!net.isIP(host) && !host.includes('.')) {
+    return true;
+  }
+  return false;
+}
+
 export function validateSafeImageUrl(
-  rawUrl: string
+  rawUrl: string,
+  options: { allowPublicHttps?: boolean } = {}
 ): { ok: true; url: URL } | { ok: false; status: number; reason: string } {
   const trimmed = rawUrl.trim();
   if (!trimmed || trimmed.length > 1500) {
@@ -103,10 +122,13 @@ export function validateSafeImageUrl(
   if (parsed.username || parsed.password) {
     return { ok: false, status: 403, reason: 'Credentials in URL are not allowed' };
   }
+  if (isPrivateOrInternalHostname(parsed.hostname)) {
+    return { ok: false, status: 403, reason: 'Internal hostnames are not allowed' };
+  }
   if (net.isIP(parsed.hostname) && isDisallowedIp(parsed.hostname)) {
     return { ok: false, status: 403, reason: 'Private IP addresses are not allowed' };
   }
-  if (!isAllowedImageHost(parsed.hostname)) {
+  if (!options.allowPublicHttps && !isAllowedImageHost(parsed.hostname)) {
     return { ok: false, status: 403, reason: 'Image host is not allowlisted' };
   }
 
@@ -126,11 +148,15 @@ async function assertHostResolvesPublicIp(hostname: string): Promise<boolean> {
   }
 }
 
-export async function fetchProxiedImage(rawUrl: string): Promise<
+export async function fetchProxiedImage(
+  rawUrl: string,
+  options: { allowPublicHttps?: boolean } = {}
+): Promise<
   | { ok: true; contentType: string; buffer: Buffer }
   | { ok: false; status: number; message: string }
 > {
-  const initial = validateSafeImageUrl(rawUrl);
+  const allowPublicHttps = Boolean(options.allowPublicHttps);
+  const initial = validateSafeImageUrl(rawUrl, { allowPublicHttps });
   if (!initial.ok) {
     return { ok: false, status: initial.status, message: initial.reason };
   }
@@ -140,7 +166,7 @@ export async function fetchProxiedImage(rawUrl: string): Promise<
     let upstream: globalThis.Response | null = null;
 
     for (let hop = 0; hop < 4; hop++) {
-      const check = validateSafeImageUrl(target.toString());
+      const check = validateSafeImageUrl(target.toString(), { allowPublicHttps });
       if (!check.ok) {
         return { ok: false, status: check.status, message: check.reason };
       }
@@ -151,6 +177,10 @@ export async function fetchProxiedImage(rawUrl: string): Promise<
 
       const attempt = await fetch(target.toString(), {
         redirect: 'manual',
+        headers: {
+          'User-Agent': 'VYBE-Artwork-Proxy/1.0',
+          Accept: 'image/*,*/*;q=0.5',
+        },
         signal: AbortSignal.timeout(6000),
       });
 

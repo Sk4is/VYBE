@@ -1691,7 +1691,7 @@ async function createServer() {
       return;
     }
 
-    const result = await fetchProxiedImage(rawUrl);
+    const result = await fetchProxiedImage(rawUrl, { allowPublicHttps: true });
     if (!result.ok) {
       res.status(result.status).send(result.message);
       return;

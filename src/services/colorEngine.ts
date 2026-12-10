@@ -215,8 +215,12 @@ export function buildDeterministicFallbackPalette(seed: string): ThemePalette {
 }
 
 function resolveCanvasReadableUrl(artworkUrl: string): string {
-  if (artworkUrl.startsWith('https://')) {
-    return `/api/thumbnail?url=${encodeURIComponent(artworkUrl)}`;
+  const trimmed = artworkUrl.trim();
+  if (trimmed.startsWith('https://')) {
+    return `/api/thumbnail?url=${encodeURIComponent(trimmed)}`;
+  }
+  if (trimmed.startsWith('http://')) {
+    return `/api/thumbnail?url=${encodeURIComponent(`https://${trimmed.slice(7)}`)}`;
   }
   return artworkUrl;
 }

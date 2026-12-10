@@ -1733,6 +1733,9 @@ export interface VyboStructuredIntent {
     | 'play_latest_video'
     | 'find_video'
     | 'resume_video'
+    | 'minimize_video'
+    | 'expand_video'
+    | 'check_video'
     | 'open_replay';
   podcastQuery?: string;
   playbackSpeed?: number;

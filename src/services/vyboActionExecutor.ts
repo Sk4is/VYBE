@@ -169,9 +169,11 @@ export interface VyboActionContext {
   setPodcastPlaybackSpeed?: (speed: number) => void;
   podcastMediaMode?: 'audio' | 'video';
   setPodcastMediaMode?: (mode: 'audio' | 'video') => void;
+  setPodcastVideoCompact?: (compact: boolean) => void;
   podcastVideoResolution?: PodcastVideoResolutionResponse | null;
   resolveVideoForCurrentPodcast?: (
-    trackOverride?: Track
+    trackOverride?: Track,
+    options?: { forceRefresh?: boolean }
   ) => Promise<PodcastVideoResolutionResponse | null>;
   selectPodcastVideoSource?: (sourceId: string) => void;
   setPodcastSearchQuery?: (q: string) => void;
@@ -4337,6 +4339,179 @@ export async function executeVyboIntent(
         ctx.setPodcastMediaMode?.('video');
       }
       return activateVideoForTrack(episodeToPlayableTrack(ep), ep);
+    }
+
+    if (pAction === 'minimize_video' || pAction === 'expand_video') {
+      const wantCompact = pAction === 'minimize_video';
+      if (!ctx.currentTrack || ctx.currentTrack.sourceType !== 'podcast') {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No hay ningún episodio de podcast reproduciéndose ahora.',
+            'No podcast episode is playing right now.'
+          ),
+        };
+      }
+
+      if (ctx.podcastMediaMode !== 'video') {
+        const res = ctx.resolveVideoForCurrentPodcast
+          ? await ctx.resolveVideoForCurrentPodcast(ctx.currentTrack)
+          : null;
+        const hasInline = Boolean(
+          ctx.currentTrack.videoUrl ||
+            ctx.currentTrack.youtubeVideoId ||
+            (ctx.currentTrack.videoSources &&
+              ctx.currentTrack.videoSources.length > 0)
+        );
+        if ((res && !res.hasPlayableVideo) || (!res && !hasInline)) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message:
+              res?.notice ||
+              tx(
+                lang,
+                `«${ctx.currentTrack.title}» no tiene vídeo disponible para ajustar el tamaño.`,
+                `"${ctx.currentTrack.title}" does not have a video stream available.`
+              ),
+          };
+        }
+        ctx.setPodcastMediaMode?.('video');
+      }
+
+      ctx.setPodcastVideoCompact?.(wantCompact);
+      ctx.setVisualMode('normal');
+      ctx.navigateTo('home');
+      ctx.closeMobileNowPlaying?.();
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: wantCompact
+          ? tx(lang, 'Vídeo en modo compacto.', 'Switched video to compact dock.')
+          : tx(lang, 'Vídeo ampliado.', 'Expanded video player.'),
+      };
+    }
+
+    if (pAction === 'check_video') {
+      if (!ctx.currentTrack || ctx.currentTrack.sourceType !== 'podcast') {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            'Pon o selecciona un episodio de podcast primero para comprobar si tiene vídeo.',
+            'Play or select a podcast episode first so I can check if it has video.'
+          ),
+        };
+      }
+
+      const res = ctx.resolveVideoForCurrentPodcast
+        ? await ctx.resolveVideoForCurrentPodcast(ctx.currentTrack)
+        : null;
+
+      if (!res) {
+        const hasInline = Boolean(
+          ctx.currentTrack.videoUrl ||
+            ctx.currentTrack.youtubeVideoId ||
+            (ctx.currentTrack.videoSources &&
+              ctx.currentTrack.videoSources.length > 0)
+        );
+        return {
+          ok: true,
+          expression: hasInline ? 'success' : 'idle',
+          autoClose: false,
+          message: hasInline
+            ? tx(
+                lang,
+                `Sí, «${ctx.currentTrack.title}» tiene vídeo disponible.`,
+                `Yes, "${ctx.currentTrack.title}" has video available.`
+              )
+            : tx(
+                lang,
+                'Este episodio no tiene una versión en vídeo disponible.',
+                'This episode does not have a video version available.'
+              ),
+        };
+      }
+
+      if (res.youtubeStatus === 'api_key_missing' || res.youtubeStatus === 'error') {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message:
+            res.notice ||
+            tx(
+              lang,
+              'No pude comprobar en YouTube si este episodio tiene vídeo ahora mismo.',
+              'I could not verify whether this episode has a YouTube video right now.'
+            ),
+        };
+      }
+
+      const availableSources =
+        res.sources.length > 0 ? res.sources : res.youtubeCandidates;
+      if (res.hasPlayableVideo && availableSources.length > 0) {
+        const epObj = trackToPodcastFallbackEpisode(ctx.currentTrack);
+        const cards = availableSources
+          .slice(0, 5)
+          .map((src) =>
+            videoSourceToResultCard(
+              src,
+              ctx.currentTrack!.title,
+              ctx.currentTrack!.artwork,
+              epObj
+            )
+          );
+        const options = availableSources
+          .slice(0, 5)
+          .map((src) =>
+            videoSourceToOption(
+              src,
+              ctx.currentTrack!.title,
+              ctx.currentTrack!.artwork,
+              epObj
+            )
+          );
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          message: tx(
+            lang,
+            `Sí, «${ctx.currentTrack.title}» tiene ${availableSources.length === 1 ? 'una versión en vídeo disponible' : `${availableSources.length} opciones de vídeo disponibles`}.`,
+            `Yes, "${ctx.currentTrack.title}" has ${availableSources.length === 1 ? 'a video version available' : `${availableSources.length} video options available`}.`
+          ),
+          resultCards: cards,
+          pendingClarification:
+            options.length > 0
+              ? {
+                  kind: 'podcast_choice',
+                  prompt: 'video_source',
+                  options,
+                }
+              : undefined,
+        };
+      }
+
+      return {
+        ok: true,
+        expression: 'idle',
+        autoClose: false,
+        message:
+          res.notice ||
+          tx(
+            lang,
+            'Este episodio no tiene una versión en vídeo disponible.',
+            'This episode does not have a video version available.'
+          ),
+      };
     }
   }
 

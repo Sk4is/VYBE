@@ -908,6 +908,22 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
   `CREATE UNIQUE INDEX IF NOT EXISTS "idx_podcast_events_nonce" ON "podcast_listening_events" ("user_id", "session_nonce")`,
   `CREATE INDEX IF NOT EXISTS "idx_podcast_events_user_ended" ON "podcast_listening_events" ("user_id", "ended_at")`,
 
+  `CREATE TABLE IF NOT EXISTS "podcast_video_cache" (
+    "cache_key" text PRIMARY KEY NOT NULL,
+    "episode_id" text NOT NULL,
+    "podcast_id" text DEFAULT '' NOT NULL,
+    "podcast_title" text DEFAULT '' NOT NULL,
+    "episode_title" text DEFAULT '' NOT NULL,
+    "status" text DEFAULT 'unchecked' NOT NULL,
+    "payload_json" text NOT NULL,
+    "matched_video_id" text,
+    "source_type" text,
+    "verified_at" bigint NOT NULL,
+    "expires_at" bigint NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_podcast_video_cache_ep" ON "podcast_video_cache" ("episode_id")`,
+  `CREATE INDEX IF NOT EXISTS "idx_podcast_video_cache_exp" ON "podcast_video_cache" ("expires_at")`,
+
   `CREATE TABLE IF NOT EXISTS "app_config" (
     "key" text PRIMARY KEY NOT NULL,
     "value" text NOT NULL,
@@ -1227,6 +1243,21 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
   )`,
   `CREATE UNIQUE INDEX IF NOT EXISTS "idx_podcast_events_nonce" ON "podcast_listening_events" ("user_id", "session_nonce")`,
   `CREATE INDEX IF NOT EXISTS "idx_podcast_events_user_ended" ON "podcast_listening_events" ("user_id", "ended_at")`,
+  `CREATE TABLE IF NOT EXISTS "podcast_video_cache" (
+    "cache_key" TEXT PRIMARY KEY NOT NULL,
+    "episode_id" TEXT NOT NULL,
+    "podcast_id" TEXT NOT NULL DEFAULT '',
+    "podcast_title" TEXT NOT NULL DEFAULT '',
+    "episode_title" TEXT NOT NULL DEFAULT '',
+    "status" TEXT NOT NULL DEFAULT 'unchecked',
+    "payload_json" TEXT NOT NULL,
+    "matched_video_id" TEXT,
+    "source_type" TEXT,
+    "verified_at" INTEGER NOT NULL,
+    "expires_at" INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_podcast_video_cache_ep" ON "podcast_video_cache" ("episode_id")`,
+  `CREATE INDEX IF NOT EXISTS "idx_podcast_video_cache_exp" ON "podcast_video_cache" ("expires_at")`,
   `CREATE TABLE IF NOT EXISTS "app_config" (
     "key" TEXT PRIMARY KEY NOT NULL,
     "value" TEXT NOT NULL,
@@ -1283,7 +1314,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
            'mood_feedback', 'rooms', 'room_members', 'room_queue',
            'room_votes', 'room_activity', 'local_tracks',
            'followed_podcasts', 'saved_episodes', 'episode_progress',
-           'podcast_listening_events', 'app_config'
+           'podcast_listening_events', 'podcast_video_cache', 'app_config'
          )`
   );
 
@@ -1320,6 +1351,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'saved_episodes',
     'episode_progress',
     'podcast_listening_events',
+    'podcast_video_cache',
     'app_config',
   ];
 
@@ -1386,7 +1418,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     `SELECT table_name, column_name
      FROM information_schema.columns
      WHERE table_schema = 'public'
-       AND table_name IN ('users', 'user_sessions', 'user_state', 'rooms', 'room_queue', 'room_votes', 'local_tracks', 'room_activity', 'followed_podcasts', 'saved_episodes', 'episode_progress', 'podcast_listening_events')`
+       AND table_name IN ('users', 'user_sessions', 'user_state', 'rooms', 'room_queue', 'room_votes', 'local_tracks', 'room_activity', 'followed_podcasts', 'saved_episodes', 'episode_progress', 'podcast_listening_events', 'podcast_video_cache')`
   );
   const recheckMap = new Map<string, Set<string>>();
   for (const r of recheck.rows) {
@@ -1450,6 +1482,9 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   }
   if (!recheckMap.has('podcast_listening_events')) {
     missing.push('podcast_listening_events');
+  }
+  if (!recheckMap.has('podcast_video_cache')) {
+    missing.push('podcast_video_cache');
   }
   if (missing.length > 0) {
     throw new Error(
@@ -1634,6 +1669,7 @@ const EXPECTED_PUBLIC_TABLES = [
   'password_resets',
   'playlist_usage',
   'podcast_listening_events',
+  'podcast_video_cache',
   'room_activity',
   'room_members',
   'room_queue',

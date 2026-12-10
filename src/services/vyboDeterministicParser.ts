@@ -1375,6 +1375,90 @@ export function tryDeterministicParse(
     };
   }
 
+  // Minimize / compact podcast video dock
+  if (
+    /^(?:pon(?:me)?\s+(?:el\s+)?video\s+(?:en\s+)?(?:pequeno|chico|mini|compacto|dock)|haz\s+(?:el\s+)?video\s+(?:mas\s+)?pequeno|minimiza(?:r)?\s+(?:el\s+)?video|reduce\s+(?:el\s+)?video|modo\s+(?:video\s+)?(?:compacto|pequeno)|dock\s+(?:the\s+)?video|minimize\s+(?:the\s+)?video|make\s+(?:the\s+)?video\s+small(?:er)?|compact\s+video)$/.test(
+      podcastVideoNorm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.98,
+      podcastAction: 'minimize_video',
+    };
+  }
+
+  // Expand / enlarge podcast video stage
+  if (
+    /^(?:amplia(?:r)?\s+(?:el\s+)?video|agranda(?:r)?\s+(?:el\s+)?video|expande?\s+(?:el\s+)?video|haz\s+(?:el\s+)?video\s+(?:mas\s+)?grande|pon(?:me)?\s+(?:el\s+)?video\s+(?:en\s+|mas\s+)?grande|desacopla(?:r)?\s+(?:el\s+)?video|expand\s+(?:the\s+)?video|enlarge\s+(?:the\s+)?video|make\s+(?:the\s+)?video\s+big(?:ger)?|maximize\s+(?:the\s+)?video)$/.test(
+      podcastVideoNorm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.98,
+      podcastAction: 'expand_video',
+    };
+  }
+
+  // Check whether current episode has playable video
+  if (
+    /^(?:(?:este\s+(?:episodio|capitulo|podcast)|el\s+(?:episodio|podcast))\s+tiene\s+video|tiene\s+video\s+(?:este\s+(?:episodio|capitulo|podcast)|el\s+(?:episodio|podcast))|hay\s+video(?:\s+(?:de|para)\s+(?:este\s+(?:episodio|podcast)|el\s+(?:episodio|podcast)))?|disponible\s+en\s+video|does\s+this\s+(?:episode|podcast)\s+have\s+(?:a\s+)?video|is\s+there\s+(?:a\s+)?video(?:\s+for\s+this\s+(?:episode|podcast))?|has\s+video)$/.test(
+      podcastVideoNorm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.98,
+      podcastAction: 'check_video',
+    };
+  }
+
+  // Search current or named podcast/episode on YouTube ("Busca este podcast en YouTube")
+  if (
+    /^(?:busca(?:r)?|encuentra|search(?:\s+for)?|find)\s+(?:(?:este|el|this|the)\s+)?(?:podcast|episodio|capitulo|episode|video)(?:\s+(?:de\s+este\s+(?:episodio|podcast)|del\s+(?:episodio|podcast)))?\s+(?:en|on)\s+youtube$/.test(
+      podcastVideoNorm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.98,
+      podcastAction: 'find_video',
+    };
+  }
+  const searchOnYoutubeNamed = trimmed.match(
+    /^(?:(?:hey|oye|ok)?\s*vybo\s+)?(?:busca(?:r)?|encuentra|search(?:\s+for)?|find)\s+(?:(?:el|la|un|the)\s+)?(?:(?:v[ií]deo|video|podcast|episodio|episode)\s+(?:de|del|of|for)\s+)?(.+?)\s+(?:en|on)\s+youtube(?:\s+(?:por\s+favor|please|ahora|now))?$/i
+  );
+  if (searchOnYoutubeNamed?.[1]) {
+    const rawTarget = cleanDisplayTarget(searchOnYoutubeNamed[1]);
+    const targetNorm = normalizeUtterance(rawTarget);
+    if (
+      /^(?:este\s+episodio|el\s+episodio|este\s+podcast|el\s+podcast|this\s+episode|this\s+podcast)$/.test(
+        targetNorm
+      )
+    ) {
+      return {
+        action: 'podcast_action',
+        language: lang,
+        confidence: 0.98,
+        podcastAction: 'find_video',
+      };
+    }
+    if (rawTarget) {
+      return {
+        action: 'podcast_action',
+        language: lang,
+        confidence: 0.96,
+        podcastAction: 'find_video',
+        podcastQuery: rawTarget,
+      };
+    }
+  }
+
   // Follow / unfollow podcast
   const unfollowPodcastMatch = trimmed.match(
     /^(?:deja de seguir|dejar de seguir|unfollow)(?:\s+(?:este|el|this|the))?\s*(?:podcast|programa|show)(?:\s+(.+))?$/i
@@ -1438,7 +1522,7 @@ export function tryDeterministicParse(
 
   // Continue / resume unfinished podcast episode
   if (
-    /^(?:continua|continuar|reanuda|reanudar|sigue|resume|continue)(?:\s+(?:escuchando|listening(?:\s+to)?))?\s*(?:mi|el|este|the|my|unfinished)?\s*(?:podcast|episodio(?:\s+sin\s+terminar)?|unfinished\s+podcast|unfinished\s+episode)$/.test(
+    /^(?:continua|continuar|reanuda|reanudar|sigue|resume|continue)(?:\s+(?:escuchando|listening(?:\s+to)?))?\s*(?:mi|el|este|the|my|unfinished)?\s*(?:podcast|episodio(?:\s+sin\s+terminar)?|unfinished\s+podcast|unfinished\s+episode)(?:\s+(?:por\s+donde\s+iba|donde\s+iba|donde\s+lo\s+deje|desde\s+donde\s+lo\s+deje|where\s+i\s+left\s+off|from\s+where\s+i\s+left\s+off))?$/.test(
       norm
     )
   ) {

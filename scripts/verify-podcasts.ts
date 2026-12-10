@@ -75,11 +75,16 @@ async function run() {
 
   const { registerAuthAndAccountRoutes } = await import('../server/auth.ts');
   const {
+    buildPodcastVideoCacheKey,
+    buildYoutubeSearchQueries,
+    getCachedPodcastVideo,
     parsePodcastRssXml,
     registerPodcastRoutes,
+    saveCachedPodcastVideo,
     scoreYoutubeEpisodeMatch,
     validateSafePublicFeedUrl,
   } = await import('../server/podcasts.ts');
+  const { validateSafeImageUrl } = await import('../server/imageProxy.ts');
   const { registerReplayRoutes } = await import('../server/replay.ts');
 
   // 1. RSS Parser Unit Checks (>200 episodes, video enclosure, YouTube ID, HTML sanitization)
@@ -626,6 +631,157 @@ async function run() {
         wrongEpScore < 0.56,
         `Expected wrong episode #64 rejection (< 0.56), got ${wrongEpScore}`
       );
+
+      // 6. Multi-query YouTube discovery, persistent DB cache & SSRF-safe podcast image proxy
+      const wildQueries = buildYoutubeSearchQueries({
+        podcastTitle: 'The Wild Project',
+        episodeTitle: 'The Wild Project #395 - Bruno Sol & Marc Vidal hablan sobre el futuro',
+        publisher: 'Jordi Wild',
+        episodeNumber: 395,
+      });
+      assert(
+        wildQueries.generalQueries.some((q) => /The Wild Project\s+395\b/i.test(q)),
+        `Expected show + number query variant, got ${JSON.stringify(wildQueries)}`
+      );
+      assert(
+        wildQueries.generalQueries.some((q) => /Bruno Sol/i.test(q)),
+        `Expected guest query variant for Bruno Sol, got ${JSON.stringify(wildQueries)}`
+      );
+      assert(
+        wildQueries.channelQueries.some((q) => /^395\b/.test(q)),
+        `Expected channel query starting with episode number 395, got ${JSON.stringify(wildQueries)}`
+      );
+
+      const wildMatchScore = scoreYoutubeEpisodeMatch(
+        {
+          episodeTitle: 'The Wild Project #395 - Bruno Sol & Marc Vidal hablan sobre el futuro',
+          podcastTitle: 'The Wild Project',
+          publisher: 'Jordi Wild',
+          durationSec: 9600,
+          episodeNumber: 395,
+        },
+        {
+          videoTitle: 'The Wild Project #395 - Bruno Sol & Marc Vidal (Episodio Completo)',
+          channelTitle: 'The Wild Project',
+          durationSec: 9580,
+          embeddable: true,
+        }
+      );
+      assert(
+        wildMatchScore >= 0.72,
+        `Expected strong score for Wild Project #395 match, got ${wildMatchScore}`
+      );
+
+      // Persistent DB cache checks: never cache api_key_missing or error, DO cache matched/no-match
+      const transientKey = buildPodcastVideoCacheKey({
+        episodeId: 'ep-cache-transient',
+        podcastTitle: 'Test Show',
+        episodeTitle: 'Transient Error Ep',
+      });
+      const savedApiMissing = await saveCachedPodcastVideo({
+        cacheKey: transientKey,
+        episodeId: 'ep-cache-transient',
+        podcastTitle: 'Test Show',
+        episodeTitle: 'Transient Error Ep',
+        payload: {
+          episodeId: 'ep-cache-transient',
+          hasPlayableVideo: false,
+          recommendedSourceId: null,
+          selectionRequired: false,
+          spotifyStatus: 'no-match',
+          youtubeStatus: 'api_key_missing',
+          sources: [],
+          youtubeCandidates: [],
+          notice: 'No API key',
+        },
+      });
+      assert.equal(savedApiMissing, false, 'Must never persist api_key_missing to cache');
+      assert.equal(await getCachedPodcastVideo(transientKey), null);
+
+      const confirmedKey = buildPodcastVideoCacheKey({
+        episodeId: 'ep-cache-confirmed',
+        podcastTitle: 'The Wild Project',
+        episodeTitle: 'The Wild Project #395 - Bruno Sol',
+      });
+      const savedMatch = await saveCachedPodcastVideo({
+        cacheKey: confirmedKey,
+        episodeId: 'ep-cache-confirmed',
+        podcastId: 'show-twp',
+        podcastTitle: 'The Wild Project',
+        episodeTitle: 'The Wild Project #395 - Bruno Sol',
+        payload: {
+          episodeId: 'ep-cache-confirmed',
+          hasPlayableVideo: true,
+          recommendedSourceId: 'yt-abc123def45',
+          selectionRequired: false,
+          spotifyStatus: 'no-match',
+          youtubeStatus: 'matched',
+          sources: [
+            {
+              id: 'yt-abc123def45',
+              type: 'youtube',
+              url: 'https://www.youtube.com/watch?v=abc123def45',
+              label: 'YouTube',
+              providerName: 'YouTube',
+              videoId: 'abc123def45',
+              verified: true,
+              confidence: 0.94,
+            },
+          ],
+          youtubeCandidates: [],
+          notice: null,
+        },
+      });
+      assert.equal(savedMatch, true);
+      const cachedRead = await getCachedPodcastVideo(confirmedKey);
+      assert.equal(cachedRead?.hasPlayableVideo, true);
+      assert.equal(cachedRead?.sources[0]?.videoId, 'abc123def45');
+
+      // /api/podcasts/resolve-video serves DB cache when present and bypasses on forceRefresh
+      const cachedEndpointRes = await fetch(`${baseUrl}/api/podcasts/resolve-video`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: baseUrl },
+        body: JSON.stringify({
+          episodeId: 'ep-cache-confirmed',
+          podcastId: 'show-twp',
+          podcastTitle: 'The Wild Project',
+          episodeTitle: 'The Wild Project #395 - Bruno Sol',
+        }),
+      });
+      assert.equal(cachedEndpointRes.status, 200);
+      const cachedEndpointJson = (await cachedEndpointRes.json()) as {
+        hasPlayableVideo: boolean;
+        sources: Array<{ videoId?: string }>;
+      };
+      assert.equal(cachedEndpointJson.hasPlayableVideo, true);
+      assert.equal(cachedEndpointJson.sources[0]?.videoId, 'abc123def45');
+
+      // Image proxy allowPublicHttps vs strict SSRF protections
+      assert.equal(
+        validateSafeImageUrl('https://cdn.podcast-host.example.com/art.jpg').ok,
+        false,
+        'Default allowlist must still reject non-allowlisted host'
+      );
+      assert.equal(
+        validateSafeImageUrl('https://cdn.podcast-host.example.com/art.jpg', {
+          allowPublicHttps: true,
+        }).ok,
+        true,
+        'allowPublicHttps must allow verified public podcast CDN URLs'
+      );
+      for (const unsafeImg of [
+        'http://cdn.podcast-host.example.com/art.jpg',
+        'https://localhost/art.jpg',
+        'https://metadata.internal/art.jpg',
+        'https://127.0.0.1/art.jpg',
+        'https://169.254.169.254/latest/meta-data',
+      ]) {
+        assert.equal(
+          validateSafeImageUrl(unsafeImg, { allowPublicHttps: true }).ok,
+          false,
+          `allowPublicHttps must still reject SSRF target ${unsafeImg}`
+        );
+      }
     } finally {
       if (prevYtKey !== undefined) {
         process.env.YOUTUBE_API_KEY = prevYtKey;

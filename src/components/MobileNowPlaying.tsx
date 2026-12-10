@@ -580,6 +580,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
 
   const ambientBgStyle: React.CSSProperties = {
     background: `radial-gradient(circle at 30% 22%, rgba(${activePalette.primary.join(',')}, 0.42) 0%, transparent 58%), radial-gradient(circle at 75% 70%, rgba(${activePalette.accent.join(',')}, 0.28) 0%, transparent 62%), linear-gradient(180deg, #0b0d14 0%, #07080d 100%)`,
+    transition: settings.reducedMotion ? undefined : 'background 1.2s ease',
   };
 
   if (typeof document === 'undefined') return null;

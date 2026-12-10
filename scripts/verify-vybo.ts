@@ -1164,6 +1164,66 @@ async function run() {
     assert.equal(unavailableVidExec.expression, 'worried');
     assert.equal(unavailableVidExec.autoClose, false);
 
+    // 7f. New VYBO podcast/video/dock intents: YouTube search, video check, compact/expand dock, audio switch, resume-where-left-off
+    const ytLookupIntent = tryDeterministicParse('Busca este podcast en YouTube.', 'es');
+    assert.equal(ytLookupIntent?.action, 'podcast_action');
+    assert.equal(ytLookupIntent?.podcastAction, 'find_video');
+    assert.equal(ytLookupIntent?.podcastQuery, undefined);
+
+    const checkVideoIntent = tryDeterministicParse('¿Este episodio tiene vídeo?', 'es');
+    assert.equal(checkVideoIntent?.action, 'podcast_action');
+    assert.equal(checkVideoIntent?.podcastAction, 'check_video');
+
+    const switchAudioIntent = tryDeterministicParse('Cambia a audio.', 'es');
+    assert.equal(switchAudioIntent?.action, 'podcast_action');
+    assert.equal(switchAudioIntent?.podcastAction, 'play_video');
+    assert.equal(switchAudioIntent?.podcastQuery, 'audio');
+
+    const minimizeVidIntent = tryDeterministicParse('Pon el vídeo en pequeño.', 'es');
+    assert.equal(minimizeVidIntent?.action, 'podcast_action');
+    assert.equal(minimizeVidIntent?.podcastAction, 'minimize_video');
+
+    const expandVidIntent = tryDeterministicParse('Amplía el vídeo.', 'es');
+    assert.equal(expandVidIntent?.action, 'podcast_action');
+    assert.equal(expandVidIntent?.podcastAction, 'expand_video');
+
+    const resumeWhereLeftIntent = tryDeterministicParse('Continúa el podcast donde lo dejé.', 'es');
+    assert.equal(resumeWhereLeftIntent?.action, 'podcast_action');
+    assert.equal(resumeWhereLeftIntent?.podcastAction, 'continue_listening');
+
+    const compactStates: boolean[] = [];
+    const dockCtx: VyboActionContext = {
+      ...disambigCtx,
+      setPodcastVideoCompact: (c) => compactStates.push(c),
+    };
+    const minExec = await executeVyboIntent(minimizeVidIntent!, dockCtx);
+    assert.equal(minExec.ok, true);
+    assert.equal(minExec.autoClose, false);
+    const expExec = await executeVyboIntent(expandVidIntent!, dockCtx);
+    assert.equal(expExec.ok, true);
+    assert.equal(expExec.autoClose, false);
+    assert.deepEqual(compactStates, [true, false]);
+
+    const checkYesExec = await executeVyboIntent(checkVideoIntent!, disambigCtx);
+    assert.equal(checkYesExec.ok, true);
+    assert.equal(checkYesExec.autoClose, false);
+    assert((checkYesExec.resultCards?.length || 0) >= 1);
+
+    const checkNoExec = await executeVyboIntent(checkVideoIntent!, unavailableVidCtx);
+    assert.equal(checkNoExec.ok, true);
+    assert.equal(checkNoExec.autoClose, false);
+    assert.match(checkNoExec.message, /no playable official video|no tiene/i);
+
+    const stageSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/PodcastVideoStage.tsx'),
+      'utf8'
+    );
+    assert.equal(
+      stageSrc.includes('handleFullscreen'),
+      false,
+      'Buggy custom fullscreen button handler must remain removed from PodcastVideoStage.tsx'
+    );
+
     // Playback confirmation failure -> MUST NOT report green success or autoClose!
     const failingPlaybackCtx: VyboActionContext = {
       ...ctx,

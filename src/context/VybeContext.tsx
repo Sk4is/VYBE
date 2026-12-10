@@ -1694,6 +1694,8 @@ interface VybeContextValue {
     mode: 'audio' | 'video',
     options?: { autoPlay?: boolean }
   ) => void;
+  podcastVideoCompact: boolean;
+  setPodcastVideoCompact: (compact: boolean) => void;
   podcastVideoResolution: PodcastVideoResolutionResponse | null;
   podcastVideoCache: Record<string, PodcastVideoResolutionResponse>;
   podcastVideoResolving: boolean;
@@ -1702,7 +1704,8 @@ interface VybeContextValue {
   activePodcastVideoSource: PodcastVideoSource | null;
   selectedPodcastVideoSourceId: string | null;
   resolveVideoForCurrentPodcast: (
-    trackOverride?: Track
+    trackOverride?: Track,
+    options?: { forceRefresh?: boolean }
   ) => Promise<PodcastVideoResolutionResponse | null>;
   probePodcastEpisodeVideo: (
     episode: PodcastEpisode
@@ -2395,6 +2398,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
   const podcastMediaModeRef = useRef<'audio' | 'video'>('audio');
   podcastMediaModeRef.current = podcastMediaMode;
+  const [podcastVideoCompact, setPodcastVideoCompact] = useState<boolean>(false);
   const [podcastVideoResolution, setPodcastVideoResolution] =
     useState<PodcastVideoResolutionResponse | null>(null);
   const podcastVideoResolutionRef = useRef<PodcastVideoResolutionResponse | null>(
@@ -2418,6 +2422,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const podcastVideoResolveInflightRef = useRef<
     Map<string, Promise<PodcastVideoResolutionResponse | null>>
   >(new Map());
+  const podcastProbeActiveCountRef = useRef<number>(0);
+  const podcastProbeWaitersRef = useRef<Array<() => void>>([]);
   const loadedPodcastTrackIdRef = useRef<string | null>(null);
   const shouldAutoPlayPodcastRef = useRef(false);
   const restoredEpisodeResumeSecRef = useRef<{
@@ -5255,15 +5261,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       };
     }
 
+    const isPodcastTrack =
+      currentTrack.sourceType === 'podcast' || currentTrack.mediaKind === 'podcast';
+    const podcastShowFallbackArtwork = isPodcastTrack
+      ? podcastLibrary.followed.find(
+          (f) => f.podcastId === (currentTrack.podcastId || currentTrack.albumId)
+        )?.artwork || ''
+      : '';
+
     const artworkCandidates = [
       currentTrack.officialArtwork || '',
       currentTrack.artwork || '',
+      podcastShowFallbackArtwork,
     ].filter(Boolean);
+
+    // Podcasts share albumId === podcastId across every episode; cache per episode/artwork so each episode's art drives its own theme.
+    const paletteCacheKey = isPodcastTrack
+      ? `pod:${currentTrack.id}:${artworkCandidates[0] || 'none'}`
+      : currentTrack.albumId || currentTrack.id;
 
     extractPaletteFromArtwork(
       artworkCandidates,
       DEFAULT_OBSIDIAN_PALETTE,
-      currentTrack.albumId || currentTrack.id
+      paletteCacheKey
     ).then(applyTargetPalette);
 
     return () => {
@@ -5276,10 +5296,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [
     currentTrack?.id,
     currentTrack?.albumId,
+    currentTrack?.podcastId,
+    currentTrack?.sourceType,
+    currentTrack?.mediaKind,
     currentTrack?.title,
     currentTrack?.artistName,
     currentTrack?.artwork,
     currentTrack?.officialArtwork,
+    podcastLibrary.followed,
     effectiveSettings.reducedMotion,
     effectiveSettings.layoutPreset,
     previewLayoutPreset,
@@ -8741,9 +8765,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const resolveVideoForCurrentPodcast = useCallback(
-    async (trackOverride?: Track): Promise<PodcastVideoResolutionResponse | null> => {
+    async (
+      trackOverride?: Track,
+      options?: { forceRefresh?: boolean }
+    ): Promise<PodcastVideoResolutionResponse | null> => {
       const target = trackOverride ?? currentTrackRef.current;
       if (!target || target.sourceType !== 'podcast') return null;
+      const forceRefresh = Boolean(options?.forceRefresh);
 
       const applyResolutionToCurrent = (res: PodcastVideoResolutionResponse) => {
         if (currentTrackRef.current?.id !== target.id) return;
@@ -8763,13 +8791,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         podcastVideoResolutionRef.current?.episodeId === target.id
           ? podcastVideoResolutionRef.current
           : podcastVideoCacheRef.current[target.id] ?? null;
-      if (cached) {
+      if (cached && !forceRefresh) {
         applyResolutionToCurrent(cached);
         return cached;
       }
 
       const existingInflight = podcastVideoResolveInflightRef.current.get(target.id);
-      if (existingInflight) {
+      if (existingInflight && !forceRefresh) {
         return existingInflight;
       }
 
@@ -8797,6 +8825,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         youtubeVideoId: target.youtubeVideoId,
         spotifyEpisodeUri: target.spotifyEpisodeUri,
         videoSources: target.videoSources,
+        forceRefresh,
       })
         .then((res) => {
           const filteredSources = (res.sources || []).filter(
@@ -8864,7 +8893,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (!episode || !episode.id) return null;
       const cached = podcastVideoCacheRef.current[episode.id];
       if (cached) return cached;
-      return resolveVideoForCurrentPodcast(episodeToPlayableTrack(episode));
+
+      if (podcastProbeActiveCountRef.current >= 2) {
+        await new Promise<void>((resolve) => {
+          podcastProbeWaitersRef.current.push(resolve);
+        });
+        const afterWait = podcastVideoCacheRef.current[episode.id];
+        if (afterWait) return afterWait;
+      }
+
+      podcastProbeActiveCountRef.current += 1;
+      try {
+        return await resolveVideoForCurrentPodcast(episodeToPlayableTrack(episode));
+      } finally {
+        podcastProbeActiveCountRef.current = Math.max(
+          0,
+          podcastProbeActiveCountRef.current - 1
+        );
+        const nextWaiter = podcastProbeWaitersRef.current.shift();
+        if (nextWaiter) nextWaiter();
+      }
     },
     [resolveVideoForCurrentPodcast]
   );
@@ -14959,6 +15007,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     clearPodcastHistory,
     podcastMediaMode,
     setPodcastMediaMode,
+    podcastVideoCompact,
+    setPodcastVideoCompact,
     podcastVideoResolution,
     podcastVideoCache,
     podcastVideoResolving,

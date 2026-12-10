@@ -374,7 +374,7 @@ export function PodcastsView() {
       initial={settings.reducedMotion ? false : { opacity: 0, y: 10 }}
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.26 }}
-      className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
+      className="w-full h-full min-h-0 overflow-y-auto overscroll-y-contain vybe-scroll px-3 sm:px-8 pt-[max(100px,calc(env(safe-area-inset-top,0px)+96px))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(9rem,calc(env(safe-area-inset-bottom,0px)+8.5rem))] sm:pb-[max(12.5rem,calc(env(safe-area-inset-bottom,0px)+12rem),20vh)]"
     >
       <div className="max-w-5xl mx-auto space-y-6">
         {/* Dedicated Podcast Header & Search */}
@@ -690,8 +690,9 @@ export function PodcastsView() {
                           onClick={(e) => e.stopPropagation()}
                         >
                           {playable &&
-                            (ep.hasVideo ||
-                              podcastVideoCache[ep.id]?.hasPlayableVideo) && (
+                            (podcastVideoCache[ep.id]
+                              ? podcastVideoCache[ep.id].hasPlayableVideo
+                              : Boolean(ep.hasVideo)) && (
                             <button
                               type="button"
                               onClick={() =>
