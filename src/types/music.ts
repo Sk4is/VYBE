@@ -434,6 +434,8 @@ export interface PodcastVideoSource {
   thumbnail?: string;
   providerName: string;
   videoId?: string;
+  channelId?: string;
+  publishedAt?: number | null;
   spotifyEpisodeUri?: string;
   spotifyUri?: string;
   externalUrl?: string;
@@ -454,6 +456,7 @@ export interface PodcastVideoResolutionResponse {
   youtubeCandidates: PodcastVideoSource[];
   spotifyStatus:
     | 'matched'
+    | 'audio-only'
     | 'unauthenticated'
     | 'unconfigured'
     | 'no-match'
@@ -473,6 +476,7 @@ export interface PodcastExternalController {
   play: () => void;
   pause: () => void;
   seekTo: (seconds: number) => void;
+  getCurrentTime?: () => number | undefined;
   setPlaybackRate?: (rate: number) => void;
   setVolume?: (volume01: number) => void;
   setMuted?: (muted: boolean) => void;

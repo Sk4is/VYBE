@@ -565,6 +565,7 @@ export function PlaybackControlsCapsule({
     podcastMediaMode,
     setPodcastMediaMode,
     podcastVideoResolving,
+    availablePodcastVideoSources,
   } = useVybe();
   const { t, language } = useTranslation();
 
@@ -1227,42 +1228,45 @@ export function PlaybackControlsCapsule({
               <Radio className="w-3.5 h-3.5" />
             </button>
 
-            <button
-              type="button"
-              data-testid="playback-podcast-media-toggle"
-              onClick={() =>
-                setPodcastMediaMode(
-                  podcastMediaMode === 'video' ? 'audio' : 'video'
-                )
-              }
-              aria-pressed={podcastMediaMode === 'video'}
-              aria-label={
-                podcastMediaMode === 'video'
-                  ? t('podcast.switchToAudio')
-                  : t('podcast.watchVideo')
-              }
-              title={
-                podcastMediaMode === 'video'
-                  ? t('podcast.switchToAudio')
-                  : t('podcast.watchVideo')
-              }
-              className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold transition-all hover:-translate-y-0.5 shrink-0 ${
-                podcastMediaMode === 'video'
-                  ? 'bg-white/20 ring-1 ring-white/25 text-white'
-                  : `text-zinc-200/85 hover:text-white ${iconBtnStyleClass}`
-              }`}
-            >
-              {podcastVideoResolving && podcastMediaMode === 'video' ? (
-                <Loader2 className="w-3.5 h-3.5 animate-spin" />
-              ) : (
-                <Video className="w-3.5 h-3.5" />
-              )}
-              <span>
-                {podcastMediaMode === 'video'
-                  ? t('podcast.modeVideo')
-                  : t('podcast.modeAudio')}
-              </span>
-            </button>
+            {(availablePodcastVideoSources.length > 0 ||
+              podcastMediaMode === 'video') && (
+              <button
+                type="button"
+                data-testid="playback-podcast-media-toggle"
+                onClick={() =>
+                  setPodcastMediaMode(
+                    podcastMediaMode === 'video' ? 'audio' : 'video'
+                  )
+                }
+                aria-pressed={podcastMediaMode === 'video'}
+                aria-label={
+                  podcastMediaMode === 'video'
+                    ? t('podcast.switchToAudio')
+                    : t('podcast.watchVideo')
+                }
+                title={
+                  podcastMediaMode === 'video'
+                    ? t('podcast.switchToAudio')
+                    : t('podcast.watchVideo')
+                }
+                className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold transition-all hover:-translate-y-0.5 shrink-0 ${
+                  podcastMediaMode === 'video'
+                    ? 'bg-white/20 ring-1 ring-white/25 text-white'
+                    : `text-zinc-200/85 hover:text-white ${iconBtnStyleClass}`
+                }`}
+              >
+                {podcastVideoResolving && podcastMediaMode === 'video' ? (
+                  <Loader2 className="w-3.5 h-3.5 animate-spin" />
+                ) : (
+                  <Video className="w-3.5 h-3.5" />
+                )}
+                <span>
+                  {podcastMediaMode === 'video'
+                    ? t('podcast.modeVideo')
+                    : t('podcast.modeAudio')}
+                </span>
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -1926,33 +1930,36 @@ export function PlaybackControlsCapsule({
                       <span className="truncate">{t('podcast.openShow')}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      data-testid="playback-overflow-podcast-video-btn"
-                      onClick={() => {
-                        setPodcastMediaMode(
-                          podcastMediaMode === 'video' ? 'audio' : 'video'
-                        );
-                        setMobileMoreOpen(false);
-                      }}
-                      aria-pressed={podcastMediaMode === 'video'}
-                      className={`col-span-2 min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-semibold transition-colors ${
-                        podcastMediaMode === 'video'
-                          ? 'bg-white text-zinc-950 border-white'
-                          : 'bg-white/[0.08] border-white/15 text-white hover:bg-white/15'
-                      }`}
-                    >
-                      {podcastVideoResolving && podcastMediaMode === 'video' ? (
-                        <Loader2 className="w-4 h-4 animate-spin" />
-                      ) : (
-                        <Video className="w-4 h-4" />
-                      )}
-                      <span>
-                        {podcastMediaMode === 'video'
-                          ? t('podcast.switchToAudio')
-                          : t('podcast.watchVideo')}
-                      </span>
-                    </button>
+                    {(availablePodcastVideoSources.length > 0 ||
+                      podcastMediaMode === 'video') && (
+                      <button
+                        type="button"
+                        data-testid="playback-overflow-podcast-video-btn"
+                        onClick={() => {
+                          setPodcastMediaMode(
+                            podcastMediaMode === 'video' ? 'audio' : 'video'
+                          );
+                          setMobileMoreOpen(false);
+                        }}
+                        aria-pressed={podcastMediaMode === 'video'}
+                        className={`col-span-2 min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-semibold transition-colors ${
+                          podcastMediaMode === 'video'
+                            ? 'bg-white text-zinc-950 border-white'
+                            : 'bg-white/[0.08] border-white/15 text-white hover:bg-white/15'
+                        }`}
+                      >
+                        {podcastVideoResolving && podcastMediaMode === 'video' ? (
+                          <Loader2 className="w-4 h-4 animate-spin" />
+                        ) : (
+                          <Video className="w-4 h-4" />
+                        )}
+                        <span>
+                          {podcastMediaMode === 'video'
+                            ? t('podcast.switchToAudio')
+                            : t('podcast.watchVideo')}
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">

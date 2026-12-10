@@ -220,6 +220,7 @@ export function MobileNowPlaying() {
     podcastMediaMode,
     setPodcastMediaMode,
     podcastVideoResolving,
+    availablePodcastVideoSources,
   } = useVybe();
   const { t, locale } = useTranslation();
 
@@ -1264,48 +1265,53 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     data-no-immersive="true"
                   >
                     {isPodcast ? (
-                      <div className="flex items-center gap-1.5">
-                        <div
-                          data-testid="mobile-np-podcast-media-toggle"
-                          role="group"
-                          aria-label={t('podcast.chooseVideoSource')}
-                          className="inline-flex items-center p-0.5 rounded-xl bg-white/[0.07] border border-white/12"
-                        >
-                          <button
-                            type="button"
-                            onClick={() => setPodcastMediaMode('audio')}
-                            aria-pressed={podcastMediaMode === 'audio'}
-                            className={`min-h-[40px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                              podcastMediaMode === 'audio'
-                                ? 'bg-white text-zinc-950 font-semibold'
-                                : 'text-zinc-200 hover:text-white'
-                            }`}
+                      (availablePodcastVideoSources.length > 0 ||
+                        podcastMediaMode === 'video') ? (
+                        <div className="flex items-center gap-1.5">
+                          <div
+                            data-testid="mobile-np-podcast-media-toggle"
+                            role="group"
+                            aria-label={t('podcast.chooseVideoSource')}
+                            className="inline-flex items-center p-0.5 rounded-xl bg-white/[0.07] border border-white/12"
                           >
-                            <Headphones className="w-3.5 h-3.5 shrink-0" />
-                            <span>{t('podcast.modeAudio')}</span>
-                          </button>
-                          <button
-                            type="button"
-                            onClick={() => {
-                              setPodcastMediaMode('video');
-                              closeMobileNowPlaying();
-                            }}
-                            aria-pressed={podcastMediaMode === 'video'}
-                            className={`min-h-[40px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors ${
-                              podcastMediaMode === 'video'
-                                ? 'bg-white text-zinc-950 font-semibold'
-                                : 'text-zinc-200 hover:text-white'
-                            }`}
-                          >
-                            {podcastVideoResolving && podcastMediaMode === 'video' ? (
-                              <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
-                            ) : (
-                              <Video className="w-3.5 h-3.5 shrink-0" />
-                            )}
-                            <span>{t('podcast.modeVideo')}</span>
-                          </button>
+                            <button
+                              type="button"
+                              onClick={() => setPodcastMediaMode('audio')}
+                              aria-pressed={podcastMediaMode === 'audio'}
+                              className={`min-h-[40px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                                podcastMediaMode === 'audio'
+                                  ? 'bg-white text-zinc-950 font-semibold'
+                                  : 'text-zinc-200 hover:text-white'
+                              }`}
+                            >
+                              <Headphones className="w-3.5 h-3.5 shrink-0" />
+                              <span>{t('podcast.modeAudio')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => {
+                                setPodcastMediaMode('video');
+                                closeMobileNowPlaying();
+                              }}
+                              aria-pressed={podcastMediaMode === 'video'}
+                              className={`min-h-[40px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                                podcastMediaMode === 'video'
+                                  ? 'bg-white text-zinc-950 font-semibold'
+                                  : 'text-zinc-200 hover:text-white'
+                              }`}
+                            >
+                              {podcastVideoResolving && podcastMediaMode === 'video' ? (
+                                <Loader2 className="w-3.5 h-3.5 shrink-0 animate-spin" />
+                              ) : (
+                                <Video className="w-3.5 h-3.5 shrink-0" />
+                              )}
+                              <span>{t('podcast.modeVideo')}</span>
+                            </button>
+                          </div>
                         </div>
-                      </div>
+                      ) : (
+                        <div />
+                      )
                     ) : (
                     <div className="flex items-center gap-1.5">
                       {/* Quick Lyrics Overlay Toggle (Mic icon — remembers preference, zero Canvas reload) */}
@@ -2083,31 +2089,34 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       <span className="truncate">{t('podcast.openShow')}</span>
                     </button>
 
-                    <button
-                      type="button"
-                      onClick={() => {
-                        const nextMode =
-                          podcastMediaMode === 'video' ? 'audio' : 'video';
-                        setPodcastMediaMode(nextMode);
-                        setOverflowOpen(false);
-                        if (nextMode === 'video') {
-                          closeMobileNowPlaying();
-                        }
-                      }}
-                      aria-pressed={podcastMediaMode === 'video'}
-                      className={`col-span-2 min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 ${
-                        podcastMediaMode === 'video'
-                          ? 'bg-white text-zinc-950 border-white'
-                          : 'bg-white/[0.08] border-white/15 text-white'
-                      }`}
-                    >
-                      <Video className="w-4 h-4" />
-                      <span>
-                        {podcastMediaMode === 'video'
-                          ? t('podcast.switchToAudio')
-                          : t('podcast.watchVideo')}
-                      </span>
-                    </button>
+                    {(availablePodcastVideoSources.length > 0 ||
+                      podcastMediaMode === 'video') && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          const nextMode =
+                            podcastMediaMode === 'video' ? 'audio' : 'video';
+                          setPodcastMediaMode(nextMode);
+                          setOverflowOpen(false);
+                          if (nextMode === 'video') {
+                            closeMobileNowPlaying();
+                          }
+                        }}
+                        aria-pressed={podcastMediaMode === 'video'}
+                        className={`col-span-2 min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 ${
+                          podcastMediaMode === 'video'
+                            ? 'bg-white text-zinc-950 border-white'
+                            : 'bg-white/[0.08] border-white/15 text-white'
+                        }`}
+                      >
+                        <Video className="w-4 h-4" />
+                        <span>
+                          {podcastMediaMode === 'video'
+                            ? t('podcast.switchToAudio')
+                            : t('podcast.watchVideo')}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (

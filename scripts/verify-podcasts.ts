@@ -77,6 +77,7 @@ async function run() {
   const {
     parsePodcastRssXml,
     registerPodcastRoutes,
+    scoreYoutubeEpisodeMatch,
     validateSafePublicFeedUrl,
   } = await import('../server/podcasts.ts');
   const { registerReplayRoutes } = await import('../server/replay.ts');
@@ -482,7 +483,7 @@ async function run() {
       });
       assert.equal(badPayloadResolve.status, 400);
 
-      // Direct HLS + YouTube + valid Spotify URI -> ordered sources
+      // Direct HLS + YouTube + Spotify URI -> Spotify audio-only URI must NEVER produce fake spotify-embed video
       const multiResolveRes = await fetch(`${baseUrl}/api/podcasts/resolve-video`, {
         method: 'POST',
         headers: {
@@ -505,11 +506,10 @@ async function run() {
       const multiJson = (await multiResolveRes.json()) as {
         hasPlayableVideo: boolean;
         recommendedSourceId: string | null;
+        spotifyStatus: string;
         sources: Array<{
           id: string;
           type: string;
-          spotifyEpisodeUri?: string;
-          spotifyUri?: string;
           videoId?: string;
         }>;
       };
@@ -517,16 +517,14 @@ async function run() {
       assert.equal(multiJson.sources.some((s) => s.type === 'rss-hls'), true);
       assert.equal(multiJson.sources.some((s) => s.type === 'youtube' && s.videoId === 'dQw4w9WgXcQ'), true);
       assert.equal(
-        multiJson.sources.some(
-          (s) =>
-            s.type === 'spotify-embed' &&
-            (s.spotifyEpisodeUri || s.spotifyUri) === 'spotify:episode:512ojhOuo1ktJprKbVcKyQ'
-        ),
-        true
+        multiJson.sources.some((s) => s.type === 'spotify-embed'),
+        false,
+        'Audio-only Spotify embed must never be returned as a playable video source'
       );
+      assert.equal(multiJson.spotifyStatus, 'audio-only');
       assert.equal(multiJson.sources[0]?.type, 'rss-hls');
 
-      // Honest unavailable response when no sources & YouTube API key missing
+      // Audio-only episode even WITH a Spotify URI -> honest unavailable response & zero black-screen sources
       const noVidRes = await fetch(`${baseUrl}/api/podcasts/resolve-video`, {
         method: 'POST',
         headers: {
@@ -537,20 +535,97 @@ async function run() {
         body: JSON.stringify({
           episodeId: 'ep-audio-only-1',
           podcastId: 'show-audio',
-          podcastTitle: 'Audio Only Show',
-          episodeTitle: 'Audio Only Ep 1',
-          spotifyEpisodeUri: 'invalid-uri-ignored',
+          podcastTitle: 'Audio Only Unrelated Show',
+          episodeTitle: 'Zzzyxx Audio Only Ep 999 Unlisted',
+          durationSec: 2400,
+          spotifyEpisodeUri: 'spotify:episode:512ojhOuo1ktJprKbVcKyQ',
         }),
       });
       assert.equal(noVidRes.status, 200);
       const noVidJson = (await noVidRes.json()) as {
         hasPlayableVideo: boolean;
+        spotifyStatus: string;
         sources: Array<unknown>;
         notice: string | null;
       };
       assert.equal(noVidJson.hasPlayableVideo, false);
+      assert.equal(noVidJson.spotifyStatus, 'audio-only');
       assert.equal(noVidJson.sources.length, 0);
-      assert.ok(noVidJson.notice && noVidJson.notice.length > 0);
+      assert.equal(
+        noVidJson.notice,
+        'Este episodio no tiene una versión en vídeo disponible.'
+      );
+
+      // 5. YouTube matching precision checks (official full episode vs short clip vs wrong episode #)
+      const exactMatchScore = scoreYoutubeEpisodeMatch(
+        {
+          episodeTitle:
+            'Black Mango #63 — LA TERRIBLE CUBA | Fidel Castro | EL horror de nacer y morir en una CÁRCEL',
+          podcastTitle: 'Black Mango Podcast',
+          publisher: 'Black Mango',
+          durationSec: 8452,
+          episodeNumber: 63,
+          officialChannelId: 'UCL1ITQtr7ogwPN-5w96kG7Q',
+        },
+        {
+          videoTitle:
+            'Black Mango #63 - LA TERRIBLE CUBA | Fidel Castro | EL horror de nacer y morir en una CÁRCEL',
+          channelTitle: 'Black Mango',
+          channelId: 'UCL1ITQtr7ogwPN-5w96kG7Q',
+          durationSec: 8453,
+          embeddable: true,
+        }
+      );
+      assert(
+        exactMatchScore >= 0.85,
+        `Expected high score for exact official match, got ${exactMatchScore}`
+      );
+
+      const shortClipScore = scoreYoutubeEpisodeMatch(
+        {
+          episodeTitle:
+            'Black Mango #63 — LA TERRIBLE CUBA | Fidel Castro | EL horror de nacer y morir en una CÁRCEL',
+          podcastTitle: 'Black Mango Podcast',
+          publisher: 'Black Mango',
+          durationSec: 8452,
+          episodeNumber: 63,
+          officialChannelId: 'UCL1ITQtr7ogwPN-5w96kG7Q',
+        },
+        {
+          videoTitle: 'La terrible Cuba de Fidel Castro (Clip)',
+          channelTitle: 'Random Clips',
+          channelId: 'UCotherChannel123',
+          durationSec: 185,
+          embeddable: true,
+        }
+      );
+      assert(
+        shortClipScore < 0.56,
+        `Expected short clip rejection (< 0.56), got ${shortClipScore}`
+      );
+
+      const wrongEpScore = scoreYoutubeEpisodeMatch(
+        {
+          episodeTitle:
+            'Black Mango #63 — LA TERRIBLE CUBA | Fidel Castro | EL horror de nacer y morir en una CÁRCEL',
+          podcastTitle: 'Black Mango Podcast',
+          publisher: 'Black Mango',
+          durationSec: 8452,
+          episodeNumber: 63,
+          officialChannelId: 'UCL1ITQtr7ogwPN-5w96kG7Q',
+        },
+        {
+          videoTitle: 'Black Mango #64 — Otra Historia Completa',
+          channelTitle: 'Black Mango',
+          channelId: 'UCL1ITQtr7ogwPN-5w96kG7Q',
+          durationSec: 8200,
+          embeddable: true,
+        }
+      );
+      assert(
+        wrongEpScore < 0.56,
+        `Expected wrong episode #64 rejection (< 0.56), got ${wrongEpScore}`
+      );
     } finally {
       if (prevYtKey !== undefined) {
         process.env.YOUTUBE_API_KEY = prevYtKey;

@@ -82,6 +82,8 @@ export function PodcastDetailsView() {
     currentTrack,
     isPlaying,
     togglePlay,
+    podcastVideoCache,
+    probePodcastEpisodeVideo,
   } = useVybe();
   const { t, language } = useTranslation();
 
@@ -177,6 +179,34 @@ export function PodcastDetailsView() {
       eps.find((ep) => ep.playable && Boolean(ep.enclosureUrl)) ?? null
     );
   }, [detail?.episodes]);
+
+  // Verify whether the latest episode or a narrow filtered subset has playable video
+  useEffect(() => {
+    if (
+      latestPlayableEpisode &&
+      !latestPlayableEpisode.hasVideo &&
+      !podcastVideoCache[latestPlayableEpisode.id]
+    ) {
+      void probePodcastEpisodeVideo(latestPlayableEpisode);
+    }
+  }, [latestPlayableEpisode, podcastVideoCache, probePodcastEpisodeVideo]);
+
+  useEffect(() => {
+    if (episodeFilter.trim().length === 0) return;
+    const narrow = filteredEpisodes
+      .filter(
+        (ep) =>
+          ep.playable &&
+          Boolean(ep.enclosureUrl) &&
+          !ep.hasVideo &&
+          !podcastVideoCache[ep.id]
+      )
+      .slice(0, 5);
+    if (narrow.length === 0 || filteredEpisodes.length > 6) return;
+    narrow.forEach((ep) => {
+      void probePodcastEpisodeVideo(ep);
+    });
+  }, [episodeFilter, filteredEpisodes, podcastVideoCache, probePodcastEpisodeVideo]);
 
   const showDescription = useMemo(
     () => cleanPlainDescription(show?.description),
@@ -368,22 +398,26 @@ export function PodcastDetailsView() {
                     <span>{t('podcast.playLatest')}</span>
                   </button>
 
-                  <button
-                    type="button"
-                    data-testid="podcast-watch-latest-video-btn"
-                    onClick={() =>
-                      void playPodcastEpisode(
-                        latestPlayableEpisode,
-                        sortedEpisodes,
-                        true,
-                        { startInVideo: true }
-                      )
-                    }
-                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] border border-white/15 text-white hover:bg-white/[0.15] text-xs font-semibold transition-colors"
-                  >
-                    <Video className="w-4 h-4" />
-                    <span>{t('podcast.watchVideo')}</span>
-                  </button>
+                  {(latestPlayableEpisode.hasVideo ||
+                    podcastVideoCache[latestPlayableEpisode.id]
+                      ?.hasPlayableVideo) && (
+                    <button
+                      type="button"
+                      data-testid="podcast-watch-latest-video-btn"
+                      onClick={() =>
+                        void playPodcastEpisode(
+                          latestPlayableEpisode,
+                          sortedEpisodes,
+                          true,
+                          { startInVideo: true }
+                        )
+                      }
+                      className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] border border-white/15 text-white hover:bg-white/[0.15] text-xs font-semibold transition-colors"
+                    >
+                      <Video className="w-4 h-4" />
+                      <span>{t('podcast.watchVideo')}</span>
+                    </button>
+                  )}
                 </>
               )}
 
@@ -661,7 +695,9 @@ export function PodcastDetailsView() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
-                      {playable && (
+                      {playable &&
+                        (ep.hasVideo ||
+                          podcastVideoCache[ep.id]?.hasPlayableVideo) && (
                         <button
                           type="button"
                           onClick={() =>

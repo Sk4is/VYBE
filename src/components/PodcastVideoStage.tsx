@@ -19,9 +19,6 @@ import { formatTime } from '../services/musicProvider';
 import type { PodcastVideoSource } from '../types/music';
 
 const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
-const SPOTIFY_EPISODE_URI_RE = /^spotify:episode:([A-Za-z0-9]{15,30})$/;
-const SPOTIFY_EMBED_URL_RE =
-  /^https:\/\/open\.spotify\.com\/(?:embed\/)?episode\/([A-Za-z0-9]{15,30})/;
 
 interface YouTubePlayerInstance {
   playVideo: () => void;
@@ -64,35 +61,10 @@ interface YouTubeNamespace {
   };
 }
 
-interface SpotifyEmbedController {
-  play?: () => void;
-  pause?: () => void;
-  resume?: () => void;
-  togglePlay?: () => void;
-  seek?: (seconds: number) => void;
-  destroy?: () => void;
-  addListener?: (
-    event: string,
-    cb: (payload: {
-      data?: { position?: number; duration?: number; isPaused?: boolean };
-    }) => void
-  ) => void;
-}
-
-interface SpotifyIframeApi {
-  createController: (
-    element: HTMLElement,
-    options: { width?: string; height?: string; uri: string },
-    callback: (controller: SpotifyEmbedController) => void
-  ) => void;
-}
-
 declare global {
   interface Window {
     YT?: YouTubeNamespace;
     onYouTubeIframeAPIReady?: () => void;
-    onSpotifyIframeApiReady?: (api: SpotifyIframeApi) => void;
-    __vybeSpotifyIframeApi?: SpotifyIframeApi;
   }
 }
 
@@ -146,55 +118,6 @@ function loadYouTubeIframeApi(): Promise<YouTubeNamespace | null> {
   return youtubeApiPromise;
 }
 
-let spotifyApiPromise: Promise<SpotifyIframeApi | null> | null = null;
-function loadSpotifyIframeApi(): Promise<SpotifyIframeApi | null> {
-  if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return Promise.resolve(null);
-  }
-  if (window.__vybeSpotifyIframeApi) {
-    return Promise.resolve(window.__vybeSpotifyIframeApi);
-  }
-  if (spotifyApiPromise) return spotifyApiPromise;
-
-  spotifyApiPromise = new Promise<SpotifyIframeApi | null>((resolve) => {
-    let settled = false;
-    const finish = (api: SpotifyIframeApi | null) => {
-      if (settled) return;
-      settled = true;
-      if (!api) spotifyApiPromise = null;
-      resolve(api);
-    };
-
-    const prevReady = window.onSpotifyIframeApiReady;
-    window.onSpotifyIframeApiReady = (api: SpotifyIframeApi) => {
-      window.__vybeSpotifyIframeApi = api;
-      try {
-        prevReady?.(api);
-      } catch {
-        // Ignore chained handler errors
-      }
-      finish(api);
-    };
-
-    const existing = document.querySelector<HTMLScriptElement>(
-      'script[src="https://open.spotify.com/embed/iframe-api/v1"]'
-    );
-    if (!existing) {
-      const tag = document.createElement('script');
-      tag.src = 'https://open.spotify.com/embed/iframe-api/v1';
-      tag.async = true;
-      tag.onerror = () => finish(null);
-      document.head.appendChild(tag);
-    }
-
-    window.setTimeout(() => {
-      finish(window.__vybeSpotifyIframeApi ?? null);
-    }, 12_000);
-  });
-
-  return spotifyApiPromise;
-}
-
 function sanitizeDirectVideoUrl(raw?: string | null): string | null {
   if (!raw || typeof raw !== 'string') return null;
   const trimmed = raw.trim();
@@ -225,20 +148,6 @@ function extractSafeYoutubeId(source: PodcastVideoSource | null): string | null 
     } catch {
       // Ignore
     }
-  }
-  return null;
-}
-
-function extractSafeSpotifyUri(
-  source: PodcastVideoSource | null
-): string | null {
-  if (!source || source.type !== 'spotify-embed') return null;
-  const rawUri = (source.spotifyEpisodeUri || source.spotifyUri || '').trim();
-  if (SPOTIFY_EPISODE_URI_RE.test(rawUri)) return rawUri;
-  const rawUrl = (source.embedUrl || source.url || '').trim();
-  const match = rawUrl.match(SPOTIFY_EMBED_URL_RE);
-  if (match && match[1]) {
-    return `spotify:episode:${match[1]}`;
   }
   return null;
 }
@@ -331,6 +240,7 @@ function YouTubePodcastPlayer({
                 play: () => p.playVideo(),
                 pause: () => p.pauseVideo(),
                 seekTo: (sec) => p.seekTo(Math.max(0, sec), true),
+                getCurrentTime: () => p.getCurrentTime?.(),
                 setPlaybackRate: (rate) => p.setPlaybackRate?.(rate),
                 setVolume: (vol01) =>
                   p.setVolume?.(
@@ -430,158 +340,12 @@ function YouTubePodcastPlayer({
     unavailableMsg,
   ]);
 
-  return <div ref={hostRef} className="w-full h-full bg-black" />;
-}
-
-function SpotifyPodcastPlayer({
-  spotifyUri,
-  trackId,
-  initialStartSec,
-  registerController,
-  reportState,
-  unavailableMsg,
-}: Omit<ExternalPlayerCallbacks, 'youtubeBlockedMsg'> & {
-  spotifyUri: string;
-}) {
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const reportStateRef = useRef(reportState);
-  reportStateRef.current = reportState;
-
-  useEffect(() => {
-    let cancelled = false;
-    let ctrl: SpotifyEmbedController | null = null;
-    let isPausedState = true;
-
-    void loadSpotifyIframeApi().then((IFrameAPI) => {
-      if (cancelled || !IFrameAPI || !hostRef.current) {
-        if (!cancelled && !IFrameAPI) {
-          reportStateRef.current({
-            trackId,
-            isPlaying: false,
-            errorMessage: unavailableMsg,
-          });
-        }
-        return;
-      }
-
-      const mount = document.createElement('div');
-      mount.style.width = '100%';
-      mount.style.height = '100%';
-      hostRef.current.innerHTML = '';
-      hostRef.current.appendChild(mount);
-
-      try {
-        IFrameAPI.createController(
-          mount,
-          {
-            width: '100%',
-            height: '100%',
-            uri: spotifyUri,
-          },
-          (embedController) => {
-            if (cancelled) {
-              embedController.destroy?.();
-              return;
-            }
-            ctrl = embedController;
-            registerController({
-              type: 'spotify-embed',
-              play: () => {
-                if (typeof embedController.play === 'function') {
-                  embedController.play();
-                } else if (typeof embedController.resume === 'function') {
-                  embedController.resume();
-                } else if (isPausedState) {
-                  embedController.togglePlay?.();
-                }
-              },
-              pause: () => {
-                if (typeof embedController.pause === 'function') {
-                  embedController.pause();
-                } else if (!isPausedState) {
-                  embedController.togglePlay?.();
-                }
-              },
-              seekTo: (sec) => {
-                embedController.seek?.(Math.max(0, Math.floor(sec)));
-              },
-            });
-
-            embedController.addListener?.('ready', () => {
-              if (cancelled) return;
-              if (initialStartSec > 1) {
-                embedController.seek?.(initialStartSec);
-              }
-              try {
-                if (typeof embedController.play === 'function') {
-                  embedController.play();
-                } else {
-                  embedController.togglePlay?.();
-                }
-              } catch {
-                // Ignore browser autoplay policy
-              }
-            });
-
-            embedController.addListener?.('playback_started', () => {
-              if (cancelled) return;
-              isPausedState = false;
-              reportStateRef.current({
-                trackId,
-                isPlaying: true,
-              });
-            });
-
-            embedController.addListener?.('playback_update', (payload) => {
-              if (cancelled) return;
-              const d = payload?.data;
-              if (!d) return;
-              isPausedState = Boolean(d.isPaused);
-              reportStateRef.current({
-                trackId,
-                isPlaying: !d.isPaused,
-                currentTime:
-                  typeof d.position === 'number' && Number.isFinite(d.position)
-                    ? d.position / 1000
-                    : undefined,
-                duration:
-                  typeof d.duration === 'number' &&
-                  Number.isFinite(d.duration) &&
-                  d.duration > 0
-                    ? d.duration / 1000
-                    : undefined,
-              });
-            });
-          }
-        );
-      } catch {
-        reportStateRef.current({
-          trackId,
-          isPlaying: false,
-          errorMessage: unavailableMsg,
-        });
-      }
-    });
-
-    return () => {
-      cancelled = true;
-      registerController(null);
-      try {
-        ctrl?.destroy?.();
-      } catch {
-        // Ignore teardown error
-      }
-      ctrl = null;
-    };
-  }, [
-    spotifyUri,
-    trackId,
-    initialStartSec,
-    registerController,
-    unavailableMsg,
-  ]);
-
-  return <div ref={hostRef} className="w-full h-full bg-black" />;
+  return (
+    <div
+      ref={hostRef}
+      className="w-full h-full bg-black [&>div]:w-full [&>div]:h-full [&_iframe]:w-full [&_iframe]:h-full [&_iframe]:block [&_iframe]:border-0"
+    />
+  );
 }
 
 export function PodcastVideoStage() {
@@ -634,11 +398,6 @@ export function PodcastVideoStage() {
     [activePodcastVideoSource]
   );
 
-  const safeSpotifyUri = useMemo(
-    () => extractSafeSpotifyUri(activePodcastVideoSource),
-    [activePodcastVideoSource]
-  );
-
   const isHlsSource = useMemo(() => {
     if (!safeDirectUrl || !activePodcastVideoSource) return false;
     return (
@@ -648,13 +407,12 @@ export function PodcastVideoStage() {
   }, [safeDirectUrl, activePodcastVideoSource]);
 
   const initialExternalStartSec = useMemo(() => {
-    if (!isActive || (!safeYoutubeId && !safeSpotifyUri)) return 0;
+    if (!isActive || !safeYoutubeId) return 0;
     const snap = getPlaybackTimingSnapshot();
     return Math.max(0, Math.floor(snap.currentTime || 0));
   }, [
     isActive,
     safeYoutubeId,
-    safeSpotifyUri,
     currentTrack?.id,
     activePodcastVideoSource?.id,
     getPlaybackTimingSnapshot,
@@ -808,8 +566,8 @@ export function PodcastVideoStage() {
               isMobileViewport
                 ? 'bottom-[96px] right-3 w-[min(320px,calc(100vw-24px))]'
                 : 'bottom-[116px] right-5 w-[400px]'
-            } z-[180] rounded-2xl vybe-glass-strong border border-white/20 shadow-2xl overflow-hidden pointer-events-auto`
-          : 'fixed inset-x-3 sm:inset-x-auto sm:left-1/2 sm:-translate-x-1/2 top-[max(68px,calc(env(safe-area-inset-top,0px)+64px))] sm:w-[min(920px,calc(100vw-48px))] z-[180] rounded-3xl vybe-glass-strong border border-white/20 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden pointer-events-auto'
+            } z-[180] flex flex-col rounded-2xl vybe-glass-strong border border-white/20 shadow-2xl overflow-hidden pointer-events-auto`
+          : 'fixed left-1/2 -translate-x-1/2 top-[max(64px,calc(env(safe-area-inset-top,0px)+58px))] w-[min(calc(100vw-24px),880px,calc((100dvh-215px)*16/9))] max-h-[calc(100dvh-110px)] z-[180] flex flex-col rounded-3xl vybe-glass-strong border border-white/20 shadow-[0_24px_80px_rgba(0,0,0,0.75)] overflow-hidden pointer-events-auto'
       }
     >
       {/* Top Header Bar */}
@@ -1022,122 +780,65 @@ export function PodcastVideoStage() {
               })}
             </div>
           </div>
-        ) : safeDirectUrl ? (
-          <>
-            <video
-              key={`${currentTrack.id}-${safeDirectUrl}`}
-              ref={videoNodeRef}
-              poster={currentTrack.artwork || undefined}
-              controls
-              playsInline
-              autoPlay
-              onError={() => {
-                const isMov =
-                  activePodcastVideoSource?.type === 'rss-mov' ||
-                  /\.mov(?:$|\?)/i.test(safeDirectUrl);
-                setLocalMediaError(
-                  isMov
-                    ? t('podcast.videoMovUnsupported')
-                    : t('podcast.noVideoAvailableBody')
-                );
-              }}
-              className="w-full h-full object-contain bg-black"
-            />
-            {localMediaError && (
-              <div className="absolute inset-0 bg-black/85 flex flex-col items-center justify-center gap-3 p-6 text-center">
-                <AlertCircle className="w-7 h-7 text-amber-300" />
-                <p className="text-xs sm:text-sm text-zinc-200 max-w-md">
-                  {localMediaError}
-                </p>
-                <div className="flex flex-wrap items-center justify-center gap-2">
-                  {availablePodcastVideoSources
-                    .filter((s) => s.id !== activePodcastVideoSource?.id)
-                    .slice(0, 2)
-                    .map((alt) => (
-                      <button
-                        key={alt.id}
-                        type="button"
-                        onClick={() => selectPodcastVideoSource(alt.id)}
-                        className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/15 hover:bg-white/25 text-xs font-semibold text-white"
-                      >
-                        {getSourceLabel(alt)}
-                      </button>
-                    ))}
-                  <button
-                    type="button"
-                    onClick={() => setPodcastMediaMode('audio')}
-                    className="min-h-[38px] px-4 py-1.5 rounded-xl bg-white text-zinc-950 text-xs font-semibold"
-                  >
-                    {t('podcast.switchToAudio')}
-                  </button>
-                </div>
-              </div>
-            )}
-          </>
-        ) : safeYoutubeId ? (
-          <>
-            <YouTubePodcastPlayer
-              key={`${currentTrack.id}-${safeYoutubeId}`}
-              videoId={safeYoutubeId}
-              trackId={currentTrack.id}
-              initialStartSec={initialExternalStartSec}
-              registerController={registerPodcastExternalController}
-              reportState={reportExternalPodcastPlaybackState}
-              youtubeBlockedMsg={t('podcast.youtubeEmbedBlocked')}
-              unavailableMsg={t('podcast.noVideoAvailableBody')}
-            />
-            {activeError && (
-              <div className="absolute inset-x-3 bottom-3 rounded-xl bg-black/85 border border-amber-400/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-100">
-                <span className="truncate">{activeError}</span>
-                <button
-                  type="button"
-                  onClick={() => setPodcastMediaMode('audio')}
-                  className="px-2.5 py-1 rounded-lg bg-white text-zinc-950 font-semibold shrink-0"
-                >
-                  {t('podcast.switchToAudio')}
-                </button>
-              </div>
-            )}
-          </>
-        ) : safeSpotifyUri ? (
-          <>
-            <SpotifyPodcastPlayer
-              key={`${currentTrack.id}-${safeSpotifyUri}`}
-              spotifyUri={safeSpotifyUri}
-              trackId={currentTrack.id}
-              initialStartSec={initialExternalStartSec}
-              registerController={registerPodcastExternalController}
-              reportState={reportExternalPodcastPlaybackState}
-              unavailableMsg={t('podcast.noVideoAvailableBody')}
-            />
-            {activeError && (
-              <div className="absolute inset-x-3 bottom-3 rounded-xl bg-black/85 border border-amber-400/35 px-3 py-2 flex items-center justify-between gap-2 text-xs text-amber-100">
-                <span className="truncate">{activeError}</span>
-                <button
-                  type="button"
-                  onClick={() => setPodcastMediaMode('audio')}
-                  className="px-2.5 py-1 rounded-lg bg-white text-zinc-950 font-semibold shrink-0"
-                >
-                  {t('podcast.switchToAudio')}
-                </button>
-              </div>
-            )}
-          </>
+        ) : safeDirectUrl && !activeError ? (
+          <video
+            key={`${currentTrack.id}-${safeDirectUrl}`}
+            ref={videoNodeRef}
+            poster={currentTrack.artwork || undefined}
+            controls
+            playsInline
+            autoPlay
+            onError={() => {
+              const isMov =
+                activePodcastVideoSource?.type === 'rss-mov' ||
+                /\.mov(?:$|\?)/i.test(safeDirectUrl);
+              setLocalMediaError(
+                isMov
+                  ? t('podcast.videoMovUnsupported')
+                  : t('podcast.noVideoAvailableBody')
+              );
+            }}
+            className="w-full h-full object-contain bg-black block"
+          />
+        ) : safeYoutubeId && !activeError ? (
+          <YouTubePodcastPlayer
+            key={`${currentTrack.id}-${safeYoutubeId}`}
+            videoId={safeYoutubeId}
+            trackId={currentTrack.id}
+            initialStartSec={initialExternalStartSec}
+            registerController={registerPodcastExternalController}
+            reportState={reportExternalPodcastPlaybackState}
+            youtubeBlockedMsg={t('podcast.youtubeEmbedBlocked')}
+            unavailableMsg={t('podcast.noVideoAvailableBody')}
+          />
         ) : (
           <div
             data-testid="podcast-video-unavailable"
-            className="flex flex-col items-center justify-center gap-3 px-6 py-8 text-center max-w-md"
+            className="w-full h-full flex flex-col items-center justify-center gap-3 px-6 py-6 text-center bg-zinc-950/95"
           >
-            <AlertCircle className="w-8 h-8 text-amber-300" />
+            <AlertCircle className="w-8 h-8 text-amber-300 shrink-0" />
             <p className="text-sm font-semibold text-white">
               {t('podcast.noVideoAvailableTitle')}
             </p>
-            <p className="text-xs text-zinc-300 leading-relaxed">
+            <p className="text-xs text-zinc-300 leading-relaxed max-w-md">
               {activeError ||
                 podcastVideoResolution?.notice ||
                 t('podcast.noVideoAvailableBody')}
             </p>
             <div className="flex flex-wrap items-center justify-center gap-2 pt-1">
+              {availablePodcastVideoSources
+                .filter((s) => s.id !== activePodcastVideoSource?.id)
+                .slice(0, 2)
+                .map((alt) => (
+                  <button
+                    key={alt.id}
+                    type="button"
+                    onClick={() => selectPodcastVideoSource(alt.id)}
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white/[0.12] hover:bg-white/20 text-xs font-medium text-white"
+                  >
+                    {alt.label || getSourceLabel(alt)}
+                  </button>
+                ))}
               <button
                 type="button"
                 onClick={() => void resolveVideoForCurrentPodcast(currentTrack)}
@@ -1148,11 +849,12 @@ export function PodcastVideoStage() {
               </button>
               <button
                 type="button"
-                onClick={() => setPodcastMediaMode('audio')}
+                data-testid="podcast-unavailable-play-audio"
+                onClick={() => setPodcastMediaMode('audio', { autoPlay: true })}
                 className="min-h-[38px] px-4 py-1.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold inline-flex items-center gap-1.5"
               >
                 <Headphones className="w-3.5 h-3.5" />
-                <span>{t('podcast.switchToAudio')}</span>
+                <span>{t('podcast.playAudio')}</span>
               </button>
             </div>
           </div>

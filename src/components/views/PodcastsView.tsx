@@ -67,6 +67,8 @@ export function PodcastsView() {
     togglePlay,
     navigateTo,
     settings,
+    podcastVideoCache,
+    probePodcastEpisodeVideo,
   } = useVybe();
   const { t, language } = useTranslation();
 
@@ -157,6 +159,17 @@ export function PodcastsView() {
       controller.abort();
     };
   }, [q, filter, retryCounter, t]);
+
+  // Verify video support on top 3 episode search hits using cached lookup
+  useEffect(() => {
+    const topEpisodes = (searchResults?.episodes || [])
+      .filter((ep) => ep.playable && !ep.hasVideo && !podcastVideoCache[ep.id])
+      .slice(0, 3);
+    if (topEpisodes.length === 0) return;
+    topEpisodes.forEach((ep) => {
+      void probePodcastEpisodeVideo(ep);
+    });
+  }, [searchResults?.episodes, podcastVideoCache, probePodcastEpisodeVideo]);
 
   const loadDiscover = useCallback(
     async (category: string, signal?: AbortSignal) => {
@@ -676,7 +689,9 @@ export function PodcastsView() {
                           className="flex items-center gap-1.5 shrink-0 self-end sm:self-center"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {playable && (
+                          {playable &&
+                            (ep.hasVideo ||
+                              podcastVideoCache[ep.id]?.hasPlayableVideo) && (
                             <button
                               type="button"
                               onClick={() =>
@@ -890,18 +905,20 @@ export function PodcastsView() {
                             </span>
                           </button>
 
-                          <button
-                            type="button"
-                            onClick={() =>
-                              void playPodcastEpisode(ep, undefined, true, {
-                                startInVideo: true,
-                              })
-                            }
-                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors"
-                          >
-                            <Video className="w-3.5 h-3.5" />
-                            <span>{t('podcast.findVideo')}</span>
-                          </button>
+                          {podcastVideoCache[ep.id]?.hasPlayableVideo && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void playPodcastEpisode(ep, undefined, true, {
+                                  startInVideo: true,
+                                })
+                              }
+                              className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors"
+                            >
+                              <Video className="w-3.5 h-3.5" />
+                              <span>{t('podcast.findVideo')}</span>
+                            </button>
+                          )}
 
                           <button
                             type="button"
@@ -1061,7 +1078,8 @@ export function PodcastsView() {
                           className="flex items-center gap-1 shrink-0"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {ep.playable && (
+                          {ep.playable &&
+                            podcastVideoCache[ep.id]?.hasPlayableVideo && (
                             <button
                               type="button"
                               onClick={() =>
