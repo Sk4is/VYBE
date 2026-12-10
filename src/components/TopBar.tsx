@@ -255,8 +255,7 @@ export function TopBar() {
       active:
         activeView === 'library' &&
         libraryTab !== 'playlists' &&
-        libraryTab !== 'favorites' &&
-        libraryTab !== 'podcasts',
+        libraryTab !== 'favorites',
       onClick: () => {
         cancelPreviewLayoutPreset();
         navigateTo('library', { libraryTab: 'albums' });
@@ -267,12 +266,10 @@ export function TopBar() {
       id: 'podcasts',
       label: t('nav.podcasts'),
       icon: Radio,
-      active:
-        activeView === 'podcast' ||
-        (activeView === 'library' && libraryTab === 'podcasts'),
+      active: activeView === 'podcasts' || activeView === 'podcast',
       onClick: () => {
         cancelPreviewLayoutPreset();
-        navigateTo('library', { libraryTab: 'podcasts' });
+        navigateTo('podcasts');
         closeMobileMenu();
       },
     },
@@ -865,8 +862,7 @@ export function TopBar() {
                 navigateTo('library', { libraryTab: 'albums' });
               }}
               className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
-                (activeView === 'library' && libraryTab !== 'podcasts') ||
-                activeView === 'playlist'
+                activeView === 'library' || activeView === 'playlist'
                   ? 'text-white border-white/75'
                   : 'text-zinc-300/75 border-transparent hover:text-white'
               }`}
@@ -878,11 +874,10 @@ export function TopBar() {
               data-testid="desktop-nav-podcasts"
               onClick={() => {
                 cancelPreviewLayoutPreset();
-                navigateTo('library', { libraryTab: 'podcasts' });
+                navigateTo('podcasts');
               }}
               className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
-                activeView === 'podcast' ||
-                (activeView === 'library' && libraryTab === 'podcasts')
+                activeView === 'podcasts' || activeView === 'podcast'
                   ? 'text-white border-white/75'
                   : 'text-zinc-300/75 border-transparent hover:text-white'
               }`}

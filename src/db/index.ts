@@ -881,8 +881,10 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
     "completion_pct" integer DEFAULT 0 NOT NULL,
     "completed" integer DEFAULT 0 NOT NULL,
     "last_played_at" bigint NOT NULL,
+    "updated_at" bigint DEFAULT 0 NOT NULL,
     PRIMARY KEY("user_id", "episode_id")
   )`,
+  `ALTER TABLE "episode_progress" ADD COLUMN IF NOT EXISTS "updated_at" bigint DEFAULT 0 NOT NULL`,
   `CREATE INDEX IF NOT EXISTS "idx_episode_progress_user_last" ON "episode_progress" ("user_id", "last_played_at")`,
 
   `CREATE TABLE IF NOT EXISTS "podcast_listening_events" (
@@ -1201,6 +1203,7 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
     "completion_pct" INTEGER NOT NULL DEFAULT 0,
     "completed" INTEGER NOT NULL DEFAULT 0,
     "last_played_at" INTEGER NOT NULL,
+    "updated_at" INTEGER NOT NULL DEFAULT 0,
     PRIMARY KEY("user_id", "episode_id")
   )`,
   `CREATE INDEX IF NOT EXISTS "idx_episode_progress_user_last" ON "episode_progress" ("user_id", "last_played_at")`,
@@ -1266,6 +1269,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   ];
   const requiredRoomQueueCols = ['approved_by_user_id', 'updated_at'];
   const requiredRoomVoteCols = ['vote'];
+  const requiredEpisodeProgressCols = ['updated_at'];
 
   const colRes = await pool.query<{ table_name: string; column_name: string }>(
     `SELECT table_name, column_name
@@ -1325,6 +1329,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   const roomCols = byTable.get('rooms');
   const roomQueueCols = byTable.get('room_queue');
   const roomVoteCols = byTable.get('room_votes');
+  const episodeProgressCols = byTable.get('episode_progress');
   const allTablesExist = expectedTables.every((t) => byTable.has(t));
   const usersMatch =
     Boolean(userCols) && requiredUserCols.every((c) => userCols!.has(c));
@@ -1342,6 +1347,9 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   const roomVotesMatch =
     Boolean(roomVoteCols) &&
     requiredRoomVoteCols.every((c) => roomVoteCols!.has(c));
+  const episodeProgressMatch =
+    Boolean(episodeProgressCols) &&
+    requiredEpisodeProgressCols.every((c) => episodeProgressCols!.has(c));
 
   if (
     allTablesExist &&
@@ -1350,7 +1358,8 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     userStateMatch &&
     roomsMatch &&
     roomQueueMatch &&
-    roomVotesMatch
+    roomVotesMatch &&
+    episodeProgressMatch
   ) {
     return;
   }
@@ -1432,6 +1441,12 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   }
   if (!recheckMap.has('episode_progress')) {
     missing.push('episode_progress');
+  } else {
+    for (const c of requiredEpisodeProgressCols) {
+      if (!recheckMap.get('episode_progress')?.has(c)) {
+        missing.push(`episode_progress.${c}`);
+      }
+    }
   }
   if (!recheckMap.has('podcast_listening_events')) {
     missing.push('podcast_listening_events');
@@ -1553,6 +1568,13 @@ function verifyAndEnsureSqliteSchema(): void {
   if (!roomVoteCols.has('vote')) {
     sqlite.exec(
       `ALTER TABLE "room_votes" ADD COLUMN "vote" INTEGER NOT NULL DEFAULT 1`
+    );
+  }
+
+  const epProgCols = getCols('episode_progress');
+  if (!epProgCols.has('updated_at')) {
+    sqlite.exec(
+      `ALTER TABLE "episode_progress" ADD COLUMN "updated_at" INTEGER NOT NULL DEFAULT 0`
     );
   }
 }

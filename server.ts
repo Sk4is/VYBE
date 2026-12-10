@@ -966,7 +966,11 @@ async function createServer() {
   registerMoodPreferenceRoutes(app, checkPostOrigin);
   registerRoomRoutes(app, checkPostOrigin);
   registerLocalTrackRoutes(app, checkPostOrigin);
-  registerPodcastRoutes(app, checkPostOrigin);
+  let resolveUserSpotifyToken: ((req: Request) => Promise<string | null>) | null = null;
+  registerPodcastRoutes(app, checkPostOrigin, {
+    getSpotifyAccessToken: async (req) =>
+      resolveUserSpotifyToken ? resolveUserSpotifyToken(req) : null,
+  });
   registerVyboRoutes(app, checkPostOrigin);
 
   // Curated, authorized music-video catalogue. Only add clips with permission
@@ -2005,6 +2009,7 @@ async function createServer() {
     const res = await ensureFreshSpotifyTokenResult(req);
     return res.accessToken;
   }
+  resolveUserSpotifyToken = ensureFreshSpotifyToken;
 
   app.get('/api/spotify/status', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');

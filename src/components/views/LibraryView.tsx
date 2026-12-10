@@ -18,6 +18,7 @@ import {
   Plus,
   Radio,
   RefreshCw,
+  RotateCcw,
   Sparkles,
   Trash2,
   Upload,
@@ -129,6 +130,7 @@ export function LibraryView() {
     podcastLibrary,
     podcastLibraryLoading,
     refreshPodcastLibrary,
+    clearPodcastHistory,
     unfollowPodcastShow,
     savePodcastEpisodeAction,
     unsavePodcastEpisodeAction,
@@ -166,6 +168,7 @@ export function LibraryView() {
   const [rssLoading, setRssLoading] = useState(false);
   const [rssError, setRssError] = useState<string | null>(null);
   const [confirmDeleteLocalId, setConfirmDeleteLocalId] = useState<string | null>(null);
+  const [confirmClearHistory, setConfirmClearHistory] = useState(false);
   const [repairTargetTrackId, setRepairTargetTrackId] = useState<string | null>(null);
   const [uploadQueue, setUploadQueue] = useState<
     Array<{
@@ -1529,7 +1532,7 @@ export function LibraryView() {
               </div>
               <button
                 type="button"
-                onClick={() => navigateTo('search')}
+                onClick={() => navigateTo('podcasts')}
                 className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-semibold flex items-center gap-1.5 transition-colors"
               >
                 <Radio className="w-3.5 h-3.5" />
@@ -1586,7 +1589,7 @@ export function LibraryView() {
                 </p>
                 <button
                   type="button"
-                  onClick={() => navigateTo('search')}
+                  onClick={() => navigateTo('podcasts')}
                   className="min-h-[40px] px-5 py-2 rounded-full bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
                 >
                   {t('podcast.discoverCta')}
@@ -1704,29 +1707,44 @@ export function LibraryView() {
                               </div>
                             </div>
 
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (saved) {
-                                  void unsavePodcastEpisodeAction(ep.id);
-                                } else {
-                                  void savePodcastEpisodeAction(ep);
-                                }
-                              }}
-                              aria-label={
-                                saved
-                                  ? t('podcast.savedEpisode')
-                                  : t('podcast.saveEpisode')
-                              }
-                              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 shrink-0"
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              {saved ? (
-                                <BookmarkCheck className="w-4 h-4 vybe-adaptive-text" />
-                              ) : (
-                                <Bookmark className="w-4 h-4" />
-                              )}
-                            </button>
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  void playPodcastEpisode(ep, undefined, false)
+                                }
+                                title={t('podcast.startFromBeginning')}
+                                aria-label={t('podcast.startFromBeginning')}
+                                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10"
+                              >
+                                <RotateCcw className="w-4 h-4" />
+                              </button>
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (saved) {
+                                    void unsavePodcastEpisodeAction(ep.id);
+                                  } else {
+                                    void savePodcastEpisodeAction(ep);
+                                  }
+                                }}
+                                aria-label={
+                                  saved
+                                    ? t('podcast.savedEpisode')
+                                    : t('podcast.saveEpisode')
+                                }
+                                className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 shrink-0"
+                              >
+                                {saved ? (
+                                  <BookmarkCheck className="w-4 h-4 vybe-adaptive-text" />
+                                ) : (
+                                  <Bookmark className="w-4 h-4" />
+                                )}
+                              </button>
+                            </div>
                           </div>
                         );
                       })}
@@ -1883,9 +1901,41 @@ export function LibraryView() {
                 {/* 4. Podcast History */}
                 {podcastLibrary.history.length > 0 && (
                   <section className="space-y-3">
-                    <h2 className="font-display text-sm sm:text-base font-semibold text-white">
-                      {t('podcast.historyTitle')}
-                    </h2>
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="font-display text-sm sm:text-base font-semibold text-white">
+                        {t('podcast.historyTitle')}
+                      </h2>
+                      {confirmClearHistory ? (
+                        <div className="flex items-center gap-2">
+                          <button
+                            type="button"
+                            onClick={() => setConfirmClearHistory(false)}
+                            className="min-h-[34px] px-3 rounded-lg bg-white/[0.08] hover:bg-white/15 text-[11px] font-medium text-zinc-200"
+                          >
+                            {t('common.cancel')}
+                          </button>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              setConfirmClearHistory(false);
+                              void clearPodcastHistory();
+                            }}
+                            className="min-h-[34px] px-3 rounded-lg bg-rose-500 hover:bg-rose-400 text-[11px] font-semibold text-white"
+                          >
+                            {t('podcast.clearHistoryConfirm')}
+                          </button>
+                        </div>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() => setConfirmClearHistory(true)}
+                          className="min-h-[34px] px-3 rounded-lg bg-white/[0.06] hover:bg-white/12 text-[11px] font-medium text-zinc-300 hover:text-white inline-flex items-center gap-1.5 transition-colors"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t('podcast.clearHistory')}</span>
+                        </button>
+                      )}
+                    </div>
                     <div className="space-y-2">
                       {podcastLibrary.history.slice(0, 20).map((item) => {
                         const ep: PodcastEpisode = {

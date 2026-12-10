@@ -1,15 +1,18 @@
 import {
   AppLanguage,
   AppView,
+  FollowedPodcast,
   LayoutPresetId,
   LibraryTabId,
   Playlist,
   PodcastEpisode,
+  PodcastEpisodeProgress,
   PodcastLibraryResponse,
   PodcastShowSummary,
   RepeatMode,
   ReplayRange,
   ReplaySummaryResponse,
+  SavedPodcastEpisode,
   SpotifyAlbumSummary,
   SpotifyArtistSummary,
   SpotifyPlaylistSummary,
@@ -128,6 +131,8 @@ export interface VyboActionContext {
   setHomeSurfaceMode: (mode: 'stage' | 'feed') => void;
   setSearchQuery: (q: string) => void;
   setVisualMode: (mode: VisualMode) => void;
+  isSettingsDirty?: boolean;
+  closeMobileNowPlaying?: () => void;
   setLayoutPreset: (preset: LayoutPresetId) => void;
   setIsQueueOpen: (open: boolean) => void;
   updateSettings: (patch: Partial<VybeSettings>) => void;
@@ -155,6 +160,11 @@ export interface VyboActionContext {
   skipBackwardSec?: (sec?: number) => void;
   podcastPlaybackSpeed?: number;
   setPodcastPlaybackSpeed?: (speed: number) => void;
+  podcastMediaMode?: 'audio' | 'video';
+  setPodcastMediaMode?: (mode: 'audio' | 'video') => void;
+  setPodcastSearchQuery?: (q: string) => void;
+  setRequestedPodcastSection?: (sec: 'following' | 'saved' | 'discover' | null) => void;
+  setRequestedReplayCategory?: (cat: 'music' | 'podcasts' | null) => void;
   conversationContext?: VyboConversationContext | null;
 }
 
@@ -200,11 +210,69 @@ function trackToPodcastFallbackEpisode(tr: Track): PodcastEpisode {
     description: tr.episodeDescription || '',
     artwork: tr.officialArtwork || tr.artwork,
     enclosureUrl: tr.audioUrl || '',
-    mimeType: 'audio/mpeg',
+    enclosureType: 'audio/mpeg',
     durationSec: tr.duration || 0,
     publishedAt: tr.publishedAt ?? null,
     releaseDateIso: tr.releaseDate || '',
-    playable: tr.isPlayable !== false && Boolean(tr.audioUrl),
+    playable: tr.isPlayable !== false && Boolean(tr.audioUrl || tr.videoUrl),
+    videoUrl: tr.videoUrl,
+    videoType: tr.videoType,
+    youtubeVideoId: tr.youtubeVideoId,
+    hasVideo: Boolean(tr.hasVideo || tr.videoUrl || tr.youtubeVideoId),
+  };
+}
+
+function followedToPodcastShow(f: FollowedPodcast): PodcastShowSummary {
+  return {
+    id: f.podcastId,
+    feedUrl: f.feedUrl,
+    title: f.title,
+    publisher: f.publisher,
+    description: f.description || '',
+    artwork: f.artwork,
+    categories: Array.isArray(f.categories) ? f.categories : [],
+    language: f.language ?? null,
+    episodeCount: f.episodeCount ?? null,
+  };
+}
+
+function savedRecordToPodcastEpisode(s: SavedPodcastEpisode): PodcastEpisode {
+  return {
+    id: s.episodeId,
+    podcastId: s.podcastId,
+    podcastTitle: s.podcastTitle,
+    publisher: s.publisher,
+    feedUrl: s.feedUrl,
+    guid: s.episodeId,
+    title: s.title,
+    description: s.description || '',
+    artwork: s.artwork,
+    enclosureUrl: s.enclosureUrl,
+    enclosureType: 'audio/mpeg',
+    durationSec: s.durationSec || 0,
+    publishedAt: s.publishedAt ?? null,
+    releaseDateIso: s.publishedAt ? new Date(s.publishedAt).toISOString().slice(0, 10) : null,
+    playable: Boolean(s.enclosureUrl),
+  };
+}
+
+function progressRecordToPodcastEpisode(p: PodcastEpisodeProgress): PodcastEpisode {
+  return {
+    id: p.episodeId,
+    podcastId: p.podcastId,
+    podcastTitle: p.podcastTitle,
+    publisher: p.podcastTitle,
+    feedUrl: p.feedUrl,
+    guid: p.episodeId,
+    title: p.episodeTitle,
+    description: '',
+    artwork: p.artwork,
+    enclosureUrl: p.enclosureUrl,
+    enclosureType: 'audio/mpeg',
+    durationSec: p.durationSec || 0,
+    publishedAt: p.lastPlayedAt || null,
+    releaseDateIso: p.lastPlayedAt ? new Date(p.lastPlayedAt).toISOString().slice(0, 10) : null,
+    playable: Boolean(p.enclosureUrl),
   };
 }
 
@@ -333,7 +401,7 @@ async function confirmPlaybackStarted(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message: successMessage,
       contextPatch,
     };
@@ -722,7 +790,7 @@ export async function executeVyboIntent(
         return {
           ok: true,
           expression: 'success',
-          autoClose: true,
+          autoClose: false,
           pendingClarification: null,
           message: tx(
             lang,
@@ -748,7 +816,7 @@ export async function executeVyboIntent(
         return {
           ok: true,
           expression: 'success',
-          autoClose: true,
+          autoClose: false,
           pendingClarification: null,
           message: tx(
             lang,
@@ -804,7 +872,7 @@ export async function executeVyboIntent(
         return {
           ok: true,
           expression: 'success',
-          autoClose: true,
+          autoClose: false,
           pendingClarification: null,
           message: tx(
             lang,
@@ -1128,7 +1196,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Reproducción en pausa.', 'Playback paused.'),
       };
     }
@@ -1145,7 +1213,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Reproducción reanudada.', 'Resuming playback.'),
       };
     }
@@ -1163,7 +1231,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'En pausa.', 'Paused.'),
       };
     }
@@ -1172,7 +1240,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Pasando a la siguiente.', 'Skipping to next track.'),
       };
     }
@@ -1181,7 +1249,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Volviendo a la anterior.', 'Going back a track.'),
       };
     }
@@ -1190,7 +1258,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Canción reiniciada.', 'Track restarted.'),
       };
     }
@@ -1202,12 +1270,32 @@ export async function executeVyboIntent(
       const target =
         cmd === 'seek_to'
           ? Math.max(0, delta)
-          : Math.max(0, Math.min(maxDur || 9999, snap.currentTime + delta));
+          : Math.max(0, Math.min(maxDur || 999999, snap.currentTime + delta));
       ctx.seek(target);
+      if (ctx.currentTrack?.sourceType === 'podcast') {
+        const remaining = maxDur > 0 ? Math.max(0, maxDur - target) : 0;
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          message:
+            maxDur > 0
+              ? tx(
+                  lang,
+                  `Posición: ${formatDurationShort(target)} (quedan ${formatDurationShort(remaining)}).`,
+                  `Position: ${formatDurationShort(target)} (${formatDurationShort(remaining)} left).`
+                )
+              : tx(
+                  lang,
+                  `Posición: ${formatDurationShort(target)}.`,
+                  `Position: ${formatDurationShort(target)}.`
+                ),
+        };
+      }
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Posición actualizada.', 'Seek updated.'),
       };
     }
@@ -1222,7 +1310,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Audio silenciado.', 'Audio muted.'),
       };
     }
@@ -1231,7 +1319,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Sonido activado.', 'Audio unmuted.'),
       };
     }
@@ -1246,7 +1334,7 @@ export async function executeVyboIntent(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message: tx(lang, `Volumen al ${nextPct}%.`, `Volume set to ${nextPct}%.`),
     };
   }
@@ -1262,7 +1350,7 @@ export async function executeVyboIntent(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message: desired
         ? tx(lang, 'Modo aleatorio activado.', 'Shuffle turned on.')
         : tx(lang, 'Modo aleatorio desactivado.', 'Shuffle turned off.'),
@@ -1328,7 +1416,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           nextMode === 'one'
@@ -1348,7 +1436,7 @@ export async function executeVyboIntent(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message: tx(
         lang,
         target === 'one'
@@ -1388,7 +1476,7 @@ export async function executeVyboIntent(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message: wantFav
         ? tx(
             lang,
@@ -1406,20 +1494,69 @@ export async function executeVyboIntent(
   // 6. Visual Mode / Layout Preset / Queue Panel
   if (intent.action === 'set_visual_mode') {
     if (intent.visualMode) {
-      ctx.setVisualMode(intent.visualMode);
-      if (intent.cinemaSubMode && intent.visualMode === 'cinema') {
-        ctx.updateSettings({ cinemaSubMode: intent.cinemaSubMode });
+      if (
+        ctx.activeView === 'settings' &&
+        intent.visualMode !== 'normal' &&
+        ctx.isSettingsDirty
+      ) {
+        ctx.setVisualMode(intent.visualMode);
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            'Tienes cambios sin guardar en Ajustes. Confirma en pantalla si deseas salir para cambiar de modo visual.',
+            'You have unsaved changes in Settings. Confirm on screen to leave Settings and switch visual mode.'
+          ),
+        };
       }
+
+      const isPureCanvas =
+        intent.visualMode === 'cinema' &&
+        intent.cinemaSubMode === 'canvas' &&
+        intent.showLyrics === false;
+
+      ctx.setVisualMode(intent.visualMode);
+
+      if (intent.visualMode === 'lyrics-only') {
+        ctx.updateSettings({
+          lyricsHiddenInLyricsMode: false,
+          mobileNowPlayingMode: 'lyrics-only',
+        });
+      } else if (intent.visualMode === 'canvas-lyrics') {
+        ctx.updateSettings({
+          lyricsHiddenInLyricsMode: false,
+          mobileNowPlayingMode: 'canvas',
+          mobileLyricsOverlay: true,
+        });
+      } else if (isPureCanvas) {
+        ctx.updateSettings({
+          cinemaSubMode: 'canvas',
+          cinemaShowLyrics: false,
+          lyricsHiddenInLyricsMode: false,
+          mobileNowPlayingMode: 'canvas',
+          mobileLyricsOverlay: false,
+        });
+      } else if (intent.visualMode === 'cinema') {
+        ctx.updateSettings({
+          ...(intent.cinemaSubMode ? { cinemaSubMode: intent.cinemaSubMode } : {}),
+          ...(typeof intent.showLyrics === 'boolean'
+            ? { cinemaShowLyrics: intent.showLyrics }
+            : {}),
+        });
+      }
+
       const modeNames: Record<VisualMode, string> = {
         normal: tx(lang, 'Normal', 'Normal'),
         'canvas-lyrics': tx(lang, 'Canvas + Letras', 'Canvas + Lyrics'),
         'lyrics-only': tx(lang, 'Solo Letras', 'Lyrics Only'),
-        cinema: tx(lang, 'Cine', 'Cinema'),
+        cinema: isPureCanvas ? 'Canvas' : tx(lang, 'Cine', 'Cinema'),
       };
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Modo visual: ${modeNames[intent.visualMode]}.`,
@@ -1435,7 +1572,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Diseño aplicado.', 'Layout preset applied.'),
       };
     }
@@ -1444,7 +1581,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: intent.toggleQueue
           ? tx(lang, 'Cola abierta.', 'Queue opened.')
           : tx(lang, 'Cola ocultada.', 'Queue hidden.'),
@@ -1458,7 +1595,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: intent.showLyrics
           ? tx(lang, 'Letras visibles.', 'Lyrics shown.')
           : tx(lang, 'Letras ocultadas.', 'Lyrics hidden.'),
@@ -1515,7 +1652,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Buscando «${intent.query}» en VYBE.`,
@@ -1531,11 +1668,12 @@ export async function executeVyboIntent(
         albums: tx(lang, 'Abriendo tus álbumes guardados.', 'Opening saved albums.'),
         history: tx(lang, 'Abriendo tu historial.', 'Opening listening history.'),
         local: tx(lang, 'Abriendo tu música local.', 'Opening local music.'),
+        podcasts: tx(lang, 'Abriendo tus podcasts.', 'Opening your podcasts.'),
       };
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tabMessages[intent.libraryTab],
         contextPatch: { lastIntent: 'navigate', awaitingField: undefined },
       };
@@ -1546,6 +1684,8 @@ export async function executeVyboIntent(
       discover: tx(lang, 'Para ti', 'Discover'),
       search: tx(lang, 'Buscar', 'Search'),
       library: tx(lang, 'Biblioteca', 'Library'),
+      podcasts: tx(lang, 'Podcasts', 'Podcasts'),
+      podcast: tx(lang, 'Podcast', 'Podcast'),
       replay: 'Replay',
       rooms: tx(lang, 'Salas de escucha', 'Listening Rooms'),
       settings: tx(lang, 'Ajustes', 'Settings'),
@@ -1556,7 +1696,7 @@ export async function executeVyboIntent(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message: tx(
         lang,
         `Abriendo ${labels[view]}.`,
@@ -1730,7 +1870,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Playlist «${created.name}» creada.`,
@@ -1772,7 +1912,7 @@ export async function executeVyboIntent(
         return {
           ok: true,
           expression: 'success',
-          autoClose: true,
+          autoClose: false,
           message: tx(
             lang,
             `Añadida «${ctx.currentTrack.title}» a ${onlyPl.name}.`,
@@ -1832,7 +1972,7 @@ export async function executeVyboIntent(
         return {
           ok: true,
           expression: 'success',
-          autoClose: true,
+          autoClose: false,
           message: tx(lang, 'Abriendo tus playlists.', 'Opening your playlists.'),
         };
       }
@@ -1979,7 +2119,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Añadida «${ctx.currentTrack.title}» a ${chosenMatch.name}.`,
@@ -2023,7 +2163,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Añadida «${foundTrack.title}» a ${chosenMatch.name}.`,
@@ -2038,7 +2178,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Abriendo playlist ${chosenMatch.name}.`,
@@ -2074,7 +2214,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Abriendo salas de escucha.', 'Opening listening rooms.'),
       };
     }
@@ -2117,7 +2257,7 @@ export async function executeVyboIntent(
         return {
           ok: true,
           expression: 'success',
-          autoClose: true,
+          autoClose: false,
           message: tx(
             lang,
             `Abriendo tu sala «${targetRoom.title}».`,
@@ -2204,7 +2344,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Sala «${data.room.title}» creada (${data.room.inviteCode}).`,
@@ -2246,7 +2386,7 @@ export async function executeVyboIntent(
           return {
             ok: true,
             expression: 'success',
-            autoClose: true,
+            autoClose: false,
             message: tx(
               lang,
               `Entrando en la sala «${hit.title}».`,
@@ -2353,7 +2493,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Unido a «${data.room.title}».`,
@@ -2410,7 +2550,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(lang, 'Saliste de la sala.', 'Left the listening room.'),
       };
     }
@@ -2558,7 +2698,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `Voto registrado para «${targetItem.track.title}».`,
@@ -2634,7 +2774,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `«${ctx.currentTrack.title}» añadida a la cola de la sala.`,
@@ -3012,7 +3152,7 @@ export async function executeVyboIntent(
       return {
         ok: true,
         expression: 'success',
-        autoClose: true,
+        autoClose: false,
         message: tx(
           lang,
           `«${targetTrack.title}» añadida a la sala.`,
@@ -3039,7 +3179,7 @@ export async function executeVyboIntent(
     return {
       ok: true,
       expression: 'success',
-      autoClose: true,
+      autoClose: false,
       message:
         intent.queueMode === 'next'
           ? tx(
@@ -3053,6 +3193,635 @@ export async function executeVyboIntent(
               `Added "${targetTrack.title}" to queue.`
             ),
     };
+  }
+
+  // 11b. Dedicated Podcast Actions (Discovery, Playback, Subscriptions, Saved, Video, Speed, Progress, Replay)
+  if (intent.action === 'podcast_action') {
+    const pAction = intent.podcastAction || 'open_library';
+    const pQuery = (intent.podcastQuery || intent.query || '').trim();
+
+    const getLib = async (): Promise<PodcastLibraryResponse | null> => {
+      if (ctx.podcastLibrary) return ctx.podcastLibrary;
+      if (ctx.refreshPodcastLibrary) return await ctx.refreshPodcastLibrary();
+      return null;
+    };
+
+    const resolveActiveShow = async (): Promise<PodcastShowSummary | null> => {
+      const activePodcastId =
+        ctx.currentTrack?.sourceType === 'podcast'
+          ? ctx.currentTrack.podcastId || ctx.conversationContext?.lastPodcastId
+          : ctx.conversationContext?.lastPodcastId;
+      const activeFeedUrl =
+        ctx.currentTrack?.sourceType === 'podcast'
+          ? ctx.currentTrack.feedUrl
+          : undefined;
+
+      if (pQuery) {
+        const lib = await getLib();
+        const followedHit = lib?.followed.find(
+          (f) => scoreStringMatch(pQuery, f.title) >= 0.55
+        );
+        if (followedHit) {
+          return followedToPodcastShow(followedHit);
+        }
+        const searchRes = await searchPodcastsApi(pQuery, { limit: 6 });
+        if (searchRes.shows.length > 0) {
+          const ranked = [...searchRes.shows].sort(
+            (a, b) => scoreStringMatch(pQuery, b.title) - scoreStringMatch(pQuery, a.title)
+          );
+          return ranked[0];
+        }
+        if (searchRes.episodes.length > 0) {
+          const ep = searchRes.episodes[0];
+          return {
+            id: ep.podcastId,
+            title: ep.podcastTitle,
+            publisher: ep.publisher || '',
+            description: '',
+            artwork: ep.artwork,
+            feedUrl: ep.feedUrl,
+            categories: ep.categories || [],
+            episodeCount: null,
+          };
+        }
+        return null;
+      }
+
+      if (activePodcastId || activeFeedUrl) {
+        const lib = await getLib();
+        const followed = lib?.followed.find((f) => f.podcastId === activePodcastId);
+        if (followed) {
+          return followedToPodcastShow(followed);
+        }
+        if (ctx.currentTrack?.sourceType === 'podcast') {
+          return {
+            id: ctx.currentTrack.podcastId || ctx.currentTrack.albumId || ctx.currentTrack.id,
+            title: ctx.currentTrack.podcastTitle || ctx.currentTrack.albumTitle || ctx.currentTrack.artistName,
+            publisher: ctx.currentTrack.artistName,
+            description: ctx.currentTrack.episodeDescription || '',
+            artwork: ctx.currentTrack.officialArtwork || ctx.currentTrack.artwork,
+            feedUrl: ctx.currentTrack.feedUrl || '',
+            categories: [],
+            episodeCount: null,
+          };
+        }
+      }
+      return null;
+    };
+
+    if (pAction === 'open_library') {
+      ctx.setVisualMode('normal');
+      ctx.setPodcastSearchQuery?.('');
+      ctx.setRequestedPodcastSection?.(null);
+      ctx.navigateTo('podcasts');
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(lang, 'Abriendo Podcasts.', 'Opening Podcasts.'),
+      };
+    }
+
+    if (pAction === 'open_following') {
+      ctx.setVisualMode('normal');
+      ctx.setPodcastSearchQuery?.('');
+      ctx.setRequestedPodcastSection?.('following');
+      ctx.navigateTo('podcasts');
+      const lib = await getLib();
+      const followed = lib?.followed || [];
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message:
+          followed.length > 0
+            ? tx(
+                lang,
+                `Sigues ${followed.length} ${followed.length === 1 ? 'podcast' : 'podcasts'}.`,
+                `You follow ${followed.length} ${followed.length === 1 ? 'podcast' : 'podcasts'}.`
+              )
+            : tx(
+                lang,
+                'Abriendo Podcasts seguidos. Aún no sigues ninguno.',
+                'Opening followed podcasts. You are not following any shows yet.'
+              ),
+        resultCards: followed
+          .slice(0, 5)
+          .map((f) => podcastShowToResultCard(followedToPodcastShow(f), lang)),
+      };
+    }
+
+    if (pAction === 'open_saved') {
+      ctx.setVisualMode('normal');
+      ctx.setPodcastSearchQuery?.('');
+      ctx.setRequestedPodcastSection?.('saved');
+      ctx.navigateTo('podcasts');
+      const lib = await getLib();
+      const saved = lib?.savedEpisodes || [];
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message:
+          saved.length > 0
+            ? tx(
+                lang,
+                `Tienes ${saved.length} ${saved.length === 1 ? 'episodio guardado' : 'episodios guardados'}.`,
+                `You have ${saved.length} saved ${saved.length === 1 ? 'episode' : 'episodes'}.`
+              )
+            : tx(
+                lang,
+                'Abriendo tus episodios guardados. Todavía no has guardado ninguno.',
+                'Opening saved episodes. You have no saved episodes yet.'
+              ),
+        resultCards: saved
+          .slice(0, 5)
+          .map((s) => podcastEpisodeToResultCard(savedRecordToPodcastEpisode(s), lang)),
+      };
+    }
+
+    if (pAction === 'open_replay') {
+      ctx.setVisualMode('normal');
+      ctx.setRequestedReplayCategory?.('podcasts');
+      ctx.navigateTo('replay');
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          'Abriendo tus estadísticas de Podcasts en Replay.',
+          'Opening your Podcast statistics in Replay.'
+        ),
+      };
+    }
+
+    if (pAction === 'search') {
+      if (!pQuery) {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            '¿Qué podcast, tema, creador o episodio quieres buscar?',
+            'Which podcast, topic, creator, or episode would you like to search for?'
+          ),
+        };
+      }
+      let searchRes;
+      try {
+        searchRes = await searchPodcastsApi(pQuery, { limit: 10 });
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+      ctx.setVisualMode('normal');
+      ctx.setPodcastSearchQuery?.(pQuery);
+      ctx.navigateTo('podcasts');
+
+      const cards: VyboResultCard[] = [
+        ...searchRes.shows.slice(0, 3).map((s) => podcastShowToResultCard(s, lang)),
+        ...searchRes.episodes.slice(0, 3).map((ep) => podcastEpisodeToResultCard(ep, lang)),
+      ].slice(0, 5);
+
+      if (cards.length === 0) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `No encontré podcasts ni episodios sobre «${pQuery}».`,
+            `I could not find any podcasts or episodes for "${pQuery}".`
+          ),
+        };
+      }
+
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Encontré ${searchRes.shows.length} podcasts y ${searchRes.episodes.length} episodios sobre «${pQuery}».`,
+          `Found ${searchRes.shows.length} podcasts and ${searchRes.episodes.length} episodes for "${pQuery}".`
+        ),
+        resultCards: cards,
+        contextPatch: searchRes.shows[0]
+          ? {
+              lastPodcastId: searchRes.shows[0].id,
+              lastPodcastTitle: searchRes.shows[0].title,
+            }
+          : undefined,
+      };
+    }
+
+    if (pAction === 'open_detail') {
+      let show: PodcastShowSummary | null = null;
+      try {
+        show = await resolveActiveShow();
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+      if (!show) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            pQuery ? `No encontré el podcast «${pQuery}».` : 'No sé qué podcast abrir.',
+            pQuery ? `I could not find podcast "${pQuery}".` : 'I am not sure which podcast to open.'
+          ),
+        };
+      }
+      ctx.setVisualMode('normal');
+      ctx.navigateTo('podcast', { podcastId: show.id, podcastFeedUrl: show.feedUrl });
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(lang, `Abriendo «${show.title}».`, `Opening "${show.title}".`),
+        contextPatch: { lastPodcastId: show.id, lastPodcastTitle: show.title },
+      };
+    }
+
+    if (pAction === 'play_latest' || pAction === 'play_another') {
+      let show: PodcastShowSummary | null = null;
+      try {
+        show = await resolveActiveShow();
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+      if (!show) {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            pQuery
+              ? `No encontré ningún podcast llamado «${pQuery}».`
+              : 'Dime el nombre del podcast para buscar un episodio.',
+            pQuery
+              ? `I could not find a podcast named "${pQuery}".`
+              : 'Tell me the podcast name to find an episode.'
+          ),
+        };
+      }
+
+      let detail;
+      try {
+        detail = await fetchPodcastDetailApi({
+          podcastId: show.id,
+          feedUrl: show.feedUrl,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+
+      const playable = detail.episodes.filter((ep) => ep.playable && Boolean(ep.enclosureUrl));
+      if (playable.length === 0) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `«${detail.show.title}» no tiene episodios con audio reproducible.`,
+            `"${detail.show.title}" has no playable episodes available.`
+          ),
+        };
+      }
+
+      const excludeId =
+        pAction === 'play_another'
+          ? ctx.currentTrack?.sourceType === 'podcast'
+            ? ctx.currentTrack.id
+            : ctx.conversationContext?.lastEpisodeId
+          : undefined;
+
+      const chosen =
+        (excludeId ? playable.find((ep) => ep.id !== excludeId) : playable[0]) ||
+        playable[0];
+
+      if (ctx.playPodcastEpisode) {
+        await ctx.playPodcastEpisode(chosen, playable, false);
+      } else {
+        const tr = episodeToPlayableTrack(chosen);
+        ctx.registerTracks([tr]);
+        ctx.playTrack(tr.id, undefined, tr);
+      }
+
+      return confirmPlaybackStarted(
+        ctx,
+        lang,
+        chosen.id,
+        tx(
+          lang,
+          `Reproduciendo «${chosen.title}» de ${detail.show.title}.`,
+          `Playing "${chosen.title}" from ${detail.show.title}.`
+        ),
+        {
+          lastPodcastId: detail.show.id,
+          lastPodcastTitle: detail.show.title,
+          lastEpisodeId: chosen.id,
+          lastEpisodeTitle: chosen.title,
+          lastTrackId: chosen.id,
+          lastTrackTitle: chosen.title,
+        }
+      );
+    }
+
+    if (pAction === 'continue_listening') {
+      const lib = await getLib();
+      const entry = lib?.continueListening?.find(
+        (p) => !p.completed && Boolean(p.enclosureUrl)
+      );
+      if (!entry) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No tienes ningún episodio de podcast sin terminar en tu historial.',
+            'You do not have any unfinished podcast episodes right now.'
+          ),
+        };
+      }
+      const ep = progressRecordToPodcastEpisode(entry);
+      if (ctx.playPodcastEpisode) {
+        await ctx.playPodcastEpisode(ep, [ep], true);
+      } else {
+        const tr = episodeToPlayableTrack(ep);
+        ctx.registerTracks([tr]);
+        ctx.playTrack(tr.id, undefined, tr);
+      }
+      const resumeAt = formatDurationShort(entry.positionSec);
+      return confirmPlaybackStarted(
+        ctx,
+        lang,
+        ep.id,
+        tx(
+          lang,
+          `Continuando «${ep.title}» desde ${resumeAt}.`,
+          `Resuming "${ep.title}" from ${resumeAt}.`
+        ),
+        {
+          lastPodcastId: entry.podcastId,
+          lastPodcastTitle: ep.podcastTitle,
+          lastEpisodeId: entry.episodeId,
+          lastEpisodeTitle: ep.title,
+          lastTrackId: entry.episodeId,
+          lastTrackTitle: ep.title,
+        }
+      );
+    }
+
+    if (pAction === 'follow' || pAction === 'unfollow') {
+      let show: PodcastShowSummary | null = null;
+      try {
+        show = await resolveActiveShow();
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+      if (!show) {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No hay ningún podcast seleccionado o sonando ahora mismo.',
+            'No podcast is currently playing or selected.'
+          ),
+        };
+      }
+      if (pAction === 'follow') {
+        const okFollow = ctx.followPodcastShow ? await ctx.followPodcastShow(show) : false;
+        return {
+          ok: okFollow,
+          expression: okFollow ? 'success' : 'worried',
+          autoClose: false,
+          message: okFollow
+            ? tx(lang, `Ahora sigues a «${show.title}».`, `Following "${show.title}".`)
+            : tx(lang, `No pude seguir a «${show.title}».`, `Could not follow "${show.title}".`),
+          contextPatch: okFollow
+            ? { lastPodcastId: show.id, lastPodcastTitle: show.title }
+            : undefined,
+        };
+      } else {
+        const okUnfollow = ctx.unfollowPodcastShow
+          ? await ctx.unfollowPodcastShow(show.id)
+          : false;
+        return {
+          ok: okUnfollow,
+          expression: okUnfollow ? 'success' : 'worried',
+          autoClose: false,
+          message: okUnfollow
+            ? tx(lang, `Dejaste de seguir a «${show.title}».`, `Unfollowed "${show.title}".`)
+            : tx(lang, `No pude dejar de seguir a «${show.title}».`, `Could not unfollow "${show.title}".`),
+        };
+      }
+    }
+
+    if (pAction === 'save_episode' || pAction === 'unsave_episode') {
+      const activeEp =
+        ctx.currentTrack?.sourceType === 'podcast'
+          ? trackToPodcastFallbackEpisode(ctx.currentTrack)
+          : undefined;
+      if (!activeEp) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No hay ningún episodio de podcast reproduciéndose ahora.',
+            'No podcast episode is playing right now.'
+          ),
+        };
+      }
+      if (pAction === 'save_episode') {
+        const okSave = ctx.savePodcastEpisodeAction
+          ? await ctx.savePodcastEpisodeAction(activeEp)
+          : false;
+        return {
+          ok: okSave,
+          expression: okSave ? 'success' : 'worried',
+          autoClose: false,
+          message: okSave
+            ? tx(lang, `Episodio «${activeEp.title}» guardado.`, `Saved episode "${activeEp.title}".`)
+            : tx(lang, 'No pude guardar este episodio.', 'Could not save this episode.'),
+        };
+      } else {
+        const okUnsave = ctx.unsavePodcastEpisodeAction
+          ? await ctx.unsavePodcastEpisodeAction(activeEp.id)
+          : false;
+        return {
+          ok: okUnsave,
+          expression: okUnsave ? 'success' : 'worried',
+          autoClose: false,
+          message: okUnsave
+            ? tx(
+                lang,
+                `Episodio «${activeEp.title}» quitado de guardados.`,
+                `Removed "${activeEp.title}" from saved episodes.`
+              )
+            : tx(lang, 'No pude quitar este episodio de guardados.', 'Could not remove saved episode.'),
+        };
+      }
+    }
+
+    if (pAction === 'set_speed') {
+      const rawSpeed = typeof intent.playbackSpeed === 'number' ? intent.playbackSpeed : 1;
+      const clamped = Math.round(Math.max(0.75, Math.min(2, rawSpeed)) * 100) / 100;
+      ctx.setPodcastPlaybackSpeed?.(clamped);
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Velocidad de reproducción ajustada a ${clamped}x.`,
+          `Playback speed set to ${clamped}x.`
+        ),
+      };
+    }
+
+    if (pAction === 'current_position' || pAction === 'remaining_time') {
+      if (!ctx.currentTrack || ctx.currentTrack.sourceType !== 'podcast') {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No hay ningún episodio de podcast cargado ahora mismo.',
+            'There is no podcast episode loaded right now.'
+          ),
+        };
+      }
+      const snap = ctx.getPlaybackTimingSnapshot();
+      const pos = Math.max(0, snap.currentTime || 0);
+      const dur = Math.max(0, ctx.duration || snap.duration || ctx.currentTrack.duration || 0);
+      const left = dur > 0 ? Math.max(0, dur - pos) : 0;
+
+      if (pAction === 'current_position') {
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          message:
+            dur > 0
+              ? tx(
+                  lang,
+                  `Vas por el ${formatDurationShort(pos)} de ${formatDurationShort(dur)} en «${ctx.currentTrack.title}».`,
+                  `You are at ${formatDurationShort(pos)} of ${formatDurationShort(dur)} in "${ctx.currentTrack.title}".`
+                )
+              : tx(
+                  lang,
+                  `Llevas ${formatDurationShort(pos)} de «${ctx.currentTrack.title}».`,
+                  `You are at ${formatDurationShort(pos)} in "${ctx.currentTrack.title}".`
+                ),
+        };
+      }
+
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message:
+          dur > 0
+            ? tx(
+                lang,
+                `Quedan ${formatDurationShort(left)} para que termine «${ctx.currentTrack.title}».`,
+                `${formatDurationShort(left)} remaining in "${ctx.currentTrack.title}".`
+              )
+            : tx(
+                lang,
+                `La duración total de «${ctx.currentTrack.title}» no está disponible todavía.`,
+                `Total duration for "${ctx.currentTrack.title}" is not available yet.`
+              ),
+      };
+    }
+
+    if (pAction === 'play_video') {
+      if (!ctx.currentTrack || ctx.currentTrack.sourceType !== 'podcast') {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No hay ningún episodio de podcast reproduciéndose ahora.',
+            'No podcast episode is playing right now.'
+          ),
+        };
+      }
+      const wantAudio = intent.podcastQuery === 'audio';
+      if (wantAudio) {
+        ctx.setPodcastMediaMode?.('audio');
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          message: tx(lang, 'Cambiado a solo audio.', 'Switched to audio mode.'),
+        };
+      }
+      const hasVideo = Boolean(ctx.currentTrack.videoUrl || ctx.currentTrack.youtubeVideoId);
+      if (!hasVideo) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `Este episodio («${ctx.currentTrack.title}») no incluye vídeo; solo audio disponible.`,
+            `This episode ("${ctx.currentTrack.title}") does not have a video stream available.`
+          ),
+        };
+      }
+      ctx.setPodcastMediaMode?.('video');
+      ctx.setVisualMode('normal');
+      ctx.navigateTo('home');
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Reproduciendo el vídeo de «${ctx.currentTrack.title}».`,
+          `Playing video for "${ctx.currentTrack.title}".`
+        ),
+      };
+    }
   }
 
   // 12. Smart Music Search & Playback (Tracks, Fuzzy Typos, Disambiguation, Artists, Albums, Playlists, Local)
@@ -3098,7 +3867,7 @@ export async function executeVyboIntent(
         return {
           ok: true,
           expression: 'success',
-          autoClose: true,
+          autoClose: false,
           message: tx(lang, 'Pasando a otra canción.', 'Switching to another track.'),
         };
       } else {

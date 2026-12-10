@@ -23,6 +23,7 @@ import { MusicSourceSelector } from './components/MusicSourceSelector';
 import { NocturneStage } from './components/NocturneStage';
 import { NowPlayingCard } from './components/NowPlayingCard';
 import { OrbitPlayer } from './components/OrbitPlayer';
+import { PodcastVideoStage } from './components/PodcastVideoStage';
 import {
   PlaybackControlsCapsule,
   PlaybackProgressBar,
@@ -38,6 +39,7 @@ import { DiscoverView } from './components/views/DiscoverView';
 import { LibraryView } from './components/views/LibraryView';
 import { PlaylistView } from './components/views/PlaylistView';
 import { PodcastDetailsView } from './components/views/PodcastDetailsView';
+import { PodcastsView } from './components/views/PodcastsView';
 import { ReplayView } from './components/views/ReplayView';
 import { RoomsView } from './components/views/RoomsView';
 import { SearchView } from './components/views/SearchView';
@@ -336,6 +338,8 @@ function VybeShell() {
         return <LibraryView />;
       case 'playlist':
         return <PlaylistView />;
+      case 'podcasts':
+        return <PodcastsView />;
       case 'podcast':
         return <PodcastDetailsView />;
       case 'replay':
@@ -766,6 +770,11 @@ function VybeShell() {
       {/* VYBO Intelligent Robotic Companion */}
       <ErrorBoundary sectionName="VYBO Companion" compact>
         <VyboCompanion />
+      </ErrorBoundary>
+
+      {/* Unified Podcast Video Stage (Audio/Video synchronized coordinator) */}
+      <ErrorBoundary sectionName="Podcast Video" compact>
+        <PodcastVideoStage />
       </ErrorBoundary>
 
       {/* Mobile Full-Screen Expandable Now Playing & Custom Share Sheet */}

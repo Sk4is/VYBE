@@ -1169,10 +1169,28 @@ export async function buildReplaySummaryForUser(
   ]);
 
   const completedEpisodeSet = new Set<string>();
+  const progressByEpisodeMap = new Map<
+    string,
+    {
+      feedUrl: string;
+      enclosureUrl: string;
+      durationSec: number;
+      positionSec: number;
+      completed: boolean;
+    }
+  >();
   for (const epProg of userEpisodeProgressRows) {
-    if (Number(epProg.completed || 0) > 0) {
+    const isComp = Number(epProg.completed || 0) > 0;
+    if (isComp) {
       completedEpisodeSet.add(epProg.episodeId);
     }
+    progressByEpisodeMap.set(epProg.episodeId, {
+      feedUrl: epProg.feedUrl || '',
+      enclosureUrl: epProg.enclosureUrl || '',
+      durationSec: Number(epProg.durationSec || 0),
+      positionSec: Number(epProg.positionSec || 0),
+      completed: isComp,
+    });
   }
 
   const rangedPodcastEvents = allPodcastEvents.filter(
@@ -1181,6 +1199,12 @@ export async function buildReplaySummaryForUser(
   let podcastTotalMs = 0;
   let podcastPlays = 0;
   let podcastWeeklyMs = 0;
+  let podcastMonthlyMs = 0;
+  const monthStartMs = now - 30 * 24 * 60 * 60 * 1000;
+  const podcastDailyMap = new Map<
+    string,
+    { dayKey: string; listenedMs: number; plays: number }
+  >();
 
   const podcastAgg = new Map<
     string,
@@ -1207,12 +1231,22 @@ export async function buildReplaySummaryForUser(
       plays: number;
       completed: boolean;
       lastPlayedAt: number;
+      feedUrl: string;
+      enclosureUrl: string;
+      durationSec: number;
+      positionSec: number;
+      playable: boolean;
     }
   >();
 
   for (const ev of allPodcastEvents) {
-    if (Number(ev.endedAt) >= weekStartMs) {
-      podcastWeeklyMs += Math.max(0, Number(ev.listenedMs || 0));
+    const ended = Number(ev.endedAt || 0);
+    const ms = Math.max(0, Number(ev.listenedMs || 0));
+    if (ended >= weekStartMs) {
+      podcastWeeklyMs += ms;
+    }
+    if (ended >= monthStartMs) {
+      podcastMonthlyMs += ms;
     }
   }
 
@@ -1222,6 +1256,17 @@ export async function buildReplaySummaryForUser(
     const endedAt = Number(ev.endedAt || 0);
     podcastTotalMs += ms;
     podcastPlays += playInc;
+
+    if (ev.dayKey) {
+      const dEntry = podcastDailyMap.get(ev.dayKey) || {
+        dayKey: ev.dayKey,
+        listenedMs: 0,
+        plays: 0,
+      };
+      dEntry.listenedMs += ms;
+      dEntry.plays += playInc;
+      podcastDailyMap.set(ev.dayKey, dEntry);
+    }
 
     const pEntry = podcastAgg.get(ev.podcastId) || {
       podcastId: ev.podcastId,
@@ -1239,6 +1284,7 @@ export async function buildReplaySummaryForUser(
     if (!pEntry.publisher && ev.publisher) pEntry.publisher = ev.publisher;
     podcastAgg.set(ev.podcastId, pEntry);
 
+    const epProgInfo = progressByEpisodeMap.get(ev.episodeId);
     const eEntry = episodeAgg.get(ev.episodeId) || {
       episodeId: ev.episodeId,
       podcastId: ev.podcastId,
@@ -1249,6 +1295,13 @@ export async function buildReplaySummaryForUser(
       plays: 0,
       completed: completedEpisodeSet.has(ev.episodeId),
       lastPlayedAt: 0,
+      feedUrl: epProgInfo?.feedUrl || '',
+      enclosureUrl: epProgInfo?.enclosureUrl || '',
+      durationSec:
+        epProgInfo?.durationSec ||
+        Math.round(Number(ev.episodeDurationMs || 0) / 1000),
+      positionSec: epProgInfo?.positionSec || 0,
+      playable: Boolean(epProgInfo?.enclosureUrl),
     };
     eEntry.listenedMs += ms;
     eEntry.plays += playInc;
@@ -1258,6 +1311,10 @@ export async function buildReplaySummaryForUser(
     }
     episodeAgg.set(ev.episodeId, eEntry);
   }
+
+  const podcastDailySeries = Array.from(podcastDailyMap.values())
+    .sort((a, b) => a.dayKey.localeCompare(b.dayKey))
+    .slice(-30);
 
   const topPodcasts = Array.from(podcastAgg.values())
     .sort((a, b) => b.listenedMs - a.listenedMs || b.plays - a.plays)
@@ -1353,9 +1410,11 @@ export async function buildReplaySummaryForUser(
     podcastStats: {
       totalListenedMs: podcastTotalMs,
       weeklyListenedMs: podcastWeeklyMs,
+      monthlyListenedMs: podcastMonthlyMs,
       totalPlays: podcastPlays,
       completedEpisodes: completedEpisodeSet.size,
       uniquePodcasts: podcastAgg.size,
+      dailySeries: podcastDailySeries,
       topPodcasts,
       topEpisodes,
     },

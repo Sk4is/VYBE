@@ -1,7 +1,5 @@
 import {
   AlertTriangle,
-  Bookmark,
-  BookmarkCheck,
   Clock,
   Disc3,
   Heart,
@@ -9,7 +7,6 @@ import {
   Loader2,
   Pause,
   Play,
-  Radio,
   Search as SearchIcon,
   Sparkles,
   UserCheck,
@@ -26,14 +23,12 @@ import {
   saveRecentSearch,
   SEARCH_DEBOUNCE_MS,
 } from '../../services/musicSearchService';
-import { searchPodcastsApi } from '../../services/podcastProvider';
 import {
   searchSpotifyCatalog,
   SpotifyServiceError,
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import {
-  PodcastSearchResponse,
   SpotifyAlbumSummary,
   SpotifySearchFilter,
   SpotifySearchResponse,
@@ -57,18 +52,10 @@ export function SearchView() {
     togglePlay,
     isFavoriteTrack,
     toggleFavoriteTrack,
-    isPodcastFollowed,
-    followPodcastShow,
-    unfollowPodcastShow,
-    isEpisodeSaved,
-    savePodcastEpisodeAction,
-    unsavePodcastEpisodeAction,
-    getEpisodeProgress,
-    playPodcastEpisode,
     navigateTo,
     settings,
   } = useVybe();
-  const { t, language } = useTranslation();
+  const { t } = useTranslation();
 
   const [filter, setFilter] = useState<SpotifySearchFilter>('all');
   const [loading, setLoading] = useState(false);
@@ -80,8 +67,6 @@ export function SearchView() {
     needsReconnect: boolean;
   } | null>(null);
   const [results, setResults] = useState<SpotifySearchResponse | null>(null);
-  const [podcastResults, setPodcastResults] =
-    useState<PodcastSearchResponse | null>(null);
   const [recentSearches, setRecentSearches] = useState<string[]>(() =>
     getRecentSearches()
   );
@@ -100,8 +85,6 @@ export function SearchView() {
     { id: 'songs', label: t('search.filterSongs') },
     { id: 'artists', label: t('search.filterArtists') },
     { id: 'albums', label: t('search.filterAlbums') },
-    { id: 'podcasts', label: t('search.tabPodcasts') },
-    { id: 'episodes', label: t('search.tabEpisodes') },
     { id: 'playlists', label: t('search.filterPlaylists') },
   ];
 
@@ -180,26 +163,11 @@ export function SearchView() {
   }, [searchFocused]);
 
   useEffect(() => {
-    if (!q) {
+    if (!q || !spAuthenticated) {
       latestSearchIdRef.current += 1;
       setLoading(false);
       setError(null);
       setResults(null);
-      setPodcastResults(null);
-      return;
-    }
-
-    const wantsPodcasts =
-      filter === 'all' || filter === 'podcasts' || filter === 'episodes';
-    const wantsSpotify =
-      spAuthenticated && filter !== 'podcasts' && filter !== 'episodes';
-
-    if (!wantsPodcasts && !wantsSpotify) {
-      latestSearchIdRef.current += 1;
-      setLoading(false);
-      setError(null);
-      setResults(null);
-      setPodcastResults(null);
       return;
     }
 
@@ -210,26 +178,7 @@ export function SearchView() {
       setLoading(true);
       setError(null);
       try {
-        const spotifyPromise = wantsSpotify
-          ? searchSpotifyCatalog(q, filter, 0, controller.signal)
-          : Promise.resolve(null);
-        const podcastPromise = wantsPodcasts
-          ? searchPodcastsApi(q, {
-              type:
-                filter === 'podcasts'
-                  ? 'shows'
-                  : filter === 'episodes'
-                    ? 'episodes'
-                    : 'all',
-              limit: filter === 'all' ? 12 : 20,
-              signal: controller.signal,
-            })
-          : Promise.resolve(null);
-
-        const [spSettled, podSettled] = await Promise.allSettled([
-          spotifyPromise,
-          podcastPromise,
-        ]);
+        const res = await searchSpotifyCatalog(q, filter, 0, controller.signal);
 
         if (
           controller.signal.aborted ||
@@ -238,62 +187,45 @@ export function SearchView() {
           return;
         }
 
-        let foundAny = false;
-
-        if (spSettled.status === 'fulfilled' && spSettled.value) {
-          const res = spSettled.value;
-          if (res.tracks.length > 0) {
-            registerTracks(res.tracks);
-          }
-          setResults(res);
-          if (
-            res.tracks.length > 0 ||
-            res.artists.length > 0 ||
-            res.albums.length > 0 ||
-            res.playlists.length > 0
-          ) {
-            foundAny = true;
-          }
-        } else {
-          setResults(null);
-          if (spSettled.status === 'rejected') {
-            const err = spSettled.reason;
-            if (err instanceof SpotifyServiceError) {
-              if (err.code === 'SPOTIFY_UNAUTHENTICATED') {
-                void refreshSpotifyStatus();
-              }
-              setError({
-                code: err.code,
-                message: err.message,
-                needsReconnect:
-                  err.needsScopeReconnect ||
-                  err.code === 'SPOTIFY_UNAUTHENTICATED',
-              });
-            } else if (!wantsPodcasts) {
-              setError({
-                code: 'SPOTIFY_ERROR',
-                message:
-                  err instanceof Error ? err.message : t('search.noticeTitle'),
-                needsReconnect: false,
-              });
-            }
-          }
+        if (res.tracks.length > 0) {
+          registerTracks(res.tracks);
         }
+        setResults(res);
 
-        if (podSettled.status === 'fulfilled' && podSettled.value) {
-          setPodcastResults(podSettled.value);
-          if (
-            podSettled.value.shows.length > 0 ||
-            podSettled.value.episodes.length > 0
-          ) {
-            foundAny = true;
-          }
-        } else {
-          setPodcastResults(null);
-        }
-
-        if (foundAny) {
+        if (
+          res.tracks.length > 0 ||
+          res.artists.length > 0 ||
+          res.albums.length > 0 ||
+          res.playlists.length > 0
+        ) {
           setRecentSearches(saveRecentSearch(q));
+        }
+      } catch (err) {
+        if (
+          controller.signal.aborted ||
+          latestSearchIdRef.current !== searchId
+        ) {
+          return;
+        }
+        setResults(null);
+        if (err instanceof SpotifyServiceError) {
+          if (err.code === 'SPOTIFY_UNAUTHENTICATED') {
+            void refreshSpotifyStatus();
+          }
+          setError({
+            code: err.code,
+            message: err.message,
+            needsReconnect:
+              err.needsScopeReconnect ||
+              err.code === 'SPOTIFY_UNAUTHENTICATED',
+          });
+        } else {
+          setError({
+            code: 'SPOTIFY_ERROR',
+            message:
+              err instanceof Error ? err.message : t('search.noticeTitle'),
+            needsReconnect: false,
+          });
         }
       } finally {
         if (
@@ -390,23 +322,14 @@ export function SearchView() {
   const showPlaylistsSection =
     (filter === 'all' || filter === 'playlists') &&
     (results?.playlists.length ?? 0) > 0;
-  const showPodcastsSection =
-    (filter === 'all' || filter === 'podcasts') &&
-    (podcastResults?.shows.length ?? 0) > 0;
-  const showEpisodesSection =
-    (filter === 'all' || filter === 'episodes') &&
-    (podcastResults?.episodes.length ?? 0) > 0;
 
   const hasAnyResults = Boolean(
-    (results &&
+    results &&
       (results.topResult ||
         results.tracks.length > 0 ||
         results.artists.length > 0 ||
         results.albums.length > 0 ||
-        results.playlists.length > 0)) ||
-      (podcastResults &&
-        (podcastResults.shows.length > 0 ||
-          podcastResults.episodes.length > 0))
+        results.playlists.length > 0)
   );
 
   const renderTopResult = () => {
@@ -765,48 +688,40 @@ export function SearchView() {
           </div>
         </div>
 
-        {/* Non-Blocking Spotify Connect Notice (Podcast search remains available) */}
-        {!spAuthenticated &&
-          (!q ||
-            filter === 'songs' ||
-            filter === 'artists' ||
-            filter === 'albums' ||
-            filter === 'playlists') && (
-            <div className="vybe-glass-floating rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/12">
-              <div className="flex items-start gap-3.5 min-w-0">
-                <div className="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
-                  <Sparkles className="w-5 h-5 text-emerald-300" />
-                </div>
-                <div className="space-y-1 min-w-0">
-                  <h2 className="font-display text-base sm:text-lg font-semibold text-white">
-                    {t('search.connectTitle')}
-                  </h2>
-                  <p className="text-xs text-zinc-300 leading-relaxed">
-                    {t('search.spotifyMusicPrompt')}{' '}
-                    <span className="text-zinc-400">
-                      {t('search.podcastBannerNote')}
-                    </span>
-                  </p>
-                </div>
+        {/* Spotify Connect Notice */}
+        {!spAuthenticated && (
+          <div className="vybe-glass-floating rounded-3xl p-5 sm:p-6 flex flex-col sm:flex-row sm:items-center justify-between gap-4 border border-white/12">
+            <div className="flex items-start gap-3.5 min-w-0">
+              <div className="w-11 h-11 rounded-2xl shrink-0 flex items-center justify-center bg-emerald-500/15 border border-emerald-400/25">
+                <Sparkles className="w-5 h-5 text-emerald-300" />
               </div>
-              {spotifyStatus && !spotifyStatus.configured ? (
-                <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-400/25 rounded-xl px-3.5 py-2 shrink-0">
-                  {t('search.serverConfigRequired')}
+              <div className="space-y-1 min-w-0">
+                <h2 className="font-display text-base sm:text-lg font-semibold text-white">
+                  {t('search.connectTitle')}
+                </h2>
+                <p className="text-xs text-zinc-300 leading-relaxed">
+                  {t('search.spotifyMusicPrompt')}
                 </p>
-              ) : (
-                <button
-                  type="button"
-                  onClick={() => void handleConnectSpotify()}
-                  disabled={connecting}
-                  className="px-5 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors disabled:opacity-60 shrink-0"
-                >
-                  {connecting
-                    ? t('settings.spotifyOpening')
-                    : t('nav.connectSpotify')}
-                </button>
-              )}
+              </div>
             </div>
-          )}
+            {spotifyStatus && !spotifyStatus.configured ? (
+              <p className="text-xs text-amber-200/90 bg-amber-500/10 border border-amber-400/25 rounded-xl px-3.5 py-2 shrink-0">
+                {t('search.serverConfigRequired')}
+              </p>
+            ) : (
+              <button
+                type="button"
+                onClick={() => void handleConnectSpotify()}
+                disabled={connecting}
+                className="px-5 py-2.5 rounded-full bg-emerald-500 hover:bg-emerald-400 text-zinc-950 text-xs font-semibold transition-colors disabled:opacity-60 shrink-0"
+              >
+                {connecting
+                  ? t('settings.spotifyOpening')
+                  : t('nav.connectSpotify')}
+              </button>
+            )}
+          </div>
+        )}
 
         <>
             {/* Error Banner */}
@@ -976,7 +891,7 @@ export function SearchView() {
             )}
 
             {/* Loading Skeleton */}
-            {q && loading && !results && !podcastResults && (
+            {q && loading && !results && (
               <div className="space-y-6">
                 <div className="grid grid-cols-1 lg:grid-cols-12 gap-5">
                   <div className="lg:col-span-5 h-48 rounded-2xl vybe-glass-subtle animate-pulse" />
@@ -992,8 +907,8 @@ export function SearchView() {
               </div>
             )}
 
-            {/* Live Search Results (Spotify + Podcasts) */}
-            {q && (results || podcastResults) && (
+            {/* Live Search Results (Spotify Music Only) */}
+            {q && results && (
               <div className="space-y-8">
                 {/* Top Result + Songs Split in 'All' Mode */}
                 {filter === 'all' &&
@@ -1375,261 +1290,6 @@ export function SearchView() {
                   </section>
                 )}
 
-                {/* Podcasts */}
-                {showPodcastsSection && podcastResults && (
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="font-display text-lg font-semibold text-white flex items-center gap-2">
-                        <Radio className="w-4 h-4 vybe-adaptive-text" />
-                        <span>{t('search.tabPodcasts')}</span>
-                      </h2>
-                      {filter === 'all' && podcastResults.shows.length > 4 && (
-                        <button
-                          type="button"
-                          onClick={() => setFilter('podcasts')}
-                          className="text-xs text-zinc-400 hover:text-white transition-colors"
-                        >
-                          {t('search.tabPodcasts')}
-                        </button>
-                      )}
-                    </div>
-                    <div className="grid grid-cols-2 sm:grid-cols-3 md:grid-cols-4 lg:grid-cols-6 gap-3.5">
-                      {(filter === 'all'
-                        ? podcastResults.shows.slice(0, 6)
-                        : podcastResults.shows
-                      ).map((show) => {
-                        const followed = isPodcastFollowed(show.id);
-                        return (
-                          <div
-                            key={show.id}
-                            onClick={() =>
-                              navigateTo('podcast', {
-                                podcastId: show.id,
-                                podcastFeedUrl: show.feedUrl,
-                              })
-                            }
-                            className="group text-left vybe-glass-subtle hover:bg-white/[0.11] rounded-2xl p-3 cursor-pointer transition-all flex flex-col justify-between gap-2 border border-white/10"
-                          >
-                            <div>
-                              <div className="aspect-square rounded-xl overflow-hidden mb-2.5 bg-zinc-900 flex items-center justify-center">
-                                {show.artwork ? (
-                                  <ArtworkImage
-                                    src={show.artwork}
-                                    alt={show.title}
-                                    className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
-                                  />
-                                ) : (
-                                  <Radio className="w-7 h-7 text-zinc-500" />
-                                )}
-                              </div>
-                              <p className="text-xs font-semibold text-white truncate">
-                                {show.title}
-                              </p>
-                              <p className="text-[11px] text-zinc-400 truncate mt-0.5">
-                                {show.publisher}
-                                {show.categories[0]
-                                  ? ` · ${show.categories[0]}`
-                                  : ''}
-                              </p>
-                            </div>
-                            <button
-                              type="button"
-                              onClick={(e) => {
-                                e.stopPropagation();
-                                if (followed) {
-                                  void unfollowPodcastShow(show.id);
-                                } else {
-                                  void followPodcastShow(show);
-                                }
-                              }}
-                              className={`w-full min-h-[32px] rounded-xl text-[11px] font-medium transition-colors ${
-                                followed
-                                  ? 'vybe-adaptive-subtle border'
-                                  : 'bg-white/[0.08] hover:bg-white/15 text-zinc-200'
-                              }`}
-                            >
-                              {followed
-                                ? t('podcast.following')
-                                : t('podcast.follow')}
-                            </button>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
-                {/* Podcast Episodes */}
-                {showEpisodesSection && podcastResults && (
-                  <section className="space-y-3">
-                    <div className="flex items-center justify-between gap-2">
-                      <h2 className="font-display text-lg font-semibold text-white">
-                        {t('search.tabEpisodes')}
-                      </h2>
-                      {filter === 'all' &&
-                        podcastResults.episodes.length > 4 && (
-                          <button
-                            type="button"
-                            onClick={() => setFilter('episodes')}
-                            className="text-xs text-zinc-400 hover:text-white transition-colors"
-                          >
-                            {t('search.tabEpisodes')}
-                          </button>
-                        )}
-                    </div>
-                    <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/[0.06] overflow-hidden">
-                      {(filter === 'all'
-                        ? podcastResults.episodes.slice(0, 6)
-                        : podcastResults.episodes
-                      ).map((ep) => {
-                        const isActive = currentTrack?.id === ep.id;
-                        const saved = isEpisodeSaved(ep.id);
-                        const prog = getEpisodeProgress(ep.id);
-                        const playable = ep.playable && Boolean(ep.enclosureUrl);
-                        const dateStr = ep.publishedAt
-                          ? new Intl.DateTimeFormat(
-                              language === 'es' ? 'es-ES' : 'en-US',
-                              { month: 'short', day: 'numeric' }
-                            ).format(new Date(ep.publishedAt))
-                          : '';
-                        return (
-                          <div
-                            key={ep.id}
-                            onClick={() => {
-                              if (!playable) return;
-                              if (isActive) togglePlay();
-                              else
-                                void playPodcastEpisode(
-                                  ep,
-                                  podcastResults.episodes,
-                                  true
-                                );
-                            }}
-                            className={`group flex items-center justify-between gap-3 px-3.5 py-2.5 transition-colors ${
-                              playable
-                                ? 'cursor-pointer'
-                                : 'opacity-60 cursor-not-allowed'
-                            } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0 flex-1">
-                              <div className="relative w-12 h-12 rounded-xl overflow-hidden shrink-0 bg-zinc-900 flex items-center justify-center">
-                                {ep.artwork ? (
-                                  <ArtworkImage
-                                    src={ep.artwork}
-                                    alt={ep.title}
-                                    className="w-full h-full object-cover"
-                                  />
-                                ) : (
-                                  <Radio className="w-5 h-5 text-zinc-400" />
-                                )}
-                                {playable && (
-                                  <div
-                                    className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
-                                      isActive
-                                        ? 'opacity-100'
-                                        : 'opacity-0 group-hover:opacity-100'
-                                    }`}
-                                  >
-                                    {isActive && isPlaying ? (
-                                      <Pause className="w-4 h-4 text-white fill-white" />
-                                    ) : (
-                                      <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-                              <div className="min-w-0 flex-1 space-y-0.5">
-                                <div className="flex items-center gap-2">
-                                  <p className="text-sm font-medium text-white truncate">
-                                    {ep.title}
-                                  </p>
-                                  {!playable && (
-                                    <span className="px-1.5 py-0.5 rounded bg-amber-500/15 border border-amber-400/25 text-[10px] text-amber-200 shrink-0">
-                                      {t('podcast.unavailableBadge')}
-                                    </span>
-                                  )}
-                                </div>
-                                <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
-                                  <button
-                                    type="button"
-                                    onClick={(e) => {
-                                      e.stopPropagation();
-                                      navigateTo('podcast', {
-                                        podcastId: ep.podcastId,
-                                        podcastFeedUrl: ep.feedUrl,
-                                      });
-                                    }}
-                                    className="hover:text-white truncate max-w-[200px] text-left"
-                                  >
-                                    {ep.podcastTitle}
-                                  </button>
-                                  {dateStr && (
-                                    <>
-                                      <span>·</span>
-                                      <span>{dateStr}</span>
-                                    </>
-                                  )}
-                                  {ep.durationSec > 0 && (
-                                    <>
-                                      <span>·</span>
-                                      <span className="font-mono-tabular">
-                                        {formatTime(ep.durationSec)}
-                                      </span>
-                                    </>
-                                  )}
-                                  {prog &&
-                                    (prog.completed ? (
-                                      <>
-                                        <span>·</span>
-                                        <span className="text-emerald-300">
-                                          {t('podcast.completed')}
-                                        </span>
-                                      </>
-                                    ) : prog.completionPct > 0 ? (
-                                      <>
-                                        <span>·</span>
-                                        <span>
-                                          {t('podcast.percentPlayed', {
-                                            pct: prog.completionPct,
-                                          })}
-                                        </span>
-                                      </>
-                                    ) : null)}
-                                </div>
-                              </div>
-                            </div>
-                            <div
-                              className="flex items-center gap-1 shrink-0"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  saved
-                                    ? void unsavePodcastEpisodeAction(ep.id)
-                                    : void savePodcastEpisodeAction(ep)
-                                }
-                                aria-label={
-                                  saved
-                                    ? t('podcast.savedEpisode')
-                                    : t('podcast.saveEpisode')
-                                }
-                                className="min-w-[38px] min-h-[38px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
-                              >
-                                {saved ? (
-                                  <BookmarkCheck className="w-4 h-4 vybe-adaptive-text" />
-                                ) : (
-                                  <Bookmark className="w-4 h-4" />
-                                )}
-                              </button>
-                            </div>
-                          </div>
-                        );
-                      })}
-                    </div>
-                  </section>
-                )}
-
                 {/* Empty Results */}
                 {!loading && !hasAnyResults && (
                   <div className="vybe-glass-subtle rounded-3xl py-16 px-6 text-center text-zinc-400 space-y-2">
@@ -1646,9 +1306,7 @@ export function SearchView() {
                 {/* Pagination */}
                 {results &&
                   results.hasMore &&
-                  results.nextOffset !== null &&
-                  filter !== 'podcasts' &&
-                  filter !== 'episodes' && (
+                  results.nextOffset !== null && (
                     <div className="flex justify-center pt-2">
                       <button
                         type="button"

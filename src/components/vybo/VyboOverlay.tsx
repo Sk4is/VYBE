@@ -8,7 +8,9 @@ import {
   Disc3,
   ExternalLink,
   Mic,
+  MicOff,
   Play,
+  Radio,
   RefreshCw,
   Square,
   User,
@@ -41,8 +43,10 @@ interface VyboOverlayProps {
   onPromptTypingComplete?: (completedText: string) => void;
   inputValue: string;
   onInputChange: (val: string) => void;
+  onInputFocusChange: (focused: boolean) => void;
   onSubmitText: (overrideText?: string) => void;
   isListening: boolean;
+  hearingSpeech: boolean;
   micSupported: boolean;
   onToggleListening: () => void;
   micLevel: number;
@@ -50,6 +54,16 @@ interface VyboOverlayProps {
   speakingPulse: number;
   autoSpeakEnabled: boolean;
   onToggleAutoSpeak: () => void;
+  handsFreeEnabled: boolean;
+  handsFreeConsentGranted: boolean;
+  micMuted: boolean;
+  isInputFocused: boolean;
+  isTabHidden: boolean;
+  consentPromptOpen: boolean;
+  onToggleHandsFree: () => void;
+  onToggleMicMute: () => void;
+  onAcceptConsent: () => void;
+  onDeclineConsent: () => void;
   pendingClarification: VyboPendingClarification | null;
   onSelectClarification: (opt: VyboClarificationOption, index: number) => void;
   resultCards: VyboResultCard[];
@@ -89,8 +103,10 @@ export function VyboOverlay({
   onPromptTypingComplete,
   inputValue,
   onInputChange,
+  onInputFocusChange,
   onSubmitText,
   isListening,
+  hearingSpeech,
   micSupported,
   onToggleListening,
   micLevel,
@@ -98,6 +114,16 @@ export function VyboOverlay({
   speakingPulse,
   autoSpeakEnabled,
   onToggleAutoSpeak,
+  handsFreeEnabled,
+  handsFreeConsentGranted,
+  micMuted,
+  isInputFocused,
+  isTabHidden,
+  consentPromptOpen,
+  onToggleHandsFree,
+  onToggleMicMute,
+  onAcceptConsent,
+  onDeclineConsent,
   pendingClarification,
   onSelectClarification,
   resultCards,
@@ -445,13 +471,60 @@ export function VyboOverlay({
         </button>
       </motion.div>
 
-      {/* Top-Right Minimal Controls (TTS Toggle & Close) */}
+      {/* Top-Right Controls (Hands-Free Toggle, Persistent Mic Mute, TTS Toggle & Close) */}
       <motion.div
         initial={false}
         animate={{ opacity: controlsVisible ? 1 : 0, y: controlsVisible ? 0 : -8 }}
         transition={{ duration: reducedMotion ? 0.01 : 0.22 }}
-        className="absolute top-[max(0.85rem,env(safe-area-inset-top,0px))] right-4 sm:right-6 z-20 flex items-center gap-2"
+        className="absolute top-[max(0.85rem,env(safe-area-inset-top,0px))] right-4 sm:right-6 z-20 flex items-center gap-1.5 sm:gap-2"
       >
+        {micSupported && !tutorialActive && (
+          <>
+            <button
+              type="button"
+              onClick={onToggleHandsFree}
+              aria-pressed={handsFreeEnabled && handsFreeConsentGranted}
+              aria-label={t('vybo.handsFreeToggleAria')}
+              data-testid="vybo-handsfree-toggle"
+              className={`min-w-[44px] min-h-[44px] px-3 rounded-2xl vybe-glass-subtle border flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                handsFreeEnabled && handsFreeConsentGranted
+                  ? 'border-cyan-300/50 bg-cyan-400/15 text-cyan-100'
+                  : 'border-white/15 text-zinc-200 hover:text-white hover:bg-white/12'
+              }`}
+            >
+              <Radio className="w-4 h-4 shrink-0" />
+              <span className="hidden sm:inline">
+                {handsFreeEnabled && handsFreeConsentGranted
+                  ? t('vybo.handsFreeOnShort')
+                  : t('vybo.handsFreeOffShort')}
+              </span>
+            </button>
+
+            <button
+              type="button"
+              onClick={onToggleMicMute}
+              aria-pressed={micMuted}
+              aria-label={micMuted ? t('vybo.micUnmuteAria') : t('vybo.micMuteAria')}
+              title={micMuted ? t('vybo.micUnmuteAria') : t('vybo.micMuteAria')}
+              data-testid="vybo-mic-mute-btn"
+              className={`min-w-[44px] min-h-[44px] px-2.5 sm:px-3 rounded-2xl vybe-glass-subtle border flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors ${
+                micMuted
+                  ? 'border-amber-300/50 bg-amber-500/15 text-amber-100'
+                  : 'border-white/15 text-zinc-200 hover:text-white hover:bg-white/12'
+              }`}
+            >
+              {micMuted ? (
+                <MicOff className="w-4 h-4 text-amber-300 shrink-0" />
+              ) : (
+                <Mic className="w-4 h-4 shrink-0" />
+              )}
+              {micMuted && (
+                <span className="hidden sm:inline">{t('vybo.micMutedLabel')}</span>
+              )}
+            </button>
+          </>
+        )}
+
         <button
           type="button"
           onClick={onToggleAutoSpeak}
@@ -462,12 +535,12 @@ export function VyboOverlay({
           title={
             autoSpeakEnabled ? t('vybo.voiceRepliesOn') : t('vybo.voiceRepliesOff')
           }
-          className="min-w-[44px] min-h-[44px] px-3 rounded-2xl vybe-glass-subtle border border-white/15 text-zinc-200 hover:text-white hover:bg-white/12 flex items-center justify-center gap-1.5 text-xs font-medium transition-colors"
+          className="min-w-[44px] min-h-[44px] px-3 rounded-2xl vybe-glass-subtle border border-white/15 text-zinc-200 hover:text-white hover:bg-white/12 flex items-center justify-center gap-1.5 text-xs font-medium whitespace-nowrap shrink-0 transition-colors"
         >
           {autoSpeakEnabled ? (
-            <Volume2 className="w-4 h-4 vybe-adaptive-text" />
+            <Volume2 className="w-4 h-4 vybe-adaptive-text shrink-0" />
           ) : (
-            <VolumeX className="w-4 h-4 text-zinc-400" />
+            <VolumeX className="w-4 h-4 text-zinc-400 shrink-0" />
           )}
           <span className="hidden sm:inline">
             {autoSpeakEnabled ? t('vybo.voiceOnShort') : t('vybo.voiceOffShort')}
@@ -479,7 +552,7 @@ export function VyboOverlay({
           onClick={onRequestClose}
           aria-label={t('common.close')}
           data-testid="vybo-close-btn"
-          className="min-w-[44px] min-h-[44px] rounded-2xl vybe-glass-subtle border border-white/15 text-zinc-200 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors"
+          className="min-w-[44px] min-h-[44px] rounded-2xl vybe-glass-subtle border border-white/15 text-zinc-200 hover:text-white hover:bg-white/15 flex items-center justify-center shrink-0 transition-colors"
         >
           <X className="w-4.5 h-4.5" />
         </button>
@@ -628,6 +701,8 @@ export function VyboOverlay({
               onChange={(e) => {
                 if (!tutorialActive) onInputChange(e.target.value);
               }}
+              onFocus={() => onInputFocusChange(true)}
+              onBlur={() => onInputFocusChange(false)}
               readOnly={tutorialActive}
               placeholder={
                 isListening
@@ -804,9 +879,78 @@ export function VyboOverlay({
             </div>
           )}
 
+          {/* Subtle Hands-Free / Mute Live Status Line (unboxed text, zero pills) */}
+          {!tutorialActive && !consentPromptOpen && (micMuted || (handsFreeEnabled && handsFreeConsentGranted)) && (
+            <p
+              data-testid="vybo-voice-status-line"
+              className={`mt-1 text-center text-[11px] font-medium px-2 truncate max-w-full ${
+                micMuted
+                  ? 'text-amber-200/90'
+                  : hearingSpeech
+                    ? 'text-cyan-200'
+                    : isSpeaking
+                      ? 'text-emerald-200/85'
+                      : 'text-zinc-400'
+              }`}
+            >
+              {micMuted
+                ? t('vybo.micMutedBanner')
+                : isTabHidden
+                  ? t('vybo.handsFreeTabHidden')
+                  : isInputFocused
+                    ? t('vybo.handsFreeTypingPaused')
+                    : expression === 'processing'
+                      ? t('vybo.handsFreeProcessing')
+                      : isSpeaking
+                        ? t('vybo.handsFreeResponding')
+                        : hearingSpeech
+                          ? t('vybo.handsFreeHearingSpeech')
+                          : t('vybo.handsFreeWaitingSpeech')}
+            </p>
+          )}
+
+          {/* Explicit Hands-Free Microphone Consent Prompt */}
+          <AnimatePresence>
+            {!tutorialActive && consentPromptOpen && (
+              <motion.div
+                initial={reducedMotion ? false : { opacity: 0, y: 6 }}
+                animate={{ opacity: 1, y: 0 }}
+                exit={reducedMotion ? { opacity: 0 } : { opacity: 0, y: 4 }}
+                data-testid="vybo-consent-prompt"
+                className="w-full mt-1.5 rounded-2xl vybe-glass-strong border border-cyan-300/35 p-3 shadow-2xl space-y-2 text-left"
+              >
+                <p className="text-xs font-semibold text-white">
+                  {t('vybo.consentTitle')}
+                </p>
+                <p className="text-[11px] text-zinc-300 leading-snug">
+                  {t('vybo.consentBody')}
+                </p>
+                <div className="flex flex-wrap items-center justify-end gap-2 pt-0.5">
+                  <button
+                    type="button"
+                    onClick={onDeclineConsent}
+                    data-testid="vybo-consent-decline"
+                    className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.14] text-xs font-medium text-zinc-200 whitespace-nowrap shrink-0 transition-colors"
+                  >
+                    {t('vybo.consentManualOnly')}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={onAcceptConsent}
+                    data-testid="vybo-consent-accept"
+                    className="min-h-[38px] px-3.5 py-1.5 rounded-xl vybe-adaptive-accent text-xs font-semibold whitespace-nowrap shrink-0 transition-transform active:scale-95"
+                  >
+                    {t('vybo.consentEnable')}
+                  </button>
+                </div>
+              </motion.div>
+            )}
+          </AnimatePresence>
+
           {/* Interactive Clarification Choices (docked cleanly in Region D so head/input never shift) */}
           <AnimatePresence>
             {!tutorialActive &&
+              !consentPromptOpen &&
               pendingClarification &&
               pendingClarification.options.length > 0 && (
                 <motion.div
@@ -876,6 +1020,7 @@ export function VyboOverlay({
           {/* Interactive Replay / Favorites / Room Result Cards */}
           <AnimatePresence>
             {!tutorialActive &&
+              !consentPromptOpen &&
               (!pendingClarification || pendingClarification.options.length === 0) &&
               resultCards.length > 0 && (
                 <motion.div
@@ -933,10 +1078,14 @@ export function VyboOverlay({
                           type="button"
                           onClick={() => onPlayResultCard(card)}
                           data-testid={`vybo-result-play-${card.id}`}
-                          aria-label={card.kind === 'artist' ? card.title : `Play ${card.title}`}
+                          aria-label={
+                            card.kind === 'artist' || card.kind === 'podcast'
+                              ? card.title
+                              : `Play ${card.title}`
+                          }
                           className="min-w-[40px] min-h-[40px] rounded-xl vybe-adaptive-accent flex items-center justify-center shrink-0 transition-transform active:scale-95"
                         >
-                          {card.kind === 'artist' ? (
+                          {card.kind === 'artist' || card.kind === 'podcast' ? (
                             <ExternalLink className="w-4 h-4" />
                           ) : (
                             <Play className="w-4 h-4 fill-current ml-0.5" />

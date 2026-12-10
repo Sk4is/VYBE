@@ -28,6 +28,11 @@ import {
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-vybo-e2e-'));
 process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-test.db');
+delete process.env.DATABASE_URL;
+delete process.env.SQL_HOST;
+delete process.env.SQL_DB_NAME;
+delete process.env.SQL_USER;
+delete process.env.SQL_PASSWORD;
 delete process.env.K_SERVICE;
 if (process.env.NODE_ENV === 'production') {
   process.env.NODE_ENV = 'test';
@@ -587,7 +592,7 @@ async function run() {
       },
     };
 
-    // Play local match -> success + autoClose
+    // Play local match -> success + persistent open (autoClose: false)
     const playOk = await executeVyboIntent(
       {
         action: 'play_music',
@@ -599,7 +604,7 @@ async function run() {
     );
     assert.equal(playOk.ok, true);
     assert.equal(playOk.expression, 'success');
-    assert.equal(playOk.autoClose, true);
+    assert.equal(playOk.autoClose, false);
     assert(calls.includes(`playTrackList:${localTrack.id}`));
 
     // Not found -> worried + autoClose MUST be false
@@ -643,7 +648,7 @@ async function run() {
     assert.equal(roomMissing.expression, 'worried');
     assert.equal(roomMissing.autoClose, false);
 
-    // Playlist create + add current -> success + autoClose true
+    // Playlist create + add current -> success + persistent open (autoClose false)
     const createPlRes = await executeVyboIntent(
       {
         action: 'playlist_action',
@@ -656,7 +661,7 @@ async function run() {
     );
     assert.equal(createPlRes.ok, true);
     assert.equal(createPlRes.expression, 'success');
-    assert.equal(createPlRes.autoClose, true);
+    assert.equal(createPlRes.autoClose, false);
 
     const addPlRes = await executeVyboIntent(
       {
@@ -670,10 +675,10 @@ async function run() {
     );
     assert.equal(addPlRes.ok, true);
     assert.equal(addPlRes.expression, 'success');
-    assert.equal(addPlRes.autoClose, true);
+    assert.equal(addPlRes.autoClose, false);
     assert(calls.includes(`addTrackToPlaylist:pl-1:${localTrack.id}`));
 
-    // Replay navigation -> updates requestedReplayRange
+    // Replay navigation -> updates requestedReplayRange and keeps VYBO open
     const replayNavRes = await executeVyboIntent(
       {
         action: 'navigate',
@@ -686,7 +691,7 @@ async function run() {
     );
     assert.equal(replayNavRes.ok, true);
     assert.equal(replayNavRes.expression, 'success');
-    assert.equal(replayNavRes.autoClose, true);
+    assert.equal(replayNavRes.autoClose, false);
     assert(calls.includes('replayRange:7d'));
     assert(calls.includes('navigateTo:replay'));
 
@@ -730,12 +735,12 @@ async function run() {
     // 7c. Verify Overhaul Executor scenarios: Favorites tab, Playlists tab, Repeat confirmation, Same-artist different track
     const openFavExec = await executeVyboIntent(navFavorites!, ctx);
     assert.equal(openFavExec.ok, true);
-    assert.equal(openFavExec.autoClose, true);
+    assert.equal(openFavExec.autoClose, false);
     assert(calls.includes('navigateTo:library:favorites'));
 
     const openPlExec = await executeVyboIntent(navPlaylists!, ctx);
     assert.equal(openPlExec.ok, true);
-    assert.equal(openPlExec.autoClose, true);
+    assert.equal(openPlExec.autoClose, false);
     assert(calls.includes('navigateTo:library:playlists'));
 
     const repeatConfirmExec = await executeVyboIntent(repeatAmbiguous!, ctx);
@@ -750,6 +755,7 @@ async function run() {
     const sameArtistExec = await executeVyboIntent(sameArtistOther!, ctx);
     assert.equal(sameArtistExec.ok, true);
     assert.equal(sameArtistExec.expression, 'success');
+    assert.equal(sameArtistExec.autoClose, false);
     assert(
       calls.includes('playTrackList:local-file-test-2'),
       'Expected different track by Klangwerk (not current local-file-test-1)'
@@ -757,7 +763,171 @@ async function run() {
 
     const playFavExec = await executeVyboIntent(playFavoritesCmd!, ctx);
     assert.equal(playFavExec.ok, true);
-    assert.equal(playFavExec.autoClose, true);
+    assert.equal(playFavExec.autoClose, false);
+
+    // Source invariant: VYBO never auto-closes on command completion
+    const executorSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/services/vyboActionExecutor.ts'),
+      'utf8'
+    );
+    assert.equal(
+      executorSrc.includes('autoClose: true'),
+      false,
+      'vyboActionExecutor.ts must never set autoClose: true'
+    );
+
+    // Explicit dismiss_vybo phrases -> dismiss: true, autoClose: false
+    const byeEs = tryDeterministicParse('adiós', 'es');
+    assert.equal(byeEs?.action, 'dismiss_vybo');
+    const closeEn = tryDeterministicParse('close vybo', 'en');
+    assert.equal(closeEn?.action, 'dismiss_vybo');
+    const byeExec = await executeVyboIntent(byeEs!, ctx);
+    assert.equal(byeExec.ok, true);
+    assert.equal(byeExec.dismiss, true);
+    assert.equal(byeExec.autoClose, false);
+
+    // 7d. Bilingual Podcast Voice Control: deterministic parse + executor integration
+    const speedIntent = tryDeterministicParse('Pon la velocidad a 1,5x', 'es');
+    assert.equal(speedIntent?.action, 'podcast_action');
+    assert.equal(speedIntent?.podcastAction, 'set_speed');
+    assert.equal(speedIntent?.playbackSpeed, 1.5);
+
+    const posIntent = tryDeterministicParse('¿Por qué minuto iba?', 'es');
+    assert.equal(posIntent?.action, 'podcast_action');
+    assert.equal(posIntent?.podcastAction, 'current_position');
+
+    const remIntent = tryDeterministicParse('¿Cuánto falta para que termine?', 'es');
+    assert.equal(remIntent?.action, 'podcast_action');
+    assert.equal(remIntent?.podcastAction, 'remaining_time');
+
+    const videoIntent = tryDeterministicParse('Pon el vídeo de este episodio', 'es');
+    assert.equal(videoIntent?.action, 'podcast_action');
+    assert.equal(videoIntent?.podcastAction, 'play_video');
+
+    const followingIntent = tryDeterministicParse('Enséñame los podcasts que sigo', 'es');
+    assert.equal(followingIntent?.action, 'podcast_action');
+    assert.equal(followingIntent?.podcastAction, 'open_following');
+
+    const podReplayIntent = tryDeterministicParse('Muéstrame mis estadísticas de podcasts', 'es');
+    assert.equal(podReplayIntent?.action, 'podcast_action');
+    assert.equal(podReplayIntent?.podcastAction, 'open_replay');
+
+    const saveEpIntent = tryDeterministicParse('Guarda este episodio', 'es');
+    assert.equal(saveEpIntent?.action, 'podcast_action');
+    assert.equal(saveEpIntent?.podcastAction, 'save_episode');
+
+    const followPodIntent = tryDeterministicParse('Sigue este podcast', 'es');
+    assert.equal(followPodIntent?.action, 'podcast_action');
+    assert.equal(followPodIntent?.podcastAction, 'follow');
+    assert.equal(followPodIntent?.podcastQuery, undefined);
+
+    const anotherEpIntent = tryDeterministicParse('Pon otro episodio de ese podcast', 'es');
+    assert.equal(anotherEpIntent?.action, 'podcast_action');
+    assert.equal(anotherEpIntent?.podcastAction, 'play_another');
+    assert.equal(anotherEpIntent?.podcastQuery, undefined);
+
+    const searchPodIntent = tryDeterministicParse('Busca episodios de historia', 'es');
+    assert.equal(searchPodIntent?.action, 'podcast_action');
+    assert.equal(searchPodIntent?.podcastAction, 'search');
+    assert.match(String(searchPodIntent?.podcastQuery || ''), /historia/i);
+
+    const podTrack = makeDummyTrack({
+      id: 'pod-ep-test-1',
+      sourceType: 'podcast',
+      mediaKind: 'podcast',
+      title: 'Deep History Episode 42',
+      artistName: 'History Studio',
+      albumTitle: 'History Vault',
+      duration: 1800,
+      podcastId: 'apple-999001',
+      podcastTitle: 'History Vault',
+      feedUrl: 'https://feeds.example.org/history.xml',
+      videoUrl: 'https://cdn.example.org/history-42.mp4',
+      hasVideo: true,
+    });
+    const podCalls: string[] = [];
+    const podCtx: VyboActionContext = {
+      ...ctx,
+      currentTrack: podTrack,
+      duration: 1800,
+      getPlaybackTimingSnapshot: () => ({ currentTime: 625, duration: 1800 }),
+      podcastPlaybackSpeed: 1,
+      podcastMediaMode: 'audio',
+      podcastLibrary: {
+        followed: [
+          {
+            podcastId: 'apple-999001',
+            feedUrl: 'https://feeds.example.org/history.xml',
+            title: 'History Vault',
+            publisher: 'History Studio',
+            artwork: '',
+            description: 'Weekly deep dives.',
+            categories: ['History'],
+            episodeCount: 42,
+            followedAt: Date.now() - 1000,
+          },
+        ],
+        savedEpisodes: [],
+        continueListening: [],
+        history: [],
+      },
+      setPodcastPlaybackSpeed: (sp) => podCalls.push(`podSpeed:${sp}`),
+      setPodcastMediaMode: (m) => podCalls.push(`podMedia:${m}`),
+      setRequestedPodcastSection: (s) => podCalls.push(`podSection:${s}`),
+      setRequestedReplayCategory: (c) => podCalls.push(`replayCategory:${c}`),
+      setPodcastSearchQuery: (q) => podCalls.push(`podSearch:${q}`),
+      followPodcastShow: async (show) => {
+        podCalls.push(`followShow:${show.id}`);
+        return true;
+      },
+      savePodcastEpisodeAction: async (ep) => {
+        podCalls.push(`saveEp:${ep.id}`);
+        return true;
+      },
+      conversationContext: {
+        ...ctx.conversationContext,
+        lastPodcastId: 'apple-999001',
+        lastPodcastTitle: 'History Vault',
+        lastEpisodeId: podTrack.id,
+      },
+    };
+
+    const speedExec = await executeVyboIntent(speedIntent!, podCtx);
+    assert.equal(speedExec.ok, true);
+    assert.equal(speedExec.autoClose, false);
+    assert(podCalls.includes('podSpeed:1.5'));
+
+    const posExec = await executeVyboIntent(posIntent!, podCtx);
+    assert.equal(posExec.ok, true);
+    assert.equal(posExec.autoClose, false);
+    assert(posExec.message.includes('10:25'));
+
+    const remExec = await executeVyboIntent(remIntent!, podCtx);
+    assert.equal(remExec.ok, true);
+    assert.equal(remExec.autoClose, false);
+    assert(remExec.message.includes('19:35'));
+
+    const videoExec = await executeVyboIntent(videoIntent!, podCtx);
+    assert.equal(videoExec.ok, true);
+    assert.equal(videoExec.autoClose, false);
+    assert(podCalls.includes('podMedia:video'));
+
+    const followingExec = await executeVyboIntent(followingIntent!, podCtx);
+    assert.equal(followingExec.ok, true);
+    assert(podCalls.includes('podSection:following'));
+    assert.equal(followingExec.resultCards?.[0]?.kind, 'podcast');
+
+    const podReplayExec = await executeVyboIntent(podReplayIntent!, podCtx);
+    assert.equal(podReplayExec.ok, true);
+    assert(podCalls.includes('replayCategory:podcasts'));
+
+    const saveEpExec = await executeVyboIntent(saveEpIntent!, podCtx);
+    assert.equal(saveEpExec.ok, true);
+    assert(podCalls.includes('saveEp:pod-ep-test-1'));
+
+    const followPodExec = await executeVyboIntent(followPodIntent!, podCtx);
+    assert.equal(followPodExec.ok, true);
+    assert(podCalls.includes('followShow:apple-999001'));
 
     // Playback confirmation failure -> MUST NOT report green success or autoClose!
     const failingPlaybackCtx: VyboActionContext = {
@@ -800,6 +970,10 @@ async function run() {
           vyboSfxVolume: 0.35,
           vyboTutorialCompleted: true,
           vyboMicDeviceId: 'usb-studio-mic-01',
+          vyboHandsFreeEnabled: true,
+          vyboHandsFreeConsentGranted: true,
+          vyboMicMuted: false,
+          vyboSilenceTimeoutMs: 1850,
         },
         playlists: [],
         favorites: [],
@@ -823,6 +997,10 @@ async function run() {
     assert.equal(savedUserData.settings.vyboSfxVolume, 0.35);
     assert.equal(savedUserData.settings.vyboTutorialCompleted, true);
     assert.equal(savedUserData.settings.vyboMicDeviceId, 'usb-studio-mic-01');
+    assert.equal(savedUserData.settings.vyboHandsFreeEnabled, true);
+    assert.equal(savedUserData.settings.vyboHandsFreeConsentGranted, true);
+    assert.equal(savedUserData.settings.vyboMicMuted, false);
+    assert.equal(savedUserData.settings.vyboSilenceTimeoutMs, 1850);
 
     // 9. Verify Emotional Color System, Smooth Interpolation, Gaze Bounds & Searching Kinematics
     assert.deepEqual(

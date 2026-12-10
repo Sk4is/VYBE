@@ -1,5 +1,6 @@
 import type {
   PodcastDetailData,
+  PodcastDiscoverResponse,
   PodcastEpisode,
   PodcastEpisodeProgress,
   PodcastLibraryResponse,
@@ -25,7 +26,7 @@ export function episodeToPlayableTrack(ep: PodcastEpisode): Track {
     id: ep.id,
     sourceType: 'podcast',
     mediaKind: 'podcast',
-    isPlayable: ep.playable && Boolean(ep.enclosureUrl),
+    isPlayable: ep.playable && Boolean(ep.enclosureUrl || ep.videoUrl),
     title: ep.title,
     artistId: ep.podcastId,
     artistName: ep.podcastTitle,
@@ -37,7 +38,11 @@ export function episodeToPlayableTrack(ep: PodcastEpisode): Track {
     artwork: ep.artwork || '',
     genre: ep.categories?.[0] || 'Podcast',
     sourceLabel: ep.publisher || ep.podcastTitle || 'Podcast',
-    audioUrl: ep.enclosureUrl,
+    audioUrl: ep.enclosureUrl || ep.videoUrl || '',
+    videoUrl: ep.videoUrl,
+    videoType: ep.videoType,
+    youtubeVideoId: ep.youtubeVideoId,
+    hasVideo: Boolean(ep.hasVideo || ep.videoUrl || ep.youtubeVideoId),
     lyrics: null,
     podcastId: ep.podcastId,
     podcastTitle: ep.podcastTitle,
@@ -50,17 +55,38 @@ export function episodeToPlayableTrack(ep: PodcastEpisode): Track {
 
 export async function searchPodcastsApi(
   query: string,
-  options: { type?: 'all' | 'shows' | 'episodes'; limit?: number; signal?: AbortSignal } = {}
+  options: {
+    type?: 'all' | 'shows' | 'episodes';
+    limit?: number;
+    offset?: number;
+    signal?: AbortSignal;
+  } = {}
 ): Promise<PodcastSearchResponse> {
   const url = new URL('/api/podcasts/search', window.location.origin);
   url.searchParams.set('q', query);
   if (options.type) url.searchParams.set('type', options.type);
   if (options.limit) url.searchParams.set('limit', String(options.limit));
+  if (typeof options.offset === 'number' && options.offset > 0) {
+    url.searchParams.set('offset', String(options.offset));
+  }
   const resp = await fetch(url.toString(), {
     credentials: 'include',
     signal: options.signal,
   });
   return parseJsonOrThrow<PodcastSearchResponse>(resp);
+}
+
+export async function discoverPodcastsApi(
+  options: { category?: string; limit?: number; signal?: AbortSignal } = {}
+): Promise<PodcastDiscoverResponse> {
+  const url = new URL('/api/podcasts/discover', window.location.origin);
+  if (options.category) url.searchParams.set('category', options.category);
+  if (options.limit) url.searchParams.set('limit', String(options.limit));
+  const resp = await fetch(url.toString(), {
+    credentials: 'include',
+    signal: options.signal,
+  });
+  return parseJsonOrThrow<PodcastDiscoverResponse>(resp);
 }
 
 export async function fetchPodcastDetailApi(params: {
@@ -148,7 +174,7 @@ export async function savePodcastEpisodeApi(
       title: ep.title,
       description: ep.description,
       artwork: ep.artwork,
-      enclosureUrl: ep.enclosureUrl,
+      enclosureUrl: ep.enclosureUrl || ep.videoUrl || '',
       durationSec: ep.durationSec,
       publishedAt: ep.publishedAt,
     }),
@@ -169,46 +195,67 @@ export async function unsavePodcastEpisodeApi(
   await parseJsonOrThrow(resp);
 }
 
-export async function saveEpisodeProgressApi(payload: {
-  episodeId: string;
-  podcastId: string;
-  podcastTitle: string;
-  episodeTitle: string;
-  artwork?: string;
-  enclosureUrl?: string;
-  feedUrl?: string;
-  positionSec: number;
-  durationSec: number;
-  completed?: boolean;
-}): Promise<{ ok: true; progress: PodcastEpisodeProgress }> {
+export async function clearPodcastHistoryApi(): Promise<void> {
+  const resp = await fetch('/api/podcasts/history', {
+    method: 'DELETE',
+    credentials: 'include',
+  });
+  await parseJsonOrThrow(resp);
+}
+
+export async function saveEpisodeProgressApi(
+  payload: {
+    episodeId: string;
+    podcastId: string;
+    podcastTitle: string;
+    episodeTitle: string;
+    artwork?: string;
+    enclosureUrl?: string;
+    feedUrl?: string;
+    positionSec: number;
+    durationSec: number;
+    completed?: boolean;
+    clientUpdatedAt?: number;
+    forceRestart?: boolean;
+  },
+  options: { keepalive?: boolean } = {}
+): Promise<{ ok: true; progress: PodcastEpisodeProgress }> {
   const resp = await fetch('/api/podcasts/progress', {
     method: 'POST',
     credentials: 'include',
+    keepalive: Boolean(options.keepalive),
     headers: { 'Content-Type': 'application/json' },
-    body: JSON.stringify(payload),
+    body: JSON.stringify({
+      ...payload,
+      clientUpdatedAt: payload.clientUpdatedAt ?? Date.now(),
+    }),
   });
   return parseJsonOrThrow(resp);
 }
 
-export async function postPodcastHeartbeatApi(payload: {
-  sessionNonce: string;
-  podcastId: string;
-  podcastTitle: string;
-  publisher?: string;
-  episodeId: string;
-  episodeTitle: string;
-  artwork?: string;
-  listenedMs: number;
-  episodeDurationMs?: number;
-  startedAt?: number;
-  endedAt?: number;
-  dayKey?: string;
-  hourOfDay?: number;
-  isNewPlay?: boolean;
-}): Promise<{ ok: boolean; recorded?: boolean }> {
+export async function postPodcastHeartbeatApi(
+  payload: {
+    sessionNonce: string;
+    podcastId: string;
+    podcastTitle: string;
+    publisher?: string;
+    episodeId: string;
+    episodeTitle: string;
+    artwork?: string;
+    listenedMs: number;
+    episodeDurationMs?: number;
+    startedAt?: number;
+    endedAt?: number;
+    dayKey?: string;
+    hourOfDay?: number;
+    isNewPlay?: boolean;
+  },
+  options: { keepalive?: boolean } = {}
+): Promise<{ ok: boolean; recorded?: boolean }> {
   const resp = await fetch('/api/podcasts/heartbeat', {
     method: 'POST',
     credentials: 'include',
+    keepalive: Boolean(options.keepalive),
     headers: { 'Content-Type': 'application/json' },
     body: JSON.stringify(payload),
   });

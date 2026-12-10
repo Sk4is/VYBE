@@ -9,9 +9,11 @@ import {
   Flame,
   History,
   ListPlus,
+  Music2,
   Play,
   Radio,
   RefreshCw,
+  RotateCcw,
   Search,
   Share2,
   Sparkles,
@@ -21,7 +23,12 @@ import {
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
-import { ReplayRange, ReplaySummaryResponse, Track } from '../../types/music';
+import {
+  PodcastEpisode,
+  ReplayRange,
+  ReplaySummaryResponse,
+  Track,
+} from '../../types/music';
 import { resolveReplayThemeTokens } from '../../utils/replayTheme';
 import { ArtworkImage } from '../ArtworkImage';
 import { ReplayIdentityEmblem } from '../ReplayIdentityEmblem';
@@ -118,6 +125,9 @@ export function ReplayView() {
     isPlaying,
     requestedReplayRange,
     setRequestedReplayRange,
+    requestedReplayCategory,
+    setRequestedReplayCategory,
+    playPodcastEpisode,
   } = useVybe();
   const { t, language } = useTranslation();
 
@@ -126,6 +136,15 @@ export function ReplayView() {
     [activePalette]
   );
 
+  const [replayCategory, setReplayCategory] = useState<'music' | 'podcasts'>(
+    () => requestedReplayCategory ?? 'music'
+  );
+  useEffect(() => {
+    if (requestedReplayCategory) {
+      setReplayCategory(requestedReplayCategory);
+      setRequestedReplayCategory(null);
+    }
+  }, [requestedReplayCategory, setRequestedReplayCategory]);
   const [range, setRange] = useState<ReplayRange>(() => requestedReplayRange ?? '30d');
   useEffect(() => {
     if (requestedReplayRange) {
@@ -148,6 +167,7 @@ export function ReplayView() {
     listenedMs: number;
     plays: number;
   } | null>(null);
+  const [selectedPodcastDay, setSelectedPodcastDay] = useState<string | null>(null);
 
   useEffect(() => {
     const el = statsGridRef.current;
@@ -291,14 +311,15 @@ export function ReplayView() {
     [registerTracks, addToQueue]
   );
 
-  const hasActivity = Boolean(
-    summary &&
-      (summary.totals.listenedMs > 0 ||
-        summary.totals.plays > 0 ||
-        (summary.podcastStats &&
-          (summary.podcastStats.totalListenedMs > 0 ||
-            summary.podcastStats.totalPlays > 0)))
+  const hasMusicActivity = Boolean(
+    summary && (summary.totals.listenedMs > 0 || summary.totals.plays > 0)
   );
+  const hasPodcastActivity = Boolean(
+    summary?.podcastStats &&
+      (summary.podcastStats.totalListenedMs > 0 ||
+        summary.podcastStats.totalPlays > 0)
+  );
+  const hasActivity = hasMusicActivity;
 
   const animatedListenedMs = useAnimatedNumber(
     summary?.totals.listenedMs || 0,
@@ -512,35 +533,79 @@ export function ReplayView() {
             </div>
           </div>
 
-          {/* Time Range Filter + Attribution */}
+          {/* Time Range Filter + Music / Podcasts Toggle */}
           <div className="flex flex-wrap items-center justify-between gap-3 pt-1">
-            <div className="inline-flex flex-wrap items-center p-1 rounded-2xl bg-black/35 border border-white/10 gap-1">
-              {(
-                [
-                  { id: 'today', label: t('replay.rangeToday') },
-                  { id: '7d', label: t('replay.range7d') },
-                  { id: '30d', label: t('replay.range30d') },
-                  { id: 'year', label: t('replay.rangeYear') },
-                  { id: 'all', label: t('replay.rangeAll') },
-                ] as const
-              ).map((r) => {
-                const active = range === r.id;
-                return (
-                  <button
-                    key={r.id}
-                    type="button"
-                    onClick={() => setRange(r.id)}
-                    style={active ? theme.activePillStyle : undefined}
-                    className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
-                      active
-                        ? 'font-semibold'
-                        : 'text-zinc-300 hover:text-white'
-                    }`}
-                  >
-                    {r.label}
-                  </button>
-                );
-              })}
+            <div className="flex flex-wrap items-center gap-2.5">
+              <div
+                data-testid="replay-category-toggle"
+                role="tablist"
+                aria-label={t('replay.title')}
+                className="inline-flex items-center p-1 rounded-2xl bg-black/45 border border-white/15 gap-1"
+              >
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={replayCategory === 'music'}
+                  data-testid="replay-tab-music"
+                  onClick={() => setReplayCategory('music')}
+                  style={replayCategory === 'music' ? theme.activePillStyle : undefined}
+                  className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    replayCategory === 'music'
+                      ? 'font-semibold'
+                      : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  <Music2 className="w-3.5 h-3.5" />
+                  <span>{t('podcast.replayTabMusic')}</span>
+                </button>
+                <button
+                  type="button"
+                  role="tab"
+                  aria-selected={replayCategory === 'podcasts'}
+                  data-testid="replay-tab-podcasts"
+                  onClick={() => setReplayCategory('podcasts')}
+                  style={replayCategory === 'podcasts' ? theme.activePillStyle : undefined}
+                  className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium inline-flex items-center gap-1.5 transition-colors whitespace-nowrap ${
+                    replayCategory === 'podcasts'
+                      ? 'font-semibold'
+                      : 'text-zinc-300 hover:text-white'
+                  }`}
+                >
+                  <Radio className="w-3.5 h-3.5" />
+                  <span>{t('podcast.replayTabPodcasts')}</span>
+                </button>
+              </div>
+
+              {replayCategory === 'music' && (
+                <div className="inline-flex flex-wrap items-center p-1 rounded-2xl bg-black/35 border border-white/10 gap-1">
+                  {(
+                    [
+                      { id: 'today', label: t('replay.rangeToday') },
+                      { id: '7d', label: t('replay.range7d') },
+                      { id: '30d', label: t('replay.range30d') },
+                      { id: 'year', label: t('replay.rangeYear') },
+                      { id: 'all', label: t('replay.rangeAll') },
+                    ] as const
+                  ).map((r) => {
+                    const active = range === r.id;
+                    return (
+                      <button
+                        key={r.id}
+                        type="button"
+                        onClick={() => setRange(r.id)}
+                        style={active ? theme.activePillStyle : undefined}
+                        className={`min-h-[38px] px-3.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap ${
+                          active
+                            ? 'font-semibold'
+                            : 'text-zinc-300 hover:text-white'
+                        }`}
+                      >
+                        {r.label}
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
 
             {sinceDateLabel && (
@@ -564,8 +629,8 @@ export function ReplayView() {
           <span>{t('replay.trackingHonestyNote')}</span>
         </div>
 
-        {/* Empty State */}
-        {!loading && !hasActivity && (
+        {/* Empty State (Music) */}
+        {replayCategory === 'music' && !loading && !hasMusicActivity && (
           <div className="rounded-3xl vybe-glass-floating border border-white/12 p-8 sm:p-10 text-center space-y-4">
             <div
               className="w-14 h-14 mx-auto rounded-2xl border flex items-center justify-center"
@@ -607,8 +672,395 @@ export function ReplayView() {
           </div>
         )}
 
-        {/* Active Replay 2.0 Statistics Dashboard */}
-        {summary && hasActivity && (
+        {/* Dedicated Podcast Replay View */}
+        {replayCategory === 'podcasts' && !loading && !hasPodcastActivity && (
+          <div
+            data-testid="replay-podcast-empty"
+            className="rounded-3xl vybe-glass-floating border border-white/12 p-8 sm:p-10 text-center space-y-4"
+          >
+            <div
+              className="w-14 h-14 mx-auto rounded-2xl border flex items-center justify-center"
+              style={{
+                backgroundColor: `rgba(${theme.primaryStr}, 0.2)`,
+                borderColor: `rgba(${theme.accentStr}, 0.35)`,
+                color: theme.accentHex,
+              }}
+            >
+              <Radio className="w-7 h-7" />
+            </div>
+            <div className="space-y-1.5 max-w-md mx-auto">
+              <h2 className="font-display text-xl font-bold text-white">
+                {t('podcast.replaySectionTitle')}
+              </h2>
+              <p className="text-xs sm:text-sm text-zinc-300/85 leading-relaxed">
+                {t('podcast.replayNoActivity')}
+              </p>
+            </div>
+            <button
+              type="button"
+              onClick={() => navigateTo('podcasts')}
+              style={theme.activePillStyle}
+              className="min-h-[44px] px-4 py-2 rounded-xl text-xs font-semibold inline-flex items-center gap-2 transition-transform active:scale-95 whitespace-nowrap"
+            >
+              <Radio className="w-4 h-4" />
+              <span>{t('podcast.discoverCta')}</span>
+            </button>
+          </div>
+        )}
+
+        {replayCategory === 'podcasts' &&
+          summary?.podcastStats &&
+          hasPodcastActivity && (() => {
+            const pStats = summary.podcastStats;
+            const series = pStats.dailySeries || [];
+            const maxDayMs = Math.max(
+              1,
+              ...series.map((d) => d.listenedMs)
+            );
+            const activeDayEntry = selectedPodcastDay
+              ? series.find((d) => d.dayKey === selectedPodcastDay) ?? null
+              : null;
+
+            return (
+              <section
+                data-testid="replay-podcast-section"
+                className="space-y-5"
+              >
+                <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
+                  <div
+                    className="rounded-2xl vybe-glass-subtle border p-4 space-y-1"
+                    style={{ borderColor: theme.cardBorderColor }}
+                  >
+                    <p className="text-[11px] font-medium text-zinc-400">
+                      {t('replay.statListeningTime')}
+                    </p>
+                    <p className="font-display text-2xl sm:text-3xl font-bold text-white font-mono-tabular">
+                      {formatReplayDuration(pStats.totalListenedMs, t)}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 font-mono-tabular">
+                      {t('replay.playsCount', { count: pStats.totalPlays })}
+                    </p>
+                  </div>
+
+                  <div
+                    className="rounded-2xl vybe-glass-subtle border p-4 space-y-1"
+                    style={{ borderColor: theme.cardBorderColor }}
+                  >
+                    <p className="text-[11px] font-medium text-zinc-400">
+                      {t('replay.range7d')}
+                    </p>
+                    <p className="font-display text-2xl sm:text-3xl font-bold text-white font-mono-tabular">
+                      {formatReplayDuration(pStats.weeklyListenedMs, t)}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      {t('podcast.replayTabPodcasts')}
+                    </p>
+                  </div>
+
+                  <div
+                    className="rounded-2xl vybe-glass-subtle border p-4 space-y-1"
+                    style={{ borderColor: theme.cardBorderColor }}
+                  >
+                    <p className="text-[11px] font-medium text-zinc-400">
+                      {t('podcast.replayMonthlyTime')}
+                    </p>
+                    <p className="font-display text-2xl sm:text-3xl font-bold text-white font-mono-tabular">
+                      {formatReplayDuration(
+                        pStats.monthlyListenedMs ?? pStats.weeklyListenedMs,
+                        t
+                      )}
+                    </p>
+                    <p className="text-[11px] text-zinc-400">
+                      {t('replay.range30d')}
+                    </p>
+                  </div>
+
+                  <div
+                    className="rounded-2xl vybe-glass-subtle border p-4 space-y-1"
+                    style={{ borderColor: theme.cardBorderColor }}
+                  >
+                    <p className="text-[11px] font-medium text-zinc-400">
+                      {t('podcast.completed')}
+                    </p>
+                    <p
+                      className="font-display text-2xl sm:text-3xl font-bold font-mono-tabular"
+                      style={{ color: theme.accentHex }}
+                    >
+                      {pStats.completedEpisodes}
+                    </p>
+                    <p className="text-[11px] text-zinc-400 font-mono-tabular">
+                      {pStats.uniquePodcasts} {t('nav.podcasts').toLowerCase()}
+                    </p>
+                  </div>
+                </div>
+
+                {/* Podcast Listening Activity Over Time */}
+                {series.length > 0 && (
+                  <section
+                    data-testid="replay-podcast-activity-chart"
+                    className="rounded-2xl vybe-glass-subtle border p-4 sm:p-5 space-y-3"
+                    style={{ borderColor: theme.cardBorderColor }}
+                  >
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      <h2 className="font-display text-sm sm:text-base font-semibold text-white flex items-center gap-2">
+                        <BarChart3
+                          className="w-4 h-4"
+                          style={{ color: theme.accentHex }}
+                        />
+                        <span>{t('podcast.replayActivityTitle')}</span>
+                      </h2>
+                      {activeDayEntry && (
+                        <span
+                          className="text-xs font-mono-tabular font-semibold"
+                          style={{ color: theme.accentHex }}
+                        >
+                          {activeDayEntry.dayKey} ·{' '}
+                          {formatReplayDuration(activeDayEntry.listenedMs, t)} (
+                          {t('replay.playsCount', {
+                            count: activeDayEntry.plays,
+                          })}
+                          )
+                        </span>
+                      )}
+                    </div>
+
+                    <div className="h-36 flex items-end gap-1 sm:gap-1.5 pt-2 border-b border-white/10">
+                      {series.map((d) => {
+                        const pct =
+                          d.listenedMs > 0
+                            ? Math.max(10, Math.round((d.listenedMs / maxDayMs) * 100))
+                            : 4;
+                        const active = selectedPodcastDay === d.dayKey;
+                        return (
+                          <button
+                            key={d.dayKey}
+                            type="button"
+                            onClick={() =>
+                              setSelectedPodcastDay((cur) =>
+                                cur === d.dayKey ? null : d.dayKey
+                              )
+                            }
+                            aria-label={`${d.dayKey} · ${formatReplayDuration(d.listenedMs, t)}`}
+                            title={`${d.dayKey} · ${formatReplayDuration(d.listenedMs, t)}`}
+                            className="flex-1 h-full flex items-end justify-center group focus:outline-none"
+                          >
+                            <div
+                              className="w-full max-w-[24px] rounded-t-md transition-all group-hover:brightness-115"
+                              style={{
+                                height: `${pct}%`,
+                                background: active
+                                  ? '#FFFFFF'
+                                  : d.listenedMs > 0
+                                    ? theme.barVerticalGradient
+                                    : 'rgba(255, 255, 255, 0.06)',
+                              }}
+                            />
+                          </button>
+                        );
+                      })}
+                    </div>
+
+                    <div className="flex items-center justify-between text-[10px] font-mono-tabular text-zinc-400">
+                      <span>{series[0]?.dayKey}</span>
+                      <span>{series[series.length - 1]?.dayKey}</span>
+                    </div>
+                  </section>
+                )}
+
+                <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
+                  {pStats.topPodcasts.length > 0 && (
+                    <div
+                      className="rounded-2xl vybe-glass-subtle border p-4 sm:p-5 space-y-3"
+                      style={{ borderColor: theme.cardBorderColor }}
+                    >
+                      <div className="flex items-center justify-between gap-2">
+                        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                          {t('podcast.followedShows')}
+                        </h3>
+                        <button
+                          type="button"
+                          onClick={() => navigateTo('podcasts')}
+                          className="text-xs font-medium hover:text-white transition-colors"
+                          style={{ color: theme.accentHex }}
+                        >
+                          {t('podcast.discoverCta')}
+                        </button>
+                      </div>
+                      <div className="space-y-2">
+                        {pStats.topPodcasts.slice(0, 6).map((pod, idx) => (
+                          <button
+                            key={pod.podcastId}
+                            type="button"
+                            onClick={() =>
+                              navigateTo('podcast', {
+                                podcastId: pod.podcastId,
+                              })
+                            }
+                            className="w-full min-h-[54px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center gap-3 text-left transition-colors"
+                          >
+                            <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+                              {idx + 1}
+                            </span>
+                            <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                              {pod.artwork ? (
+                                <ArtworkImage
+                                  src={pod.artwork}
+                                  alt={pod.podcastTitle}
+                                  className="w-full h-full object-cover"
+                                />
+                              ) : (
+                                <Radio className="w-4 h-4 text-zinc-400" />
+                              )}
+                            </div>
+                            <div className="min-w-0 flex-1">
+                              <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                {pod.podcastTitle}
+                              </p>
+                              <p className="text-[11px] text-zinc-400 truncate">
+                                {pod.publisher} · {pod.uniqueEpisodes}{' '}
+                                {t('podcast.episodesHeading').toLowerCase()}
+                              </p>
+                            </div>
+                            <span className="text-xs font-mono-tabular text-zinc-200 shrink-0">
+                              {formatReplayDuration(pod.listenedMs, t)}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {pStats.topEpisodes.length > 0 && (
+                    <div
+                      className="rounded-2xl vybe-glass-subtle border p-4 sm:p-5 space-y-3"
+                      style={{ borderColor: theme.cardBorderColor }}
+                    >
+                      <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
+                        {t('podcast.episodesHeading')}
+                      </h3>
+                      <div className="space-y-2">
+                        {pStats.topEpisodes.slice(0, 6).map((ep, idx) => {
+                          const canPlayDirect = Boolean(
+                            ep.playable && ep.enclosureUrl
+                          );
+                          const buildEpisodePayload = (): PodcastEpisode => ({
+                            id: ep.episodeId,
+                            podcastId: ep.podcastId,
+                            podcastTitle: ep.podcastTitle,
+                            publisher: ep.podcastTitle,
+                            feedUrl: ep.feedUrl || '',
+                            guid: ep.episodeId,
+                            title: ep.title,
+                            description: '',
+                            artwork: ep.artwork,
+                            enclosureUrl: ep.enclosureUrl || '',
+                            durationSec: ep.durationSec || 0,
+                            publishedAt: ep.lastPlayedAt || null,
+                            playable: canPlayDirect,
+                          });
+
+                          return (
+                            <div
+                              key={ep.episodeId}
+                              className="w-full min-h-[56px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.07] border border-white/10 flex items-center gap-2.5 transition-colors"
+                            >
+                              <button
+                                type="button"
+                                onClick={() => {
+                                  if (canPlayDirect) {
+                                    void playPodcastEpisode(
+                                      buildEpisodePayload(),
+                                      undefined,
+                                      !ep.completed
+                                    );
+                                  } else {
+                                    navigateTo('podcast', {
+                                      podcastId: ep.podcastId,
+                                      podcastFeedUrl: ep.feedUrl || undefined,
+                                    });
+                                  }
+                                }}
+                                className="flex items-center gap-3 flex-1 min-w-0 text-left"
+                              >
+                                <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+                                  {idx + 1}
+                                </span>
+                                <div className="relative w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
+                                  {ep.artwork ? (
+                                    <ArtworkImage
+                                      src={ep.artwork}
+                                      alt={ep.title}
+                                      className="w-full h-full object-cover"
+                                    />
+                                  ) : (
+                                    <Radio className="w-4 h-4 text-zinc-400" />
+                                  )}
+                                  {canPlayDirect && (
+                                    <span className="absolute inset-0 bg-black/40 opacity-0 hover:opacity-100 flex items-center justify-center transition-opacity">
+                                      <Play className="w-3.5 h-3.5 text-white fill-current" />
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="min-w-0 flex-1">
+                                  <p className="text-xs sm:text-sm font-medium text-white truncate">
+                                    {ep.title}
+                                  </p>
+                                  <p className="text-[11px] text-zinc-400 truncate">
+                                    {ep.podcastTitle}
+                                    {ep.completed
+                                      ? ` · ${t('podcast.completed')}`
+                                      : ''}
+                                    {' · '}
+                                    {formatReplayDuration(ep.listenedMs, t)}
+                                  </p>
+                                </div>
+                              </button>
+
+                              {canPlayDirect && (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    void playPodcastEpisode(
+                                      buildEpisodePayload(),
+                                      undefined,
+                                      false
+                                    )
+                                  }
+                                  title={t('podcast.startFromBeginning')}
+                                  aria-label={t('podcast.startFromBeginning')}
+                                  className="min-w-[34px] min-h-[34px] rounded-lg bg-white/[0.06] hover:bg-white/15 border border-white/10 text-zinc-300 hover:text-white flex items-center justify-center shrink-0"
+                                >
+                                  <RotateCcw className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              <button
+                                type="button"
+                                onClick={() =>
+                                  navigateTo('podcast', {
+                                    podcastId: ep.podcastId,
+                                    podcastFeedUrl: ep.feedUrl || undefined,
+                                  })
+                                }
+                                title={t('podcast.openShow')}
+                                aria-label={t('podcast.openShow')}
+                                className="min-w-[34px] min-h-[34px] rounded-lg bg-white/[0.06] hover:bg-white/15 border border-white/10 text-zinc-300 hover:text-white flex items-center justify-center shrink-0"
+                              >
+                                <Radio className="w-3.5 h-3.5" />
+                              </button>
+                            </div>
+                          );
+                        })}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              </section>
+            );
+          })()}
+
+        {/* Active Replay 2.0 Music Statistics Dashboard */}
+        {replayCategory === 'music' && summary && hasMusicActivity && (
           <>
             {/* Key Metric Counters + Period Comparison */}
             <div
@@ -1512,198 +1964,11 @@ export function ReplayView() {
               </div>
             </div>
 
-            {/* Podcast Replay Summary */}
-            {summary.podcastStats &&
-              (summary.podcastStats.totalListenedMs > 0 ||
-                summary.podcastStats.totalPlays > 0) && (
-                <section
-                  data-testid="replay-podcast-section"
-                  className="rounded-3xl vybe-glass-subtle p-4 sm:p-6 space-y-5 border"
-                  style={{ borderColor: theme.cardBorderColor }}
-                >
-                  <div className="flex flex-wrap items-center justify-between gap-3">
-                    <div className="flex items-center gap-2.5">
-                      <div
-                        className="w-9 h-9 rounded-xl flex items-center justify-center border"
-                        style={{
-                          backgroundColor: `rgba(${theme.primaryStr}, 0.2)`,
-                          borderColor: `rgba(${theme.accentStr}, 0.35)`,
-                          color: theme.accentHex,
-                        }}
-                      >
-                        <Radio className="w-4 h-4" />
-                      </div>
-                      <h2 className="font-display text-base sm:text-lg font-semibold text-white">
-                        {t('podcast.replaySectionTitle')}
-                      </h2>
-                    </div>
-                    <button
-                      type="button"
-                      onClick={() =>
-                        navigateTo('library', { libraryTab: 'podcasts' })
-                      }
-                      className="text-xs font-medium hover:text-white transition-colors"
-                      style={{ color: theme.accentHex }}
-                    >
-                      {t('nav.podcasts')}
-                    </button>
-                  </div>
-
-                  <div className="grid grid-cols-2 sm:grid-cols-4 gap-3">
-                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
-                      <p className="text-[11px] text-zinc-400">
-                        {t('replay.statListeningTime')}
-                      </p>
-                      <p className="font-display text-xl sm:text-2xl font-bold text-white font-mono-tabular mt-1">
-                        {formatReplayDuration(
-                          summary.podcastStats.totalListenedMs,
-                          t
-                        )}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
-                      <p className="text-[11px] text-zinc-400">
-                        {t('replay.range7d')}
-                      </p>
-                      <p className="font-display text-xl sm:text-2xl font-bold text-white font-mono-tabular mt-1">
-                        {formatReplayDuration(
-                          summary.podcastStats.weeklyListenedMs,
-                          t
-                        )}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
-                      <p className="text-[11px] text-zinc-400">
-                        {t('podcast.completed')}
-                      </p>
-                      <p className="font-display text-xl sm:text-2xl font-bold text-white font-mono-tabular mt-1">
-                        {summary.podcastStats.completedEpisodes}
-                      </p>
-                    </div>
-                    <div className="rounded-2xl bg-white/[0.04] border border-white/10 p-3.5">
-                      <p className="text-[11px] text-zinc-400">
-                        {t('nav.podcasts')}
-                      </p>
-                      <p
-                        className="font-display text-xl sm:text-2xl font-bold font-mono-tabular mt-1"
-                        style={{ color: theme.accentHex }}
-                      >
-                        {summary.podcastStats.uniquePodcasts}
-                      </p>
-                    </div>
-                  </div>
-
-                  <div className="grid grid-cols-1 lg:grid-cols-2 gap-4">
-                    {summary.podcastStats.topPodcasts.length > 0 && (
-                      <div className="space-y-2.5">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                          {t('podcast.followedShows')}
-                        </h3>
-                        <div className="space-y-2">
-                          {summary.podcastStats.topPodcasts
-                            .slice(0, 5)
-                            .map((pod, idx) => (
-                              <button
-                                key={pod.podcastId}
-                                type="button"
-                                onClick={() =>
-                                  navigateTo('podcast', {
-                                    podcastId: pod.podcastId,
-                                  })
-                                }
-                                className="w-full min-h-[52px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center gap-3 text-left transition-colors"
-                              >
-                                <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                                  {idx + 1}
-                                </span>
-                                <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
-                                  {pod.artwork ? (
-                                    <ArtworkImage
-                                      src={pod.artwork}
-                                      alt={pod.podcastTitle}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <Radio className="w-4 h-4 text-zinc-400" />
-                                  )}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-xs sm:text-sm font-medium text-white truncate">
-                                    {pod.podcastTitle}
-                                  </p>
-                                  <p className="text-[11px] text-zinc-400 truncate">
-                                    {pod.publisher}
-                                  </p>
-                                </div>
-                                <span className="text-xs font-mono-tabular text-zinc-200 shrink-0">
-                                  {formatReplayDuration(pod.listenedMs, t)}
-                                </span>
-                              </button>
-                            ))}
-                        </div>
-                      </div>
-                    )}
-
-                    {summary.podcastStats.topEpisodes.length > 0 && (
-                      <div className="space-y-2.5">
-                        <h3 className="text-xs font-semibold uppercase tracking-wider text-zinc-400">
-                          {t('podcast.episodesHeading')}
-                        </h3>
-                        <div className="space-y-2">
-                          {summary.podcastStats.topEpisodes
-                            .slice(0, 5)
-                            .map((ep, idx) => (
-                              <button
-                                key={ep.episodeId}
-                                type="button"
-                                onClick={() =>
-                                  navigateTo('podcast', {
-                                    podcastId: ep.podcastId,
-                                  })
-                                }
-                                className="w-full min-h-[52px] px-3 py-2 rounded-xl bg-white/[0.04] hover:bg-white/[0.08] border border-white/10 flex items-center gap-3 text-left transition-colors"
-                              >
-                                <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                                  {idx + 1}
-                                </span>
-                                <div className="w-10 h-10 rounded-lg overflow-hidden bg-white/[0.06] shrink-0 flex items-center justify-center">
-                                  {ep.artwork ? (
-                                    <ArtworkImage
-                                      src={ep.artwork}
-                                      alt={ep.title}
-                                      className="w-full h-full object-cover"
-                                    />
-                                  ) : (
-                                    <Radio className="w-4 h-4 text-zinc-400" />
-                                  )}
-                                </div>
-                                <div className="min-w-0 flex-1">
-                                  <p className="text-xs sm:text-sm font-medium text-white truncate">
-                                    {ep.title}
-                                  </p>
-                                  <p className="text-[11px] text-zinc-400 truncate">
-                                    {ep.podcastTitle}
-                                    {ep.completed
-                                      ? ` · ${t('podcast.completed')}`
-                                      : ''}
-                                  </p>
-                                </div>
-                                <span className="text-xs font-mono-tabular text-zinc-200 shrink-0">
-                                  {formatReplayDuration(ep.listenedMs, t)}
-                                </span>
-                              </button>
-                            ))}
-                        </div>
-                      </div>
-                    )}
-                  </div>
-                </section>
-              )}
           </>
         )}
 
         {/* Transparently Labeled Recent Spotify Plays */}
-        {spotifyStatus?.authenticated && recentlyPlayedHistory.length > 0 && (
+        {replayCategory === 'music' && spotifyStatus?.authenticated && recentlyPlayedHistory.length > 0 && (
           <section
             className="rounded-2xl vybe-glass-subtle p-4 sm:p-5 space-y-3"
             style={{ borderColor: theme.cardBorderColor }}

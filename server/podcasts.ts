@@ -29,6 +29,56 @@ export interface PodcastShowSummary {
   episodeCount: number | null;
   explicit?: boolean;
   externalUrl?: string | null;
+  youtubeChannelId?: string | null;
+  youtubeChannelUrl?: string | null;
+}
+
+export type PodcastVideoSourceType =
+  | 'rss-mp4'
+  | 'rss-hls'
+  | 'rss-mov'
+  | 'spotify-embed'
+  | 'youtube';
+
+export interface PodcastVideoSource {
+  id: string;
+  type: PodcastVideoSourceType;
+  url: string;
+  mimeType?: string;
+  label: string;
+  providerName: string;
+  videoId?: string;
+  spotifyEpisodeUri?: string;
+  externalUrl?: string;
+  channelTitle?: string;
+  verified: boolean;
+  confidence: number;
+  durationSec?: number;
+  embeddable?: boolean;
+  browserPlayableHint?: boolean;
+}
+
+export interface PodcastVideoResolutionResponse {
+  episodeId: string;
+  hasPlayableVideo: boolean;
+  recommendedSourceId: string | null;
+  selectionRequired: boolean;
+  sources: PodcastVideoSource[];
+  youtubeCandidates: PodcastVideoSource[];
+  spotifyStatus:
+    | 'matched'
+    | 'unauthenticated'
+    | 'unconfigured'
+    | 'no-match'
+    | 'error';
+  youtubeStatus:
+    | 'matched'
+    | 'candidates'
+    | 'api_key_missing'
+    | 'no-match'
+    | 'embed_restricted'
+    | 'error';
+  notice?: string | null;
 }
 
 export interface PodcastEpisode {
@@ -52,6 +102,12 @@ export interface PodcastEpisode {
   seasonNumber?: number | null;
   explicit?: boolean;
   playable: boolean;
+  videoUrl?: string;
+  videoType?: string;
+  youtubeVideoId?: string;
+  spotifyEpisodeUri?: string;
+  videoSources?: PodcastVideoSource[];
+  hasVideo?: boolean;
 }
 
 export interface PodcastEpisodeProgressPayload {
@@ -67,6 +123,7 @@ export interface PodcastEpisodeProgressPayload {
   completionPct: number;
   completed: boolean;
   lastPlayedAt: number;
+  updatedAt?: number;
 }
 
 const MAX_RSS_BYTES = 4 * 1024 * 1024;
@@ -398,13 +455,94 @@ export function parseItunesDurationToSec(raw: string): number {
   return 0;
 }
 
+function isHlsCandidate(urlStr: string, typeAttr?: string): boolean {
+  const typeLower = (typeAttr || '').toLowerCase();
+  if (
+    typeLower.includes('application/vnd.apple.mpegurl') ||
+    typeLower.includes('application/x-mpegurl')
+  ) {
+    return validateSafePublicFeedUrl(urlStr).ok;
+  }
+  const check = validateSafePublicFeedUrl(urlStr);
+  if (!check.ok) return false;
+  return check.url.pathname.toLowerCase().endsWith('.m3u8');
+}
+
+function classifyRssVideoCandidate(
+  urlStr: string,
+  typeAttr?: string
+): {
+  type: 'rss-mp4' | 'rss-hls' | 'rss-mov';
+  mimeType: string;
+  label: string;
+  browserPlayableHint: boolean;
+} | null {
+  const check = validateSafePublicFeedUrl(urlStr);
+  if (!check.ok) return null;
+  const typeLower = (typeAttr || '').toLowerCase();
+  const pathname = check.url.pathname.toLowerCase();
+
+  if (typeLower.startsWith('audio/')) return null;
+
+  if (isHlsCandidate(urlStr, typeLower)) {
+    return {
+      type: 'rss-hls',
+      mimeType: typeLower || 'application/vnd.apple.mpegurl',
+      label: 'HLS Stream (RSS)',
+      browserPlayableHint: true,
+    };
+  }
+
+  if (typeLower === 'video/quicktime' || pathname.endsWith('.mov')) {
+    return {
+      type: 'rss-mov',
+      mimeType: typeLower || 'video/quicktime',
+      label: 'Video MOV (RSS)',
+      browserPlayableHint: false,
+    };
+  }
+
+  if (
+    typeLower.startsWith('video/') ||
+    pathname.endsWith('.mp4') ||
+    pathname.endsWith('.m4v') ||
+    pathname.endsWith('.webm')
+  ) {
+    return {
+      type: 'rss-mp4',
+      mimeType:
+        typeLower ||
+        (pathname.endsWith('.webm') ? 'video/webm' : 'video/mp4'),
+      label: 'Video RSS (MP4)',
+      browserPlayableHint: true,
+    };
+  }
+
+  return null;
+}
+
 function isAudioUrlCandidate(urlStr: string, typeAttr?: string): boolean {
   const typeLower = (typeAttr || '').toLowerCase();
   if (typeLower.startsWith('audio/')) return true;
   if (typeLower.startsWith('video/')) return false;
+  if (
+    typeLower.includes('application/vnd.apple.mpegurl') ||
+    typeLower.includes('application/x-mpegurl')
+  ) {
+    return false;
+  }
   const check = validateSafePublicFeedUrl(urlStr);
   if (!check.ok) return false;
   const pathname = check.url.pathname.toLowerCase();
+  if (
+    pathname.endsWith('.mp4') ||
+    pathname.endsWith('.m4v') ||
+    pathname.endsWith('.webm') ||
+    pathname.endsWith('.mov') ||
+    pathname.endsWith('.m3u8')
+  ) {
+    return false;
+  }
   if (
     pathname.endsWith('.mp3') ||
     pathname.endsWith('.m4a') ||
@@ -419,10 +557,127 @@ function isAudioUrlCandidate(urlStr: string, typeAttr?: string): boolean {
   return Boolean(!typeLower || typeLower === 'application/octet-stream');
 }
 
-function extractEpisodeEnclosure(blockXml: string): {
+function isVideoUrlCandidate(urlStr: string, typeAttr?: string): boolean {
+  return classifyRssVideoCandidate(urlStr, typeAttr) !== null;
+}
+
+const YOUTUBE_ID_RE = /^[A-Za-z0-9_-]{11}$/;
+const YOUTUBE_CHANNEL_ID_RE = /^UC[A-Za-z0-9_-]{20,26}$/;
+
+export function extractSafeYoutubeId(rawInput: string): string | undefined {
+  if (!rawInput) return undefined;
+  const trimmed = rawInput.trim();
+  if (YOUTUBE_ID_RE.test(trimmed)) return trimmed;
+
+  const urlCandidates = trimmed.match(/https?:\/\/[^\s"'<>)\]]+/gi) || [];
+  for (const candidate of urlCandidates) {
+    let parsed: URL;
+    try {
+      parsed = new URL(decodeXmlEntities(candidate));
+    } catch {
+      continue;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host === 'youtu.be') {
+      const id = parsed.pathname.split('/').filter(Boolean)[0] || '';
+      if (YOUTUBE_ID_RE.test(id)) return id;
+    } else if (
+      host === 'youtube.com' ||
+      host === 'm.youtube.com' ||
+      host === 'youtube-nocookie.com'
+    ) {
+      const vParam = parsed.searchParams.get('v') || '';
+      if (YOUTUBE_ID_RE.test(vParam)) return vParam;
+      const segs = parsed.pathname.split('/').filter(Boolean);
+      if (
+        segs.length >= 2 &&
+        (segs[0] === 'embed' || segs[0] === 'shorts' || segs[0] === 'live') &&
+        YOUTUBE_ID_RE.test(segs[1])
+      ) {
+        return segs[1];
+      }
+    }
+  }
+  return undefined;
+}
+
+export function extractYoutubeChannelRef(rawInput: string): {
+  channelId: string | null;
+  channelUrl: string | null;
+} {
+  if (!rawInput) return { channelId: null, channelUrl: null };
+  const urlCandidates = rawInput.match(/https?:\/\/[^\s"'<>)\]]+/gi) || [];
+  for (const candidate of urlCandidates) {
+    let parsed: URL;
+    try {
+      parsed = new URL(decodeXmlEntities(candidate));
+    } catch {
+      continue;
+    }
+    const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+    if (host !== 'youtube.com' && host !== 'm.youtube.com') continue;
+    const segs = parsed.pathname.split('/').filter(Boolean);
+    if (segs.length >= 2 && segs[0] === 'channel' && YOUTUBE_CHANNEL_ID_RE.test(segs[1])) {
+      return {
+        channelId: segs[1],
+        channelUrl: `https://www.youtube.com/channel/${segs[1]}`,
+      };
+    }
+    if (segs.length >= 1 && segs[0].startsWith('@') && segs[0].length > 2) {
+      return {
+        channelId: null,
+        channelUrl: `https://www.youtube.com/${segs[0]}`,
+      };
+    }
+  }
+  return { channelId: null, channelUrl: null };
+}
+
+export function extractEpisodeEnclosure(blockXml: string): {
   url: string;
   type: string;
+  videoUrl: string;
+  videoType: string;
+  youtubeVideoId?: string;
+  videoSources: PodcastVideoSource[];
 } {
+  let audioUrl = '';
+  let audioType = '';
+  let videoUrl = '';
+  let videoType = '';
+  const videoSources: PodcastVideoSource[] = [];
+  const seenVideoUrls = new Set<string>();
+
+  const considerCandidate = (url: string, type: string, customLabel?: string) => {
+    if (!url || !validateSafePublicFeedUrl(url).ok) return;
+    if (!audioUrl && isAudioUrlCandidate(url, type)) {
+      audioUrl = url;
+      audioType = type || 'audio/mpeg';
+    }
+    const videoMeta = classifyRssVideoCandidate(url, type);
+    if (videoMeta) {
+      if (!videoUrl) {
+        videoUrl = url;
+        videoType = videoMeta.mimeType;
+      }
+      if (!seenVideoUrls.has(url)) {
+        seenVideoUrls.add(url);
+        videoSources.push({
+          id: `rss-${sha1Hex(url).slice(0, 12)}`,
+          type: videoMeta.type,
+          url,
+          mimeType: videoMeta.mimeType,
+          label: customLabel || videoMeta.label,
+          providerName: 'RSS Feed',
+          verified: true,
+          confidence: 1,
+          embeddable: true,
+          browserPlayableHint: videoMeta.browserPlayableHint,
+        });
+      }
+    }
+  };
+
   const encTagRe = /<enclosure\s+([^>]*?)\/?>/gi;
   let m: RegExpExecArray | null;
   while ((m = encTagRe.exec(blockXml)) !== null) {
@@ -431,9 +686,7 @@ function extractEpisodeEnclosure(blockXml: string): {
     const typeMatch = attrs.match(/\btype\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
     const url = decodeXmlEntities((urlMatch?.[1] || urlMatch?.[2] || '').trim());
     const type = (typeMatch?.[1] || typeMatch?.[2] || '').trim();
-    if (url && validateSafePublicFeedUrl(url).ok && isAudioUrlCandidate(url, type)) {
-      return { url, type: type || 'audio/mpeg' };
-    }
+    considerCandidate(url, type);
   }
 
   // Atom <link rel="enclosure" href="..." type="..." />
@@ -447,12 +700,10 @@ function extractEpisodeEnclosure(blockXml: string): {
     const typeMatch = attrs.match(/\btype\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
     const url = decodeXmlEntities((hrefMatch?.[1] || hrefMatch?.[2] || '').trim());
     const type = (typeMatch?.[1] || typeMatch?.[2] || '').trim();
-    if (url && validateSafePublicFeedUrl(url).ok && isAudioUrlCandidate(url, type)) {
-      return { url, type: type || 'audio/mpeg' };
-    }
+    considerCandidate(url, type);
   }
 
-  // Fallback <media:content url="..." type="..." />
+  // <media:content url="..." type="..." />
   const mediaRe = /<media:content\s+([^>]*?)\/?>/gi;
   while ((m = mediaRe.exec(blockXml)) !== null) {
     const attrs = m[1] || '';
@@ -460,12 +711,101 @@ function extractEpisodeEnclosure(blockXml: string): {
     const typeMatch = attrs.match(/\btype\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
     const url = decodeXmlEntities((urlMatch?.[1] || urlMatch?.[2] || '').trim());
     const type = (typeMatch?.[1] || typeMatch?.[2] || '').trim();
-    if (url && validateSafePublicFeedUrl(url).ok && isAudioUrlCandidate(url, type)) {
-      return { url, type: type || 'audio/mpeg' };
+    considerCandidate(url, type);
+  }
+
+  // Podcasting 2.0 <podcast:alternateEnclosure type="..." title="..."> <podcast:source uri="..." contentType="..." />
+  const altEncRe =
+    /<podcast:alternateEnclosure\s+([^>]*?)(?:\/>|>([\s\S]*?)<\/podcast:alternateEnclosure>)/gi;
+  while ((m = altEncRe.exec(blockXml)) !== null) {
+    const outerAttrs = m[1] || '';
+    const innerXml = m[2] || '';
+    const outerTypeMatch = outerAttrs.match(/\btype\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    const outerTitleMatch = outerAttrs.match(/\btitle\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    const outerUriMatch = outerAttrs.match(/\b(?:uri|url)\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+    const outerType = (outerTypeMatch?.[1] || outerTypeMatch?.[2] || '').trim();
+    const outerLabel = decodeXmlEntities(
+      (outerTitleMatch?.[1] || outerTitleMatch?.[2] || '').trim()
+    );
+    const outerUri = decodeXmlEntities(
+      (outerUriMatch?.[1] || outerUriMatch?.[2] || '').trim()
+    );
+    if (outerUri) {
+      considerCandidate(outerUri, outerType, outerLabel || undefined);
+    }
+
+    const srcTagRe = /<podcast:source\s+([^>]*?)\/?>/gi;
+    let srcMatch: RegExpExecArray | null;
+    while ((srcMatch = srcTagRe.exec(innerXml)) !== null) {
+      const srcAttrs = srcMatch[1] || '';
+      const uriMatch = srcAttrs.match(/\buri\s*=\s*(?:"([^"]+)"|'([^']+)')/i);
+      const contentTypeMatch = srcAttrs.match(
+        /\bcontentType\s*=\s*(?:"([^"]+)"|'([^']+)')/i
+      );
+      const srcUri = decodeXmlEntities(
+        (uriMatch?.[1] || uriMatch?.[2] || '').trim()
+      );
+      const srcType = (
+        contentTypeMatch?.[1] ||
+        contentTypeMatch?.[2] ||
+        outerType ||
+        ''
+      ).trim();
+      considerCandidate(srcUri, srcType, outerLabel || undefined);
     }
   }
 
-  return { url: '', type: '' };
+  const ytIdFromTag = extractFirstTagText(blockXml, ['yt:videoId']);
+  const ytFromPlayer = extractTagAttr(blockXml, 'media:player', 'url');
+  const ytFromLinkTag = extractFirstTagText(blockXml, ['link']);
+  const ytFromLinkAttr = extractTagAttr(blockXml, 'link', 'href');
+  const ytFromBody = extractFirstTagText(blockXml, [
+    'content:encoded',
+    'itunes:summary',
+    'description',
+    'content',
+  ]);
+
+  const youtubeVideoId =
+    extractSafeYoutubeId(ytIdFromTag) ||
+    extractSafeYoutubeId(ytFromPlayer) ||
+    extractSafeYoutubeId(ytFromLinkTag) ||
+    extractSafeYoutubeId(ytFromLinkAttr) ||
+    extractSafeYoutubeId(ytFromBody);
+
+  if (youtubeVideoId) {
+    const ytWatchUrl = `https://www.youtube.com/watch?v=${youtubeVideoId}`;
+    if (!seenVideoUrls.has(ytWatchUrl)) {
+      seenVideoUrls.add(ytWatchUrl);
+      videoSources.push({
+        id: `yt-${youtubeVideoId}`,
+        type: 'youtube',
+        url: ytWatchUrl,
+        videoId: youtubeVideoId,
+        externalUrl: ytWatchUrl,
+        label: 'YouTube (RSS)',
+        providerName: 'YouTube',
+        verified: true,
+        confidence: 0.98,
+        embeddable: true,
+      });
+    }
+  }
+
+  // If a feed publishes video/mp4 or HLS only without separate audio, allow playing it smoothly
+  if (!audioUrl && videoUrl) {
+    audioUrl = videoUrl;
+    audioType = videoType || 'video/mp4';
+  }
+
+  return {
+    url: audioUrl,
+    type: audioType,
+    videoUrl,
+    videoType,
+    youtubeVideoId,
+    videoSources,
+  };
 }
 
 export function parsePodcastRssXml(
@@ -516,6 +856,7 @@ export function parsePodcastRssXml(
     showArtwork = meta.fallbackArtwork || '';
   }
 
+  const headerYoutube = extractYoutubeChannelRef(headerXml);
   const language =
     extractFirstTagText(headerXml, ['language']) || null;
   const parsedCats = extractCategories(headerXml);
@@ -532,7 +873,7 @@ export function parsePodcastRssXml(
   let match: RegExpExecArray | null;
   let count = 0;
 
-  while ((match = blockRe.exec(safeXml)) !== null && count < 150) {
+  while ((match = blockRe.exec(safeXml)) !== null && count < 1000) {
     count += 1;
     const itemXml = match[1] || '';
     const title = extractFirstTagText(itemXml, ['title']) || `Episode ${count}`;
@@ -576,8 +917,18 @@ export function parsePodcastRssXml(
     const epExplicitText = extractFirstTagText(itemXml, ['itunes:explicit']).toLowerCase();
     const epExplicit = epExplicitText === 'yes' || epExplicitText === 'true';
 
-    const stableIdentity = guid || enclosure.url || `${title}::${publishedAt || count}`;
+    const stableIdentity =
+      guid ||
+      enclosure.url ||
+      enclosure.videoUrl ||
+      enclosure.youtubeVideoId ||
+      `${title}::${publishedAt || count}`;
     const episodeId = buildEpisodeId(podcastId, stableIdentity);
+    const hasVideo = Boolean(
+      enclosure.videoUrl ||
+        enclosure.youtubeVideoId ||
+        enclosure.videoSources.length > 0
+    );
 
     episodes.push({
       id: episodeId,
@@ -599,7 +950,16 @@ export function parsePodcastRssXml(
       episodeNumber,
       seasonNumber,
       explicit: epExplicit,
-      playable: Boolean(enclosure.url),
+      playable: Boolean(enclosure.url || enclosure.videoUrl),
+      ...(enclosure.videoUrl ? { videoUrl: enclosure.videoUrl } : {}),
+      ...(enclosure.videoType ? { videoType: enclosure.videoType } : {}),
+      ...(enclosure.youtubeVideoId
+        ? { youtubeVideoId: enclosure.youtubeVideoId }
+        : {}),
+      ...(enclosure.videoSources.length > 0
+        ? { videoSources: enclosure.videoSources }
+        : {}),
+      ...(hasVideo ? { hasVideo: true } : {}),
     });
   }
 
@@ -617,6 +977,8 @@ export function parsePodcastRssXml(
       episodeCount: episodes.length > 0 ? episodes.length : null,
       explicit: showExplicit,
       externalUrl: meta.feedUrl,
+      youtubeChannelId: headerYoutube.channelId,
+      youtubeChannelUrl: headerYoutube.channelUrl,
     },
     episodes,
   };
@@ -718,83 +1080,301 @@ function mapItunesEpisode(item: ItunesPodcastResult): PodcastEpisode | null {
   };
 }
 
+function normalizeSearchText(raw: string): string {
+  return raw
+    .normalize('NFD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .toLowerCase()
+    .replace(/[^\p{L}\p{N}\s]+/gu, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
+function scorePodcastQueryMatch(
+  queryNorm: string,
+  tokens: string[],
+  fields: { title: string; secondary?: string; tertiary?: string }
+): number {
+  const titleNorm = normalizeSearchText(fields.title);
+  const secondaryNorm = normalizeSearchText(fields.secondary || '');
+  const tertiaryNorm = normalizeSearchText(fields.tertiary || '');
+  let score = 0;
+
+  if (titleNorm === queryNorm) score += 120;
+  else if (titleNorm.startsWith(queryNorm)) score += 70;
+  else if (titleNorm.includes(queryNorm)) score += 45;
+
+  if (secondaryNorm && secondaryNorm.includes(queryNorm)) score += 28;
+  if (tertiaryNorm && tertiaryNorm.includes(queryNorm)) score += 14;
+
+  for (const tok of tokens) {
+    if (tok.length < 2) continue;
+    if (titleNorm.includes(tok)) score += 18;
+    else if (secondaryNorm.includes(tok)) score += 10;
+    else if (tertiaryNorm.includes(tok)) score += 5;
+  }
+  return score;
+}
+
 export async function searchApplePodcastsCatalog(
   query: string,
-  options: { type?: 'all' | 'shows' | 'episodes'; limit?: number } = {}
+  options: {
+    type?: 'all' | 'shows' | 'episodes';
+    limit?: number;
+    offset?: number;
+  } = {}
 ): Promise<{
   query: string;
   shows: PodcastShowSummary[];
   episodes: PodcastEpisode[];
+  hasMoreShows: boolean;
+  hasMoreEpisodes: boolean;
+  nextOffset: number | null;
   source: string;
 }> {
   const cleanQuery = sanitizeText(query, 140);
   const type = options.type || 'all';
   const limit = Math.max(1, Math.min(25, options.limit ?? 14));
+  const offset = Math.max(0, Math.min(160, Math.floor(options.offset ?? 0)));
   if (!cleanQuery) {
-    return { query: '', shows: [], episodes: [], source: 'apple-podcasts' };
+    return {
+      query: '',
+      shows: [],
+      episodes: [],
+      hasMoreShows: false,
+      hasMoreEpisodes: false,
+      nextOffset: null,
+      source: 'apple-podcasts',
+    };
   }
 
-  const cacheKey = `search:${type}:${limit}:${cleanQuery.toLowerCase()}`;
+  const cacheKey = `search:${type}:${limit}:${offset}:${cleanQuery.toLowerCase()}`;
   const cached = getMemCache<{
     query: string;
     shows: PodcastShowSummary[];
     episodes: PodcastEpisode[];
+    hasMoreShows: boolean;
+    hasMoreEpisodes: boolean;
+    nextOffset: number | null;
     source: string;
   }>(cacheKey);
   if (cached) return cached;
 
-  const fetchShows = async (): Promise<PodcastShowSummary[]> => {
+  const fetchWindowLimit = Math.min(200, offset + limit + 12);
+  const normalizedQuery = normalizeSearchText(cleanQuery);
+  const queryTokens = normalizedQuery.split(' ').filter(Boolean);
+
+  const queryItunesEntity = async (
+    term: string,
+    entity: 'podcast' | 'podcastEpisode',
+    reqLimit: number
+  ): Promise<ItunesPodcastResult[]> => {
     const url = new URL('https://itunes.apple.com/search');
     url.searchParams.set('media', 'podcast');
-    url.searchParams.set('entity', 'podcast');
-    url.searchParams.set('limit', String(limit));
-    url.searchParams.set('term', cleanQuery);
+    url.searchParams.set('entity', entity);
+    url.searchParams.set('limit', String(reqLimit));
+    url.searchParams.set('term', term);
     const resp = await fetch(url.toString(), {
       headers: { Accept: 'application/json', 'User-Agent': 'VYBE-Podcast-Client/1.0' },
       signal: AbortSignal.timeout(ITUNES_TIMEOUT_MS),
     });
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as { results?: ItunesPodcastResult[] };
-    const mapped: PodcastShowSummary[] = [];
-    for (const r of data.results || []) {
-      const s = mapItunesShow(r);
-      if (s) mapped.push(s);
+    if (!resp.ok) {
+      throw new Error(`Apple Podcasts catalog returned HTTP ${resp.status}`);
     }
-    return mapped;
+    const data = (await resp.json()) as { results?: ItunesPodcastResult[] };
+    return Array.isArray(data.results) ? data.results : [];
+  };
+
+  const fetchShows = async (): Promise<PodcastShowSummary[]> => {
+    let rawResults = await queryItunesEntity(cleanQuery, 'podcast', fetchWindowLimit);
+    // Accent/punctuation-normalized fallback if raw query yields too few results
+    if (
+      rawResults.length < 3 &&
+      normalizedQuery &&
+      normalizedQuery !== cleanQuery.toLowerCase()
+    ) {
+      const alt = await queryItunesEntity(
+        normalizedQuery,
+        'podcast',
+        fetchWindowLimit
+      ).catch(() => []);
+      rawResults = [...rawResults, ...alt];
+    }
+    // Single-token fallback for minor multi-word typos / long queries
+    if (rawResults.length === 0 && queryTokens.length >= 2) {
+      const longestToken = [...queryTokens].sort((a, b) => b.length - a.length)[0];
+      if (longestToken && longestToken.length >= 3) {
+        const alt = await queryItunesEntity(longestToken, 'podcast', 30).catch(
+          () => []
+        );
+        rawResults = alt;
+      }
+    }
+
+    const dedup = new Map<string, { item: PodcastShowSummary; score: number }>();
+    for (const r of rawResults) {
+      const s = mapItunesShow(r);
+      if (!s) continue;
+      if (dedup.has(s.id)) continue;
+      const score = scorePodcastQueryMatch(normalizedQuery, queryTokens, {
+        title: s.title,
+        secondary: s.publisher,
+        tertiary: s.categories.join(' '),
+      });
+      dedup.set(s.id, { item: s, score });
+    }
+    return Array.from(dedup.values())
+      .sort((a, b) => b.score - a.score)
+      .map((entry) => entry.item);
   };
 
   const fetchEpisodes = async (): Promise<PodcastEpisode[]> => {
-    const url = new URL('https://itunes.apple.com/search');
-    url.searchParams.set('media', 'podcast');
-    url.searchParams.set('entity', 'podcastEpisode');
-    url.searchParams.set('limit', String(limit));
-    url.searchParams.set('term', cleanQuery);
-    const resp = await fetch(url.toString(), {
-      headers: { Accept: 'application/json', 'User-Agent': 'VYBE-Podcast-Client/1.0' },
-      signal: AbortSignal.timeout(ITUNES_TIMEOUT_MS),
-    });
-    if (!resp.ok) return [];
-    const data = (await resp.json()) as { results?: ItunesPodcastResult[] };
-    const mapped: PodcastEpisode[] = [];
-    for (const r of data.results || []) {
-      const ep = mapItunesEpisode(r);
-      if (ep) mapped.push(ep);
+    let rawResults = await queryItunesEntity(
+      cleanQuery,
+      'podcastEpisode',
+      fetchWindowLimit
+    );
+    if (
+      rawResults.length < 3 &&
+      normalizedQuery &&
+      normalizedQuery !== cleanQuery.toLowerCase()
+    ) {
+      const alt = await queryItunesEntity(
+        normalizedQuery,
+        'podcastEpisode',
+        fetchWindowLimit
+      ).catch(() => []);
+      rawResults = [...rawResults, ...alt];
     }
-    return mapped;
+    if (rawResults.length === 0 && queryTokens.length >= 2) {
+      const longestToken = [...queryTokens].sort((a, b) => b.length - a.length)[0];
+      if (longestToken && longestToken.length >= 3) {
+        const alt = await queryItunesEntity(
+          longestToken,
+          'podcastEpisode',
+          30
+        ).catch(() => []);
+        rawResults = alt;
+      }
+    }
+
+    const dedup = new Map<string, { item: PodcastEpisode; score: number }>();
+    for (const r of rawResults) {
+      const ep = mapItunesEpisode(r);
+      if (!ep) continue;
+      if (dedup.has(ep.id)) continue;
+      const score = scorePodcastQueryMatch(normalizedQuery, queryTokens, {
+        title: ep.title,
+        secondary: `${ep.podcastTitle} ${ep.publisher}`,
+        tertiary: `${(ep.categories || []).join(' ')} ${ep.description.slice(0, 300)}`,
+      });
+      dedup.set(ep.id, { item: ep, score });
+    }
+    return Array.from(dedup.values())
+      .sort(
+        (a, b) =>
+          b.score - a.score || (b.item.publishedAt || 0) - (a.item.publishedAt || 0)
+      )
+      .map((entry) => entry.item);
   };
 
-  const [shows, episodes] = await Promise.all([
-    type === 'episodes' ? Promise.resolve([]) : fetchShows(),
-    type === 'shows' ? Promise.resolve([]) : fetchEpisodes(),
+  const [showsSettled, episodesSettled] = await Promise.allSettled([
+    type === 'episodes' ? Promise.resolve([] as PodcastShowSummary[]) : fetchShows(),
+    type === 'shows' ? Promise.resolve([] as PodcastEpisode[]) : fetchEpisodes(),
   ]);
+
+  const showsAll = showsSettled.status === 'fulfilled' ? showsSettled.value : [];
+  const episodesAll =
+    episodesSettled.status === 'fulfilled' ? episodesSettled.value : [];
+
+  const showsNeeded = type !== 'episodes';
+  const episodesNeeded = type !== 'shows';
+  if (
+    (!showsNeeded || showsSettled.status === 'rejected') &&
+    (!episodesNeeded || episodesSettled.status === 'rejected')
+  ) {
+    const firstErr =
+      showsSettled.status === 'rejected'
+        ? showsSettled.reason
+        : episodesSettled.status === 'rejected'
+          ? episodesSettled.reason
+          : new Error('Podcast search unavailable');
+    throw firstErr instanceof Error ? firstErr : new Error(String(firstErr));
+  }
+
+  const pagedShows = showsAll.slice(offset, offset + limit);
+  const pagedEpisodes = episodesAll.slice(offset, offset + limit);
+  const hasMoreShows = showsAll.length > offset + limit;
+  const hasMoreEpisodes = episodesAll.length > offset + limit;
+  const nextOffset = hasMoreShows || hasMoreEpisodes ? offset + limit : null;
 
   const result = {
     query: cleanQuery,
-    shows,
-    episodes,
+    shows: pagedShows,
+    episodes: pagedEpisodes,
+    hasMoreShows,
+    hasMoreEpisodes,
+    nextOffset,
     source: 'apple-podcasts',
   };
   setMemCache(cacheKey, result, 5 * 60 * 1000);
+  return result;
+}
+
+const DISCOVER_CATEGORY_TERMS: Record<string, { term: string; genreId?: string }> = {
+  all: { term: 'podcast' },
+  technology: { term: 'tecnologia technology', genreId: '1318' },
+  comedy: { term: 'comedia comedy', genreId: '1303' },
+  news: { term: 'noticias news', genreId: '1489' },
+  science: { term: 'ciencia science', genreId: '1533' },
+  history: { term: 'historia history', genreId: '1487' },
+  society: { term: 'cultura sociedad', genreId: '1324' },
+  business: { term: 'negocios emprendimiento', genreId: '1321' },
+  'true-crime': { term: 'crimen true crime', genreId: '1488' },
+};
+
+export async function discoverPodcastsCatalog(options: {
+  category?: string;
+  limit?: number;
+} = {}): Promise<{ category: string; shows: PodcastShowSummary[]; source: string }> {
+  const cat = sanitizeText(options.category, 40).toLowerCase() || 'all';
+  const cfg = DISCOVER_CATEGORY_TERMS[cat] || DISCOVER_CATEGORY_TERMS.all;
+  const limit = Math.max(4, Math.min(24, options.limit ?? 16));
+  const cacheKey = `discover:${cat}:${limit}`;
+  const cached = getMemCache<{
+    category: string;
+    shows: PodcastShowSummary[];
+    source: string;
+  }>(cacheKey);
+  if (cached) return cached;
+
+  const url = new URL('https://itunes.apple.com/search');
+  url.searchParams.set('media', 'podcast');
+  url.searchParams.set('entity', 'podcast');
+  url.searchParams.set('limit', String(limit));
+  url.searchParams.set('term', cfg.term);
+  if (cfg.genreId) {
+    url.searchParams.set('genreId', cfg.genreId);
+  }
+  const resp = await fetch(url.toString(), {
+    headers: { Accept: 'application/json', 'User-Agent': 'VYBE-Podcast-Client/1.0' },
+    signal: AbortSignal.timeout(ITUNES_TIMEOUT_MS),
+  });
+  if (!resp.ok) {
+    throw new Error(`Apple Podcasts discover returned HTTP ${resp.status}`);
+  }
+  const data = (await resp.json()) as { results?: ItunesPodcastResult[] };
+  const dedup = new Map<string, PodcastShowSummary>();
+  for (const r of data.results || []) {
+    const s = mapItunesShow(r);
+    if (s && !dedup.has(s.id)) dedup.set(s.id, s);
+  }
+  const result = {
+    category: cat in DISCOVER_CATEGORY_TERMS ? cat : 'all',
+    shows: Array.from(dedup.values()),
+    source: 'apple-podcasts',
+  };
+  setMemCache(cacheKey, result, 15 * 60 * 1000);
   return result;
 }
 
@@ -994,6 +1574,7 @@ export async function getPodcastLibraryForUser(userId: string) {
     completionPct: Number(r.completionPct || 0),
     completed: Number(r.completed || 0) > 0,
     lastPlayedAt: Number(r.lastPlayedAt || 0),
+    updatedAt: Number(r.updatedAt || r.lastPlayedAt || 0),
   }));
 
   const continueListening = allProgress.filter(
@@ -1008,9 +1589,788 @@ export async function getPodcastLibraryForUser(userId: string) {
   };
 }
 
+export function parseIso8601DurationSec(iso: string): number {
+  const m = String(iso || '')
+    .trim()
+    .match(/^PT(?:(\d+)H)?(?:(\d+)M)?(?:(\d+)S)?$/i);
+  if (!m) return 0;
+  const h = Number(m[1] || 0);
+  const min = Number(m[2] || 0);
+  const s = Number(m[3] || 0);
+  if (!Number.isFinite(h) || !Number.isFinite(min) || !Number.isFinite(s)) {
+    return 0;
+  }
+  return Math.max(0, Math.min(86400, h * 3600 + min * 60 + s));
+}
+
+export function extractEpisodeNumberTokens(raw: string): string[] {
+  const text = normalizeSearchText(raw);
+  const out = new Set<string>();
+  const patterns = [
+    /(?:^|\s)(?:ep|eps|episode|episodio|cap|capitulo|num|no)\s*0*(\d{1,5})(?:\b|$)/g,
+    /#\s*0*(\d{1,5})(?:\b|$)/g,
+    /^0*(\d{1,5})(?:\s*[-:.])/g,
+  ];
+  for (const re of patterns) {
+    let m: RegExpExecArray | null;
+    while ((m = re.exec(text)) !== null) {
+      if (m[1]) out.add(String(Number(m[1])));
+    }
+  }
+  const rawHashRe = /#\s*0*(\d{1,5})\b/g;
+  let hm: RegExpExecArray | null;
+  while ((hm = rawHashRe.exec(raw)) !== null) {
+    if (hm[1]) out.add(String(Number(hm[1])));
+  }
+  return Array.from(out);
+}
+
+const MATCH_STOPWORDS = new Set([
+  'the',
+  'and',
+  'for',
+  'with',
+  'from',
+  'this',
+  'that',
+  'podcast',
+  'episode',
+  'episodio',
+  'con',
+  'los',
+  'las',
+  'del',
+  'una',
+  'uno',
+  'por',
+  'para',
+  'que',
+  'video',
+  'official',
+  'completo',
+  'full',
+]);
+
+function significantTokens(raw: string): string[] {
+  return normalizeSearchText(raw)
+    .split(' ')
+    .filter((t) => t.length >= 2 && !MATCH_STOPWORDS.has(t));
+}
+
+function tokenOverlapScore(aRaw: string, bRaw: string): number {
+  const aNorm = normalizeSearchText(aRaw);
+  const bNorm = normalizeSearchText(bRaw);
+  if (!aNorm || !bNorm) return 0;
+  if (aNorm === bNorm) return 1;
+  if (bNorm.includes(aNorm) || aNorm.includes(bNorm)) return 0.9;
+  const aToks = significantTokens(aRaw);
+  const bToks = significantTokens(bRaw);
+  if (aToks.length === 0 || bToks.length === 0) return 0;
+  const bSet = new Set(bToks);
+  const aSet = new Set(aToks);
+  let hits = 0;
+  for (const t of aSet) {
+    if (bSet.has(t)) hits += 1;
+  }
+  const recall = hits / aSet.size;
+  const precision = hits / bSet.size;
+  return recall * 0.72 + precision * 0.28;
+}
+
+export function scoreYoutubeEpisodeMatch(
+  input: {
+    episodeTitle: string;
+    podcastTitle: string;
+    publisher?: string;
+    durationSec?: number;
+    publishedAt?: number | null;
+    episodeNumber?: number | null;
+  },
+  candidate: {
+    videoTitle: string;
+    channelTitle?: string;
+    description?: string;
+    durationSec?: number;
+    publishedAt?: number | null;
+    embeddable?: boolean;
+  }
+): number {
+  if (candidate.embeddable === false) return 0;
+  let score = 0;
+
+  const titleOverlap = tokenOverlapScore(input.episodeTitle, candidate.videoTitle);
+  score += titleOverlap * 0.48;
+
+  const showTargets = `${candidate.channelTitle || ''} ${candidate.videoTitle} ${(
+    candidate.description || ''
+  ).slice(0, 280)}`;
+  const showOverlap = Math.max(
+    tokenOverlapScore(input.podcastTitle, candidate.channelTitle || ''),
+    tokenOverlapScore(input.podcastTitle, showTargets) * 0.92,
+    input.publisher
+      ? tokenOverlapScore(input.publisher, candidate.channelTitle || '') * 0.9
+      : 0
+  );
+  score += showOverlap * 0.25;
+
+  // Episode number alignment
+  const expectedNums = new Set<string>(
+    extractEpisodeNumberTokens(input.episodeTitle)
+  );
+  if (
+    typeof input.episodeNumber === 'number' &&
+    Number.isFinite(input.episodeNumber) &&
+    input.episodeNumber > 0
+  ) {
+    expectedNums.add(String(Math.round(input.episodeNumber)));
+  }
+  const candidateNums = extractEpisodeNumberTokens(candidate.videoTitle);
+  if (expectedNums.size > 0 && candidateNums.length > 0) {
+    const numMatched = candidateNums.some((n) => expectedNums.has(n));
+    score += numMatched ? 0.14 : -0.35;
+  }
+
+  // Duration proximity (guards against 60s Shorts matching 45m episodes)
+  const targetDur = Number(input.durationSec || 0);
+  const candDur = Number(candidate.durationSec || 0);
+  if (targetDur > 45 && candDur > 0) {
+    const ratio = Math.max(targetDur, candDur) / Math.min(targetDur, candDur);
+    const diff = Math.abs(targetDur - candDur);
+    if (diff <= 30 || ratio <= 1.07) {
+      score += 0.14;
+    } else if (diff <= 150 || ratio <= 1.18) {
+      score += 0.08;
+    } else if (ratio >= 2.2) {
+      score -= 0.24;
+    }
+  }
+
+  // Publication date proximity
+  if (
+    typeof input.publishedAt === 'number' &&
+    input.publishedAt > 0 &&
+    typeof candidate.publishedAt === 'number' &&
+    candidate.publishedAt > 0
+  ) {
+    const daysDiff =
+      Math.abs(input.publishedAt - candidate.publishedAt) / 86_400_000;
+    if (daysDiff <= 3) score += 0.08;
+    else if (daysDiff <= 10) score += 0.04;
+    else if (daysDiff > 180) score -= 0.06;
+  }
+
+  // Penalize obvious highlight / clip / short re-uploads unless the episode title itself asks for clips
+  const candTitleLower = normalizeSearchText(candidate.videoTitle);
+  const epTitleLower = normalizeSearchText(input.episodeTitle);
+  if (
+    (/\b(clip|clips|shorts|highlight|highlights|teaser|trailer)\b/.test(
+      candTitleLower
+    ) &&
+      !/\b(clip|clips|shorts|highlight|highlights|teaser|trailer)\b/.test(
+        epTitleLower
+      )) ||
+    (candDur > 0 && candDur <= 95 && targetDur > 300)
+  ) {
+    score -= 0.18;
+  }
+
+  return Math.max(0, Math.min(1, Number(score.toFixed(4))));
+}
+
+export function scoreSpotifyEpisodeMatch(
+  input: {
+    episodeTitle: string;
+    podcastTitle: string;
+    publisher?: string;
+    durationSec?: number;
+    publishedAt?: number | null;
+  },
+  candidate: {
+    name: string;
+    showName?: string;
+    publisher?: string;
+    durationMs?: number;
+    releaseDate?: string | null;
+  }
+): number {
+  let score = 0;
+  const epOverlap = tokenOverlapScore(input.episodeTitle, candidate.name);
+  score += epOverlap * 0.54;
+
+  const showOverlap = Math.max(
+    tokenOverlapScore(input.podcastTitle, candidate.showName || ''),
+    input.publisher
+      ? tokenOverlapScore(input.publisher, candidate.publisher || '') * 0.88
+      : 0
+  );
+  score += showOverlap * 0.28;
+
+  const targetDur = Number(input.durationSec || 0);
+  const candDur = Math.round(Number(candidate.durationMs || 0) / 1000);
+  if (targetDur > 45 && candDur > 0) {
+    const ratio = Math.max(targetDur, candDur) / Math.min(targetDur, candDur);
+    const diff = Math.abs(targetDur - candDur);
+    if (diff <= 25 || ratio <= 1.07) score += 0.14;
+    else if (diff <= 120 || ratio <= 1.2) score += 0.07;
+    else if (ratio >= 2.2) score -= 0.24;
+  }
+
+  if (input.publishedAt && candidate.releaseDate) {
+    const parsed = Date.parse(candidate.releaseDate);
+    if (Number.isFinite(parsed)) {
+      const daysDiff = Math.abs(input.publishedAt - parsed) / 86_400_000;
+      if (daysDiff <= 4) score += 0.07;
+      else if (daysDiff <= 14) score += 0.03;
+    }
+  }
+
+  return Math.max(0, Math.min(1, Number(score.toFixed(4))));
+}
+
+let cachedSpotifyClientCreds: { token: string; expiresAt: number } | null = null;
+
+async function getSpotifyAppClientToken(): Promise<string | null> {
+  const clientId = String(process.env.SPOTIFY_CLIENT_ID || '').trim();
+  const clientSecret = String(process.env.SPOTIFY_CLIENT_SECRET || '').trim();
+  if (!clientId || !clientSecret) return null;
+
+  if (
+    cachedSpotifyClientCreds &&
+    Date.now() < cachedSpotifyClientCreds.expiresAt - 60_000
+  ) {
+    return cachedSpotifyClientCreds.token;
+  }
+
+  try {
+    const basic = Buffer.from(`${clientId}:${clientSecret}`, 'utf8').toString(
+      'base64'
+    );
+    const resp = await fetch('https://accounts.spotify.com/api/token', {
+      method: 'POST',
+      headers: {
+        Authorization: `Basic ${basic}`,
+        'Content-Type': 'application/x-www-form-urlencoded',
+      },
+      body: 'grant_type=client_credentials',
+      signal: AbortSignal.timeout(6000),
+    });
+    if (!resp.ok) return null;
+    const data = (await resp.json()) as {
+      access_token?: string;
+      expires_in?: number;
+    };
+    if (!data.access_token) return null;
+    cachedSpotifyClientCreds = {
+      token: data.access_token,
+      expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000,
+    };
+    return cachedSpotifyClientCreds.token;
+  } catch {
+    return null;
+  }
+}
+
+interface SpotifyEpisodeSearchApiResponse {
+  episodes?: {
+    items?: Array<{
+      id?: string;
+      uri?: string;
+      name?: string;
+      duration_ms?: number;
+      release_date?: string;
+      external_urls?: { spotify?: string };
+      show?: {
+        id?: string;
+        name?: string;
+        publisher?: string;
+      };
+    }>;
+  };
+}
+
+async function resolveSpotifyPodcastEpisode(params: {
+  episodeTitle: string;
+  podcastTitle: string;
+  publisher?: string;
+  durationSec?: number;
+  publishedAt?: number | null;
+  language?: string | null;
+  userAccessToken?: string | null;
+}): Promise<{
+  status: PodcastVideoResolutionResponse['spotifyStatus'];
+  source: PodcastVideoSource | null;
+}> {
+  const userToken = params.userAccessToken?.trim() || null;
+  const appToken = userToken ? null : await getSpotifyAppClientToken();
+  const token = userToken || appToken;
+  if (!token) {
+    const hasClientId = Boolean(String(process.env.SPOTIFY_CLIENT_ID || '').trim());
+    const hasSecret = Boolean(String(process.env.SPOTIFY_CLIENT_SECRET || '').trim());
+    return {
+      status: hasClientId && hasSecret ? 'error' : 'unauthenticated',
+      source: null,
+    };
+  }
+
+  const query = `${params.podcastTitle} ${params.episodeTitle}`.trim().slice(0, 140);
+  if (!query) return { status: 'no-match', source: null };
+
+  try {
+    const url = new URL('https://api.spotify.com/v1/search');
+    url.searchParams.set('q', query);
+    url.searchParams.set('type', 'episode');
+    url.searchParams.set('limit', '8');
+    if (!userToken) {
+      const market = String(params.language || '')
+        .toLowerCase()
+        .startsWith('es')
+        ? 'ES'
+        : 'US';
+      url.searchParams.set('market', market);
+    }
+
+    const resp = await fetch(url.toString(), {
+      headers: { Authorization: `Bearer ${token}` },
+      signal: AbortSignal.timeout(6500),
+    });
+
+    if (resp.status === 401 || resp.status === 403) {
+      return { status: 'unauthenticated', source: null };
+    }
+    if (!resp.ok) {
+      return { status: 'error', source: null };
+    }
+
+    const payload = (await resp.json()) as SpotifyEpisodeSearchApiResponse;
+    const items = Array.isArray(payload.episodes?.items)
+      ? payload.episodes!.items!
+      : [];
+
+    let best: {
+      item: NonNullable<SpotifyEpisodeSearchApiResponse['episodes']>['items'][number];
+      score: number;
+    } | null = null;
+
+    for (const item of items) {
+      if (!item || !item.id || !item.name) continue;
+      const score = scoreSpotifyEpisodeMatch(
+        {
+          episodeTitle: params.episodeTitle,
+          podcastTitle: params.podcastTitle,
+          publisher: params.publisher,
+          durationSec: params.durationSec,
+          publishedAt: params.publishedAt,
+        },
+        {
+          name: item.name,
+          showName: item.show?.name || '',
+          publisher: item.show?.publisher || '',
+          durationMs: item.duration_ms || 0,
+          releaseDate: item.release_date || null,
+        }
+      );
+      if (!best || score > best.score) {
+        best = { item, score };
+      }
+    }
+
+    if (!best || best.score < 0.62 || !best.item.id) {
+      return { status: 'no-match', source: null };
+    }
+
+    const epId = best.item.id;
+    const uri = best.item.uri || `spotify:episode:${epId}`;
+    const externalUrl =
+      best.item.external_urls?.spotify || `https://open.spotify.com/episode/${epId}`;
+
+    return {
+      status: 'matched',
+      source: {
+        id: `spotify-${epId}`,
+        type: 'spotify-embed',
+        url: `https://open.spotify.com/embed/episode/${epId}`,
+        spotifyEpisodeUri: uri,
+        externalUrl,
+        label: 'Spotify Video / Embed',
+        providerName: 'Spotify',
+        channelTitle: best.item.show?.name || params.podcastTitle,
+        verified: true,
+        confidence: best.score,
+        durationSec: Math.round(Number(best.item.duration_ms || 0) / 1000),
+        embeddable: true,
+      },
+    };
+  } catch {
+    return { status: 'error', source: null };
+  }
+}
+
+async function verifyYoutubeVideoViaOembed(videoId: string): Promise<{
+  ok: boolean;
+  title?: string;
+  authorName?: string;
+}> {
+  if (!YOUTUBE_ID_RE.test(videoId)) return { ok: false };
+  try {
+    const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
+      `https://www.youtube.com/watch?v=${videoId}`
+    )}&format=json`;
+    const resp = await fetch(oembedUrl, {
+      headers: { Accept: 'application/json', 'User-Agent': 'VYBE-Podcast-Client/1.0' },
+      signal: AbortSignal.timeout(4500),
+    });
+    if (!resp.ok) return { ok: false };
+    const data = (await resp.json().catch(() => null)) as {
+      title?: string;
+      author_name?: string;
+    } | null;
+    return {
+      ok: true,
+      title: data?.title,
+      authorName: data?.author_name,
+    };
+  } catch {
+    return { ok: false };
+  }
+}
+
+async function resolveYoutubePodcastCandidates(params: {
+  episodeTitle: string;
+  podcastTitle: string;
+  publisher?: string;
+  durationSec?: number;
+  publishedAt?: number | null;
+  episodeNumber?: number | null;
+  explicitYoutubeId?: string;
+  youtubeChannelId?: string | null;
+}): Promise<{
+  status: PodcastVideoResolutionResponse['youtubeStatus'];
+  sources: PodcastVideoSource[];
+  selectionRequired: boolean;
+}> {
+  const apiKey = String(process.env.YOUTUBE_API_KEY || '').trim();
+
+  // 1. Verify an explicit RSS YouTube ID first
+  if (params.explicitYoutubeId && YOUTUBE_ID_RE.test(params.explicitYoutubeId)) {
+    const videoId = params.explicitYoutubeId;
+    if (apiKey) {
+      try {
+        const vUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+        vUrl.searchParams.set('part', 'snippet,contentDetails,status');
+        vUrl.searchParams.set('id', videoId);
+        vUrl.searchParams.set('key', apiKey);
+        const resp = await fetch(vUrl.toString(), {
+          signal: AbortSignal.timeout(5500),
+        });
+        if (resp.ok) {
+          const data = (await resp.json()) as {
+            items?: Array<{
+              id?: string;
+              snippet?: {
+                title?: string;
+                channelTitle?: string;
+                publishedAt?: string;
+              };
+              contentDetails?: { duration?: string };
+              status?: { embeddable?: boolean; privacyStatus?: string };
+            }>;
+          };
+          const item = data.items?.[0];
+          if (item && item.status?.embeddable === false) {
+            return {
+              status: 'embed_restricted',
+              sources: [],
+              selectionRequired: false,
+            };
+          }
+          if (item) {
+            const dur = parseIso8601DurationSec(item.contentDetails?.duration || '');
+            return {
+              status: 'matched',
+              selectionRequired: false,
+              sources: [
+                {
+                  id: `yt-${videoId}`,
+                  type: 'youtube',
+                  url: `https://www.youtube.com/watch?v=${videoId}`,
+                  videoId,
+                  externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+                  label: item.snippet?.title || 'YouTube (RSS)',
+                  providerName: 'YouTube',
+                  channelTitle: item.snippet?.channelTitle || params.publisher || '',
+                  verified: true,
+                  confidence: 0.99,
+                  durationSec: dur || undefined,
+                  embeddable: true,
+                },
+              ],
+            };
+          }
+        }
+      } catch {
+        // Fallback to oEmbed below
+      }
+    }
+
+    const oembed = await verifyYoutubeVideoViaOembed(videoId);
+    if (!oembed.ok) {
+      return {
+        status: 'embed_restricted',
+        sources: [],
+        selectionRequired: false,
+      };
+    }
+    return {
+      status: 'matched',
+      selectionRequired: false,
+      sources: [
+        {
+          id: `yt-${videoId}`,
+          type: 'youtube',
+          url: `https://www.youtube.com/watch?v=${videoId}`,
+          videoId,
+          externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+          label: oembed.title || 'YouTube (RSS)',
+          providerName: 'YouTube',
+          channelTitle: oembed.authorName || params.publisher || '',
+          verified: true,
+          confidence: 0.98,
+          embeddable: true,
+        },
+      ],
+    };
+  }
+
+  // 2. Official YouTube Data API v3 search + verification
+  if (apiKey) {
+    try {
+      const epNumHint =
+        typeof params.episodeNumber === 'number' && params.episodeNumber > 0
+          ? ` ${params.episodeNumber}`
+          : '';
+      const q = `${params.podcastTitle} ${params.episodeTitle}${epNumHint}`
+        .trim()
+        .slice(0, 140);
+
+      const searchUrl = new URL('https://www.googleapis.com/youtube/v3/search');
+      searchUrl.searchParams.set('part', 'snippet');
+      searchUrl.searchParams.set('type', 'video');
+      searchUrl.searchParams.set('videoEmbeddable', 'true');
+      searchUrl.searchParams.set('maxResults', '8');
+      searchUrl.searchParams.set('q', q);
+      searchUrl.searchParams.set('key', apiKey);
+
+      const searchResp = await fetch(searchUrl.toString(), {
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!searchResp.ok) {
+        return { status: 'error', sources: [], selectionRequired: false };
+      }
+      const searchData = (await searchResp.json()) as {
+        items?: Array<{ id?: { videoId?: string } }>;
+      };
+      const ids = (searchData.items || [])
+        .map((it) => it.id?.videoId || '')
+        .filter((id) => YOUTUBE_ID_RE.test(id));
+      if (ids.length === 0) {
+        return { status: 'no-match', sources: [], selectionRequired: false };
+      }
+
+      const videosUrl = new URL('https://www.googleapis.com/youtube/v3/videos');
+      videosUrl.searchParams.set('part', 'snippet,contentDetails,status');
+      videosUrl.searchParams.set('id', ids.join(','));
+      videosUrl.searchParams.set('key', apiKey);
+
+      const videosResp = await fetch(videosUrl.toString(), {
+        signal: AbortSignal.timeout(6500),
+      });
+      if (!videosResp.ok) {
+        return { status: 'error', sources: [], selectionRequired: false };
+      }
+      const videosData = (await videosResp.json()) as {
+        items?: Array<{
+          id?: string;
+          snippet?: {
+            title?: string;
+            channelTitle?: string;
+            description?: string;
+            publishedAt?: string;
+          };
+          contentDetails?: { duration?: string };
+          status?: { embeddable?: boolean; privacyStatus?: string };
+        }>;
+      };
+
+      const scored: PodcastVideoSource[] = [];
+      let hadNonEmbeddableMatch = false;
+
+      for (const item of videosData.items || []) {
+        const videoId = item.id || '';
+        if (!YOUTUBE_ID_RE.test(videoId)) continue;
+        const dur = parseIso8601DurationSec(item.contentDetails?.duration || '');
+        const pubMs = item.snippet?.publishedAt
+          ? Date.parse(item.snippet.publishedAt)
+          : Number.NaN;
+        const isPublic =
+          !item.status?.privacyStatus || item.status.privacyStatus === 'public';
+        const isEmbeddable = item.status?.embeddable !== false && isPublic;
+
+        const score = scoreYoutubeEpisodeMatch(
+          {
+            episodeTitle: params.episodeTitle,
+            podcastTitle: params.podcastTitle,
+            publisher: params.publisher,
+            durationSec: params.durationSec,
+            publishedAt: params.publishedAt,
+            episodeNumber: params.episodeNumber,
+          },
+          {
+            videoTitle: item.snippet?.title || '',
+            channelTitle: item.snippet?.channelTitle || '',
+            description: item.snippet?.description || '',
+            durationSec: dur,
+            publishedAt: Number.isFinite(pubMs) ? pubMs : null,
+            embeddable: true,
+          }
+        );
+
+        if (!isEmbeddable) {
+          if (score >= 0.55) hadNonEmbeddableMatch = true;
+          continue;
+        }
+        if (score >= 0.48) {
+          scored.push({
+            id: `yt-${videoId}`,
+            type: 'youtube',
+            url: `https://www.youtube.com/watch?v=${videoId}`,
+            videoId,
+            externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+            label: item.snippet?.title || 'YouTube Video',
+            providerName: 'YouTube',
+            channelTitle: item.snippet?.channelTitle || '',
+            verified: true,
+            confidence: score,
+            durationSec: dur || undefined,
+            embeddable: true,
+          });
+        }
+      }
+
+      scored.sort((a, b) => b.confidence - a.confidence);
+      const topThree = scored.slice(0, 4);
+
+      if (topThree.length === 0) {
+        return {
+          status: hadNonEmbeddableMatch ? 'embed_restricted' : 'no-match',
+          sources: [],
+          selectionRequired: false,
+        };
+      }
+
+      const top = topThree[0];
+      const second = topThree[1];
+      const isAmbiguous = Boolean(
+        top.confidence < 0.62 ||
+          (second &&
+            second.confidence >= 0.5 &&
+            top.confidence - second.confidence < 0.09)
+      );
+
+      return {
+        status: isAmbiguous ? 'candidates' : 'matched',
+        sources: topThree,
+        selectionRequired: isAmbiguous,
+      };
+    } catch {
+      return { status: 'error', sources: [], selectionRequired: false };
+    }
+  }
+
+  // 3. No YOUTUBE_API_KEY: check official YouTube channel Atom feed when RSS provides channel_id
+  if (
+    params.youtubeChannelId &&
+    YOUTUBE_CHANNEL_ID_RE.test(params.youtubeChannelId)
+  ) {
+    const channelFeed = await safeFetchPublicText(
+      `https://www.youtube.com/feeds/videos.xml?channel_id=${params.youtubeChannelId}`,
+      { timeoutMs: 5500, maxBytes: 1024 * 1024 }
+    );
+    if (channelFeed.ok) {
+      const parsedFeed = parsePodcastRssXml(channelFeed.text, {
+        feedUrl: `https://www.youtube.com/feeds/videos.xml?channel_id=${params.youtubeChannelId}`,
+        fallbackTitle: params.podcastTitle,
+        fallbackPublisher: params.publisher,
+      });
+      const scored: PodcastVideoSource[] = [];
+      for (const ep of parsedFeed.episodes) {
+        if (!ep.youtubeVideoId) continue;
+        const score = scoreYoutubeEpisodeMatch(
+          {
+            episodeTitle: params.episodeTitle,
+            podcastTitle: params.podcastTitle,
+            publisher: params.publisher,
+            durationSec: params.durationSec,
+            publishedAt: params.publishedAt,
+            episodeNumber: params.episodeNumber,
+          },
+          {
+            videoTitle: ep.title,
+            channelTitle: parsedFeed.show.title,
+            description: ep.description,
+            publishedAt: ep.publishedAt,
+            embeddable: true,
+          }
+        );
+        if (score >= 0.5) {
+          scored.push({
+            id: `yt-${ep.youtubeVideoId}`,
+            type: 'youtube',
+            url: `https://www.youtube.com/watch?v=${ep.youtubeVideoId}`,
+            videoId: ep.youtubeVideoId,
+            externalUrl: `https://www.youtube.com/watch?v=${ep.youtubeVideoId}`,
+            label: ep.title,
+            providerName: 'YouTube',
+            channelTitle: parsedFeed.show.title || params.publisher || '',
+            verified: true,
+            confidence: score,
+            embeddable: true,
+          });
+        }
+      }
+      scored.sort((a, b) => b.confidence - a.confidence);
+      const verifiedTop: PodcastVideoSource[] = [];
+      for (const cand of scored.slice(0, 3)) {
+        if (!cand.videoId) continue;
+        const oembed = await verifyYoutubeVideoViaOembed(cand.videoId);
+        if (oembed.ok) verifiedTop.push(cand);
+      }
+      if (verifiedTop.length > 0) {
+        const ambiguous =
+          verifiedTop[0].confidence < 0.62 ||
+          (verifiedTop[1] &&
+            verifiedTop[0].confidence - verifiedTop[1].confidence < 0.09);
+        return {
+          status: ambiguous ? 'candidates' : 'matched',
+          sources: verifiedTop,
+          selectionRequired: Boolean(ambiguous),
+        };
+      }
+    }
+  }
+
+  return {
+    status: 'api_key_missing',
+    sources: [],
+    selectionRequired: false,
+  };
+}
+
 export function registerPodcastRoutes(
   app: Express,
-  assertAllowedPostOrigin: (req: Request) => boolean
+  assertAllowedPostOrigin: (req: Request) => boolean,
+  options: {
+    getSpotifyAccessToken?: (req: Request) => Promise<string | null>;
+  } = {}
 ): void {
   app.use('/api/podcasts', express.json({ limit: '64kb' }));
 
@@ -1021,18 +2381,35 @@ export function registerPodcastRoutes(
     const type =
       typeRaw === 'shows' || typeRaw === 'episodes' ? typeRaw : 'all';
     const limit = Math.max(1, Math.min(25, Number(req.query.limit || 14) || 14));
+    const offset = Math.max(0, Math.min(160, Number(req.query.offset || 0) || 0));
     if (!q) {
       res.status(400).json({ error: 'INVALID_QUERY', message: 'Query q is required.' });
       return;
     }
     try {
-      const results = await searchApplePodcastsCatalog(q, { type, limit });
+      const results = await searchApplePodcastsCatalog(q, { type, limit, offset });
       res.json(results);
     } catch (err) {
       console.error('[VYBE Podcasts] search error:', formatSafeDbError(err));
       res.status(502).json({
         error: 'PODCAST_SEARCH_FAILED',
         message: 'Could not reach the podcast catalog right now.',
+      });
+    }
+  });
+
+  app.get('/api/podcasts/discover', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    const category = sanitizeText(req.query.category, 40) || 'all';
+    const limit = Math.max(4, Math.min(24, Number(req.query.limit || 16) || 16));
+    try {
+      const data = await discoverPodcastsCatalog({ category, limit });
+      res.json(data);
+    } catch (err) {
+      console.error('[VYBE Podcasts] discover error:', formatSafeDbError(err));
+      res.status(502).json({
+        error: 'PODCAST_DISCOVER_FAILED',
+        message: 'Could not load podcast categories right now.',
       });
     }
   });
@@ -1127,6 +2504,7 @@ export function registerPodcastRoutes(
             completionPct: Number(r.completionPct || 0),
             completed: Number(r.completed || 0) > 0,
             lastPlayedAt: Number(r.lastPlayedAt || 0),
+            updatedAt: Number(r.updatedAt || r.lastPlayedAt || 0),
           };
         }
       }
@@ -1431,10 +2809,99 @@ export function registerPodcastRoutes(
       body.completed === true || (durationSec > 30 && (pct >= 93 || durationSec - positionSec <= 15))
         ? 1
         : 0;
+    const forceRestart = body.forceRestart === true;
     const now = Date.now();
+    const rawClientUpdatedAt =
+      typeof body.clientUpdatedAt === 'number' && Number.isFinite(body.clientUpdatedAt)
+        ? Math.round(body.clientUpdatedAt)
+        : now;
+    const incomingUpdatedAt = Math.min(now + 15_000, Math.max(0, rawClientUpdatedAt));
 
     try {
       await ensureDatabaseReady();
+      const existingRows = await db
+        .select()
+        .from(episodeProgress)
+        .where(
+          and(
+            eq(episodeProgress.userId, authUser.id),
+            eq(episodeProgress.episodeId, episodeId)
+          )
+        )
+        .limit(1);
+      const existing = existingRows[0];
+
+      if (existing && !forceRestart) {
+        const existingUpdatedAt = Number(existing.updatedAt || existing.lastPlayedAt || 0);
+        if (incomingUpdatedAt < existingUpdatedAt) {
+          res.json({
+            ok: true,
+            ignoredStale: true,
+            progress: {
+              episodeId: existing.episodeId,
+              podcastId: existing.podcastId,
+              podcastTitle: existing.podcastTitle,
+              episodeTitle: existing.episodeTitle,
+              artwork: existing.artwork,
+              enclosureUrl: existing.enclosureUrl,
+              feedUrl: existing.feedUrl,
+              positionSec: Number(existing.positionSec || 0),
+              durationSec: Number(existing.durationSec || 0),
+              completionPct: Number(existing.completionPct || 0),
+              completed: Number(existing.completed || 0) > 0,
+              lastPlayedAt: Number(existing.lastPlayedAt || 0),
+              updatedAt: existingUpdatedAt,
+            },
+          });
+          return;
+        }
+        // Guard against transient 0-second reset during metadata loading
+        if (
+          positionSec <= 2 &&
+          !completed &&
+          Number(existing.positionSec || 0) > 5 &&
+          durationSec === 0
+        ) {
+          res.json({
+            ok: true,
+            ignoredZeroReset: true,
+            progress: {
+              episodeId: existing.episodeId,
+              podcastId: existing.podcastId,
+              podcastTitle: existing.podcastTitle,
+              episodeTitle: existing.episodeTitle,
+              artwork: existing.artwork,
+              enclosureUrl: existing.enclosureUrl,
+              feedUrl: existing.feedUrl,
+              positionSec: Number(existing.positionSec || 0),
+              durationSec: Number(existing.durationSec || 0),
+              completionPct: Number(existing.completionPct || 0),
+              completed: Number(existing.completed || 0) > 0,
+              lastPlayedAt: Number(existing.lastPlayedAt || 0),
+              updatedAt: existingUpdatedAt,
+            },
+          });
+          return;
+        }
+      }
+
+      const effectiveDuration =
+        durationSec > 0
+          ? durationSec
+          : existing
+            ? Number(existing.durationSec || 0)
+            : 0;
+      const effectivePct =
+        effectiveDuration > 0
+          ? Math.max(0, Math.min(100, Math.round((positionSec / effectiveDuration) * 100)))
+          : 0;
+      const effectiveArtwork =
+        sanitizeText(body.artwork, 1000) || existing?.artwork || '';
+      const effectiveEnclosureUrl =
+        sanitizeText(body.enclosureUrl, 2000) || existing?.enclosureUrl || '';
+      const effectiveFeedUrl =
+        sanitizeText(body.feedUrl, 2000) || existing?.feedUrl || '';
+
       await db
         .insert(episodeProgress)
         .values({
@@ -1443,28 +2910,30 @@ export function registerPodcastRoutes(
           podcastId,
           podcastTitle,
           episodeTitle,
-          artwork: sanitizeText(body.artwork, 1000),
-          enclosureUrl: sanitizeText(body.enclosureUrl, 2000),
-          feedUrl: sanitizeText(body.feedUrl, 2000),
+          artwork: effectiveArtwork,
+          enclosureUrl: effectiveEnclosureUrl,
+          feedUrl: effectiveFeedUrl,
           positionSec,
-          durationSec,
-          completionPct: completed ? 100 : pct,
+          durationSec: effectiveDuration,
+          completionPct: completed ? 100 : effectivePct,
           completed,
           lastPlayedAt: now,
+          updatedAt: incomingUpdatedAt,
         })
         .onConflictDoUpdate({
           target: [episodeProgress.userId, episodeProgress.episodeId],
           set: {
             podcastTitle,
             episodeTitle,
-            artwork: sanitizeText(body.artwork, 1000),
-            enclosureUrl: sanitizeText(body.enclosureUrl, 2000),
-            feedUrl: sanitizeText(body.feedUrl, 2000),
+            artwork: effectiveArtwork,
+            enclosureUrl: effectiveEnclosureUrl,
+            feedUrl: effectiveFeedUrl,
             positionSec,
-            durationSec,
-            completionPct: completed ? 100 : pct,
+            durationSec: effectiveDuration,
+            completionPct: completed ? 100 : effectivePct,
             completed,
             lastPlayedAt: now,
+            updatedAt: incomingUpdatedAt,
           },
         });
       res.json({
@@ -1474,19 +2943,39 @@ export function registerPodcastRoutes(
           podcastId,
           podcastTitle,
           episodeTitle,
-          artwork: sanitizeText(body.artwork, 1000),
-          enclosureUrl: sanitizeText(body.enclosureUrl, 2000),
-          feedUrl: sanitizeText(body.feedUrl, 2000),
+          artwork: effectiveArtwork,
+          enclosureUrl: effectiveEnclosureUrl,
+          feedUrl: effectiveFeedUrl,
           positionSec,
-          durationSec,
-          completionPct: completed ? 100 : pct,
+          durationSec: effectiveDuration,
+          completionPct: completed ? 100 : effectivePct,
           completed: completed === 1,
           lastPlayedAt: now,
+          updatedAt: incomingUpdatedAt,
         },
       });
     } catch (err) {
       console.error('[VYBE Podcasts] progress error:', formatSafeDbError(err));
       res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to save episode progress.' });
+    }
+  });
+
+  app.delete('/api/podcasts/history', requireAuth, async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+    const authUser = getReqAuthUser(req)!;
+    try {
+      await ensureDatabaseReady();
+      await db
+        .delete(episodeProgress)
+        .where(eq(episodeProgress.userId, authUser.id));
+      res.json({ ok: true });
+    } catch (err) {
+      console.error('[VYBE Podcasts] clear history error:', formatSafeDbError(err));
+      res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to clear podcast history.' });
     }
   });
 
@@ -1584,5 +3073,243 @@ export function registerPodcastRoutes(
       console.error('[VYBE Podcasts] heartbeat error:', formatSafeDbError(err));
       res.status(500).json({ error: 'DATABASE_ERROR', message: 'Failed to persist podcast heartbeat.' });
     }
+  });
+
+  app.post('/api/podcasts/resolve-video', async (req: Request, res: Response) => {
+    res.setHeader('Cache-Control', 'no-store');
+    if (!assertAllowedPostOrigin(req)) {
+      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+      return;
+    }
+
+    const body = (req.body || {}) as Record<string, unknown>;
+    const episodeId = sanitizeText(body.episodeId, 180) || 'ep-unknown';
+    const podcastId = sanitizeText(body.podcastId, 160);
+    const podcastTitle = sanitizeText(body.podcastTitle, 200);
+    const episodeTitle = sanitizeText(body.episodeTitle, 240);
+    const publisher = sanitizeText(body.publisher, 180);
+    const feedUrl = sanitizeText(body.feedUrl, 2000);
+    const language = sanitizeText(body.language, 24) || null;
+    const durationSec =
+      typeof body.durationSec === 'number' && Number.isFinite(body.durationSec)
+        ? Math.max(0, Math.min(86400, Math.round(body.durationSec)))
+        : 0;
+    const publishedAt =
+      typeof body.publishedAt === 'number' && Number.isFinite(body.publishedAt)
+        ? Math.round(body.publishedAt)
+        : null;
+    const episodeNumber =
+      typeof body.episodeNumber === 'number' && Number.isFinite(body.episodeNumber)
+        ? Math.round(body.episodeNumber)
+        : null;
+
+    if (!episodeTitle && !podcastTitle) {
+      res.status(400).json({
+        error: 'VALIDATION_ERROR',
+        message: 'podcastTitle or episodeTitle is required.',
+      });
+      return;
+    }
+
+    let userSpotifyToken: string | null = null;
+    if (options.getSpotifyAccessToken) {
+      try {
+        userSpotifyToken = await options.getSpotifyAccessToken(req);
+      } catch {
+        userSpotifyToken = null;
+      }
+    }
+
+    const cacheKey = `resolve-video:${episodeId}:${sha1Hex(
+      `${podcastTitle}::${episodeTitle}::${feedUrl}::${userSpotifyToken ? 'u' : 'g'}`
+    ).slice(0, 14)}`;
+    const cached = getMemCache<PodcastVideoResolutionResponse>(cacheKey);
+    if (cached) {
+      res.json(cached);
+      return;
+    }
+
+    const collected: PodcastVideoSource[] = [];
+    const seenIds = new Set<string>();
+    const addSource = (src: PodcastVideoSource) => {
+      if (!src || !src.url || seenIds.has(src.id)) return;
+      if (src.type !== 'spotify-embed' && !validateSafePublicFeedUrl(src.url).ok) {
+        return;
+      }
+      seenIds.add(src.id);
+      collected.push(src);
+    };
+
+    // 1. Existing RSS video sources passed from client metadata
+    if (Array.isArray(body.videoSources)) {
+      for (const raw of body.videoSources.slice(0, 8)) {
+        if (!raw || typeof raw !== 'object') continue;
+        const item = raw as Record<string, unknown>;
+        const url = sanitizeText(item.url, 2000);
+        const type = sanitizeText(item.type, 32) as PodcastVideoSourceType;
+        if (!url || !type) continue;
+        if (
+          type === 'rss-mp4' ||
+          type === 'rss-hls' ||
+          type === 'rss-mov'
+        ) {
+          const classified = classifyRssVideoCandidate(
+            url,
+            sanitizeText(item.mimeType, 80)
+          );
+          if (classified) {
+            addSource({
+              id: sanitizeText(item.id, 64) || `rss-${sha1Hex(url).slice(0, 12)}`,
+              type: classified.type,
+              url,
+              mimeType: classified.mimeType,
+              label: sanitizeText(item.label, 80) || classified.label,
+              providerName: 'RSS Feed',
+              verified: true,
+              confidence: 1,
+              embeddable: true,
+              browserPlayableHint: classified.browserPlayableHint,
+            });
+          }
+        }
+      }
+    }
+
+    const directVideoUrl = sanitizeText(body.videoUrl, 2000);
+    const directVideoType = sanitizeText(body.videoType, 80);
+    if (directVideoUrl) {
+      const classified = classifyRssVideoCandidate(directVideoUrl, directVideoType);
+      if (classified) {
+        addSource({
+          id: `rss-${sha1Hex(directVideoUrl).slice(0, 12)}`,
+          type: classified.type,
+          url: directVideoUrl,
+          mimeType: classified.mimeType,
+          label: classified.label,
+          providerName: 'RSS Feed',
+          verified: true,
+          confidence: 1,
+          embeddable: true,
+          browserPlayableHint: classified.browserPlayableHint,
+        });
+      }
+    }
+
+    // Check RSS feed detail if feedUrl is safe and no RSS video or YouTube channel ref is present yet
+    let rssYoutubeChannelId: string | null = null;
+    let explicitYoutubeId = extractSafeYoutubeId(
+      sanitizeText(body.youtubeVideoId, 160)
+    );
+    if (feedUrl && validateSafePublicFeedUrl(feedUrl).ok) {
+      try {
+        const detail = await loadPodcastDetail({ podcastId, feedUrl });
+        if (detail.ok) {
+          rssYoutubeChannelId = detail.show.youtubeChannelId || null;
+          const matchedEp = detail.episodes.find(
+            (e) =>
+              e.id === episodeId ||
+              normalizeSearchText(e.title) === normalizeSearchText(episodeTitle)
+          );
+          if (matchedEp) {
+            if (!explicitYoutubeId && matchedEp.youtubeVideoId) {
+              explicitYoutubeId = matchedEp.youtubeVideoId;
+            }
+            for (const s of matchedEp.videoSources || []) {
+              if (s.type !== 'youtube') addSource(s);
+            }
+          }
+        }
+      } catch {
+        // Non-fatal
+      }
+    }
+
+    // 2. Resolve Spotify & YouTube in parallel
+    const [spotifyRes, youtubeRes] = await Promise.all([
+      resolveSpotifyPodcastEpisode({
+        episodeTitle,
+        podcastTitle,
+        publisher,
+        durationSec,
+        publishedAt,
+        language,
+        userAccessToken: userSpotifyToken,
+      }),
+      resolveYoutubePodcastCandidates({
+        episodeTitle,
+        podcastTitle,
+        publisher,
+        durationSec,
+        publishedAt,
+        episodeNumber,
+        explicitYoutubeId,
+        youtubeChannelId: rssYoutubeChannelId,
+      }),
+    ]);
+
+    if (spotifyRes.source) {
+      addSource(spotifyRes.source);
+    }
+    for (const yt of youtubeRes.sources) {
+      addSource(yt);
+    }
+
+    const hasDirectBrowserVideo = collected.some(
+      (s) => s.type === 'rss-mp4' || s.type === 'rss-hls'
+    );
+    const selectionRequired =
+      Boolean(youtubeRes.selectionRequired) && !hasDirectBrowserVideo;
+
+    const preferred =
+      collected.find((s) => s.type === 'rss-mp4') ||
+      collected.find((s) => s.type === 'rss-hls') ||
+      (!selectionRequired ? collected.find((s) => s.type === 'youtube') : undefined) ||
+      collected.find((s) => s.type === 'spotify-embed') ||
+      collected.find((s) => s.type === 'youtube') ||
+      collected[0] ||
+      null;
+
+    let notice: string | null = null;
+    if (collected.length === 0) {
+      if (youtubeRes.status === 'api_key_missing' && spotifyRes.status === 'unauthenticated') {
+        notice =
+          'No RSS video stream found. Connect Spotify or configure YOUTUBE_API_KEY to discover external video matches.';
+      } else if (youtubeRes.status === 'api_key_missing') {
+        notice =
+          'No RSS video stream found and YOUTUBE_API_KEY is not configured on this server.';
+      } else if (youtubeRes.status === 'embed_restricted') {
+        notice =
+          'Found matching video, but embedding is restricted by the publisher.';
+      } else {
+        notice = 'No verified video stream found for this episode (audio only).';
+      }
+    } else if (
+      collected.length === 1 &&
+      collected[0].type === 'rss-mov'
+    ) {
+      notice =
+        'MOV video streams depend on browser codec support; switch to audio if playback stalls.';
+    } else if (
+      preferred?.type === 'spotify-embed' &&
+      collected.every((s) => s.type === 'spotify-embed')
+    ) {
+      notice =
+        'Spotify embeds follow Spotify playback & DRM rules and may require an active Spotify session in this browser.';
+    }
+
+    const payload: PodcastVideoResolutionResponse = {
+      episodeId,
+      hasPlayableVideo: collected.length > 0,
+      recommendedSourceId: preferred ? preferred.id : null,
+      selectionRequired,
+      sources: collected,
+      youtubeCandidates: youtubeRes.sources,
+      spotifyStatus: spotifyRes.status,
+      youtubeStatus: youtubeRes.status,
+      notice,
+    };
+
+    setMemCache(cacheKey, payload, 5 * 60 * 1000);
+    res.json(payload);
   });
 }

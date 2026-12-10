@@ -85,6 +85,7 @@ export interface VyboStructuredIntent {
     | 'play_another'
     | 'continue_listening'
     | 'open_library'
+    | 'open_following'
     | 'open_saved'
     | 'open_detail'
     | 'follow'
@@ -92,7 +93,10 @@ export interface VyboStructuredIntent {
     | 'save_episode'
     | 'unsave_episode'
     | 'set_speed'
-    | 'remaining_time';
+    | 'remaining_time'
+    | 'current_position'
+    | 'play_video'
+    | 'open_replay';
   podcastQuery?: string;
   playbackSpeed?: number;
   // navigate
@@ -101,6 +105,7 @@ export interface VyboStructuredIntent {
     | 'discover'
     | 'search'
     | 'library'
+    | 'podcasts'
     | 'podcast'
     | 'replay'
     | 'rooms'
@@ -372,14 +377,14 @@ const VYBO_INTENT_SCHEMA = {
     podcastAction: {
       type: Type.STRING,
       description:
-        'search | play_latest | play_another | continue_listening | open_library | open_saved | open_detail | follow | unfollow | save_episode | unsave_episode | set_speed | remaining_time',
+        'search | play_latest | play_another | continue_listening | open_library | open_following | open_saved | open_detail | follow | unfollow | save_episode | unsave_episode | set_speed | remaining_time | current_position | play_video | play_latest_video | find_video | resume_video | open_replay',
     },
     podcastQuery: { type: Type.STRING },
     playbackSpeed: { type: Type.NUMBER },
     view: {
       type: Type.STRING,
       description:
-        'home | discover | search | library | podcast | replay | rooms | settings',
+        'home | discover | search | library | podcasts | podcast | replay | rooms | settings',
     },
     homeSurface: {
       type: Type.STRING,
@@ -583,9 +588,15 @@ CRITICAL RULES:
    - toggle_shuffle / set_repeat: shuffleEnabled true/false (or omit to toggle), repeatMode off|all|one|cycle. Set needsConfirmation=true for status-like phrases such as "repetición activada".
    - toggle_favorite: like, unlike, or toggle current track.
    - playlist_action: create (playlistName), add_current (add current song to playlistName), add_query (add trackQuery to playlistName), open (playlistName), play (playlistName), play_favorites, search_in_playlists (query).
-   - podcast_action: search (podcastQuery for podcasts/topics/creators/categories), play_latest (podcastQuery show name), play_another (podcastQuery), continue_listening (resume unfinished podcast episode), open_library, open_saved (saved episodes), open_detail (podcastQuery), follow, unfollow, save_episode, unsave_episode, set_speed (playbackSpeed 0.75..2.0), remaining_time.
-   - navigate: home (stage or feed), discover, search (set query if searching visually), library (libraryTab: favorites|playlists|albums|history|local|podcasts), podcast, replay (with optional replayRange: today|7d|30d|year|all), rooms, settings.
-   - set_visual_mode: visualMode (normal|canvas-lyrics|lyrics-only|cinema), cinemaSubMode (canvas|ambient|lyrics), layoutPreset (cinematic-minimal|ultra-minimal|aether|nocturne|orbit-player|floating-studio|music-hub), toggleQueue, showLyrics.
+   - podcast_action: search (podcastQuery for podcasts/topics/creators/categories), play_latest (podcastQuery show name), play_another (podcastQuery or current/last show), continue_listening (resume unfinished podcast episode), open_library (Podcasts Hub), open_following (followed podcasts), open_saved (saved episodes), open_detail (podcastQuery), follow, unfollow, save_episode, unsave_episode, set_speed (playbackSpeed 0.75..2.0), remaining_time, current_position (what minute am I on), play_video (switch current podcast to video or podcastQuery="audio" to switch back to audio), play_latest_video (latest episode in video mode), find_video (search/resolve video sources for current or named episode), resume_video (continue unfinished podcast episode directly in video mode), open_replay (podcast listening statistics in Replay).
+   - navigate: home (stage or feed), discover, search (set query if searching visually), library (libraryTab: favorites|playlists|albums|history|local|podcasts), podcasts, podcast, replay (with optional replayRange: today|7d|30d|year|all), rooms, settings.
+   - set_visual_mode:
+     * Lyrics Only ("pon las letras", "quiero ver la letra", "solo letras", "activa lyrics only", "muéstrame las letras de esta canción"): visualMode="lyrics-only", showLyrics=true.
+     * Pure Canvas / animated background ("pon canvas", "activa el canvas", "quiero ver el fondo animado", "pon el modo canvas"): visualMode="cinema", cinemaSubMode="canvas", showLyrics=false. NEVER classify these as play_music unless user explicitly asks for a song ("pon la canción Canvas" / "Canvas de <artist>")!
+     * Canvas + Lyrics ("pon canvas y letras", "quiero ver las letras con el canvas", "activa canvas + lyrics", "pon el fondo animado con las letras"): visualMode="canvas-lyrics", showLyrics=true.
+     * Cinema ("modo cine", "cinema mode"): visualMode="cinema".
+     * Normal ("vuelve al modo normal", "modo normal", "salir de canvas"): visualMode="normal".
+     * Also supports layoutPreset, toggleQueue, showLyrics.
    - room_action: open_lobby, open_mine, create (roomTitle), join (inviteCode or roomTitle), leave, add_current_track, show_queue, list_participants, vote_current (voteValue: up|down).
    - replay_query: user asks about their listening stats (summary, top_artist, top_track, top_tracks, top_artists, top_favorites, streak) for replayRange (today|7d|30d|year|all) and replayFocus.
    - answer_now_playing: user asks what song/podcast/artist is currently playing.

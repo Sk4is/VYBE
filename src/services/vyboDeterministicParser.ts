@@ -907,56 +907,91 @@ export function tryDeterministicParse(
   }
 
   // 9. Visual modes & Queue visibility & Layout presets
-  if (
-    /^(modo cine|pon modo cine|pon el modo cine|activa modo cine|activa el modo cine|entra en modo cine|entra a modo cine|cinema|cinema mode|enable cinema mode|activate cinema mode|enter cinema mode|turn on cinema mode|switch to cinema)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.98,
-      visualMode: 'cinema',
-    };
-  }
+  const normNoPlus = norm.replace(/\s*\+\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const isExplicitSongTitleForVisualKeyword =
+    /^(?:pon|ponme|reproduce|toca|busca|play|put\s+on)\s+(?:la\s+cancion|el\s+tema|la\s+pista|el\s+album|the\s+song|the\s+track|track|song)\b/.test(
+      normNoPlus
+    ) ||
+    /\b(?:canvas|letras?|lyrics|cinema|cine|normal)\s+(?:de|by|del)\s+(?!esta\s+cancion|la\s+cancion|este\s+tema|this\s+song|this\s+track|current\s+song|current\s+track)[a-z0-9]/.test(
+      normNoPlus
+    );
 
-  if (
-    /^(canvas y letras|canvas mas letras|modo canvas|pon canvas y letras|activa canvas y letras|canvas lyrics|canvas and lyrics|switch to canvas|canvas mode)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.97,
-      visualMode: 'canvas-lyrics',
-    };
-  }
+  if (!isExplicitSongTitleForVisualKeyword) {
+    // 9a. Canvas + Lyrics (must run BEFORE pure Canvas and pure Lyrics Only)
+    if (
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|ensename|play|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:(?:el\s+|modo\s+)?(?:canvas|lienzo|fondo\s+animado)\s*(?:\+|y|mas|con|and|with|&)\s*(?:las?\s+)?(?:letras?|lyrics)|(?:las?\s+)?(?:letras?|lyrics)\s*(?:\+|y|mas|con|and|with|&)\s*(?:el\s+)?(?:canvas|lienzo|fondo\s+animado))(?:\s+(?:mode|modo))?(?:\s+(?:de\s+esta\s+cancion|of\s+this\s+song))?$/.test(
+        norm
+      )
+    ) {
+      return {
+        action: 'set_visual_mode',
+        language: lang,
+        confidence: 0.98,
+        visualMode: 'canvas-lyrics',
+      };
+    }
 
-  if (
-    /^(solo letras|solo las letras|pon solo letras|pon solo las letras|activa solo letras|activa solo las letras|modo letras|modo solo letras|lyrics only|only lyrics|show lyrics only|show only lyrics|enable lyrics only|switch to lyrics)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.98,
-      visualMode: 'lyrics-only',
-    };
-  }
+    // 9b. Pure Canvas (animated Canvas stage without lyrics panel)
+    if (
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|ensename|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:el\s+|al\s+|en\s+)?(?:modo\s+)?(?:canvas|lienzo|fondo\s+animado)(?:\s+(?:mode|modo|animado|sin\s+letras|without\s+lyrics|solo|only))?$/.test(
+        normNoPlus
+      )
+    ) {
+      return {
+        action: 'set_visual_mode',
+        language: lang,
+        confidence: 0.98,
+        visualMode: 'cinema',
+        cinemaSubMode: 'canvas',
+        showLyrics: false,
+      };
+    }
 
-  if (
-    /^(modo normal|vista normal|salir de cine|sal de cine|desactiva modo cine|normal mode|exit cinema|turn off cinema)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.97,
-      visualMode: 'normal',
-    };
+    // 9c. Lyrics Only
+    if (
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|muestra|ensename|ensena|ver|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:(?:solo\s+(?:las?\s+)?|only\s+(?:the\s+)?)(?:letras?|lyrics)|(?:el\s+|al\s+)?(?:modo\s+)?(?:lyrics\s+only|solo\s+letras|letras)|(?:las?\s+|la\s+|the\s+)?(?:letras?|lyrics)(?:\s+only)?)(?:\s+(?:de\s+esta\s+cancion|de\s+este\s+tema|de\s+la\s+cancion|actual(?:es)?|of\s+this\s+song|for\s+this\s+song))?$/.test(
+        normNoPlus
+      )
+    ) {
+      return {
+        action: 'set_visual_mode',
+        language: lang,
+        confidence: 0.98,
+        visualMode: 'lyrics-only',
+        showLyrics: true,
+      };
+    }
+
+    // 9d. Cinema mode
+    if (
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|enable|activate|enter|turn\s+on|switch\s+to)\s+)?(?:el\s+|al\s+|en\s+)?(?:modo\s+)?(?:cine|cinema)(?:\s+mode)?$/.test(
+        normNoPlus
+      )
+    ) {
+      return {
+        action: 'set_visual_mode',
+        language: lang,
+        confidence: 0.98,
+        visualMode: 'cinema',
+      };
+    }
+
+    // 9e. Return to Normal mode
+    if (
+      /^(?:(?:vuelve|volver|regresa|regresar|cambia|cambiar|pon|activa|sal|salir|desactiva|quitar?|quit|back|return|switch|turn\s+off|exit)\s+(?:al?\s+|a\s+|to\s+|de\s+|del\s+|from\s+)?)*(?:(?:modo|vista|mode|view)\s+)?(?:normal|estandar|standard)$/.test(
+        normNoPlus
+      ) ||
+      /^(?:sal|salir|desactiva|quita|exit|turn\s+off|close)\s+(?:de\s+|del\s+|el\s+)?(?:modo\s+)?(?:cine|cinema|canvas|lienzo|solo\s+letras|lyrics\s+only|canvas\s+y\s+letras|fondo\s+animado)$/.test(
+        normNoPlus
+      )
+    ) {
+      return {
+        action: 'set_visual_mode',
+        language: lang,
+        confidence: 0.97,
+        visualMode: 'normal',
+      };
+    }
   }
 
   if (
@@ -987,20 +1022,7 @@ export function tryDeterministicParse(
   }
 
   if (
-    /^(muestra las letras|muestrame las letras|ensena las letras|ensename las letras|activa las letras|show lyrics|enable lyrics)$/.test(
-      norm
-    )
-  ) {
-    return {
-      action: 'set_visual_mode',
-      language: lang,
-      confidence: 0.95,
-      showLyrics: true,
-    };
-  }
-
-  if (
-    /^(oculta las letras|esconde las letras|hide lyrics|disable lyrics)$/.test(
+    /^(oculta las letras|esconde las letras|oculta la letra|esconde la letra|hide lyrics|disable lyrics)$/.test(
       norm
     )
   ) {
@@ -1026,6 +1048,19 @@ export function tryDeterministicParse(
   }
 
   // 10. Replay queries & Statistics (CHECK BEFORE REPLAY NAVIGATION & MUSIC SEARCH!)
+  if (
+    /\b(estadisticas de podcasts?|resumen de podcasts?|replay de podcasts?|podcasts? stats|podcasts? replay)\b/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.97,
+      podcastAction: 'open_replay',
+    };
+  }
+
   const replayRangeHint = /\b(hoy|today)\b/.test(norm)
     ? 'today'
     : /\b(semana|7d|week|weekly|semanal)\b/.test(norm)
@@ -1098,7 +1133,8 @@ export function tryDeterministicParse(
     /\b(lo que mas he escuchado|que he escuchado mas|que es lo que mas escucho|mis canciones mas escuchadas|what have i listened to the most|what i listen to most|my most played songs|top tracks|listening stats)\b/.test(
       norm
     ) &&
-    !/^(abre|ve a|ir a|vamos a)\s/.test(norm)
+    !/^(abre|ve a|ir a|vamos a)\s/.test(norm) &&
+    !/\bpodcasts?\b/.test(norm)
   ) {
     return {
       action: 'replay_query',
@@ -1121,7 +1157,20 @@ export function tryDeterministicParse(
 
   // 10b. Podcast commands (Bilingual ES/EN — MUST run before generic navigation & music search!)
   if (
-    /^(?:cuanto tiempoqueda|cuanto queda|cuanto falta|cuanto tiempo queda|cuanto tiempo falta|tiempo restante|how much time is left|how much is left|how much left|time remaining|remaining time)(?:\s+(?:de\s+este\s+episodio|del\s+episodio|de\s+este\s+podcast|of\s+this\s+episode|in\s+this\s+episode|on\s+this\s+episode))?$/.test(
+    /^(?:por que minuto (?:iba|voy)|en que minuto (?:estoy|va|iba)|donde me quede|en que punto (?:estoy|iba)|posicion actual|cuanto llevo|what minute am i on|where am i in this episode|where did i leave off|current position)(?:\s+(?:de\s+este\s+episodio|del\s+episodio|de\s+este\s+podcast|of\s+this\s+episode|in\s+this\s+episode))?$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.97,
+      podcastAction: 'current_position',
+    };
+  }
+
+  if (
+    /^(?:cuanto tiempoqueda|cuanto queda|cuanto falta(?:\s+para\s+(?:que\s+termine|acabar|terminar))?|cuanto tiempo queda|cuanto tiempo falta(?:\s+para\s+(?:que\s+termine|acabar|terminar))?|tiempo restante|how much time is left|how much is left|how much left|how much longer(?:\s+is\s+(?:this|the)\s+episode)?|time remaining|remaining time)(?:\s+(?:de\s+este\s+episodio|del\s+episodio|de\s+este\s+podcast|of\s+this\s+episode|in\s+this\s+episode|on\s+this\s+episode))?$/.test(
       norm
     )
   ) {
@@ -1133,19 +1182,30 @@ export function tryDeterministicParse(
     };
   }
 
-  const speedMatch = norm.match(
-    /^(?:pon(?:lo)?|cambia|ajusta|deja|set|change|playback)?\s*(?:la\s+|the\s+)?(?:velocidad(?:\s+de\s+reproduccion)?|playback\s+speed|speed)?\s*(?:a|en|to|at)?\s*(0\.75|1(?:\.0+)?|1\.25|1\.5|1\.75|2(?:\.0+)?)\s*x?$/
+  // Parse decimal playback speeds preserving commas and dots BEFORE normalizeUtterance strips them
+  const rawSpeedNorm = trimmed
+    .toLowerCase()
+    .normalize('NFKD')
+    .replace(/[\u0300-\u036f]/g, '')
+    .replace(/[¿?¡!"]/g, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+  const speedMatch = rawSpeedNorm.match(
+    /^(?:pon(?:lo|la)?|cambia|ajusta|deja|set|change|playback)?\s*(?:la\s+|the\s+)?(?:velocidad(?:\s+de\s+reproduccion)?|playback\s+speed|speed)?\s*(?:a|en|to|at)?\s*(0[.,]75|1(?:[.,]0+)?|1[.,]25|1[.,]5|1[.,]75|2(?:[.,]0+)?)\s*x?$/
   );
   if (
     speedMatch &&
-    /\b(velocidad|speed|ponlo|set|0\.75|1\.25|1\.5|1\.75|2x|1\.5x|1\.25x)\b/.test(norm)
+    /\b(velocidad|speed|ponlo|ponla|set|0[.,]75|1[.,]25|1[.,]5|1[.,]75|2x|1[.,]5x|1[.,]25x|1x)\b/.test(
+      rawSpeedNorm
+    )
   ) {
+    const parsedSpeed = Number(speedMatch[1].replace(',', '.'));
     return {
       action: 'podcast_action',
       language: lang,
       confidence: 0.97,
       podcastAction: 'set_speed',
-      playbackSpeed: Number(speedMatch[1]),
+      playbackSpeed: parsedSpeed,
     };
   }
 
@@ -1177,12 +1237,43 @@ export function tryDeterministicParse(
     };
   }
 
+  // Video / audio mode toggle for video podcasts
+  if (
+    /^(?:pon(?:me)?\s+(?:el\s+)?video|ver\s+(?:el\s+)?video|cambia(?:r)?\s+a\s+video|activar?\s+video|modo\s+video|watch\s+(?:the\s+)?video|switch\s+to\s+video|play\s+(?:the\s+)?video|show\s+(?:the\s+)?video)(?:\s+(?:de\s+este\s+episodio|del\s+episodio|of\s+this\s+episode))?$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.96,
+      podcastAction: 'play_video',
+      podcastQuery: 'video',
+    };
+  }
+
+  if (
+    /^(?:cambia(?:r)?\s+a\s+(?:solo\s+)?audio|vuelve\s+a\s+audio|volver\s+a\s+audio|solo\s+audio|switch\s+to\s+audio|back\s+to\s+audio|audio\s+only)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.96,
+      podcastAction: 'play_video',
+      podcastQuery: 'audio',
+    };
+  }
+
   // Follow / unfollow podcast
   const unfollowPodcastMatch = trimmed.match(
     /^(?:deja de seguir|dejar de seguir|unfollow)(?:\s+(?:este|el|this|the))?\s*(?:podcast|programa|show)(?:\s+(.+))?$/i
   );
   if (unfollowPodcastMatch || /^(?:deja de seguir este podcast|unfollow this podcast)$/.test(norm)) {
-    const q = unfollowPodcastMatch?.[1] ? cleanDisplayTarget(unfollowPodcastMatch[1]) : undefined;
+    const rawTarget = unfollowPodcastMatch?.[1] ? cleanDisplayTarget(unfollowPodcastMatch[1]) : undefined;
+    const isDeictic = rawTarget && /^(?:este|ese|aquel|actual|this|that|current)$/i.test(rawTarget);
+    const q = rawTarget && !isDeictic ? rawTarget : undefined;
     return {
       action: 'podcast_action',
       language: lang,
@@ -1196,7 +1287,9 @@ export function tryDeterministicParse(
     /^(?:sigue|seguir|suscribete a|follow|subscribe to)(?:\s+(?:este|el|this|the|a))?\s*(?:podcast|programa|show)(?:\s+(.+))?$/i
   );
   if (followPodcastMatch || /^(?:sigue este podcast|follow this podcast)$/.test(norm)) {
-    const q = followPodcastMatch?.[1] ? cleanDisplayTarget(followPodcastMatch[1]) : undefined;
+    const rawTarget = followPodcastMatch?.[1] ? cleanDisplayTarget(followPodcastMatch[1]) : undefined;
+    const isDeictic = rawTarget && /^(?:este|ese|aquel|actual|this|that|current)$/i.test(rawTarget);
+    const q = rawTarget && !isDeictic ? rawTarget : undefined;
     return {
       action: 'podcast_action',
       language: lang,
@@ -1208,7 +1301,7 @@ export function tryDeterministicParse(
 
   // Save / unsave current episode
   if (
-    /^(?:quita|elimina|borra|remove|unsave)(?:\s+(?:este|el|this|the))?\s*episodio(?:\s+de\s+guardados)?$/.test(
+    /^(?:quita|elimina|borra|remove|unsave)(?:\s+(?:este|el|this|the))?\s*(?:episodio|episode)(?:\s+(?:de\s+guardados|from\s+saved))?$/.test(
       norm
     ) ||
     /^(?:unsave this episode|remove this episode from saved)$/.test(norm)
@@ -1245,6 +1338,20 @@ export function tryDeterministicParse(
       language: lang,
       confidence: 0.97,
       podcastAction: 'continue_listening',
+    };
+  }
+
+  // Open following podcasts
+  if (
+    /^(?:(?:abre(?:me)?|abrir|ver|ensename|muestrame|ir a|ve a|open|show(?:\s+me)?|go to)\s+)?(?:los\s+|mis\s+|my\s+|the\s+)?(?:podcasts?\s+(?:que\s+sigo|seguidos|i\s+follow)|followed\s+podcasts|following\s+podcasts|shows\s+i\s+follow)$/.test(
+      norm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.98,
+      podcastAction: 'open_following',
     };
   }
 
@@ -1293,12 +1400,18 @@ export function tryDeterministicParse(
     }
   }
 
-  // Play another episode of <show>
+  // Play another episode of <show> (omitting deictic targets like "este podcast" / "that podcast")
   const playAnotherEpMatch = trimmed.match(
     /^(?:(?:ponme|pon|reproduce|escucha|play|put on)\s+)?(?:otro|another|different)\s+(?:episodio|cap[ií]tulo|episode)(?:\s+(?:de|del|of|from)\s+(.+))?$/i
   );
   if (playAnotherEpMatch) {
-    const q = playAnotherEpMatch[1] ? cleanDisplayTarget(playAnotherEpMatch[1]) : undefined;
+    const rawTarget = playAnotherEpMatch[1] ? cleanDisplayTarget(playAnotherEpMatch[1]) : undefined;
+    const isDeictic =
+      rawTarget &&
+      /^(?:este|ese|aquel|el mismo|this|that|the same)(?:\s+(?:podcast|programa|show))?$/i.test(
+        normalizeUtterance(rawTarget)
+      );
+    const q = rawTarget && !isDeictic ? rawTarget : undefined;
     return {
       action: 'podcast_action',
       language: lang,
@@ -1306,6 +1419,39 @@ export function tryDeterministicParse(
       podcastAction: 'play_another',
       ...(q ? { podcastQuery: q } : {}),
     };
+  }
+
+  // Search podcasts explicitly: "busca episodios de X", "busca el podcast X", "busca X en podcasts"
+  const searchInPodcastsMatch = trimmed.match(
+    /^(?:busca|buscar|encuentra|search(?:\s+for)?|find)\s+(.+?)\s+(?:en\s+(?:los\s+)?podcasts?|in\s+podcasts?)$/i
+  );
+  if (searchInPodcastsMatch?.[1]) {
+    const q = cleanDisplayTarget(searchInPodcastsMatch[1]);
+    if (q) {
+      return {
+        action: 'podcast_action',
+        language: lang,
+        confidence: 0.97,
+        podcastAction: 'search',
+        podcastQuery: q,
+      };
+    }
+  }
+
+  const searchEpisodesOrShowMatch = trimmed.match(
+    /^(?:busca|buscar|encuentra|search(?:\s+for)?|find)\s+(?:(?:el|los|un|the|some)?\s*(?:podcasts?|programas?|episodios?|episodes?)\s+(?:de|sobre|acerca\s+de|about|on|by|from)?\s*)(.+)$/i
+  );
+  if (searchEpisodesOrShowMatch?.[1]) {
+    const q = cleanDisplayTarget(searchEpisodesOrShowMatch[1]);
+    if (q) {
+      return {
+        action: 'podcast_action',
+        language: lang,
+        confidence: 0.96,
+        podcastAction: 'search',
+        podcastQuery: q,
+      };
+    }
   }
 
   // Search podcasts by topic/category/creator: "busca podcasts de historia", "podcasts sobre tecnologia", "find podcasts about science"
@@ -1382,7 +1528,8 @@ export function tryDeterministicParse(
     new RegExp(
       `^${NAV_PREFIX}(?:el\\s+|la\\s+|mi\\s+|mis\\s+|the\\s+|my\\s+)?(?:replay|estadisticas(?:\\s+musicales)?|resumen\\s+musical|stats|music\\s+stats|statistics|lo\\s+que\\s+mas\\s+he\\s+escuchado)(?:\\s+(?:de\\s+)?(hoy|esta\\s+semana|este\\s+mes|este\\s+ano|todo))?$`
     ).test(norm) &&
-    !/^(que|cual|cuanto|how|what)\b/.test(norm)
+    !/^(que|cual|cuanto|how|what)\b/.test(norm) &&
+    !/\bpodcasts?\b/.test(norm)
   ) {
     return {
       action: 'navigate',

@@ -472,6 +472,7 @@ export const episodeProgress = pgTable(
     completionPct: integer('completion_pct').notNull().default(0),
     completed: integer('completed').notNull().default(0),
     lastPlayedAt: bigint('last_played_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull().default(0),
   },
   (table) => [
     primaryKey({ columns: [table.userId, table.episodeId] }),

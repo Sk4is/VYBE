@@ -1,0 +1,476 @@
+import assert from 'node:assert/strict';
+import fs from 'node:fs';
+import http from 'node:http';
+import os from 'node:os';
+import path from 'node:path';
+import express from 'express';
+
+const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-podcasts-e2e-'));
+process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-podcasts-test.db');
+delete process.env.DATABASE_URL;
+delete process.env.SQL_HOST;
+delete process.env.SQL_DB_NAME;
+delete process.env.SQL_USER;
+delete process.env.SQL_PASSWORD;
+delete process.env.K_SERVICE;
+if (process.env.NODE_ENV === 'production') {
+  process.env.NODE_ENV = 'test';
+}
+
+function extractSessionCookie(headers: Headers): string {
+  const getSetCookie = (
+    headers as unknown as { getSetCookie?: () => string[] }
+  ).getSetCookie;
+  const rawList =
+    typeof getSetCookie === 'function'
+      ? getSetCookie.call(headers)
+      : [headers.get('set-cookie') || ''];
+  return rawList
+    .filter(Boolean)
+    .map((entry) => entry.split(';')[0].trim())
+    .join('; ');
+}
+
+function buildLargePodcastRssFixture(count = 230): string {
+  const items: string[] = [];
+  for (let i = 1; i <= count; i += 1) {
+    const pubDate = new Date(Date.UTC(2026, 0, 1) + (count - i) * 86_400_000).toUTCString();
+    const videoPart =
+      i === 1
+        ? `<enclosure url="https://cdn.example.org/pod/ep-${i}.mp3" length="123456" type="audio/mpeg"/>
+           <enclosure url="https://cdn.example.org/pod/ep-${i}.mp4" length="987654" type="video/mp4"/>
+           <description><![CDATA[<p>Episode <strong>${i}</strong> intro &amp; summary</p><script>alert(1)</script><br/>Watch at https://youtu.be/dQw4w9WgXcQ]]></description>`
+        : `<enclosure url="https://cdn.example.org/pod/ep-${i}.mp3" length="123456" type="audio/mpeg"/>
+           <description><![CDATA[<p>Clean description for episode ${i}</p><style>body{}</style>]]></description>`;
+    items.push(`
+      <item>
+        <title>Episode ${i}: Science &amp; Sound</title>
+        <guid>guid-ep-${i}</guid>
+        <pubDate>${pubDate}</pubDate>
+        <itunes:duration>00:${String((i % 45) + 10).padStart(2, '0')}:15</itunes:duration>
+        <itunes:episode>${count - i + 1}</itunes:episode>
+        ${videoPart}
+      </item>
+    `);
+  }
+
+  return `<?xml version="1.0" encoding="UTF-8"?>
+  <rss version="2.0" xmlns:itunes="http://www.itunes.com/dtds/podcast-1.0.dtd">
+    <channel>
+      <title>VYBE Test Science Show</title>
+      <itunes:author>Studio Lab</itunes:author>
+      <itunes:summary><![CDATA[<p>Deep science &amp; audio storytelling.</p>]]></itunes:summary>
+      <itunes:image href="https://cdn.example.org/pod/cover.jpg"/>
+      <itunes:category text="Science"/>
+      <language>en-us</language>
+      ${items.join('\n')}
+    </channel>
+  </rss>`;
+}
+
+async function run() {
+  const { ensureDatabaseReady } = await import('../server/db.ts');
+  await ensureDatabaseReady();
+
+  const { registerAuthAndAccountRoutes } = await import('../server/auth.ts');
+  const {
+    parsePodcastRssXml,
+    registerPodcastRoutes,
+    validateSafePublicFeedUrl,
+  } = await import('../server/podcasts.ts');
+  const { registerReplayRoutes } = await import('../server/replay.ts');
+
+  // 1. RSS Parser Unit Checks (>200 episodes, video enclosure, YouTube ID, HTML sanitization)
+  const rssXml = buildLargePodcastRssFixture(230);
+  const parsed = parsePodcastRssXml(rssXml, {
+    feedUrl: 'https://feeds.example.org/science.xml',
+    podcastId: 'rss-test-science',
+  });
+  assert.equal(parsed.show.title, 'VYBE Test Science Show');
+  assert.equal(parsed.show.publisher, 'Studio Lab');
+  assert.equal(parsed.episodes.length, 230, 'Must parse >200 episodes completely');
+
+  const ep1 = parsed.episodes[0];
+  assert.equal(ep1.hasVideo, true);
+  assert.equal(ep1.videoUrl, 'https://cdn.example.org/pod/ep-1.mp4');
+  assert.equal(ep1.videoType, 'video/mp4');
+  assert.equal(ep1.youtubeVideoId, 'dQw4w9WgXcQ');
+  assert.equal(ep1.description.includes('<script>'), false);
+  assert.equal(ep1.description.includes('<p>'), false);
+  assert(ep1.description.includes('Episode 1 intro & summary'));
+
+  // 2. SSRF URL Validation Checks
+  for (const dangerousUrl of [
+    'http://127.0.0.1/feed.xml',
+    'http://localhost:3000/feed.xml',
+    'http://169.254.169.254/latest/meta-data',
+    'http://10.0.0.1/internal.xml',
+    'ftp://example.org/feed.xml',
+    'https://user:pass@example.org/feed.xml',
+  ]) {
+    const check = validateSafePublicFeedUrl(dangerousUrl);
+    assert.equal(check.ok, false, `Expected SSRF rejection for ${dangerousUrl}`);
+  }
+  assert.equal(
+    validateSafePublicFeedUrl('https://feeds.example.org/podcast.xml').ok,
+    true
+  );
+
+  // 3. Spin up local Express app for API integration tests (Progress, Library, Heartbeat, Replay)
+  const app = express();
+  app.use((req, res, next) => {
+    if (req.path.startsWith('/api/podcasts')) {
+      next();
+      return;
+    }
+    express.json({ limit: '64kb' })(req, res, next);
+  });
+
+  const allowLocalOrigin = (req: express.Request) => {
+    const origin = String(req.headers.origin || '');
+    return !origin || origin.startsWith('http://127.0.0.1');
+  };
+
+  registerAuthAndAccountRoutes(app, {
+    assertAllowedPostOrigin: allowLocalOrigin,
+    clearSpotifyCachesForUser: () => {},
+    clearLegacySpotifyCookie: () => {},
+  });
+  registerPodcastRoutes(app, allowLocalOrigin);
+  registerReplayRoutes(app, allowLocalOrigin);
+
+  const server = http.createServer(app);
+  await new Promise<void>((resolve) => server.listen(0, '127.0.0.1', resolve));
+  const address = server.address();
+  assert(address && typeof address === 'object');
+  const baseUrl = `http://127.0.0.1:${address.port}`;
+
+  try {
+    // Register & verify auth cookie
+    const regRes = await fetch(`${baseUrl}/api/auth/register`, {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json', Origin: baseUrl },
+      body: JSON.stringify({
+        email: 'podcast_tester@vybe.test',
+        displayName: 'Podcast Tester',
+        password: 'PodcastSecurePassword123!',
+      }),
+    });
+    assert.equal(regRes.status, 201);
+    const cookie = extractSessionCookie(regRes.headers);
+    assert(cookie.includes('vybe_sid='));
+
+    // Unauthenticated guard check
+    const unauthLib = await fetch(`${baseUrl}/api/podcasts/library`);
+    assert.equal(unauthLib.status, 401);
+
+    // Search validation check
+    const emptySearch = await fetch(`${baseUrl}/api/podcasts/search`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(emptySearch.status, 400);
+
+    // Follow & Saved Episode persistence
+    const followRes = await fetch(`${baseUrl}/api/podcasts/follow`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        podcastId: parsed.show.id,
+        feedUrl: parsed.show.feedUrl,
+        title: parsed.show.title,
+        publisher: parsed.show.publisher,
+        artwork: parsed.show.artwork,
+        description: parsed.show.description,
+        categories: ['Science'],
+        episodeCount: 230,
+      }),
+    });
+    assert.equal(followRes.status, 200);
+
+    const saveEpRes = await fetch(`${baseUrl}/api/podcasts/saved-episodes`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        episodeId: ep1.id,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        publisher: ep1.publisher,
+        feedUrl: ep1.feedUrl,
+        title: ep1.title,
+        description: ep1.description,
+        artwork: ep1.artwork,
+        enclosureUrl: ep1.enclosureUrl,
+        durationSec: ep1.durationSec,
+      }),
+    });
+    assert.equal(saveEpRes.status, 200);
+
+    // Progress persistence + monotonic stale guard + transient zero-reset guard + forceRestart
+    const tNewer = Date.now();
+    const tOlder = tNewer - 20_000;
+
+    const progSave1 = await fetch(`${baseUrl}/api/podcasts/progress`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        episodeId: ep1.id,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        episodeTitle: ep1.title,
+        artwork: ep1.artwork,
+        enclosureUrl: ep1.enclosureUrl,
+        feedUrl: ep1.feedUrl,
+        positionSec: 320,
+        durationSec: 1800,
+        clientUpdatedAt: tNewer,
+      }),
+    });
+    assert.equal(progSave1.status, 200);
+    const progJson1 = (await progSave1.json()) as {
+      ok: boolean;
+      progress: { positionSec: number; completed: boolean };
+    };
+    assert.equal(progJson1.progress.positionSec, 320);
+    assert.equal(progJson1.progress.completed, false);
+
+    // Out-of-order stale write MUST be ignored
+    const staleRes = await fetch(`${baseUrl}/api/podcasts/progress`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        episodeId: ep1.id,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        episodeTitle: ep1.title,
+        positionSec: 45,
+        durationSec: 1800,
+        clientUpdatedAt: tOlder,
+      }),
+    });
+    assert.equal(staleRes.status, 200);
+    const staleJson = (await staleRes.json()) as {
+      ignoredStale?: boolean;
+      progress: { positionSec: number };
+    };
+    assert.equal(staleJson.ignoredStale, true);
+    assert.equal(staleJson.progress.positionSec, 320);
+
+    // Transient 0-second reset when duration=0 MUST be ignored
+    const zeroResetRes = await fetch(`${baseUrl}/api/podcasts/progress`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        episodeId: ep1.id,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        episodeTitle: ep1.title,
+        positionSec: 0,
+        durationSec: 0,
+        clientUpdatedAt: tNewer + 500,
+      }),
+    });
+    assert.equal(zeroResetRes.status, 200);
+    const zeroJson = (await zeroResetRes.json()) as {
+      ignoredZeroReset?: boolean;
+      progress: { positionSec: number };
+    };
+    assert.equal(zeroJson.ignoredZeroReset, true);
+    assert.equal(zeroJson.progress.positionSec, 320);
+
+    // Explicit forceRestart MUST allow resetting to 0
+    const restartRes = await fetch(`${baseUrl}/api/podcasts/progress`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        episodeId: ep1.id,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        episodeTitle: ep1.title,
+        positionSec: 0,
+        durationSec: 1800,
+        forceRestart: true,
+        clientUpdatedAt: tNewer + 1000,
+      }),
+    });
+    assert.equal(restartRes.status, 200);
+    const restartJson = (await restartRes.json()) as {
+      progress: { positionSec: number };
+    };
+    assert.equal(restartJson.progress.positionSec, 0);
+
+    // Update second episode progress so it appears in continueListening & completed count
+    const ep2 = parsed.episodes[1];
+    await fetch(`${baseUrl}/api/podcasts/progress`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        episodeId: ep2.id,
+        podcastId: ep2.podcastId,
+        podcastTitle: ep2.podcastTitle,
+        episodeTitle: ep2.title,
+        enclosureUrl: ep2.enclosureUrl,
+        feedUrl: ep2.feedUrl,
+        positionSec: 1750,
+        durationSec: 1800,
+      }),
+    });
+
+    // Update ep1 to 180s for continueListening verification
+    await fetch(`${baseUrl}/api/podcasts/progress`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        episodeId: ep1.id,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        episodeTitle: ep1.title,
+        enclosureUrl: ep1.enclosureUrl,
+        feedUrl: ep1.feedUrl,
+        positionSec: 180,
+        durationSec: 1800,
+        clientUpdatedAt: Date.now() + 2000,
+      }),
+    });
+
+    const libRes = await fetch(`${baseUrl}/api/podcasts/library`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(libRes.status, 200);
+    const libJson = (await libRes.json()) as {
+      followed: Array<{ podcastId: string }>;
+      savedEpisodes: Array<{ episodeId: string }>;
+      continueListening: Array<{ episodeId: string; positionSec: number }>;
+    };
+    assert.equal(libJson.followed[0]?.podcastId, parsed.show.id);
+    assert.equal(libJson.savedEpisodes[0]?.episodeId, ep1.id);
+    assert.equal(libJson.continueListening.length, 1);
+    assert.equal(libJson.continueListening[0]?.episodeId, ep1.id);
+    assert.equal(libJson.continueListening[0]?.positionSec, 180);
+
+    // Podcast listening heartbeat & Replay isolation (music totals stay 0!)
+    const now = Date.now();
+    const hbNonce = 'pod-nonce-12345678';
+    const hbRes = await fetch(`${baseUrl}/api/podcasts/heartbeat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        sessionNonce: hbNonce,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        publisher: ep1.publisher,
+        episodeId: ep1.id,
+        episodeTitle: ep1.title,
+        listenedMs: 45_000,
+        episodeDurationMs: 1_800_000,
+        startedAt: now - 45_000,
+        endedAt: now,
+        isNewPlay: true,
+      }),
+    });
+    assert.equal(hbRes.status, 200);
+    const hbJson = (await hbRes.json()) as { recorded: boolean; listenedMs: number };
+    assert.equal(hbJson.recorded, true);
+    assert.equal(hbJson.listenedMs, 45_000);
+
+    // Duplicate nonce MUST deduplicate
+    const dupHbRes = await fetch(`${baseUrl}/api/podcasts/heartbeat`, {
+      method: 'POST',
+      headers: {
+        'Content-Type': 'application/json',
+        Cookie: cookie,
+        Origin: baseUrl,
+      },
+      body: JSON.stringify({
+        sessionNonce: hbNonce,
+        podcastId: ep1.podcastId,
+        podcastTitle: ep1.podcastTitle,
+        episodeId: ep1.id,
+        episodeTitle: ep1.title,
+        listenedMs: 45_000,
+      }),
+    });
+    const dupHbJson = (await dupHbRes.json()) as {
+      recorded: boolean;
+      deduplicated?: boolean;
+    };
+    assert.equal(dupHbJson.recorded, false);
+    assert.equal(dupHbJson.deduplicated, true);
+
+    // Replay summary aggregates podcastStats separately from music totals
+    const replayRes = await fetch(`${baseUrl}/api/replay/summary?range=all`, {
+      headers: { Cookie: cookie },
+    });
+    assert.equal(replayRes.status, 200);
+    const replayJson = (await replayRes.json()) as {
+      totals: { listenedMs: number; plays: number };
+      podcastStats: {
+        totalListenedMs: number;
+        weeklyListenedMs: number;
+        monthlyListenedMs: number;
+        totalPlays: number;
+        completedEpisodes: number;
+        uniquePodcasts: number;
+        dailySeries: Array<{ dayKey: string; listenedMs: number }>;
+        topPodcasts: Array<{ podcastId: string; listenedMs: number }>;
+        topEpisodes: Array<{ episodeId: string; listenedMs: number }>;
+      };
+    };
+    assert.equal(replayJson.totals.listenedMs, 0, 'Podcasts must not pollute music Replay totals');
+    assert.equal(replayJson.totals.plays, 0);
+    assert.equal(replayJson.podcastStats.totalListenedMs, 45_000);
+    assert.equal(replayJson.podcastStats.weeklyListenedMs, 45_000);
+    assert.equal(replayJson.podcastStats.monthlyListenedMs, 45_000);
+    assert.equal(replayJson.podcastStats.totalPlays, 1);
+    assert.equal(replayJson.podcastStats.completedEpisodes, 1);
+    assert.equal(replayJson.podcastStats.uniquePodcasts, 1);
+    assert.equal(replayJson.podcastStats.dailySeries.length, 1);
+    assert.equal(replayJson.podcastStats.topPodcasts[0]?.podcastId, ep1.podcastId);
+    assert.equal(replayJson.podcastStats.topEpisodes[0]?.episodeId, ep1.id);
+
+    console.log('ALL PODCAST VERIFICATION CHECKS PASSED!');
+  } finally {
+    server.close();
+    fs.rmSync(tempRoot, { recursive: true, force: true });
+  }
+}
+
+run().catch((err) => {
+  console.error('Podcast verification failed:', err);
+  process.exit(1);
+});

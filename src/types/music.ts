@@ -38,6 +38,7 @@ export type AppView =
   | 'album'
   | 'artist'
   | 'playlist'
+  | 'podcasts'
   | 'podcast'
   | 'replay'
   | 'rooms'
@@ -232,6 +233,11 @@ export interface Track {
   lyrics: LyricLine[] | null;
   audioUrl?: string;
   videoUrl?: string;
+  videoType?: string;
+  youtubeVideoId?: string;
+  spotifyEpisodeUri?: string;
+  videoSources?: PodcastVideoSource[];
+  hasVideo?: boolean;
   mediaKind?: 'audio' | 'video' | 'podcast';
   podcastId?: string;
   podcastTitle?: string;
@@ -376,8 +382,6 @@ export type SpotifySearchFilter =
   | 'songs'
   | 'artists'
   | 'albums'
-  | 'podcasts'
-  | 'episodes'
   | 'playlists';
 
 export interface PodcastShowSummary {
@@ -393,6 +397,56 @@ export interface PodcastShowSummary {
   episodeCount: number | null;
   explicit?: boolean;
   externalUrl?: string | null;
+  youtubeChannelId?: string | null;
+  youtubeChannelUrl?: string | null;
+}
+
+export type PodcastVideoSourceType =
+  | 'rss-mp4'
+  | 'rss-hls'
+  | 'rss-mov'
+  | 'spotify-embed'
+  | 'youtube';
+
+export interface PodcastVideoSource {
+  id: string;
+  type: PodcastVideoSourceType;
+  url: string;
+  mimeType?: string;
+  label: string;
+  providerName: string;
+  videoId?: string;
+  spotifyEpisodeUri?: string;
+  externalUrl?: string;
+  channelTitle?: string;
+  verified: boolean;
+  confidence: number;
+  durationSec?: number;
+  embeddable?: boolean;
+  browserPlayableHint?: boolean;
+}
+
+export interface PodcastVideoResolutionResponse {
+  episodeId: string;
+  hasPlayableVideo: boolean;
+  recommendedSourceId: string | null;
+  selectionRequired: boolean;
+  sources: PodcastVideoSource[];
+  youtubeCandidates: PodcastVideoSource[];
+  spotifyStatus:
+    | 'matched'
+    | 'unauthenticated'
+    | 'unconfigured'
+    | 'no-match'
+    | 'error';
+  youtubeStatus:
+    | 'matched'
+    | 'candidates'
+    | 'api_key_missing'
+    | 'no-match'
+    | 'embed_restricted'
+    | 'error';
+  notice?: string | null;
 }
 
 export interface PodcastEpisode {
@@ -416,6 +470,12 @@ export interface PodcastEpisode {
   seasonNumber?: number | null;
   explicit?: boolean;
   playable: boolean;
+  videoUrl?: string;
+  videoType?: string;
+  youtubeVideoId?: string;
+  spotifyEpisodeUri?: string;
+  videoSources?: PodcastVideoSource[];
+  hasVideo?: boolean;
 }
 
 export interface PodcastEpisodeProgress {
@@ -431,6 +491,7 @@ export interface PodcastEpisodeProgress {
   completionPct: number;
   completed: boolean;
   lastPlayedAt: number;
+  updatedAt?: number;
 }
 
 export interface FollowedPodcast {
@@ -481,6 +542,15 @@ export interface PodcastSearchResponse {
   query: string;
   shows: PodcastShowSummary[];
   episodes: PodcastEpisode[];
+  hasMoreShows?: boolean;
+  hasMoreEpisodes?: boolean;
+  nextOffset?: number | null;
+  source: string;
+}
+
+export interface PodcastDiscoverResponse {
+  category: string;
+  shows: PodcastShowSummary[];
   source: string;
 }
 
@@ -1375,9 +1445,15 @@ export interface ReplaySummaryResponse {
   podcastStats?: {
     totalListenedMs: number;
     weeklyListenedMs: number;
+    monthlyListenedMs?: number;
     totalPlays: number;
     completedEpisodes: number;
     uniquePodcasts: number;
+    dailySeries?: Array<{
+      dayKey: string;
+      listenedMs: number;
+      plays: number;
+    }>;
     topPodcasts: Array<{
       podcastId: string;
       podcastTitle: string;
@@ -1397,6 +1473,11 @@ export interface ReplaySummaryResponse {
       plays: number;
       completed: boolean;
       lastPlayedAt: number;
+      feedUrl?: string;
+      enclosureUrl?: string;
+      durationSec?: number;
+      positionSec?: number;
+      playable?: boolean;
     }>;
   };
 }
@@ -1593,6 +1674,7 @@ export interface VyboStructuredIntent {
     | 'play_another'
     | 'continue_listening'
     | 'open_library'
+    | 'open_following'
     | 'open_saved'
     | 'open_detail'
     | 'follow'
@@ -1600,7 +1682,13 @@ export interface VyboStructuredIntent {
     | 'save_episode'
     | 'unsave_episode'
     | 'set_speed'
-    | 'remaining_time';
+    | 'remaining_time'
+    | 'current_position'
+    | 'play_video'
+    | 'play_latest_video'
+    | 'find_video'
+    | 'resume_video'
+    | 'open_replay';
   podcastQuery?: string;
   playbackSpeed?: number;
   view?:
@@ -1608,6 +1696,7 @@ export interface VyboStructuredIntent {
     | 'discover'
     | 'search'
     | 'library'
+    | 'podcasts'
     | 'podcast'
     | 'replay'
     | 'rooms'

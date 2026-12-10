@@ -26,6 +26,7 @@ import {
   SkipForward,
   Sparkles,
   Upload,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -62,6 +63,10 @@ function trackToPodcastEpisodeFallback(t: Track): PodcastEpisode {
     durationSec: t.duration || 0,
     publishedAt: t.publishedAt ?? null,
     playable: Boolean(t.audioUrl),
+    videoUrl: t.videoUrl,
+    videoType: t.videoType,
+    youtubeVideoId: t.youtubeVideoId,
+    hasVideo: Boolean(t.hasVideo || t.videoUrl || t.youtubeVideoId),
   };
 }
 import {
@@ -556,6 +561,8 @@ export function PlaybackControlsCapsule({
     isEpisodeSaved,
     savePodcastEpisodeAction,
     unsavePodcastEpisodeAction,
+    podcastMediaMode,
+    setPodcastMediaMode,
   } = useVybe();
   const { t, language } = useTranslation();
 
@@ -722,6 +729,9 @@ export function PlaybackControlsCapsule({
   const currentCanvasBg = settings.canvasBackgroundMode ?? 'spotify-canvas';
 
   const isPodcast = currentTrack?.sourceType === 'podcast';
+  const hasPodcastVideo = Boolean(
+    isPodcast && (currentTrack?.videoUrl || currentTrack?.youtubeVideoId)
+  );
   const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
   const episodeSaved =
     isPodcast && currentTrack ? isEpisodeSaved(currentTrack.id) : false;
@@ -1217,6 +1227,41 @@ export function PlaybackControlsCapsule({
             >
               <Radio className="w-3.5 h-3.5" />
             </button>
+
+            {hasPodcastVideo && (
+              <button
+                type="button"
+                data-testid="playback-podcast-media-toggle"
+                onClick={() =>
+                  setPodcastMediaMode(
+                    podcastMediaMode === 'video' ? 'audio' : 'video'
+                  )
+                }
+                aria-pressed={podcastMediaMode === 'video'}
+                aria-label={
+                  podcastMediaMode === 'video'
+                    ? t('podcast.switchToAudio')
+                    : t('podcast.watchVideo')
+                }
+                title={
+                  podcastMediaMode === 'video'
+                    ? t('podcast.switchToAudio')
+                    : t('podcast.watchVideo')
+                }
+                className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} items-center gap-1 px-2 py-1 rounded-full text-[11px] font-semibold transition-all hover:-translate-y-0.5 shrink-0 ${
+                  podcastMediaMode === 'video'
+                    ? 'bg-white/20 ring-1 ring-white/25 text-white'
+                    : `text-zinc-200/85 hover:text-white ${iconBtnStyleClass}`
+                }`}
+              >
+                <Video className="w-3.5 h-3.5" />
+                <span>
+                  {podcastMediaMode === 'video'
+                    ? t('podcast.modeVideo')
+                    : t('podcast.modeAudio')}
+                </span>
+              </button>
+            )}
           </>
         ) : (
           <>
@@ -1879,6 +1924,32 @@ export function PlaybackControlsCapsule({
                       <Radio className="w-4 h-4" />
                       <span className="truncate">{t('podcast.openShow')}</span>
                     </button>
+
+                    {hasPodcastVideo && (
+                      <button
+                        type="button"
+                        data-testid="playback-overflow-podcast-video-btn"
+                        onClick={() => {
+                          setPodcastMediaMode(
+                            podcastMediaMode === 'video' ? 'audio' : 'video'
+                          );
+                          setMobileMoreOpen(false);
+                        }}
+                        aria-pressed={podcastMediaMode === 'video'}
+                        className={`col-span-2 min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-semibold transition-colors ${
+                          podcastMediaMode === 'video'
+                            ? 'bg-white text-zinc-950 border-white'
+                            : 'bg-white/[0.08] border-white/15 text-white hover:bg-white/15'
+                        }`}
+                      >
+                        <Video className="w-4 h-4" />
+                        <span>
+                          {podcastMediaMode === 'video'
+                            ? t('podcast.switchToAudio')
+                            : t('podcast.watchVideo')}
+                        </span>
+                      </button>
+                    )}
                   </div>
 
                   <div className="space-y-1.5">

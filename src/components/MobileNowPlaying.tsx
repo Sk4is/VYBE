@@ -29,8 +29,10 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Headphones,
   Upload,
   User,
+  Video,
   X,
 } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
@@ -77,6 +79,10 @@ function trackToPodcastEpisodeFallback(t: Track): PodcastEpisode {
     durationSec: t.duration || 0,
     publishedAt: t.publishedAt ?? null,
     playable: Boolean(t.audioUrl),
+    videoUrl: t.videoUrl,
+    videoType: t.videoType,
+    youtubeVideoId: t.youtubeVideoId,
+    hasVideo: Boolean(t.hasVideo || t.videoUrl || t.youtubeVideoId),
   };
 }
 
@@ -210,6 +216,8 @@ export function MobileNowPlaying() {
     isEpisodeSaved,
     savePodcastEpisodeAction,
     unsavePodcastEpisodeAction,
+    podcastMediaMode,
+    setPodcastMediaMode,
   } = useVybe();
   const { t, locale } = useTranslation();
 
@@ -522,6 +530,9 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
   const hasAnyLyrics = hasSyncedLyrics || hasPlainLyrics;
 
   const isPodcast = currentTrack?.sourceType === 'podcast';
+  const hasPodcastVideo = Boolean(
+    isPodcast && (currentTrack?.videoUrl || currentTrack?.youtubeVideoId)
+  );
 
   const sourceHeading = useMemo(() => {
     if (!currentTrack) return '';
@@ -1248,11 +1259,50 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     </div>
                   )}
 
-                  {/* Secondary Cluster: Quick Lyrics Toggle + Direct View Switcher + Share + Queue */}
+                  {/* Secondary Cluster: Podcast Audio/Video & Show OR Music Lyrics/Canvas/Share + Queue */}
                   <div
                     className="flex items-center justify-between gap-2 pt-1"
                     data-no-immersive="true"
                   >
+                    {isPodcast ? (
+                      <div className="flex items-center gap-1.5">
+                        {hasPodcastVideo && (
+                          <div
+                            data-testid="mobile-np-podcast-media-toggle"
+                            role="group"
+                            aria-label={t('podcast.videoAvailable')}
+                            className="inline-flex items-center p-0.5 rounded-xl bg-white/[0.07] border border-white/12"
+                          >
+                            <button
+                              type="button"
+                              onClick={() => setPodcastMediaMode('audio')}
+                              aria-pressed={podcastMediaMode === 'audio'}
+                              className={`min-h-[40px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                                podcastMediaMode === 'audio'
+                                  ? 'bg-white text-zinc-950 font-semibold'
+                                  : 'text-zinc-200 hover:text-white'
+                              }`}
+                            >
+                              <Headphones className="w-3.5 h-3.5 shrink-0" />
+                              <span>{t('podcast.modeAudio')}</span>
+                            </button>
+                            <button
+                              type="button"
+                              onClick={() => setPodcastMediaMode('video')}
+                              aria-pressed={podcastMediaMode === 'video'}
+                              className={`min-h-[40px] px-2.5 rounded-lg flex items-center gap-1.5 text-xs font-medium transition-colors ${
+                                podcastMediaMode === 'video'
+                                  ? 'bg-white text-zinc-950 font-semibold'
+                                  : 'text-zinc-200 hover:text-white'
+                              }`}
+                            >
+                              <Video className="w-3.5 h-3.5 shrink-0" />
+                              <span>{t('podcast.modeVideo')}</span>
+                            </button>
+                          </div>
+                        )}
+                      </div>
+                    ) : (
                     <div className="flex items-center gap-1.5">
                       {/* Quick Lyrics Overlay Toggle (Mic icon — remembers preference, zero Canvas reload) */}
                       <button
@@ -1364,31 +1414,36 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                         )}
                       </button>
                     </div>
+                    )}
 
                     <div className="flex items-center gap-1.5">
-                      <button
-                        type="button"
-                        data-testid="mobile-np-cinema-btn"
-                        onClick={() => {
-                          setVisualMode('cinema');
-                          closeMobileNowPlaying();
-                        }}
-                        aria-label={t('nav.cinema')}
-                        title={t('nav.cinema')}
-                        className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-white hover:bg-white/15 transition-colors"
-                      >
-                        <Clapperboard className="w-4 h-4" />
-                      </button>
+                      {!isPodcast && (
+                        <>
+                          <button
+                            type="button"
+                            data-testid="mobile-np-cinema-btn"
+                            onClick={() => {
+                              setVisualMode('cinema');
+                              closeMobileNowPlaying();
+                            }}
+                            aria-label={t('nav.cinema')}
+                            title={t('nav.cinema')}
+                            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-white hover:bg-white/15 transition-colors"
+                          >
+                            <Clapperboard className="w-4 h-4" />
+                          </button>
 
-                      <button
-                        type="button"
-                        data-testid="mobile-np-share-btn"
-                        onClick={() => openShareTrack(currentTrack, activeCanvasUrl)}
-                        aria-label={t('mobilePlayer.shareBtn')}
-                        className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-white hover:bg-white/15 transition-colors"
-                      >
-                        <Share2 className="w-4 h-4" />
-                      </button>
+                          <button
+                            type="button"
+                            data-testid="mobile-np-share-btn"
+                            onClick={() => openShareTrack(currentTrack, activeCanvasUrl)}
+                            aria-label={t('mobilePlayer.shareBtn')}
+                            className="min-w-[44px] min-h-[44px] rounded-xl bg-white/[0.07] border border-white/12 flex items-center justify-center text-white hover:bg-white/15 transition-colors"
+                          >
+                            <Share2 className="w-4 h-4" />
+                          </button>
+                        </>
+                      )}
 
                       <button
                         type="button"
@@ -2023,6 +2078,31 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       <Radio className="w-4 h-4 text-white/75" />
                       <span className="truncate">{t('podcast.openShow')}</span>
                     </button>
+
+                    {hasPodcastVideo && (
+                      <button
+                        type="button"
+                        onClick={() => {
+                          setPodcastMediaMode(
+                            podcastMediaMode === 'video' ? 'audio' : 'video'
+                          );
+                          setOverflowOpen(false);
+                        }}
+                        aria-pressed={podcastMediaMode === 'video'}
+                        className={`col-span-2 min-h-[44px] px-3 rounded-xl border text-xs font-semibold flex items-center justify-center gap-2 ${
+                          podcastMediaMode === 'video'
+                            ? 'bg-white text-zinc-950 border-white'
+                            : 'bg-white/[0.08] border-white/15 text-white'
+                        }`}
+                      >
+                        <Video className="w-4 h-4" />
+                        <span>
+                          {podcastMediaMode === 'video'
+                            ? t('podcast.switchToAudio')
+                            : t('podcast.watchVideo')}
+                        </span>
+                      </button>
+                    )}
                   </div>
                 </div>
               ) : (
