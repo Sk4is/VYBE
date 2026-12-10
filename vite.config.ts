@@ -79,7 +79,7 @@ export default defineConfig(() => {
           clientsClaim: true,
           skipWaiting: true,
           ignoreURLParametersMatching: [/^utm_/, /^fbclid$/, /^v$/],
-          maximumFileSizeToCacheInBytes: 5 * 1024 * 1024,
+          maximumFileSizeToCacheInBytes: 10 * 1024 * 1024,
           globPatterns: ['**/*.{js,css,html,ico,png,svg,woff,woff2}'],
           globIgnores: [
             '**/canvas-catalog.json',

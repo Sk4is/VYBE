@@ -9,6 +9,8 @@ import {
   PodcastEpisodeProgress,
   PodcastLibraryResponse,
   PodcastShowSummary,
+  PodcastVideoResolutionResponse,
+  PodcastVideoSource,
   RepeatMode,
   ReplayRange,
   ReplaySummaryResponse,
@@ -19,6 +21,7 @@ import {
   SpotifyStatusInfo,
   Track,
   VisualMode,
+  VisualStateSnapshot,
   VybeRoomState,
   VybeSettings,
   VyboClarificationOption,
@@ -32,6 +35,7 @@ import { normalizeCompareKey } from './musicSearchService';
 import {
   episodeToPlayableTrack,
   fetchPodcastDetailApi,
+  resolvePodcastEpisodeVideoApi,
   searchPodcastsApi,
 } from './podcastProvider';
 import {
@@ -130,7 +134,9 @@ export interface VyboActionContext {
   ) => void;
   setHomeSurfaceMode: (mode: 'stage' | 'feed') => void;
   setSearchQuery: (q: string) => void;
-  setVisualMode: (mode: VisualMode) => void;
+  setVisualMode: (mode: VisualMode, patch?: Partial<VybeSettings>) => void;
+  getVisualStateSnapshot?: () => VisualStateSnapshot;
+  isMobileViewport?: boolean;
   isSettingsDirty?: boolean;
   closeMobileNowPlaying?: () => void;
   setLayoutPreset: (preset: LayoutPresetId) => void;
@@ -154,7 +160,8 @@ export interface VyboActionContext {
   playPodcastEpisode?: (
     episode: PodcastEpisode,
     queueEpisodes?: PodcastEpisode[],
-    resumeFromSaved?: boolean
+    resumeFromSaved?: boolean,
+    options?: { startInVideo?: boolean }
   ) => Promise<void>;
   skipForwardSec?: (sec?: number) => void;
   skipBackwardSec?: (sec?: number) => void;
@@ -162,6 +169,11 @@ export interface VyboActionContext {
   setPodcastPlaybackSpeed?: (speed: number) => void;
   podcastMediaMode?: 'audio' | 'video';
   setPodcastMediaMode?: (mode: 'audio' | 'video') => void;
+  podcastVideoResolution?: PodcastVideoResolutionResponse | null;
+  resolveVideoForCurrentPodcast?: (
+    trackOverride?: Track
+  ) => Promise<PodcastVideoResolutionResponse | null>;
+  selectPodcastVideoSource?: (sourceId: string) => void;
   setPodcastSearchQuery?: (q: string) => void;
   setRequestedPodcastSection?: (sec: 'following' | 'saved' | 'discover' | null) => void;
   setRequestedReplayCategory?: (cat: 'music' | 'podcasts' | null) => void;
@@ -306,6 +318,52 @@ function podcastEpisodeToResultCard(
     track: episodeToPlayableTrack(ep),
     trackId: ep.id,
     episode: ep,
+  };
+}
+
+function videoSourceToResultCard(
+  src: PodcastVideoSource,
+  epTitle: string,
+  epArtwork?: string,
+  episode?: PodcastEpisode
+): VyboResultCard {
+  const dur =
+    src.durationSec && src.durationSec > 0
+      ? ` · ${formatDurationShort(src.durationSec)}`
+      : '';
+  return {
+    kind: 'video_source',
+    id: `vid-${src.id}`,
+    title: src.title || epTitle,
+    subtitle: `${src.channelTitle || src.label}${dur}`,
+    artwork: src.thumbnail || epArtwork,
+    sourceLabel: src.label,
+    episode,
+    videoSource: src,
+  };
+}
+
+function videoSourceToOption(
+  src: PodcastVideoSource,
+  epTitle: string,
+  epArtwork?: string,
+  episode?: PodcastEpisode
+): VyboClarificationOption {
+  const dur =
+    src.durationSec && src.durationSec > 0
+      ? ` · ${formatDurationShort(src.durationSec)}`
+      : '';
+  return {
+    id: `vopt-${src.id}`,
+    label: src.title || epTitle,
+    subtitle: `${src.channelTitle || src.label}${dur}`,
+    artwork: src.thumbnail || epArtwork,
+    sourceLabel: src.label,
+    itemType: 'video_source',
+    payload: {
+      episode,
+      videoSource: src,
+    },
   };
 }
 
@@ -916,6 +974,38 @@ export async function executeVyboIntent(
         };
       }
 
+      if (chosen.itemType === 'video_source' && chosen.payload?.videoSource) {
+        const src = chosen.payload.videoSource;
+        const ep = chosen.payload.episode;
+        if (ep && ctx.playPodcastEpisode) {
+          await ctx.playPodcastEpisode(ep, [ep], true, { startInVideo: true });
+        } else {
+          ctx.setPodcastMediaMode?.('video');
+        }
+        ctx.selectPodcastVideoSource?.(src.id);
+        ctx.setVisualMode('normal');
+        ctx.navigateTo('home');
+        ctx.closeMobileNowPlaying?.();
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          pendingClarification: null,
+          message: tx(
+            lang,
+            `Reproduciendo vídeo «${src.title || ep?.title || src.label}».`,
+            `Playing video "${src.title || ep?.title || src.label}".`
+          ),
+          contextPatch: {
+            lastPodcastId: ep?.podcastId,
+            lastPodcastTitle: ep?.podcastTitle,
+            lastEpisodeId: ep?.id,
+            lastEpisodeTitle: ep?.title,
+            awaitingField: undefined,
+          },
+        };
+      }
+
       if (chosen.itemType === 'episode' && chosen.payload?.episode) {
         const ep = chosen.payload.episode;
         if (!ep.playable || !ep.enclosureUrl) {
@@ -1502,7 +1592,7 @@ export async function executeVyboIntent(
         ctx.setVisualMode(intent.visualMode);
         return {
           ok: false,
-          expression: 'confused',
+          expression: 'worried',
           autoClose: false,
           message: tx(
             lang,
@@ -1517,34 +1607,72 @@ export async function executeVyboIntent(
         intent.cinemaSubMode === 'canvas' &&
         intent.showLyrics === false;
 
-      ctx.setVisualMode(intent.visualMode);
-
+      let settingsPatch: Partial<VybeSettings> | undefined;
       if (intent.visualMode === 'lyrics-only') {
-        ctx.updateSettings({
+        settingsPatch = {
           lyricsHiddenInLyricsMode: false,
           mobileNowPlayingMode: 'lyrics-only',
-        });
+        };
       } else if (intent.visualMode === 'canvas-lyrics') {
-        ctx.updateSettings({
+        settingsPatch = {
           lyricsHiddenInLyricsMode: false,
           mobileNowPlayingMode: 'canvas',
           mobileLyricsOverlay: true,
-        });
+        };
       } else if (isPureCanvas) {
-        ctx.updateSettings({
+        settingsPatch = {
           cinemaSubMode: 'canvas',
           cinemaShowLyrics: false,
           lyricsHiddenInLyricsMode: false,
           mobileNowPlayingMode: 'canvas',
           mobileLyricsOverlay: false,
-        });
+        };
       } else if (intent.visualMode === 'cinema') {
-        ctx.updateSettings({
+        const cinemaPatch: Partial<VybeSettings> = {
           ...(intent.cinemaSubMode ? { cinemaSubMode: intent.cinemaSubMode } : {}),
           ...(typeof intent.showLyrics === 'boolean'
             ? { cinemaShowLyrics: intent.showLyrics }
             : {}),
-        });
+        };
+        if (Object.keys(cinemaPatch).length > 0) {
+          settingsPatch = cinemaPatch;
+        }
+      }
+
+      if (intent.visualMode === 'cinema' && ctx.closeMobileNowPlaying) {
+        ctx.closeMobileNowPlaying();
+      }
+
+      ctx.setVisualMode(intent.visualMode, settingsPatch);
+      if (settingsPatch && Object.keys(settingsPatch).length > 0) {
+        ctx.updateSettings(settingsPatch);
+      }
+
+      await Promise.resolve();
+      const snap = ctx.getVisualStateSnapshot?.();
+      if (snap) {
+        const viewOk = intent.visualMode === 'normal' || snap.activeView === 'home';
+        const modeOk = snap.visualMode === intent.visualMode;
+        const subOk =
+          !isPureCanvas ||
+          (snap.cinemaSubMode === 'canvas' && snap.cinemaShowLyrics === false);
+        const lyricsOk =
+          (intent.visualMode !== 'lyrics-only' &&
+            intent.visualMode !== 'canvas-lyrics') ||
+          !snap.lyricsHiddenInLyricsMode;
+
+        if (!viewOk || !modeOk || !subOk || !lyricsOk) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: tx(
+              lang,
+              'No se pudo confirmar la activación de ese modo visual.',
+              'Could not verify that visual mode activation.'
+            ),
+          };
+        }
       }
 
       const modeNames: Record<VisualMode, string> = {
@@ -3772,8 +3900,148 @@ export async function executeVyboIntent(
       };
     }
 
+    const activateVideoForTrack = async (
+      targetTrack: Track,
+      fallbackEpisode?: PodcastEpisode
+    ): Promise<VyboExecutionResult> => {
+      const wantAudio = intent.podcastQuery === 'audio';
+      if (wantAudio) {
+        ctx.setPodcastMediaMode?.('audio');
+        return {
+          ok: true,
+          expression: 'success',
+          autoClose: false,
+          message: tx(lang, 'Cambiado a solo audio.', 'Switched to audio mode.'),
+        };
+      }
+
+      ctx.setVisualMode('normal');
+      ctx.navigateTo('home');
+      ctx.closeMobileNowPlaying?.();
+      ctx.setPodcastMediaMode?.('video');
+
+      const res = ctx.resolveVideoForCurrentPodcast
+        ? await ctx.resolveVideoForCurrentPodcast(targetTrack)
+        : null;
+
+      if (res) {
+        if (
+          res.selectionRequired &&
+          res.youtubeCandidates.length > 0 &&
+          !res.sources.some((s) => s.type !== 'youtube')
+        ) {
+          const epObj =
+            fallbackEpisode || trackToPodcastFallbackEpisode(targetTrack);
+          return {
+            ok: true,
+            expression: 'confused',
+            autoClose: false,
+            message: tx(
+              lang,
+              `Encontré ${res.youtubeCandidates.length} vídeos posibles para «${targetTrack.title}». Elige cuál reproducir.`,
+              `I found ${res.youtubeCandidates.length} possible videos for "${targetTrack.title}". Choose which one to play.`
+            ),
+            resultCards: res.youtubeCandidates
+              .slice(0, 5)
+              .map((src) =>
+                videoSourceToResultCard(
+                  src,
+                  targetTrack.title,
+                  targetTrack.artwork,
+                  epObj
+                )
+              ),
+            pendingClarification: {
+              kind: 'podcast_choice',
+              prompt: 'video_source',
+              options: res.youtubeCandidates
+                .slice(0, 5)
+                .map((src) =>
+                  videoSourceToOption(
+                    src,
+                    targetTrack.title,
+                    targetTrack.artwork,
+                    epObj
+                  )
+                ),
+            },
+          };
+        }
+
+        if (res.hasPlayableVideo) {
+          return {
+            ok: true,
+            expression: 'success',
+            autoClose: false,
+            message: tx(
+              lang,
+              `Reproduciendo el vídeo de «${targetTrack.title}».`,
+              `Playing video for "${targetTrack.title}".`
+            ),
+            contextPatch: {
+              lastPodcastId: targetTrack.podcastId || targetTrack.albumId,
+              lastPodcastTitle:
+                targetTrack.podcastTitle || targetTrack.albumTitle,
+              lastEpisodeId: targetTrack.id,
+              lastEpisodeTitle: targetTrack.title,
+            },
+          };
+        }
+
+        ctx.setPodcastMediaMode?.('audio');
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message:
+            res.notice ||
+            tx(
+              lang,
+              `No encontré una fuente de vídeo oficial disponible para «${targetTrack.title}».`,
+              `No playable official video stream was found for "${targetTrack.title}".`
+            ),
+        };
+      }
+
+      // Fallback when resolveVideoForCurrentPodcast is omitted (e.g. standalone unit checks)
+      const hasInlineVideo = Boolean(
+        targetTrack.videoUrl ||
+          targetTrack.youtubeVideoId ||
+          targetTrack.spotifyEpisodeUri ||
+          (targetTrack.videoSources && targetTrack.videoSources.length > 0)
+      );
+      if (!hasInlineVideo) {
+        ctx.setPodcastMediaMode?.('audio');
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            `Este episodio («${targetTrack.title}») no incluye vídeo; solo audio disponible.`,
+            `This episode ("${targetTrack.title}") does not have a video stream available.`
+          ),
+        };
+      }
+
+      return {
+        ok: true,
+        expression: 'success',
+        autoClose: false,
+        message: tx(
+          lang,
+          `Reproduciendo el vídeo de «${targetTrack.title}».`,
+          `Playing video for "${targetTrack.title}".`
+        ),
+      };
+    };
+
     if (pAction === 'play_video') {
-      if (!ctx.currentTrack || ctx.currentTrack.sourceType !== 'podcast') {
+      if (ctx.currentTrack?.sourceType === 'podcast') {
+        return activateVideoForTrack(ctx.currentTrack);
+      }
+
+      if (!pQuery || pQuery === 'audio') {
         return {
           ok: false,
           expression: 'worried',
@@ -3785,42 +4053,290 @@ export async function executeVyboIntent(
           ),
         };
       }
-      const wantAudio = intent.podcastQuery === 'audio';
-      if (wantAudio) {
-        ctx.setPodcastMediaMode?.('audio');
+      // Fall through cleanly if user asked to play video of a named show/episode
+    }
+
+    if (pAction === 'find_video' || (pAction === 'play_video' && pQuery)) {
+      if (pQuery && pQuery !== 'audio') {
+        let searchRes;
+        try {
+          searchRes = await searchPodcastsApi(pQuery, { limit: 6 });
+        } catch (err) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: formatMusicProviderError(err, lang),
+          };
+        }
+
+        let targetEp: PodcastEpisode | null =
+          searchRes.episodes.find((ep) => ep.hasVideo) ||
+          searchRes.episodes[0] ||
+          null;
+
+        if (!targetEp && searchRes.shows.length > 0) {
+          try {
+            const det = await fetchPodcastDetailApi({
+              podcastId: searchRes.shows[0].id,
+              feedUrl: searchRes.shows[0].feedUrl,
+            });
+            targetEp =
+              det.episodes.find((ep) => ep.playable && ep.hasVideo) ||
+              det.episodes.find((ep) => ep.playable) ||
+              null;
+          } catch {
+            // Keep null -> report honestly below
+          }
+        }
+
+        if (!targetEp) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message: tx(
+              lang,
+              `No encontré episodios para «${pQuery}».`,
+              `I could not find any podcast episodes for "${pQuery}".`
+            ),
+          };
+        }
+
+        const res = await resolvePodcastEpisodeVideoApi({
+          episodeId: targetEp.id,
+          podcastId: targetEp.podcastId,
+          podcastTitle: targetEp.podcastTitle,
+          episodeTitle: targetEp.title,
+          publisher: targetEp.publisher,
+          feedUrl: targetEp.feedUrl,
+          durationSec: targetEp.durationSec,
+          publishedAt: targetEp.publishedAt ?? null,
+          videoUrl: targetEp.videoUrl,
+          videoType: targetEp.videoType,
+          youtubeVideoId: targetEp.youtubeVideoId,
+          spotifyEpisodeUri: targetEp.spotifyEpisodeUri,
+          videoSources: targetEp.videoSources,
+        });
+
+        const sources =
+          res.sources.length > 0 ? res.sources : res.youtubeCandidates;
+        if (!res.hasPlayableVideo && sources.length === 0) {
+          return {
+            ok: false,
+            expression: 'worried',
+            autoClose: false,
+            message:
+              res.notice ||
+              tx(
+                lang,
+                `No encontré una versión en vídeo disponible para «${targetEp.title}».`,
+                `No video version was found for "${targetEp.title}".`
+              ),
+          };
+        }
+
+        const cards = sources
+          .slice(0, 5)
+          .map((src) =>
+            videoSourceToResultCard(
+              src,
+              targetEp!.title,
+              targetEp!.artwork,
+              targetEp!
+            )
+          );
+        const options = sources
+          .slice(0, 5)
+          .map((src) =>
+            videoSourceToOption(
+              src,
+              targetEp!.title,
+              targetEp!.artwork,
+              targetEp!
+            )
+          );
+
+        if (sources.length === 1 && pAction === 'play_video') {
+          if (ctx.playPodcastEpisode) {
+            await ctx.playPodcastEpisode(targetEp, [targetEp], true, {
+              startInVideo: true,
+            });
+          } else {
+            const tr = episodeToPlayableTrack(targetEp);
+            ctx.registerTracks([tr]);
+            ctx.playTrack(tr.id, undefined, tr);
+            ctx.setPodcastMediaMode?.('video');
+          }
+          ctx.selectPodcastVideoSource?.(sources[0].id);
+          ctx.setVisualMode('normal');
+          ctx.navigateTo('home');
+          ctx.closeMobileNowPlaying?.();
+          return {
+            ok: true,
+            expression: 'success',
+            autoClose: false,
+            message: tx(
+              lang,
+              `Reproduciendo en vídeo «${targetEp.title}».`,
+              `Playing "${targetEp.title}" in video mode.`
+            ),
+            resultCards: cards,
+          };
+        }
+
         return {
           ok: true,
           expression: 'success',
           autoClose: false,
-          message: tx(lang, 'Cambiado a solo audio.', 'Switched to audio mode.'),
+          message: tx(
+            lang,
+            `Encontré ${sources.length} ${sources.length === 1 ? 'vídeo disponible' : 'vídeos disponibles'} para «${targetEp.title}».`,
+            `Found ${sources.length} video ${sources.length === 1 ? 'source' : 'sources'} for "${targetEp.title}".`
+          ),
+          resultCards: cards,
+          pendingClarification:
+            options.length > 0
+              ? {
+                  kind: 'podcast_choice',
+                  prompt: 'video_source',
+                  options,
+                }
+              : undefined,
         };
       }
-      const hasVideo = Boolean(ctx.currentTrack.videoUrl || ctx.currentTrack.youtubeVideoId);
-      if (!hasVideo) {
+
+      if (!ctx.currentTrack || ctx.currentTrack.sourceType !== 'podcast') {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            'Dime de qué episodio o podcast quieres buscar el vídeo.',
+            'Tell me which podcast or episode video you want me to find.'
+          ),
+        };
+      }
+      return activateVideoForTrack(ctx.currentTrack);
+    }
+
+    if (pAction === 'play_latest_video') {
+      let show: PodcastShowSummary | null = null;
+      try {
+        show = await resolveActiveShow();
+        if (!show && !pQuery) {
+          const lib = await getLib();
+          if (lib?.followed && lib.followed.length > 0) {
+            show = followedToPodcastShow(lib.followed[0]);
+          }
+        }
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+
+      if (!show) {
+        return {
+          ok: false,
+          expression: 'confused',
+          autoClose: false,
+          message: tx(
+            lang,
+            pQuery
+              ? `No encontré ningún podcast llamado «${pQuery}».`
+              : 'Dime qué podcast quieres ver en vídeo.',
+            pQuery
+              ? `I could not find a podcast named "${pQuery}".`
+              : 'Tell me which podcast you want to watch in video mode.'
+          ),
+        };
+      }
+
+      let detail;
+      try {
+        detail = await fetchPodcastDetailApi({
+          podcastId: show.id,
+          feedUrl: show.feedUrl,
+        });
+      } catch (err) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: formatMusicProviderError(err, lang),
+        };
+      }
+
+      const playable = detail.episodes.filter(
+        (ep) => ep.playable && Boolean(ep.enclosureUrl || ep.videoUrl)
+      );
+      if (playable.length === 0) {
         return {
           ok: false,
           expression: 'worried',
           autoClose: false,
           message: tx(
             lang,
-            `Este episodio («${ctx.currentTrack.title}») no incluye vídeo; solo audio disponible.`,
-            `This episode ("${ctx.currentTrack.title}") does not have a video stream available.`
+            `«${detail.show.title}» no tiene episodios reproducibles.`,
+            `"${detail.show.title}" has no playable episodes.`
           ),
         };
       }
-      ctx.setPodcastMediaMode?.('video');
-      ctx.setVisualMode('normal');
-      ctx.navigateTo('home');
-      return {
-        ok: true,
-        expression: 'success',
-        autoClose: false,
-        message: tx(
-          lang,
-          `Reproduciendo el vídeo de «${ctx.currentTrack.title}».`,
-          `Playing video for "${ctx.currentTrack.title}".`
-        ),
-      };
+
+      const chosen = playable.find((ep) => ep.hasVideo) || playable[0];
+      if (ctx.playPodcastEpisode) {
+        await ctx.playPodcastEpisode(chosen, playable, false, {
+          startInVideo: true,
+        });
+      } else {
+        const tr = episodeToPlayableTrack(chosen);
+        ctx.registerTracks([tr]);
+        ctx.playTrack(tr.id, undefined, tr);
+        ctx.setPodcastMediaMode?.('video');
+      }
+
+      return activateVideoForTrack(episodeToPlayableTrack(chosen), chosen);
+    }
+
+    if (pAction === 'resume_video') {
+      if (ctx.currentTrack?.sourceType === 'podcast') {
+        if (!ctx.isPlaying) {
+          ctx.togglePlay();
+        }
+        return activateVideoForTrack(ctx.currentTrack);
+      }
+
+      const lib = await getLib();
+      const entry = lib?.continueListening?.find(
+        (p) => !p.completed && Boolean(p.enclosureUrl)
+      );
+      if (!entry) {
+        return {
+          ok: false,
+          expression: 'worried',
+          autoClose: false,
+          message: tx(
+            lang,
+            'No tienes ningún episodio de podcast para continuar en vídeo.',
+            'You do not have an unfinished podcast episode to resume in video.'
+          ),
+        };
+      }
+      const ep = progressRecordToPodcastEpisode(entry);
+      if (ctx.playPodcastEpisode) {
+        await ctx.playPodcastEpisode(ep, [ep], true, { startInVideo: true });
+      } else {
+        const tr = episodeToPlayableTrack(ep);
+        ctx.registerTracks([tr]);
+        ctx.playTrack(tr.id, undefined, tr);
+        ctx.setPodcastMediaMode?.('video');
+      }
+      return activateVideoForTrack(episodeToPlayableTrack(ep), ep);
     }
   }
 

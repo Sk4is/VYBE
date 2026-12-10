@@ -79,7 +79,6 @@ export function PodcastDetailsView() {
     unsavePodcastEpisodeAction,
     getEpisodeProgress,
     playPodcastEpisode,
-    setPodcastMediaMode,
     currentTrack,
     isPlaying,
     togglePlay,
@@ -354,19 +353,38 @@ export function PodcastDetailsView() {
 
             <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2.5 pt-1">
               {latestPlayableEpisode && (
-                <button
-                  type="button"
-                  data-testid="podcast-play-latest-btn"
-                  onClick={() => handlePlayOrToggleEpisode(latestPlayableEpisode)}
-                  className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
-                >
-                  {currentTrack?.id === latestPlayableEpisode.id && isPlaying ? (
-                    <Pause className="w-4 h-4 fill-current" />
-                  ) : (
-                    <Play className="w-4 h-4 fill-current" />
-                  )}
-                  <span>{t('podcast.playLatest')}</span>
-                </button>
+                <>
+                  <button
+                    type="button"
+                    data-testid="podcast-play-latest-btn"
+                    onClick={() => handlePlayOrToggleEpisode(latestPlayableEpisode)}
+                    className="min-h-[44px] inline-flex items-center gap-2 px-5 py-2.5 rounded-xl bg-white text-zinc-950 text-xs font-semibold hover:bg-zinc-200 transition-colors"
+                  >
+                    {currentTrack?.id === latestPlayableEpisode.id && isPlaying ? (
+                      <Pause className="w-4 h-4 fill-current" />
+                    ) : (
+                      <Play className="w-4 h-4 fill-current" />
+                    )}
+                    <span>{t('podcast.playLatest')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    data-testid="podcast-watch-latest-video-btn"
+                    onClick={() =>
+                      void playPodcastEpisode(
+                        latestPlayableEpisode,
+                        sortedEpisodes,
+                        true,
+                        { startInVideo: true }
+                      )
+                    }
+                    className="min-h-[44px] inline-flex items-center gap-2 px-4 py-2.5 rounded-xl bg-white/[0.08] border border-white/15 text-white hover:bg-white/[0.15] text-xs font-semibold transition-colors"
+                  >
+                    <Video className="w-4 h-4" />
+                    <span>{t('podcast.watchVideo')}</span>
+                  </button>
+                </>
               )}
 
               <button
@@ -643,19 +661,20 @@ export function PodcastDetailsView() {
                     </div>
 
                     <div className="flex flex-wrap items-center gap-2 shrink-0 self-end sm:self-center">
-                      {ep.hasVideo && playable && (
+                      {playable && (
                         <button
                           type="button"
-                          onClick={() => {
-                            setPodcastMediaMode('video');
-                            void playPodcastEpisode(ep, sortedEpisodes, true);
-                          }}
+                          onClick={() =>
+                            void playPodcastEpisode(ep, sortedEpisodes, true, {
+                              startInVideo: true,
+                            })
+                          }
                           aria-label={t('podcast.watchVideo')}
                           title={t('podcast.watchVideo')}
                           className="min-h-[44px] px-3 rounded-xl border bg-white/[0.06] border-white/10 text-zinc-200 hover:text-white hover:bg-white/[0.14] inline-flex items-center gap-1.5 text-xs font-medium transition-colors"
                         >
                           <Video className="w-3.5 h-3.5" />
-                          <span>{t('podcast.modeVideo')}</span>
+                          <span>{t('podcast.findVideo')}</span>
                         </button>
                       )}
 

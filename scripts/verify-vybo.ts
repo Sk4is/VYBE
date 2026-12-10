@@ -255,6 +255,49 @@ async function run() {
     assert.equal(lyricsOnlyEs?.action, 'set_visual_mode');
     assert.equal(lyricsOnlyEs?.visualMode, 'lyrics-only');
 
+    // Visual mode edge cases + explicit song guard
+    for (const phrase of [
+      'Pon las letras.',
+      'Quiero ver la letra.',
+      'Solo letras.',
+      'Activa Lyrics Only.',
+      'Muéstrame las letras de esta canción.',
+      'Show lyrics only',
+    ]) {
+      const r = tryDeterministicParse(phrase, phrase.includes('Show') ? 'en' : 'es');
+      assert.equal(r?.action, 'set_visual_mode', `Expected visual mode for "${phrase}"`);
+      assert.equal(r?.visualMode, 'lyrics-only', `Expected lyrics-only for "${phrase}"`);
+    }
+
+    for (const phrase of [
+      'Pon Canvas.',
+      'Activa el Canvas.',
+      'Quiero ver el Canvas.',
+      'Solo Canvas.',
+      'Cambia a modo Canvas.',
+      'Switch to Canvas mode',
+    ]) {
+      const r = tryDeterministicParse(phrase, phrase.includes('Switch') ? 'en' : 'es');
+      assert.equal(r?.action, 'set_visual_mode', `Expected visual mode for "${phrase}"`);
+      assert.equal(r?.visualMode, 'cinema', `Expected cinema (pure Canvas) for "${phrase}"`);
+    }
+
+    for (const phrase of [
+      'Pon Canvas con letras.',
+      'Activa Canvas + Lyrics.',
+      'Quiero ver Canvas y letras a la vez.',
+      'Pon modo Canvas con letras.',
+      'Enable Canvas with lyrics',
+    ]) {
+      const r = tryDeterministicParse(phrase, phrase.includes('Enable') ? 'en' : 'es');
+      assert.equal(r?.action, 'set_visual_mode', `Expected visual mode for "${phrase}"`);
+      assert.equal(r?.visualMode, 'canvas-lyrics', `Expected canvas-lyrics for "${phrase}"`);
+    }
+
+    const canvasSongGuard = tryDeterministicParse('Pon la canción Canvas', 'es');
+    assert.equal(canvasSongGuard?.action, 'play_music', 'Song named Canvas must trigger play_music');
+    assert.match(String(canvasSongGuard?.query || ''), /canvas/i);
+
     const libraryEs = tryDeterministicParse('Abre mi biblioteca', 'es');
     assert.equal(libraryEs?.action, 'navigate');
     assert.equal(libraryEs?.view, 'library');
@@ -724,6 +767,79 @@ async function run() {
     assert.equal(lyricsOnlyExec.ok, true);
     assert(calls.includes('visualMode:lyrics-only'));
 
+    // Visual mode live state verification + dirty-settings guard + mobile cinema close
+    let liveActiveView: 'home' | 'settings' = 'settings';
+    let liveVisualMode: 'normal' | 'cinema' | 'lyrics-only' | 'canvas-lyrics' = 'normal';
+    let mobileNpClosed = false;
+    const verifiedVisualCtx: VyboActionContext = {
+      ...ctx,
+      activeView: 'settings',
+      isMobileViewport: true,
+      closeMobileNowPlaying: () => {
+        mobileNpClosed = true;
+      },
+      setVisualMode: (mode) => {
+        liveVisualMode = mode;
+        if (mode !== 'normal') {
+          liveActiveView = 'home';
+        }
+      },
+      getVisualStateSnapshot: () => ({
+        activeView: liveActiveView,
+        visualMode: liveVisualMode,
+        cinemaSubMode: 'canvas',
+        cinemaShowLyrics: liveVisualMode === 'canvas-lyrics',
+        lyricsHiddenInLyricsMode: false,
+        mobileNowPlayingMode: liveVisualMode === 'lyrics-only' ? 'lyrics-only' : 'canvas',
+        mobileLyricsOverlay: liveVisualMode === 'canvas-lyrics',
+        isMobileNowPlayingOpen: false,
+        isMobileViewport: true,
+      }),
+    };
+    const verifiedLyricsExec = await executeVyboIntent(
+      { action: 'set_visual_mode', language: 'es', confidence: 0.96, visualMode: 'lyrics-only' },
+      verifiedVisualCtx
+    );
+    assert.equal(verifiedLyricsExec.ok, true);
+    assert.equal(verifiedLyricsExec.expression, 'success');
+    assert.equal(verifiedLyricsExec.autoClose, false);
+    assert.equal(liveActiveView, 'home');
+    assert.equal(liveVisualMode, 'lyrics-only');
+
+    const verifiedCinemaExec = await executeVyboIntent(
+      { action: 'set_visual_mode', language: 'es', confidence: 0.96, visualMode: 'cinema' },
+      verifiedVisualCtx
+    );
+    assert.equal(verifiedCinemaExec.ok, true);
+    assert.equal(mobileNpClosed, true, 'Cinema mode on mobile must close Now Playing overlay');
+
+    const blockedVisualCtx: VyboActionContext = {
+      ...ctx,
+      activeView: 'settings',
+      isSettingsDirty: true,
+      setVisualMode: () => {
+        // Blocked by unsaved settings navigation guard in VybeContext
+      },
+      getVisualStateSnapshot: () => ({
+        activeView: 'settings',
+        visualMode: 'normal',
+        cinemaSubMode: 'canvas',
+        cinemaShowLyrics: false,
+        lyricsHiddenInLyricsMode: false,
+        mobileNowPlayingMode: 'canvas',
+        mobileLyricsOverlay: false,
+        isMobileNowPlayingOpen: false,
+        isMobileViewport: false,
+      }),
+    };
+    const blockedVisualExec = await executeVyboIntent(
+      { action: 'set_visual_mode', language: 'es', confidence: 0.96, visualMode: 'canvas-lyrics' },
+      blockedVisualCtx
+    );
+    assert.equal(blockedVisualExec.ok, false);
+    assert.equal(blockedVisualExec.expression, 'worried');
+    assert.equal(blockedVisualExec.autoClose, false);
+
     const libExec = await executeVyboIntent(libraryEs!, ctx);
     assert.equal(libExec.ok, true);
     assert(calls.includes('navigateTo:library'));
@@ -928,6 +1044,125 @@ async function run() {
     const followPodExec = await executeVyboIntent(followPodIntent!, podCtx);
     assert.equal(followPodExec.ok, true);
     assert(podCalls.includes('followShow:apple-999001'));
+
+    // 7e. Podcast video resolution, candidate disambiguation & new video intents
+    const findVidIntent = tryDeterministicParse('Busca la versión en vídeo de este episodio', 'es');
+    assert.equal(findVidIntent?.action, 'podcast_action');
+    assert.equal(findVidIntent?.podcastAction, 'find_video');
+
+    const latestVidIntent = tryDeterministicParse('Pon el último episodio de History Vault en vídeo', 'es');
+    assert.equal(latestVidIntent?.action, 'podcast_action');
+    assert.equal(latestVidIntent?.podcastAction, 'play_latest_video');
+
+    const resumeVidIntent = tryDeterministicParse('Resume this podcast in video', 'en');
+    assert.equal(resumeVidIntent?.action, 'podcast_action');
+    assert.equal(resumeVidIntent?.podcastAction, 'resume_video');
+
+    let selectedSourceId = '';
+    const disambigCtx: VyboActionContext = {
+      ...podCtx,
+      selectPodcastVideoSource: (id) => {
+        selectedSourceId = id;
+      },
+      resolveVideoForCurrentPodcast: async () => ({
+        episodeId: podTrack.id,
+        hasPlayableVideo: true,
+        recommendedSourceId: 'yt-cand-1',
+        selectionRequired: true,
+        spotifyStatus: 'no-match',
+        youtubeStatus: 'candidates',
+        notice: null,
+        sources: [
+          {
+            id: 'yt-cand-1',
+            type: 'youtube',
+            url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            label: 'YouTube',
+            providerName: 'YouTube',
+            videoId: 'dQw4w9WgXcQ',
+            title: 'History Vault Ep 42 (Video)',
+            channelTitle: 'History Studio',
+            verified: true,
+            confidence: 0.9,
+            durationSec: 1800,
+          },
+          {
+            id: 'yt-cand-2',
+            type: 'youtube',
+            url: 'https://www.youtube.com/watch?v=9bZkp7q19f0',
+            label: 'YouTube',
+            providerName: 'YouTube',
+            videoId: '9bZkp7q19f0',
+            title: 'History Vault Ep 42 Clips',
+            channelTitle: 'Clips Channel',
+            verified: true,
+            confidence: 0.85,
+            durationSec: 1790,
+          },
+        ],
+        youtubeCandidates: [
+          {
+            id: 'yt-cand-1',
+            type: 'youtube',
+            url: 'https://www.youtube.com/watch?v=dQw4w9WgXcQ',
+            label: 'YouTube',
+            providerName: 'YouTube',
+            videoId: 'dQw4w9WgXcQ',
+            title: 'History Vault Ep 42 (Video)',
+            channelTitle: 'History Studio',
+            verified: true,
+            confidence: 0.9,
+            durationSec: 1800,
+          },
+          {
+            id: 'yt-cand-2',
+            type: 'youtube',
+            url: 'https://www.youtube.com/watch?v=9bZkp7q19f0',
+            label: 'YouTube',
+            providerName: 'YouTube',
+            videoId: '9bZkp7q19f0',
+            title: 'History Vault Ep 42 Clips',
+            channelTitle: 'Clips Channel',
+            verified: true,
+            confidence: 0.85,
+            durationSec: 1790,
+          },
+        ],
+      }),
+    };
+    const disambigExec = await executeVyboIntent(videoIntent!, disambigCtx);
+    assert.equal(disambigExec.ok, true);
+    assert.equal(disambigExec.autoClose, false);
+    assert.equal(disambigExec.resultCards?.length, 2);
+    assert.equal(disambigExec.resultCards?.[0]?.kind, 'video_source');
+    assert.equal(disambigExec.pendingClarification?.kind, 'podcast_choice');
+
+    const pickVideoCandidate = await executeVyboIntent(
+      { action: 'clarify', language: 'es', confidence: 1, clarificationChoiceIndex: 1 },
+      disambigCtx,
+      disambigExec.pendingClarification
+    );
+    assert.equal(pickVideoCandidate.ok, true);
+    assert.equal(selectedSourceId, 'yt-cand-2');
+
+    const unavailableVidCtx: VyboActionContext = {
+      ...podCtx,
+      resolveVideoForCurrentPodcast: async () => ({
+        episodeId: podTrack.id,
+        hasPlayableVideo: false,
+        recommendedSourceId: null,
+        selectionRequired: false,
+        spotifyStatus: 'no-match',
+        youtubeStatus: 'no-match',
+        notice: 'No playable official video stream found for this episode.',
+        sources: [],
+        youtubeCandidates: [],
+      }),
+    };
+    const unavailableVidExec = await executeVyboIntent(videoIntent!, unavailableVidCtx);
+    assert.equal(unavailableVidExec.ok, false);
+    assert.equal(unavailableVidExec.expression, 'worried');
+    assert.equal(unavailableVidExec.autoClose, false);
 
     // Playback confirmation failure -> MUST NOT report green success or autoClose!
     const failingPlaybackCtx: VyboActionContext = {

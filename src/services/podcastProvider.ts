@@ -6,6 +6,8 @@ import type {
   PodcastLibraryResponse,
   PodcastSearchResponse,
   PodcastShowSummary,
+  PodcastVideoResolutionResponse,
+  PodcastVideoSource,
   Track,
 } from '../types/music';
 
@@ -42,7 +44,15 @@ export function episodeToPlayableTrack(ep: PodcastEpisode): Track {
     videoUrl: ep.videoUrl,
     videoType: ep.videoType,
     youtubeVideoId: ep.youtubeVideoId,
-    hasVideo: Boolean(ep.hasVideo || ep.videoUrl || ep.youtubeVideoId),
+    spotifyEpisodeUri: ep.spotifyEpisodeUri,
+    videoSources: ep.videoSources,
+    hasVideo: Boolean(
+      ep.hasVideo ||
+        ep.videoUrl ||
+        ep.youtubeVideoId ||
+        ep.spotifyEpisodeUri ||
+        (ep.videoSources && ep.videoSources.length > 0)
+    ),
     lyrics: null,
     podcastId: ep.podcastId,
     podcastTitle: ep.podcastTitle,
@@ -51,6 +61,36 @@ export function episodeToPlayableTrack(ep: PodcastEpisode): Track {
     publishedAt: ep.publishedAt,
     episodeDescription: ep.description,
   };
+}
+
+export async function resolvePodcastEpisodeVideoApi(
+  params: {
+    episodeId: string;
+    podcastId?: string;
+    podcastTitle?: string;
+    episodeTitle?: string;
+    publisher?: string;
+    feedUrl?: string;
+    language?: string | null;
+    durationSec?: number;
+    publishedAt?: number | null;
+    episodeNumber?: number | null;
+    videoUrl?: string;
+    videoType?: string;
+    youtubeVideoId?: string;
+    spotifyEpisodeUri?: string;
+    videoSources?: PodcastVideoSource[];
+  },
+  signal?: AbortSignal
+): Promise<PodcastVideoResolutionResponse> {
+  const resp = await fetch('/api/podcasts/resolve-video', {
+    method: 'POST',
+    credentials: 'include',
+    headers: { 'Content-Type': 'application/json' },
+    signal,
+    body: JSON.stringify(params),
+  });
+  return parseJsonOrThrow<PodcastVideoResolutionResponse>(resp);
 }
 
 export async function searchPodcastsApi(

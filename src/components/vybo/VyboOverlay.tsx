@@ -14,6 +14,7 @@ import {
   RefreshCw,
   Square,
   User,
+  Video,
   Volume2,
   VolumeX,
   X,
@@ -1060,6 +1061,8 @@ export function VyboOverlay({
                             />
                           ) : card.kind === 'artist' ? (
                             <User className="w-4 h-4 text-zinc-400" />
+                          ) : card.kind === 'video_source' ? (
+                            <Video className="w-4 h-4 text-zinc-400" />
                           ) : (
                             <Disc3 className="w-4 h-4 text-zinc-400" />
                           )}

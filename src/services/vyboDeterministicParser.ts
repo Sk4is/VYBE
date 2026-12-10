@@ -80,6 +80,15 @@ function cleanDisplayTarget(raw: string): string {
     .trim();
 }
 
+function stripVisualAndCommandFillers(normText: string): string {
+  return normText
+    .replace(/^(?:hey|oye|ok|hola)\s+vybo\s+/i, '')
+    .replace(/^vybo\s+/i, '')
+    .replace(/\s+(?:por favor|please|gracias|thanks|ahora|now)$/i, '')
+    .replace(/\s+/g, ' ')
+    .trim();
+}
+
 export function normalizeMusicText(raw: string): string {
   let out = cleanDisplayTarget(raw);
   if (!out) return '';
@@ -907,40 +916,48 @@ export function tryDeterministicParse(
   }
 
   // 9. Visual modes & Queue visibility & Layout presets
-  const normNoPlus = norm.replace(/\s*\+\s*/g, ' ').replace(/\s+/g, ' ').trim();
+  const visualCmdRaw = stripVisualAndCommandFillers(norm);
+  const normNoPlus = visualCmdRaw
+    .replace(/\s*\+\s*/g, ' ')
+    .replace(/\s+/g, ' ')
+    .trim();
   const isExplicitSongTitleForVisualKeyword =
     /^(?:pon|ponme|reproduce|toca|busca|play|put\s+on)\s+(?:la\s+cancion|el\s+tema|la\s+pista|el\s+album|the\s+song|the\s+track|track|song)\b/.test(
       normNoPlus
     ) ||
-    /\b(?:canvas|letras?|lyrics|cinema|cine|normal)\s+(?:de|by|del)\s+(?!esta\s+cancion|la\s+cancion|este\s+tema|this\s+song|this\s+track|current\s+song|current\s+track)[a-z0-9]/.test(
+    /\b(?:canvas|letras?|lyrics|cinema|cine|normal)\s+(?:de|by|del)\s+(?!esta\s+cancion|la\s+cancion|este\s+tema|spotify|this\s+song|this\s+track|current\s+song|current\s+track)[a-z0-9]/.test(
       normNoPlus
     );
 
   if (!isExplicitSongTitleForVisualKeyword) {
     // 9a. Canvas + Lyrics (must run BEFORE pure Canvas and pure Lyrics Only)
     if (
-      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|ensename|play|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:(?:el\s+|modo\s+)?(?:canvas|lienzo|fondo\s+animado)\s*(?:\+|y|mas|con|and|with|&)\s*(?:las?\s+)?(?:letras?|lyrics)|(?:las?\s+)?(?:letras?|lyrics)\s*(?:\+|y|mas|con|and|with|&)\s*(?:el\s+)?(?:canvas|lienzo|fondo\s+animado))(?:\s+(?:mode|modo))?(?:\s+(?:de\s+esta\s+cancion|of\s+this\s+song))?$/.test(
-        norm
-      )
-    ) {
-      return {
-        action: 'set_visual_mode',
-        language: lang,
-        confidence: 0.98,
-        visualMode: 'canvas-lyrics',
-      };
-    }
-
-    // 9b. Pure Canvas (animated Canvas stage without lyrics panel)
-    if (
-      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|ensename|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:el\s+|al\s+|en\s+)?(?:modo\s+)?(?:canvas|lienzo|fondo\s+animado)(?:\s+(?:mode|modo|animado|sin\s+letras|without\s+lyrics|solo|only))?$/.test(
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|muestra|ensename|ensena|ver|play|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:(?:el\s+|al\s+|modo\s+)?(?:canvas|lienzo|fondo\s+animado)\s*(?:\+|y|mas|con|junto\s+con|and|with|&)\s*(?:las?\s+)?(?:letras?|lyrics)|(?:las?\s+)?(?:letras?|lyrics)\s*(?:\+|y|mas|con|junto\s+con|and|with|&)\s*(?:el\s+)?(?:canvas|lienzo|fondo\s+animado))(?:\s+(?:mode|modo|en\s+pantalla|on\s+screen|a\s+la\s+vez|juntos?|simultaneamente|at\s+the\s+same\s+time|together))*(?:\s+(?:de\s+esta\s+cancion|de\s+la\s+cancion|of\s+this\s+song|for\s+this\s+song))?$/.test(
+        visualCmdRaw
+      ) ||
+      /^(?:(?:quiero\s+ver|muestrame|muestra|ponme|pon|ver)\s+)?(?:las?\s+)?(?:letras?|lyrics)\s+(?:con|junto\s+con|y|with|and)\s+(?:el\s+|al\s+|the\s+)?(?:canvas|lienzo|fondo\s+animado)(?:\s+(?:a\s+la\s+vez|juntos?|simultaneamente|at\s+the\s+same\s+time|together|de\s+esta\s+cancion|of\s+this\s+song))*$/.test(
         normNoPlus
       )
     ) {
       return {
         action: 'set_visual_mode',
         language: lang,
-        confidence: 0.98,
+        confidence: 0.99,
+        visualMode: 'canvas-lyrics',
+        showLyrics: true,
+      };
+    }
+
+    // 9b. Pure Canvas (animated Canvas stage without lyrics panel)
+    if (
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|muestra|ensename|ensena|ver|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:(?:solo|unicamente|only)\s+)?(?:el\s+|al\s+|en\s+|the\s+)?(?:modo\s+)?(?:canvas|lienzo|fondo\s+animado)(?:\s+(?:mode|modo|animado|de\s+spotify|de\s+esta\s+cancion|of\s+this\s+song|sin\s+letras|without\s+lyrics|solo|only|en\s+pantalla|on\s+screen))*$/.test(
+        normNoPlus
+      )
+    ) {
+      return {
+        action: 'set_visual_mode',
+        language: lang,
+        confidence: 0.99,
         visualMode: 'cinema',
         cinemaSubMode: 'canvas',
         showLyrics: false,
@@ -949,14 +966,14 @@ export function tryDeterministicParse(
 
     // 9c. Lyrics Only
     if (
-      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|muestra|ensename|ensena|ver|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:(?:solo\s+(?:las?\s+)?|only\s+(?:the\s+)?)(?:letras?|lyrics)|(?:el\s+|al\s+)?(?:modo\s+)?(?:lyrics\s+only|solo\s+letras|letras)|(?:las?\s+|la\s+|the\s+)?(?:letras?|lyrics)(?:\s+only)?)(?:\s+(?:de\s+esta\s+cancion|de\s+este\s+tema|de\s+la\s+cancion|actual(?:es)?|of\s+this\s+song|for\s+this\s+song))?$/.test(
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|quiero|muestrame|muestra|ensename|ensena|ver|enable|activate|turn\s+on|show(?:\s+me)?|switch\s+to)\s+)?(?:el\s+|al\s+|en\s+)?(?:(?:modo\s+)?(?:lyrics\s+only|solo\s+letras?|only\s+lyrics)|(?:solo\s+(?:las?\s+|la\s+)|only\s+(?:the\s+)?)(?:letras?|lyrics)|(?:las?\s+|la\s+|the\s+)?(?:letras?|lyrics)(?:\s+(?:only|solas?))?)(?:\s+(?:mode|modo|en\s+pantalla|on\s+screen|de\s+esta\s+cancion|de\s+este\s+tema|de\s+la\s+cancion|actual(?:es)?|of\s+this\s+song|for\s+this\s+song))*$/.test(
         normNoPlus
       )
     ) {
       return {
         action: 'set_visual_mode',
         language: lang,
-        confidence: 0.98,
+        confidence: 0.99,
         visualMode: 'lyrics-only',
         showLyrics: true,
       };
@@ -964,7 +981,7 @@ export function tryDeterministicParse(
 
     // 9d. Cinema mode
     if (
-      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|enable|activate|enter|turn\s+on|switch\s+to)\s+)?(?:el\s+|al\s+|en\s+)?(?:modo\s+)?(?:cine|cinema)(?:\s+mode)?$/.test(
+      /^(?:(?:ponme|pon|activa|activar|habilita|abre|cambia(?:\s+a)?|entra(?:\s+en|\s+a)?|quiero\s+ver|enable|activate|enter|turn\s+on|switch\s+to)\s+)?(?:el\s+|al\s+|en\s+|the\s+)?(?:modo\s+)?(?:cine|cinema)(?:\s+mode)?$/.test(
         normNoPlus
       )
     ) {
@@ -981,7 +998,7 @@ export function tryDeterministicParse(
       /^(?:(?:vuelve|volver|regresa|regresar|cambia|cambiar|pon|activa|sal|salir|desactiva|quitar?|quit|back|return|switch|turn\s+off|exit)\s+(?:al?\s+|a\s+|to\s+|de\s+|del\s+|from\s+)?)*(?:(?:modo|vista|mode|view)\s+)?(?:normal|estandar|standard)$/.test(
         normNoPlus
       ) ||
-      /^(?:sal|salir|desactiva|quita|exit|turn\s+off|close)\s+(?:de\s+|del\s+|el\s+)?(?:modo\s+)?(?:cine|cinema|canvas|lienzo|solo\s+letras|lyrics\s+only|canvas\s+y\s+letras|fondo\s+animado)$/.test(
+      /^(?:sal|salir|desactiva|quita|cierra|exit|turn\s+off|close)\s+(?:de\s+|del\s+|el\s+|la\s+|the\s+)?(?:modo\s+)?(?:cine|cinema|canvas|lienzo|solo\s+letras|lyrics\s+only|canvas\s+y\s+letras|fondo\s+animado|las?\s+letras|lyrics)$/.test(
         normNoPlus
       )
     ) {
@@ -1237,30 +1254,122 @@ export function tryDeterministicParse(
     };
   }
 
-  // Video / audio mode toggle for video podcasts
+  // Video / audio mode & episode video commands for video podcasts
+  const podcastVideoNorm = stripVisualAndCommandFillers(norm);
+  const latestVideoWithShow = trimmed.match(
+    /^(?:(?:hey|oye|ok)?\s*vybo\s+)?(?:(?:ponme|pon|reproduce|ver|quiero\s+ver|abre|play|watch|put\s+on)\s+)?(?:el\s+|the\s+)?(?:[uú]ltimo|m[aá]s\s+reciente|latest|newest)\s+(?:episodio|cap[ií]tulo|episode)\s+(?:en\s+v[ií]deo|in\s+video|with\s+video|con\s+v[ií]deo)\s+(?:de|del|of|from)\s+(.+?)(?:\s+(?:por\s+favor|please|ahora|now))?$/i
+  ) || trimmed.match(
+    /^(?:(?:hey|oye|ok)?\s*vybo\s+)?(?:(?:ponme|pon|reproduce|ver|quiero\s+ver|abre|play|watch|put\s+on)\s+)?(?:el\s+|the\s+)?(?:[uú]ltimo|m[aá]s\s+reciente|latest|newest)\s+(?:episodio|cap[ií]tulo|episode)\s+(?:de|del|of|from)\s+(.+?)\s+(?:en\s+v[ií]deo|in\s+video|with\s+video|con\s+v[ií]deo)(?:\s+(?:por\s+favor|please|ahora|now))?$/i
+  );
+  if (latestVideoWithShow?.[1]) {
+    const q = cleanDisplayTarget(latestVideoWithShow[1]);
+    if (q) {
+      return {
+        action: 'podcast_action',
+        language: lang,
+        confidence: 0.98,
+        podcastAction: 'play_latest_video',
+        podcastQuery: q,
+      };
+    }
+  }
+
   if (
-    /^(?:pon(?:me)?\s+(?:el\s+)?video|ver\s+(?:el\s+)?video|cambia(?:r)?\s+a\s+video|activar?\s+video|modo\s+video|watch\s+(?:the\s+)?video|switch\s+to\s+video|play\s+(?:the\s+)?video|show\s+(?:the\s+)?video)(?:\s+(?:de\s+este\s+episodio|del\s+episodio|of\s+this\s+episode))?$/.test(
-      norm
+    /^(?:(?:ponme|pon|reproduce|ver|quiero\s+ver|abre|play|watch|put\s+on)\s+)?(?:el\s+|the\s+)?(?:ultimo|mas\s+reciente|latest|newest)\s+(?:episodio|capitulo|episode)\s+(?:en\s+video|in\s+video|con\s+video|with\s+video)(?:\s+(?:de\s+este\s+podcast|del\s+podcast|of\s+this\s+podcast|of\s+this\s+show))?$/.test(
+      podcastVideoNorm
     )
   ) {
     return {
       action: 'podcast_action',
       language: lang,
-      confidence: 0.96,
+      confidence: 0.98,
+      podcastAction: 'play_latest_video',
+    };
+  }
+
+  if (
+    /^(?:(?:continua|continuar|reanuda|reanudar|sigue|resume|continue)\s+(?:viendo\s+|watching\s+)?)?(?:el\s+|este\s+|the\s+|this\s+)?(?:video|episodio\s+en\s+video|video\s+episode)\s+(?:por\s+donde\s+iba|donde\s+iba|donde\s+lo\s+deje|where\s+i\s+left\s+off|from\s+where\s+i\s+left\s+off)$/.test(
+      podcastVideoNorm
+    ) ||
+    /^(?:continua|continuar|reanuda|reanudar|sigue(?:\s+viendo)?|resume|continue(?:\s+watching)?)\s+(?:el\s+|este\s+|mi\s+|the\s+|this\s+|my\s+)?(?:video(?:\s+del\s+podcast|\s+de\s+este\s+episodio)?|episodio\s+en\s+video|podcast\s+video|(?:podcast|episodio|episode)\s+(?:en\s+video|con\s+video|in\s+video|with\s+video))$/.test(
+      podcastVideoNorm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.98,
+      podcastAction: 'resume_video',
+    };
+  }
+
+  const findVideoNamedMatch = trimmed.match(
+    /^(?:(?:hey|oye|ok)?\s*vybo\s+)?(?:busca(?:r)?|encuentra|search(?:\s+for)?|find)\s+(?:(?:el|la|un|una|the|a)\s+)?(?:(?:versi[oó]n\s+(?:en|con)\s+|si\s+hay\s+)?v[ií]deo|video\s+version)\s+(?:de|del|para|of|for)\s+(.+?)(?:\s+(?:por\s+favor|please|ahora|now))?$/i
+  );
+  if (
+    /^(?:busca(?:r)?|encuentra|search(?:\s+for)?|find)\s+(?:(?:el|la|un|una|the|a)\s+)?(?:(?:version\s+(?:en|con)\s+|si\s+hay\s+)?video|video\s+version)(?:\s+(?:de|del|para|of|for)\s+(?:este\s+episodio|el\s+episodio|este\s+podcast|el\s+podcast|this\s+episode|this\s+podcast))?$/.test(
+      podcastVideoNorm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.97,
+      podcastAction: 'find_video',
+    };
+  }
+  if (findVideoNamedMatch?.[1]) {
+    const rawTarget = cleanDisplayTarget(findVideoNamedMatch[1]);
+    const targetNorm = normalizeUtterance(rawTarget);
+    if (
+      /^(?:este\s+episodio|el\s+episodio|este\s+podcast|el\s+podcast|this\s+episode|this\s+podcast)$/.test(
+        targetNorm
+      )
+    ) {
+      return {
+        action: 'podcast_action',
+        language: lang,
+        confidence: 0.97,
+        podcastAction: 'find_video',
+      };
+    }
+    if (rawTarget) {
+      return {
+        action: 'podcast_action',
+        language: lang,
+        confidence: 0.96,
+        podcastAction: 'find_video',
+        podcastQuery: rawTarget,
+      };
+    }
+  }
+
+  if (
+    /^(?:pon(?:me)?\s+(?:el\s+)?video|ver\s+(?:el\s+|en\s+)?video|quiero\s+ver(?:lo|la)?\s+en\s+video|cambia(?:r)?\s+a\s+(?:modo\s+)?video|activar?\s+(?:el\s+)?video|modo\s+video|watch\s+(?:the\s+)?video|watch\s+(?:this|it)\s+in\s+video|switch\s+to\s+video|play\s+(?:the\s+)?video|show\s+(?:the\s+)?video)(?:\s+(?:de\s+este\s+episodio|del\s+episodio|de\s+este\s+podcast|del\s+podcast|of\s+this\s+episode|of\s+this\s+podcast|for\s+this\s+episode))?$/.test(
+      podcastVideoNorm
+    ) ||
+    /^(?:quiero\s+ver\s+(?:el\s+)?video\s+(?:de\s+este\s+(?:episodio|podcast)|del\s+(?:episodio|podcast))|watch\s+this\s+podcast\s+video)$/.test(
+      podcastVideoNorm
+    )
+  ) {
+    return {
+      action: 'podcast_action',
+      language: lang,
+      confidence: 0.98,
       podcastAction: 'play_video',
       podcastQuery: 'video',
     };
   }
 
   if (
-    /^(?:cambia(?:r)?\s+a\s+(?:solo\s+)?audio|vuelve\s+a\s+audio|volver\s+a\s+audio|solo\s+audio|switch\s+to\s+audio|back\s+to\s+audio|audio\s+only)$/.test(
-      norm
+    /^(?:cambia(?:r)?\s+a\s+(?:solo\s+)?audio|vuelve\s+al?\s+audio|volver\s+al?\s+audio|solo\s+audio|pon(?:me)?\s+(?:solo\s+)?(?:el\s+)?audio|switch\s+(?:back\s+)?to\s+audio|back\s+to\s+audio|return\s+to\s+audio|audio\s+only)$/.test(
+      podcastVideoNorm
     )
   ) {
     return {
       action: 'podcast_action',
       language: lang,
-      confidence: 0.96,
+      confidence: 0.98,
       podcastAction: 'play_video',
       podcastQuery: 'audio',
     };

@@ -412,11 +412,15 @@ export interface PodcastVideoSource {
   id: string;
   type: PodcastVideoSourceType;
   url: string;
+  embedUrl?: string;
   mimeType?: string;
   label: string;
+  title?: string;
+  thumbnail?: string;
   providerName: string;
   videoId?: string;
   spotifyEpisodeUri?: string;
+  spotifyUri?: string;
   externalUrl?: string;
   channelTitle?: string;
   verified: boolean;
@@ -447,6 +451,28 @@ export interface PodcastVideoResolutionResponse {
     | 'embed_restricted'
     | 'error';
   notice?: string | null;
+}
+
+export interface PodcastExternalController {
+  type: 'youtube' | 'spotify-embed';
+  play: () => void;
+  pause: () => void;
+  seekTo: (seconds: number) => void;
+  setPlaybackRate?: (rate: number) => void;
+  setVolume?: (volume01: number) => void;
+  setMuted?: (muted: boolean) => void;
+}
+
+export interface VisualStateSnapshot {
+  activeView: AppView;
+  visualMode: VisualMode;
+  cinemaSubMode: CinemaSubMode;
+  cinemaShowLyrics: boolean;
+  lyricsHiddenInLyricsMode: boolean;
+  mobileNowPlayingMode: 'canvas' | 'lyrics-only';
+  mobileLyricsOverlay: boolean;
+  isMobileNowPlayingOpen: boolean;
+  isMobileViewport: boolean;
 }
 
 export interface PodcastEpisode {
@@ -1751,6 +1777,7 @@ export interface VyboClarificationOption {
     | 'playlist'
     | 'podcast'
     | 'episode'
+    | 'video_source'
     | 'room'
     | 'action';
   payload?: {
@@ -1764,6 +1791,7 @@ export interface VyboClarificationOption {
     isSpotifyPlaylist?: boolean;
     podcast?: PodcastShowSummary;
     episode?: PodcastEpisode;
+    videoSource?: PodcastVideoSource;
     repeatMode?: 'off' | 'all' | 'one';
     roomId?: string;
     roomTitle?: string;
@@ -1788,7 +1816,15 @@ export interface VyboPendingClarification {
 }
 
 export interface VyboResultCard {
-  kind: 'track' | 'artist' | 'playlist' | 'podcast' | 'episode' | 'room' | 'stat';
+  kind:
+    | 'track'
+    | 'artist'
+    | 'playlist'
+    | 'podcast'
+    | 'episode'
+    | 'video_source'
+    | 'room'
+    | 'stat';
   id: string;
   title: string;
   subtitle: string;
@@ -1805,6 +1841,7 @@ export interface VyboResultCard {
   isSpotifyPlaylist?: boolean;
   podcast?: PodcastShowSummary;
   episode?: PodcastEpisode;
+  videoSource?: PodcastVideoSource;
   roomId?: string;
 }
 

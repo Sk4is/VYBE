@@ -778,6 +778,8 @@ export function VyboCompanion() {
       setHomeSurfaceMode: vybe.setHomeSurfaceMode,
       setSearchQuery: vybe.setSearchQuery,
       setVisualMode: vybe.setVisualMode,
+      getVisualStateSnapshot: vybe.getVisualStateSnapshot,
+      isMobileViewport: vybe.isMobileViewport,
       isSettingsDirty: vybe.settingsDirty,
       closeMobileNowPlaying: vybe.closeMobileNowPlaying,
       setLayoutPreset: vybe.setLayoutPreset,
@@ -799,6 +801,9 @@ export function VyboCompanion() {
       setPodcastPlaybackSpeed: vybe.setPodcastPlaybackSpeed,
       podcastMediaMode: vybe.podcastMediaMode,
       setPodcastMediaMode: vybe.setPodcastMediaMode,
+      podcastVideoResolution: vybe.podcastVideoResolution,
+      resolveVideoForCurrentPodcast: vybe.resolveVideoForCurrentPodcast,
+      selectPodcastVideoSource: vybe.selectPodcastVideoSource,
       setPodcastSearchQuery: vybe.setPodcastSearchQuery,
       setRequestedPodcastSection: vybe.setRequestedPodcastSection,
       setRequestedReplayCategory: vybe.setRequestedReplayCategory,
@@ -1458,6 +1463,35 @@ export function VyboCompanion() {
       setHasActiveResponseLock(true);
       setPromptText(t('vybo.processing'));
       playSfx('processing');
+
+      if (card.kind === 'video_source' && card.videoSource) {
+        const ep = card.episode;
+        if (ep) {
+          await vybe.playPodcastEpisode(ep, [ep], true, { startInVideo: true });
+        } else {
+          vybe.setPodcastMediaMode('video');
+        }
+        vybe.selectPodcastVideoSource(card.videoSource.id);
+        vybe.setVisualMode('normal');
+        vybe.navigateTo('home');
+        vybe.closeMobileNowPlaying();
+        if (seq !== requestSeqRef.current) return;
+        await handleOutcome(
+          seq,
+          {
+            ok: true,
+            expression: 'success',
+            autoClose: false,
+            pendingClarification: null,
+            message:
+              resolvedVoiceLang === 'es'
+                ? `Reproduciendo vídeo «${card.videoSource.title || card.title}».`
+                : `Playing video "${card.videoSource.title || card.title}".`,
+          },
+          resolvedVoiceLang
+        );
+        return;
+      }
 
       if (card.kind === 'episode' && card.episode) {
         await vybe.playPodcastEpisode(card.episode, [card.episode], true);

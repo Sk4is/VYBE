@@ -39,6 +39,7 @@ function buildLargePodcastRssFixture(count = 230): string {
       i === 1
         ? `<enclosure url="https://cdn.example.org/pod/ep-${i}.mp3" length="123456" type="audio/mpeg"/>
            <enclosure url="https://cdn.example.org/pod/ep-${i}.mp4" length="987654" type="video/mp4"/>
+           <enclosure url="https://cdn.example.org/pod/ep-${i}.m3u8" length="0" type="application/vnd.apple.mpegurl"/>
            <description><![CDATA[<p>Episode <strong>${i}</strong> intro &amp; summary</p><script>alert(1)</script><br/>Watch at https://youtu.be/dQw4w9WgXcQ]]></description>`
         : `<enclosure url="https://cdn.example.org/pod/ep-${i}.mp3" length="123456" type="audio/mpeg"/>
            <description><![CDATA[<p>Clean description for episode ${i}</p><style>body{}</style>]]></description>`;
@@ -462,6 +463,99 @@ async function run() {
     assert.equal(replayJson.podcastStats.dailySeries.length, 1);
     assert.equal(replayJson.podcastStats.topPodcasts[0]?.podcastId, ep1.podcastId);
     assert.equal(replayJson.podcastStats.topEpisodes[0]?.episodeId, ep1.id);
+
+    // 4. Video resolution endpoint (/api/podcasts/resolve-video)
+    const prevYtKey = process.env.YOUTUBE_API_KEY;
+    delete process.env.YOUTUBE_API_KEY;
+    try {
+      const badOriginResolve = await fetch(`${baseUrl}/api/podcasts/resolve-video`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Origin: 'https://evil.example.com' },
+        body: JSON.stringify({ episodeId: 'ep-x', episodeTitle: 'Test' }),
+      });
+      assert.equal(badOriginResolve.status, 403);
+
+      const badPayloadResolve = await fetch(`${baseUrl}/api/podcasts/resolve-video`, {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json', Cookie: cookie, Origin: baseUrl },
+        body: JSON.stringify({ episodeId: 'ep-x' }),
+      });
+      assert.equal(badPayloadResolve.status, 400);
+
+      // Direct HLS + YouTube + valid Spotify URI -> ordered sources
+      const multiResolveRes = await fetch(`${baseUrl}/api/podcasts/resolve-video`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookie,
+          Origin: baseUrl,
+        },
+        body: JSON.stringify({
+          episodeId: 'ep-multi-hls-1',
+          podcastId: 'show-1',
+          podcastTitle: 'Tech Talks',
+          episodeTitle: 'Episode HLS',
+          videoUrl: 'https://cdn.example.org/live/ep1.m3u8',
+          videoType: 'application/vnd.apple.mpegurl',
+          youtubeVideoId: 'dQw4w9WgXcQ',
+          spotifyEpisodeUri: 'spotify:episode:512ojhOuo1ktJprKbVcKyQ',
+        }),
+      });
+      assert.equal(multiResolveRes.status, 200);
+      const multiJson = (await multiResolveRes.json()) as {
+        hasPlayableVideo: boolean;
+        recommendedSourceId: string | null;
+        sources: Array<{
+          id: string;
+          type: string;
+          spotifyEpisodeUri?: string;
+          spotifyUri?: string;
+          videoId?: string;
+        }>;
+      };
+      assert.equal(multiJson.hasPlayableVideo, true);
+      assert.equal(multiJson.sources.some((s) => s.type === 'rss-hls'), true);
+      assert.equal(multiJson.sources.some((s) => s.type === 'youtube' && s.videoId === 'dQw4w9WgXcQ'), true);
+      assert.equal(
+        multiJson.sources.some(
+          (s) =>
+            s.type === 'spotify-embed' &&
+            (s.spotifyEpisodeUri || s.spotifyUri) === 'spotify:episode:512ojhOuo1ktJprKbVcKyQ'
+        ),
+        true
+      );
+      assert.equal(multiJson.sources[0]?.type, 'rss-hls');
+
+      // Honest unavailable response when no sources & YouTube API key missing
+      const noVidRes = await fetch(`${baseUrl}/api/podcasts/resolve-video`, {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'application/json',
+          Cookie: cookie,
+          Origin: baseUrl,
+        },
+        body: JSON.stringify({
+          episodeId: 'ep-audio-only-1',
+          podcastId: 'show-audio',
+          podcastTitle: 'Audio Only Show',
+          episodeTitle: 'Audio Only Ep 1',
+          spotifyEpisodeUri: 'invalid-uri-ignored',
+        }),
+      });
+      assert.equal(noVidRes.status, 200);
+      const noVidJson = (await noVidRes.json()) as {
+        hasPlayableVideo: boolean;
+        sources: Array<unknown>;
+        notice: string | null;
+      };
+      assert.equal(noVidJson.hasPlayableVideo, false);
+      assert.equal(noVidJson.sources.length, 0);
+      assert.ok(noVidJson.notice && noVidJson.notice.length > 0);
+    } finally {
+      if (prevYtKey !== undefined) {
+        process.env.YOUTUBE_API_KEY = prevYtKey;
+      }
+    }
 
     console.log('ALL PODCAST VERIFICATION CHECKS PASSED!');
   } finally {

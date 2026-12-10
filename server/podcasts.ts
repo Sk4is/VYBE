@@ -1050,6 +1050,36 @@ function mapItunesEpisode(item: ItunesPodcastResult): PodcastEpisode | null {
   const publishedMs = item.releaseDate ? Date.parse(item.releaseDate) : Number.NaN;
   const publishedAt = Number.isFinite(publishedMs) ? publishedMs : null;
 
+  const extLower = (item.episodeFileExtension || '').trim().toLowerCase();
+  const inferredMime =
+    item.episodeContentType ||
+    (extLower === 'mp4' || extLower === 'm4v'
+      ? 'video/mp4'
+      : extLower === 'webm'
+        ? 'video/webm'
+        : extLower === 'mov'
+          ? 'video/quicktime'
+          : extLower === 'm3u8'
+            ? 'application/vnd.apple.mpegurl'
+            : '');
+  const classifiedVideo = classifyRssVideoCandidate(enclosureUrl, inferredMime);
+  const videoSources: PodcastVideoSource[] = classifiedVideo
+    ? [
+        {
+          id: `rss-${sha1Hex(enclosureUrl).slice(0, 12)}`,
+          type: classifiedVideo.type,
+          url: enclosureUrl,
+          mimeType: classifiedVideo.mimeType,
+          label: classifiedVideo.label,
+          providerName: 'RSS Feed',
+          verified: true,
+          confidence: 1,
+          embeddable: true,
+          browserPlayableHint: classifiedVideo.browserPlayableHint,
+        },
+      ]
+    : [];
+
   return {
     id: buildEpisodeId(podcastId, guid),
     podcastId,
@@ -1064,7 +1094,7 @@ function mapItunesEpisode(item: ItunesPodcastResult): PodcastEpisode | null {
     ),
     artwork: item.artworkUrl600 || item.artworkUrl160 || item.artworkUrl100 || '',
     enclosureUrl,
-    enclosureType: item.episodeContentType || 'audio/mpeg',
+    enclosureType: item.episodeContentType || inferredMime || 'audio/mpeg',
     durationSec:
       typeof item.trackTimeMillis === 'number' && Number.isFinite(item.trackTimeMillis)
         ? Math.round(item.trackTimeMillis / 1000)
@@ -1077,6 +1107,14 @@ function mapItunesEpisode(item: ItunesPodcastResult): PodcastEpisode | null {
     language: item.country || null,
     explicit: item.collectionExplicitness === 'explicit',
     playable: true,
+    ...(classifiedVideo
+      ? {
+          videoUrl: enclosureUrl,
+          videoType: classifiedVideo.mimeType,
+          videoSources,
+          hasVideo: true,
+        }
+      : {}),
   };
 }
 
@@ -1947,7 +1985,7 @@ async function resolveSpotifyPodcastEpisode(params: {
       : [];
 
     let best: {
-      item: NonNullable<SpotifyEpisodeSearchApiResponse['episodes']>['items'][number];
+      item: NonNullable<NonNullable<SpotifyEpisodeSearchApiResponse['episodes']>['items']>[number];
       score: number;
     } | null = null;
 
@@ -2005,12 +2043,60 @@ async function resolveSpotifyPodcastEpisode(params: {
   }
 }
 
+async function resolveYoutubeChannelIdFromHandleUrl(
+  channelUrl: string | null | undefined
+): Promise<string | null> {
+  if (!channelUrl || typeof channelUrl !== 'string') return null;
+  let parsed: URL;
+  try {
+    parsed = new URL(channelUrl.trim());
+  } catch {
+    return null;
+  }
+  const host = parsed.hostname.toLowerCase().replace(/^www\./, '');
+  if (host !== 'youtube.com' && host !== 'm.youtube.com') return null;
+  const segs = parsed.pathname.split('/').filter(Boolean);
+  if (segs.length >= 2 && segs[0] === 'channel' && YOUTUBE_CHANNEL_ID_RE.test(segs[1])) {
+    return segs[1];
+  }
+  if (segs.length === 0 || !segs[0].startsWith('@')) return null;
+
+  const normalizedUrl = `https://www.youtube.com/${segs[0]}`;
+  const cacheKey = `yt-handle:${normalizedUrl}`;
+  const cached = getMemCache<{ channelId: string | null }>(cacheKey);
+  if (cached) return cached.channelId;
+
+  const htmlRes = await safeFetchPublicText(normalizedUrl, {
+    maxBytes: 768 * 1024,
+    timeoutMs: 4500,
+    accept: 'text/html,application/xhtml+xml;q=0.9,*/*;q=0.5',
+  });
+  if (!htmlRes.ok) {
+    setMemCache(cacheKey, { channelId: null }, 15 * 60 * 1000);
+    return null;
+  }
+  const metaMatch =
+    htmlRes.text.match(/<meta\s+[^>]*itemprop=["']channelId["'][^>]*content=["'](UC[A-Za-z0-9_-]{20,26})["']/i) ||
+    htmlRes.text.match(/https:\/\/www\.youtube\.com\/channel\/(UC[A-Za-z0-9_-]{20,26})/i) ||
+    htmlRes.text.match(/"(?:channelId|externalId)"\s*:\s*"(UC[A-Za-z0-9_-]{20,26})"/i);
+  const resolvedId =
+    metaMatch && YOUTUBE_CHANNEL_ID_RE.test(metaMatch[1]) ? metaMatch[1] : null;
+  setMemCache(
+    cacheKey,
+    { channelId: resolvedId },
+    resolvedId ? 24 * 60 * 60 * 1000 : 15 * 60 * 1000
+  );
+  return resolvedId;
+}
+
 async function verifyYoutubeVideoViaOembed(videoId: string): Promise<{
   ok: boolean;
+  embedRestricted?: boolean;
+  networkError?: boolean;
   title?: string;
   authorName?: string;
 }> {
-  if (!YOUTUBE_ID_RE.test(videoId)) return { ok: false };
+  if (!YOUTUBE_ID_RE.test(videoId)) return { ok: false, embedRestricted: true };
   try {
     const oembedUrl = `https://www.youtube.com/oembed?url=${encodeURIComponent(
       `https://www.youtube.com/watch?v=${videoId}`
@@ -2019,7 +2105,12 @@ async function verifyYoutubeVideoViaOembed(videoId: string): Promise<{
       headers: { Accept: 'application/json', 'User-Agent': 'VYBE-Podcast-Client/1.0' },
       signal: AbortSignal.timeout(4500),
     });
-    if (!resp.ok) return { ok: false };
+    if (!resp.ok) {
+      return {
+        ok: false,
+        embedRestricted: resp.status === 401 || resp.status === 403 || resp.status === 404,
+      };
+    }
     const data = (await resp.json().catch(() => null)) as {
       title?: string;
       author_name?: string;
@@ -2030,7 +2121,7 @@ async function verifyYoutubeVideoViaOembed(videoId: string): Promise<{
       authorName: data?.author_name,
     };
   } catch {
-    return { ok: false };
+    return { ok: false, networkError: true };
   }
 }
 
@@ -2114,6 +2205,27 @@ async function resolveYoutubePodcastCandidates(params: {
 
     const oembed = await verifyYoutubeVideoViaOembed(videoId);
     if (!oembed.ok) {
+      if (oembed.networkError) {
+        return {
+          status: 'matched',
+          selectionRequired: false,
+          sources: [
+            {
+              id: `yt-${videoId}`,
+              type: 'youtube',
+              url: `https://www.youtube.com/watch?v=${videoId}`,
+              videoId,
+              externalUrl: `https://www.youtube.com/watch?v=${videoId}`,
+              label: 'YouTube (RSS)',
+              providerName: 'YouTube',
+              channelTitle: params.publisher || '',
+              verified: false,
+              confidence: 0.9,
+              embeddable: true,
+            },
+          ],
+        };
+      }
       return {
         status: 'embed_restricted',
         sources: [],
@@ -3120,8 +3232,12 @@ export function registerPodcastRoutes(
       }
     }
 
+    const directVideoUrl = sanitizeText(body.videoUrl, 2000);
+    const directVideoType = sanitizeText(body.videoType, 80);
+    const explicitYoutubeRaw = sanitizeText(body.youtubeVideoId, 160);
+    const spotifyEpisodeUriRaw = sanitizeText(body.spotifyEpisodeUri, 120);
     const cacheKey = `resolve-video:${episodeId}:${sha1Hex(
-      `${podcastTitle}::${episodeTitle}::${feedUrl}::${userSpotifyToken ? 'u' : 'g'}`
+      `${podcastTitle}::${episodeTitle}::${feedUrl}::${directVideoUrl}::${explicitYoutubeRaw}::${spotifyEpisodeUriRaw}::${userSpotifyToken ? 'u' : 'g'}`
     ).slice(0, 14)}`;
     const cached = getMemCache<PodcastVideoResolutionResponse>(cacheKey);
     if (cached) {
@@ -3139,6 +3255,8 @@ export function registerPodcastRoutes(
       seenIds.add(src.id);
       collected.push(src);
     };
+
+    const spUriMatch = spotifyEpisodeUriRaw.match(/^spotify:episode:([A-Za-z0-9]{15,30})$/);
 
     // 1. Existing RSS video sources passed from client metadata
     if (Array.isArray(body.videoSources)) {
@@ -3175,8 +3293,6 @@ export function registerPodcastRoutes(
       }
     }
 
-    const directVideoUrl = sanitizeText(body.videoUrl, 2000);
-    const directVideoType = sanitizeText(body.videoType, 80);
     if (directVideoUrl) {
       const classified = classifyRssVideoCandidate(directVideoUrl, directVideoType);
       if (classified) {
@@ -3197,14 +3313,14 @@ export function registerPodcastRoutes(
 
     // Check RSS feed detail if feedUrl is safe and no RSS video or YouTube channel ref is present yet
     let rssYoutubeChannelId: string | null = null;
-    let explicitYoutubeId = extractSafeYoutubeId(
-      sanitizeText(body.youtubeVideoId, 160)
-    );
+    let rssYoutubeChannelUrl: string | null = null;
+    let explicitYoutubeId = extractSafeYoutubeId(explicitYoutubeRaw);
     if (feedUrl && validateSafePublicFeedUrl(feedUrl).ok) {
       try {
         const detail = await loadPodcastDetail({ podcastId, feedUrl });
         if (detail.ok) {
           rssYoutubeChannelId = detail.show.youtubeChannelId || null;
+          rssYoutubeChannelUrl = detail.show.youtubeChannelUrl || null;
           const matchedEp = detail.episodes.find(
             (e) =>
               e.id === episodeId ||
@@ -3224,17 +3340,29 @@ export function registerPodcastRoutes(
       }
     }
 
+    if (!rssYoutubeChannelId && rssYoutubeChannelUrl) {
+      rssYoutubeChannelId = await resolveYoutubeChannelIdFromHandleUrl(
+        rssYoutubeChannelUrl
+      );
+    }
+
     // 2. Resolve Spotify & YouTube in parallel
+    const hasClientSpotifySource = Boolean(spUriMatch);
     const [spotifyRes, youtubeRes] = await Promise.all([
-      resolveSpotifyPodcastEpisode({
-        episodeTitle,
-        podcastTitle,
-        publisher,
-        durationSec,
-        publishedAt,
-        language,
-        userAccessToken: userSpotifyToken,
-      }),
+      hasClientSpotifySource
+        ? Promise.resolve<{
+            status: PodcastVideoResolutionResponse['spotifyStatus'];
+            source: PodcastVideoSource | null;
+          }>({ status: 'matched', source: null })
+        : resolveSpotifyPodcastEpisode({
+            episodeTitle,
+            podcastTitle,
+            publisher,
+            durationSec,
+            publishedAt,
+            language,
+            userAccessToken: userSpotifyToken,
+          }),
       resolveYoutubePodcastCandidates({
         episodeTitle,
         podcastTitle,
@@ -3247,11 +3375,27 @@ export function registerPodcastRoutes(
       }),
     ]);
 
-    if (spotifyRes.source) {
-      addSource(spotifyRes.source);
-    }
     for (const yt of youtubeRes.sources) {
       addSource(yt);
+    }
+    if (spUriMatch) {
+      const epId = spUriMatch[1];
+      addSource({
+        id: `spotify-${epId}`,
+        type: 'spotify-embed',
+        url: `https://open.spotify.com/embed/episode/${epId}`,
+        spotifyEpisodeUri: spUriMatch[0],
+        externalUrl: `https://open.spotify.com/episode/${epId}`,
+        label: 'Spotify Video / Embed',
+        providerName: 'Spotify',
+        channelTitle: podcastTitle || publisher || '',
+        verified: true,
+        confidence: 0.99,
+        durationSec: durationSec || undefined,
+        embeddable: true,
+      });
+    } else if (spotifyRes.source) {
+      addSource(spotifyRes.source);
     }
 
     const hasDirectBrowserVideo = collected.some(

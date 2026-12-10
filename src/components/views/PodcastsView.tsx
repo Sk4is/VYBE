@@ -62,7 +62,6 @@ export function PodcastsView() {
     unsavePodcastEpisodeAction,
     getEpisodeProgress,
     playPodcastEpisode,
-    setPodcastMediaMode,
     currentTrack,
     isPlaying,
     togglePlay,
@@ -677,23 +676,24 @@ export function PodcastsView() {
                           className="flex items-center gap-1.5 shrink-0 self-end sm:self-center"
                           onClick={(e) => e.stopPropagation()}
                         >
-                          {ep.hasVideo && playable && (
+                          {playable && (
                             <button
                               type="button"
-                              onClick={() => {
-                                setPodcastMediaMode('video');
+                              onClick={() =>
                                 void playPodcastEpisode(
                                   ep,
                                   searchResults.episodes,
-                                  true
-                                );
-                              }}
+                                  true,
+                                  { startInVideo: true }
+                                )
+                              }
                               aria-label={t('podcast.watchVideo')}
+                              title={t('podcast.watchVideo')}
                               className="min-h-[38px] px-2.5 rounded-xl bg-white/[0.08] hover:bg-white/15 text-xs text-zinc-100 inline-flex items-center gap-1 transition-colors"
                             >
                               <Video className="w-3.5 h-3.5" />
                               <span className="hidden sm:inline">
-                                {t('podcast.modeVideo')}
+                                {t('podcast.findVideo')}
                               </span>
                             </button>
                           )}
@@ -893,6 +893,19 @@ export function PodcastsView() {
                           <button
                             type="button"
                             onClick={() =>
+                              void playPodcastEpisode(ep, undefined, true, {
+                                startInVideo: true,
+                              })
+                            }
+                            className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors"
+                          >
+                            <Video className="w-3.5 h-3.5" />
+                            <span>{t('podcast.findVideo')}</span>
+                          </button>
+
+                          <button
+                            type="button"
+                            onClick={() =>
                               void playPodcastEpisode(ep, undefined, false)
                             }
                             className="min-h-[38px] px-3 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] text-xs font-medium text-zinc-200 inline-flex items-center gap-1.5 transition-colors"
@@ -1044,17 +1057,36 @@ export function PodcastsView() {
                             </p>
                           </div>
                         </div>
-                        <button
-                          type="button"
-                          onClick={(e) => {
-                            e.stopPropagation();
-                            void unsavePodcastEpisodeAction(ep.id);
-                          }}
-                          aria-label={t('podcast.savedEpisode')}
-                          className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center vybe-adaptive-text hover:bg-white/10 shrink-0"
+                        <div
+                          className="flex items-center gap-1 shrink-0"
+                          onClick={(e) => e.stopPropagation()}
                         >
-                          <BookmarkCheck className="w-4 h-4" />
-                        </button>
+                          {ep.playable && (
+                            <button
+                              type="button"
+                              onClick={() =>
+                                void playPodcastEpisode(ep, undefined, true, {
+                                  startInVideo: true,
+                                })
+                              }
+                              aria-label={t('podcast.watchVideo')}
+                              title={t('podcast.watchVideo')}
+                              className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center text-zinc-300 hover:text-white hover:bg-white/10 transition-colors"
+                            >
+                              <Video className="w-4 h-4" />
+                            </button>
+                          )}
+                          <button
+                            type="button"
+                            onClick={() =>
+                              void unsavePodcastEpisodeAction(ep.id)
+                            }
+                            aria-label={t('podcast.savedEpisode')}
+                            className="min-w-[40px] min-h-[40px] rounded-xl flex items-center justify-center vybe-adaptive-text hover:bg-white/10 shrink-0"
+                          >
+                            <BookmarkCheck className="w-4 h-4" />
+                          </button>
+                        </div>
                       </div>
                     );
                   })}

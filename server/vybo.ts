@@ -96,6 +96,9 @@ export interface VyboStructuredIntent {
     | 'remaining_time'
     | 'current_position'
     | 'play_video'
+    | 'play_latest_video'
+    | 'find_video'
+    | 'resume_video'
     | 'open_replay';
   podcastQuery?: string;
   playbackSpeed?: number;
