@@ -8,10 +8,13 @@ import { db, formatSafeDbError, localTracks, type DbLocalTrackRow } from './db.t
 import {
   checkStorageObjectExists,
   deleteStorageObject,
+  getBucketQuotaBytes,
   getStorageDiagnostics,
   getStorageObjectRange,
+  getStorageUsageSnapshot,
   putStorageObject,
   StorageConfigurationError,
+  StorageServiceError,
 } from './storage.ts';
 
 export const MAX_LOCAL_AUDIO_FILE_BYTES = Math.min(
@@ -169,7 +172,7 @@ function sanitizeSpotifyArtistImageUrl(raw: unknown): string | null {
   }
 }
 
-const MEDIA_TOKEN_TTL_MS = 12 * 60 * 60 * 1000;
+const MEDIA_TOKEN_TTL_MS = 2 * 60 * 60 * 1000; // 2-hour short-lived signed stream token
 
 function createLocalMediaToken(params: {
   trackId: string;
@@ -345,7 +348,17 @@ export async function listUserLocalTracksWithQuota(userId: string): Promise<{
   usedBytes: number;
   quotaBytes: number;
   maxFileBytes: number;
-  storage: ReturnType<typeof getStorageDiagnostics>;
+  bucketUsedBytes: number;
+  bucketQuotaBytes: number;
+  retainedVersionBytes: number;
+  usageVerified: boolean;
+  storage: ReturnType<typeof getStorageDiagnostics> & {
+    bucketUsedBytes: number;
+    bucketQuotaBytes: number;
+    retainedVersionBytes: number;
+    bucketVersionAndDeletedBytes: number;
+    usageVerified: boolean;
+  };
 }> {
   const rows = await db
     .select()
@@ -353,12 +366,21 @@ export async function listUserLocalTracksWithQuota(userId: string): Promise<{
     .where(eq(localTracks.userId, userId))
     .orderBy(desc(localTracks.createdAt));
 
-  let usedBytes = 0;
+  let dbUsedBytes = 0;
   for (const r of rows) {
-    usedBytes += Math.max(0, Number(r.fileSizeBytes || 0));
+    dbUsedBytes += Math.max(0, Number(r.fileSizeBytes || 0));
   }
 
   const diag = getStorageDiagnostics();
+  const usage = await getStorageUsageSnapshot(userId, { failSoft: true });
+  const bucketQuotaBytes = getBucketQuotaBytes();
+  const usedBytes =
+    diag.configuredS3 && usage.verified
+      ? Math.max(dbUsedBytes, usage.userTotalBytes)
+      : dbUsedBytes;
+  const bucketUsedBytes = usage.verified ? usage.bucketTotalBytes : dbUsedBytes;
+  const retainedVersionBytes = usage.verified ? usage.userVersionAndDeletedBytes : 0;
+
   const tracks = await Promise.all(
     rows.map(async (r) => {
       const available =
@@ -377,7 +399,20 @@ export async function listUserLocalTracksWithQuota(userId: string): Promise<{
     usedBytes,
     quotaBytes: LOCAL_AUDIO_QUOTA_BYTES_PER_USER,
     maxFileBytes: MAX_LOCAL_AUDIO_FILE_BYTES,
-    storage: diag,
+    bucketUsedBytes,
+    bucketQuotaBytes,
+    retainedVersionBytes,
+    usageVerified: usage.verified,
+    storage: {
+      ...diag,
+      bucketUsedBytes,
+      bucketQuotaBytes,
+      retainedVersionBytes,
+      bucketVersionAndDeletedBytes: usage.verified
+        ? usage.bucketVersionAndDeletedBytes
+        : 0,
+      usageVerified: usage.verified,
+    },
   };
 }
 
@@ -531,7 +566,7 @@ export function registerLocalTrackRoutes(
       if (!storageDiag.uploadReady) {
         res.status(503).json({
           error: 'CLOUD_STORAGE_NOT_CONFIGURED',
-          message: `Permanent cloud audio storage is not configured on this server. Missing environment variables: ${storageDiag.missingS3EnvVars.join(', ')}. Configure an S3-compatible bucket (e.g. Cloudflare R2, Backblaze B2, AWS S3, or Supabase Storage S3) before uploading persistent MP3 files.`,
+          message: `Permanent cloud audio storage is not configured on this server. Missing environment variables: ${storageDiag.missingS3EnvVars.join(', ')}. Configure a private Backblaze B2 (S3-compatible) bucket before uploading persistent MP3 files.`,
           missingEnvVars: storageDiag.missingS3EnvVars,
           optionalEnvVars: storageDiag.optionalS3EnvVars,
           storage: storageDiag,
@@ -637,12 +672,31 @@ export function registerLocalTrackRoutes(
           }
         }
 
-        if (currentUsed + buf.length > LOCAL_AUDIO_QUOTA_BYTES_PER_USER) {
+        const usage = await getStorageUsageSnapshot(authUser.id, { failSoft: false });
+        const effectiveUserUsed =
+          usage.provider === 's3'
+            ? Math.max(currentUsed, usage.userTotalBytes)
+            : currentUsed;
+
+        if (effectiveUserUsed + buf.length > LOCAL_AUDIO_QUOTA_BYTES_PER_USER) {
           res.status(413).json({
             error: 'QUOTA_EXCEEDED',
             message: `Personal local storage quota (${Math.round(
               LOCAL_AUDIO_QUOTA_BYTES_PER_USER / (1024 * 1024)
-            )} MB) reached. Delete an unused track before uploading.`,
+            )} MB, including retained object versions) reached. Delete unused tracks before uploading.`,
+          });
+          return;
+        }
+        if (
+          usage.provider === 's3' &&
+          usage.bucketTotalBytes + buf.length > usage.bucketQuotaBytes
+        ) {
+          res.status(413).json({
+            error: 'QUOTA_EXCEEDED',
+            message: `Bucket storage safety limit (${(
+              usage.bucketQuotaBytes /
+              1_000_000_000
+            ).toFixed(1)} GB below the 10 GB free tier, including versions and deleted-file retention) reached.`,
           });
           return;
         }
@@ -729,6 +783,34 @@ export function registerLocalTrackRoutes(
           ? `users/${authUser.id}/tracks/${trackId}/audio-${now}.mp3`
           : `users/${authUser.id}/tracks/${trackId}/audio.mp3`;
 
+        const projectedTotalWithArtwork =
+          buf.length +
+          (embeddedPicture && (!repairRow || !repairRow.artworkStorageKey)
+            ? embeddedPicture.buf.length
+            : 0);
+        if (effectiveUserUsed + projectedTotalWithArtwork > LOCAL_AUDIO_QUOTA_BYTES_PER_USER) {
+          res.status(413).json({
+            error: 'QUOTA_EXCEEDED',
+            message: `Personal local storage quota (${Math.round(
+              LOCAL_AUDIO_QUOTA_BYTES_PER_USER / (1024 * 1024)
+            )} MB) would be exceeded by this upload and its embedded artwork.`,
+          });
+          return;
+        }
+        if (
+          usage.provider === 's3' &&
+          usage.bucketTotalBytes + projectedTotalWithArtwork > usage.bucketQuotaBytes
+        ) {
+          res.status(413).json({
+            error: 'QUOTA_EXCEEDED',
+            message: `Bucket storage safety limit (${(
+              usage.bucketQuotaBytes /
+              1_000_000_000
+            ).toFixed(1)} GB below the 10 GB free tier) would be exceeded.`,
+          });
+          return;
+        }
+
         const storedAudio = await putStorageObject({
           key: audioKey,
           body: buf,
@@ -785,10 +867,11 @@ export function registerLocalTrackRoutes(
               .where(and(eq(localTracks.id, repairRow.id), eq(localTracks.userId, authUser.id)))
               .returning();
 
+            // Preserve existing MP3 files across storage provider migrations (only prune superseded object on the same provider)
             if (
               repairRow.storageKey &&
-              (repairRow.storageKey !== storedAudio.key ||
-                repairRow.storageProvider !== storedAudio.provider)
+              repairRow.storageProvider === storedAudio.provider &&
+              repairRow.storageKey !== storedAudio.key
             ) {
               void deleteStorageObject({
                 provider: repairRow.storageProvider,
@@ -799,9 +882,11 @@ export function registerLocalTrackRoutes(
             res.status(200).json({
               repaired: true,
               track: serializeLocalTrackRow(updated, true),
-              usedBytes: currentUsed + buf.length,
+              usedBytes: effectiveUserUsed + buf.length,
               quotaBytes: LOCAL_AUDIO_QUOTA_BYTES_PER_USER,
               maxFileBytes: MAX_LOCAL_AUDIO_FILE_BYTES,
+              bucketUsedBytes: usage.bucketTotalBytes + buf.length,
+              bucketQuotaBytes: usage.bucketQuotaBytes,
               storage: getStorageDiagnostics(),
             });
             return;
@@ -850,9 +935,17 @@ export function registerLocalTrackRoutes(
 
           res.status(201).json({
             track: serializeLocalTrackRow(inserted, true),
-            usedBytes: currentUsed + buf.length,
+            usedBytes:
+              effectiveUserUsed +
+              buf.length +
+              (storedArtwork && embeddedPicture ? embeddedPicture.buf.length : 0),
             quotaBytes: LOCAL_AUDIO_QUOTA_BYTES_PER_USER,
             maxFileBytes: MAX_LOCAL_AUDIO_FILE_BYTES,
+            bucketUsedBytes:
+              usage.bucketTotalBytes +
+              buf.length +
+              (storedArtwork && embeddedPicture ? embeddedPicture.buf.length : 0),
+            bucketQuotaBytes: usage.bucketQuotaBytes,
             storage: getStorageDiagnostics(),
           });
         } catch (dbErr) {
@@ -877,6 +970,14 @@ export function registerLocalTrackRoutes(
             error: err.code,
             message: err.message,
             missingEnvVars: err.missingEnvVars,
+            storage: getStorageDiagnostics(),
+          });
+          return;
+        }
+        if (err instanceof StorageServiceError) {
+          res.status(err.statusCode).json({
+            error: err.code,
+            message: err.message,
             storage: getStorageDiagnostics(),
           });
           return;
@@ -1122,6 +1223,28 @@ export function registerLocalTrackRoutes(
           return;
         }
 
+        const usage = await getStorageUsageSnapshot(authUser.id, { failSoft: false });
+        if (
+          usage.provider === 's3' &&
+          usage.userTotalBytes + buf.length > LOCAL_AUDIO_QUOTA_BYTES_PER_USER
+        ) {
+          res.status(413).json({
+            error: 'QUOTA_EXCEEDED',
+            message: 'Personal storage quota reached. Delete unused tracks before uploading artwork.',
+          });
+          return;
+        }
+        if (
+          usage.provider === 's3' &&
+          usage.bucketTotalBytes + buf.length > usage.bucketQuotaBytes
+        ) {
+          res.status(413).json({
+            error: 'QUOTA_EXCEEDED',
+            message: 'Bucket storage safety limit below the 10 GB free tier reached.',
+          });
+          return;
+        }
+
         const extArt =
           mime === 'image/png' ? 'png' : mime === 'image/webp' ? 'webp' : 'jpg';
         const now = Date.now();
@@ -1153,6 +1276,7 @@ export function registerLocalTrackRoutes(
 
         if (
           existing.artworkStorageKey &&
+          existing.artworkStorageProvider === putArt.provider &&
           existing.artworkStorageKey !== putArt.key
         ) {
           void deleteStorageObject({
@@ -1175,6 +1299,14 @@ export function registerLocalTrackRoutes(
             error: err.code,
             message: err.message,
             missingEnvVars: err.missingEnvVars,
+            storage: getStorageDiagnostics(),
+          });
+          return;
+        }
+        if (err instanceof StorageServiceError) {
+          res.status(err.statusCode).json({
+            error: err.code,
+            message: err.message,
             storage: getStorageDiagnostics(),
           });
           return;
@@ -1355,6 +1487,15 @@ export function registerLocalTrackRoutes(
         }
         return;
       }
+      if (err instanceof StorageServiceError) {
+        if (!res.headersSent) {
+          res.status(err.statusCode).json({
+            error: err.code,
+            message: err.message,
+          });
+        }
+        return;
+      }
       console.error(
         `[VYBE LocalAudio] ${req.method} /api/local-tracks/${trackId}/stream failed:`,
         formatSafeDbError(err)
@@ -1426,7 +1567,26 @@ export function registerLocalTrackRoutes(
           readRes.stream.destroy();
         });
         readRes.stream.pipe(res);
-      } catch {
+      } catch (err) {
+        if (err instanceof StorageConfigurationError) {
+          if (!res.headersSent) {
+            res.status(503).json({
+              error: err.code,
+              message: err.message,
+              missingEnvVars: err.missingEnvVars,
+            });
+          }
+          return;
+        }
+        if (err instanceof StorageServiceError) {
+          if (!res.headersSent) {
+            res.status(err.statusCode).json({
+              error: err.code,
+              message: err.message,
+            });
+          }
+          return;
+        }
         if (!res.headersSent) res.status(500).end();
       }
     }
@@ -1479,6 +1639,10 @@ export function registerLocalTrackRoutes(
           deletedId: trackId,
           usedBytes: remaining.usedBytes,
           quotaBytes: remaining.quotaBytes,
+          bucketUsedBytes: remaining.bucketUsedBytes,
+          bucketQuotaBytes: remaining.bucketQuotaBytes,
+          retainedVersionBytes: remaining.retainedVersionBytes,
+          storage: remaining.storage,
         });
       } catch (err) {
         console.error(

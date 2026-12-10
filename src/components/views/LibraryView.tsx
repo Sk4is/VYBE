@@ -1115,10 +1115,10 @@ export function LibraryView() {
                       {t('localLib.storageBlockedBody', {
                         vars:
                           localLibraryQuota.storage.missingS3EnvVars?.join(', ') ||
-                          'VYBE_STORAGE_BUCKET, VYBE_STORAGE_ACCESS_KEY_ID, VYBE_STORAGE_SECRET_ACCESS_KEY',
+                          'S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET, S3_ENDPOINT, S3_REGION',
                         optional:
                           localLibraryQuota.storage.optionalS3EnvVars?.join(', ') ||
-                          'VYBE_STORAGE_ENDPOINT, VYBE_STORAGE_REGION, VYBE_STORAGE_FORCE_PATH_STYLE',
+                          'S3_FORCE_PATH_STYLE, S3_BUCKET_QUOTA_BYTES',
                       })}
                     </p>
                   </div>
@@ -1126,10 +1126,10 @@ export function LibraryView() {
                   <p className="text-[11px] text-zinc-400 flex items-center gap-1.5">
                     <Info className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
                     <span>
-                      {localLibraryQuota.storage.persistent
+                      {(localLibraryQuota.storage.persistentAcrossRedeploys ??
+                        localLibraryQuota.storage.persistent)
                         ? t('localLib.storagePersistentNotice', {
-                            target:
-                              localLibraryQuota.storage.bucket || 'S3 Object Storage',
+                            target: `${localLibraryQuota.storage.providerLabel || 'Backblaze B2'}: ${localLibraryQuota.storage.bucketName || localLibraryQuota.storage.bucket || 'vybe-user-audio'}`,
                           })
                         : t('localLib.storageEphemeralNotice', {
                             target:

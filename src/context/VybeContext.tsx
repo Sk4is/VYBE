@@ -13189,7 +13189,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                       vars:
                         missingList && missingList.length > 0
                           ? missingList.join(', ')
-                          : 'VYBE_STORAGE_BUCKET, VYBE_STORAGE_ACCESS_KEY_ID, VYBE_STORAGE_SECRET_ACCESS_KEY',
+                          : 'S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET, S3_ENDPOINT, S3_REGION',
                     }
                   )
                 : parsed.message || `Upload failed (${xhr.status})`;
@@ -13401,7 +13401,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                   vars:
                     Array.isArray(data.missingEnvVars) && data.missingEnvVars.length > 0
                       ? data.missingEnvVars.join(', ')
-                      : 'VYBE_STORAGE_BUCKET, VYBE_STORAGE_ACCESS_KEY_ID, VYBE_STORAGE_SECRET_ACCESS_KEY',
+                      : 'S3_ACCESS_KEY_ID, S3_SECRET_ACCESS_KEY, S3_BUCKET, S3_ENDPOINT, S3_REGION',
                 })
               : data.message || `Artwork upload failed (${res.status})`;
           return {
@@ -13464,6 +13464,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const data = (await res.json().catch(() => ({}))) as {
           usedBytes?: number;
           quotaBytes?: number;
+          storage?: LocalStorageDiagnostics;
           message?: string;
         };
         if (!res.ok) {
@@ -13499,6 +13500,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           usedBytes:
             typeof data.usedBytes === 'number' ? data.usedBytes : prev.usedBytes,
           quotaBytes: data.quotaBytes ?? prev.quotaBytes,
+          storage: data.storage ?? prev.storage,
         }));
         return { ok: true };
       } catch {

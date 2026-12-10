@@ -263,13 +263,24 @@ export interface Track {
 
 export interface LocalStorageDiagnostics {
   provider: 's3' | 'local-fs';
+  providerLabel?: string;
+  configuredS3?: boolean;
+  persistentAcrossRedeploys?: boolean;
   persistent: boolean;
   uploadReady?: boolean;
   ephemeralFallbackBlocked?: boolean;
   missingS3EnvVars?: string[];
   optionalS3EnvVars?: string[];
   rootDir?: string | null;
+  bucketName?: string | null;
   bucket?: string | null;
+  region?: string | null;
+  endpointHost?: string | null;
+  bucketUsedBytes?: number;
+  bucketQuotaBytes?: number;
+  retainedVersionBytes?: number;
+  bucketVersionAndDeletedBytes?: number;
+  usageVerified?: boolean;
 }
 
 export interface LocalTracksLibraryResponse {
@@ -277,6 +288,10 @@ export interface LocalTracksLibraryResponse {
   usedBytes: number;
   quotaBytes: number;
   maxFileBytes: number;
+  bucketUsedBytes?: number;
+  bucketQuotaBytes?: number;
+  retainedVersionBytes?: number;
+  usageVerified?: boolean;
   storage: LocalStorageDiagnostics;
 }
 

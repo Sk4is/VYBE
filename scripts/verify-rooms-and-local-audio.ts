@@ -10,6 +10,11 @@ import { WebSocket } from 'ws';
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-e2e-'));
 process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-test.db');
 process.env.VYBE_LOCAL_STORAGE_DIR = path.join(tempRoot, 'storage');
+delete process.env.DATABASE_URL;
+delete process.env.SQL_HOST;
+delete process.env.SQL_DB_NAME;
+delete process.env.SQL_USER;
+delete process.env.SQL_PASSWORD;
 
 function createTinyPngBuffer(): Buffer {
   // Valid 1x1 transparent PNG
@@ -157,6 +162,18 @@ if (process.env.NODE_ENV === 'production') {
   process.env.NODE_ENV = 'test';
 }
 
+delete process.env.S3_ACCESS_KEY_ID;
+delete process.env.S3_SECRET_ACCESS_KEY;
+delete process.env.S3_BUCKET;
+delete process.env.S3_ENDPOINT;
+delete process.env.S3_REGION;
+delete process.env.S3_BUCKET_QUOTA_BYTES;
+delete process.env.VYBE_STORAGE_ACCESS_KEY_ID;
+delete process.env.VYBE_STORAGE_SECRET_ACCESS_KEY;
+delete process.env.VYBE_STORAGE_BUCKET;
+delete process.env.VYBE_STORAGE_ENDPOINT;
+delete process.env.VYBE_STORAGE_REGION;
+
 async function main() {
   const { ensureDatabaseReady } = await import('../server/db.ts');
   await ensureDatabaseReady();
@@ -173,7 +190,14 @@ async function main() {
     isValidMp3Buffer,
     registerLocalTrackRoutes,
   } = await import('../server/localAudio.ts');
-  const { signS3Request } = await import('../server/storage.ts');
+  const {
+    B2_FREE_TIER_BYTES,
+    createPresignedS3GetUrl,
+    getBucketQuotaBytes,
+    getStorageDiagnostics,
+    invalidateStorageUsageCache,
+    signS3Request,
+  } = await import('../server/storage.ts');
 
   const app = express();
   app.use(express.json({ limit: '4mb' }));
@@ -800,7 +824,11 @@ async function main() {
       assert.equal(blockedList.status, 200);
       assert.equal(blockedList.json.storage.ephemeralFallbackBlocked, true);
       assert.equal(blockedList.json.storage.uploadReady, false);
-      assert.ok(blockedList.json.storage.missingS3EnvVars.includes('VYBE_STORAGE_BUCKET'));
+      assert.ok(blockedList.json.storage.missingS3EnvVars.includes('S3_BUCKET'));
+      assert.ok(blockedList.json.storage.missingS3EnvVars.includes('S3_ACCESS_KEY_ID'));
+      assert.ok(blockedList.json.storage.missingS3EnvVars.includes('S3_SECRET_ACCESS_KEY'));
+      assert.ok(blockedList.json.storage.missingS3EnvVars.includes('S3_ENDPOINT'));
+      assert.ok(blockedList.json.storage.missingS3EnvVars.includes('S3_REGION'));
 
       const modifiedMp3 = Buffer.from(mp3Buf);
       modifiedMp3[modifiedMp3.length - 1] ^= 0xff;
@@ -814,7 +842,7 @@ async function main() {
       });
       assert.equal(blockedUpload.status, 503, blockedUpload.bodyText);
       assert.equal(blockedUpload.json.error, 'CLOUD_STORAGE_NOT_CONFIGURED');
-      assert.ok(blockedUpload.json.missingEnvVars.includes('VYBE_STORAGE_BUCKET'));
+      assert.ok(blockedUpload.json.missingEnvVars.includes('S3_BUCKET'));
 
       const blockedArt = await hostClient.request(
         `/api/local-tracks/${encodeURIComponent(localTrk.id)}/artwork`,
@@ -831,15 +859,15 @@ async function main() {
       else process.env.K_SERVICE = prevKService;
     }
 
-    // Verify SigV4 request builder preserves custom path prefixes & emits valid auth headers
+    // Verify SigV4 request builder preserves custom path prefixes, query params & emits valid auth headers
     const signedS3 = signS3Request({
       method: 'PUT',
       key: 'local-audio/user-1/track.mp3',
       payloadHash: expectedSha,
       extraHeaders: { 'content-type': 'audio/mpeg' },
       cfg: {
-        bucket: 'vybe-media',
-        region: 'auto',
+        bucket: 'vybe-user-audio',
+        region: 'eu-central-003',
         accessKeyId: 'test-ak',
         secretAccessKey: 'test-sk',
         endpointUrl: 'https://storage.example.com/s3-prefix',
@@ -847,11 +875,48 @@ async function main() {
       },
     });
     assert.ok(
-      signedS3.url.startsWith('https://storage.example.com/s3-prefix/vybe-media/local-audio/user-1/track.mp3'),
+      signedS3.url.startsWith('https://storage.example.com/s3-prefix/vybe-user-audio/local-audio/user-1/track.mp3'),
       `Unexpected signed S3 URL: ${signedS3.url}`
     );
     assert.ok(signedS3.headers.Authorization.startsWith('AWS4-HMAC-SHA256 '));
+    assert.ok(signedS3.headers.Authorization.includes('/eu-central-003/s3/aws4_request'));
     assert.equal(signedS3.headers['x-amz-content-sha256'], expectedSha);
+
+    const signedVersions = signS3Request({
+      method: 'GET',
+      key: '',
+      payloadHash: crypto.createHash('sha256').update('').digest('hex'),
+      query: { versions: '', 'max-keys': '1000' },
+      cfg: {
+        bucket: 'vybe-user-audio',
+        region: 'eu-central-003',
+        accessKeyId: 'test-ak',
+        secretAccessKey: 'test-sk',
+        endpointUrl: 'https://s3.eu-central-003.backblazeb2.com',
+        forcePathStyle: true,
+      },
+    });
+    assert.equal(
+      signedVersions.url,
+      'https://s3.eu-central-003.backblazeb2.com/vybe-user-audio?max-keys=1000&versions='
+    );
+
+    const presignedB2 = createPresignedS3GetUrl({
+      key: 'users/u1/tracks/t1/audio.mp3',
+      expiresInSeconds: 300,
+      cfg: {
+        bucket: 'vybe-user-audio',
+        region: 'eu-central-003',
+        accessKeyId: 'test-ak',
+        secretAccessKey: 'test-sk',
+        endpointUrl: 'https://s3.eu-central-003.backblazeb2.com',
+        forcePathStyle: true,
+      },
+    });
+    const presignedParsed = new URL(presignedB2);
+    assert.equal(presignedParsed.searchParams.get('X-Amz-Algorithm'), 'AWS4-HMAC-SHA256');
+    assert.equal(presignedParsed.searchParams.get('X-Amz-Expires'), '300');
+    assert.ok(presignedParsed.searchParams.get('X-Amz-Signature'));
 
     // Record Replay listening heartbeats for both Spotify and Local track
     const now = Date.now();
@@ -915,9 +980,270 @@ async function main() {
     assert.equal(listAfterDel.json.tracks.length, 0);
     assert.equal(listAfterDel.json.usedBytes, 0);
 
+    // 6. Backblaze B2 S3-compatible integration tests (mock S3 HTTP server with object versions,
+    // DeleteMarkers, Range 206 streaming, conservative <10 GB quota, and network error resilience)
+    assert.ok(
+      getBucketQuotaBytes() < B2_FREE_TIER_BYTES,
+      'Default conservative bucket quota must be strictly below 10 GB Backblaze B2 free tier'
+    );
+
+    type StoredVersion = {
+      key: string;
+      versionId: string;
+      isLatest: boolean;
+      body: Buffer;
+      contentType: string;
+    };
+    const b2Versions: StoredVersion[] = [];
+    let b2ForceError = false;
+
+    const escapeXml = (s: string) =>
+      s
+        .replace(/&/g, '&amp;')
+        .replace(/</g, '&lt;')
+        .replace(/>/g, '&gt;')
+        .replace(/"/g, '&quot;')
+        .replace(/'/g, '&apos;');
+
+    const b2MockServer = http.createServer((req, res) => {
+      if (b2ForceError) {
+        res.statusCode = 503;
+        res.end('Simulated B2 outage');
+        return;
+      }
+      const reqUrl = new URL(req.url || '/', 'http://127.0.0.1');
+      const pathParts = reqUrl.pathname.replace(/^\/+/, '').split('/');
+      const bucketPart = pathParts[0] || '';
+      const keyPart = decodeURIComponent(pathParts.slice(1).join('/'));
+
+      if (bucketPart !== 'vybe-user-audio') {
+        res.statusCode = 404;
+        res.end('NoSuchBucket');
+        return;
+      }
+      const authHeader = String(req.headers.authorization || '');
+      assert.ok(
+        authHeader.includes('Credential=b2_test_key_id/') &&
+          authHeader.includes('/eu-central-003/s3/aws4_request'),
+        `Invalid SigV4 header on mock B2: ${authHeader}`
+      );
+
+      if (req.method === 'GET' && !keyPart && reqUrl.searchParams.has('versions')) {
+        const versionsXml = b2Versions
+          .map(
+            (v) =>
+              `<Version><Key>${escapeXml(v.key)}</Key><VersionId>${escapeXml(v.versionId)}</VersionId><IsLatest>${v.isLatest ? 'true' : 'false'}</IsLatest><Size>${v.body.length}</Size></Version>`
+          )
+          .join('');
+        res.setHeader('Content-Type', 'application/xml');
+        res.statusCode = 200;
+        res.end(
+          `<?xml version="1.0" encoding="UTF-8"?><ListVersionsResult><Name>vybe-user-audio</Name><IsTruncated>false</IsTruncated>${versionsXml}</ListVersionsResult>`
+        );
+        return;
+      }
+
+      if (req.method === 'PUT' && keyPart) {
+        const chunks: Buffer[] = [];
+        req.on('data', (c) => chunks.push(Buffer.isBuffer(c) ? c : Buffer.from(c)));
+        req.on('end', () => {
+          const body = Buffer.concat(chunks);
+          for (const existing of b2Versions) {
+            if (existing.key === keyPart && existing.isLatest) {
+              existing.isLatest = false;
+            }
+          }
+          b2Versions.push({
+            key: keyPart,
+            versionId: `v_${crypto.randomBytes(6).toString('hex')}`,
+            isLatest: true,
+            body,
+            contentType: String(req.headers['content-type'] || 'application/octet-stream'),
+          });
+          res.statusCode = 200;
+          res.end();
+        });
+        return;
+      }
+
+      if ((req.method === 'GET' || req.method === 'HEAD') && keyPart) {
+        const latest = [...b2Versions]
+          .reverse()
+          .find((v) => v.key === keyPart && v.isLatest);
+        if (!latest) {
+          res.statusCode = 404;
+          res.end('NoSuchKey');
+          return;
+        }
+        const total = latest.body.length;
+        const range = String(req.headers.range || '');
+        if (range.startsWith('bytes=')) {
+          const [sStr, eStr] = range.slice(6).split('-');
+          const start = Number(sStr || 0);
+          const end = eStr ? Math.min(total - 1, Number(eStr)) : total - 1;
+          const slice = latest.body.subarray(start, end + 1);
+          res.statusCode = 206;
+          res.setHeader('Content-Type', latest.contentType);
+          res.setHeader('Content-Range', `bytes ${start}-${end}/${total}`);
+          res.setHeader('Content-Length', String(slice.length));
+          res.end(req.method === 'HEAD' ? undefined : slice);
+          return;
+        }
+        res.statusCode = 200;
+        res.setHeader('Content-Type', latest.contentType);
+        res.setHeader('Content-Length', String(total));
+        res.end(req.method === 'HEAD' ? undefined : latest.body);
+        return;
+      }
+
+      if (req.method === 'DELETE' && keyPart) {
+        // Simulate Backblaze B2 default DeleteMarker: mark existing version non-latest while retaining its bytes
+        for (const existing of b2Versions) {
+          if (existing.key === keyPart && existing.isLatest) {
+            existing.isLatest = false;
+          }
+        }
+        res.statusCode = 204;
+        res.end();
+        return;
+      }
+
+      res.statusCode = 400;
+      res.end('Unsupported mock B2 op');
+    });
+
+    await new Promise<void>((resolve) => b2MockServer.listen(0, '127.0.0.1', resolve));
+    const b2Addr = b2MockServer.address();
+    assert.ok(b2Addr && typeof b2Addr === 'object');
+    process.env.S3_ACCESS_KEY_ID = 'b2_test_key_id';
+    process.env.S3_SECRET_ACCESS_KEY = 'b2_test_secret_never_expose';
+    process.env.S3_BUCKET = 'vybe-user-audio';
+    process.env.S3_ENDPOINT = `http://127.0.0.1:${b2Addr.port}`;
+    process.env.S3_REGION = 'eu-central-003';
+    invalidateStorageUsageCache();
+
+    try {
+      const diagB2 = getStorageDiagnostics();
+      assert.equal(diagB2.provider, 's3');
+      assert.equal(diagB2.configuredS3, true);
+      assert.equal(diagB2.persistentAcrossRedeploys, true);
+      assert.equal(diagB2.persistent, true);
+      assert.equal(diagB2.bucketName, 'vybe-user-audio');
+      assert.equal(diagB2.region, 'eu-central-003');
+
+      const b2Mp3 = createValidMp3WithId3Fixture();
+      const b2Upload = await hostClient.request('/api/local-tracks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'X-Vybe-Filename': 'B2 Private Track.mp3',
+        },
+        rawBody: b2Mp3,
+      });
+      assert.equal(b2Upload.status, 201, b2Upload.bodyText);
+      const b2Track = b2Upload.json.track;
+      assert.equal(b2Track.storageProvider, 's3');
+
+      // Never expose B2 credentials in API JSON responses
+      assert.equal(b2Upload.bodyText.includes('b2_test_key_id'), false);
+      assert.equal(b2Upload.bodyText.includes('b2_test_secret_never_expose'), false);
+
+      // Stream private B2 object via authenticated VYBE Range 206 endpoint + verify non-owner blocked
+      const b2StreamRange = await hostClient.request(b2Track.audioUrl as string, {
+        headers: { Range: 'bytes=0-127' },
+      });
+      assert.equal(b2StreamRange.status, 206);
+      assert.equal(Buffer.compare(b2StreamRange.buf, b2Mp3.subarray(0, 128)), 0);
+
+      const guestB2Blocked = await guestClient.request(
+        `/api/local-tracks/${encodeURIComponent(b2Track.id)}/stream`
+      );
+      assert.equal(guestB2Blocked.status, 403);
+
+      const guestB2DelBlocked = await guestClient.request(
+        `/api/local-tracks/${encodeURIComponent(b2Track.id)}`,
+        { method: 'DELETE' }
+      );
+      assert.equal(guestB2DelBlocked.status, 404);
+
+      // Simulate transient B2 outage on a second upload: must return 503 and preserve existing track/metadata!
+      const b2Mp3Alt = Buffer.from(b2Mp3);
+      b2Mp3Alt[b2Mp3Alt.length - 1] ^= 0x0f;
+      b2ForceError = true;
+      invalidateStorageUsageCache();
+      const failedUploadDuringOutage = await hostClient.request('/api/local-tracks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'X-Vybe-Filename': 'Outage Fail.mp3',
+        },
+        rawBody: b2Mp3Alt,
+      });
+      assert.equal(failedUploadDuringOutage.status, 503);
+      assert.equal(failedUploadDuringOutage.json.error, 'STORAGE_UNAVAILABLE');
+
+      // Metadata list still works gracefully during outage without deleting or losing tracks
+      const listDuringOutage = await hostClient.request('/api/local-tracks');
+      assert.equal(listDuringOutage.status, 200);
+      assert.equal(listDuringOutage.json.tracks.length, 1);
+      assert.equal(listDuringOutage.json.tracks[0].id, b2Track.id);
+      assert.equal(listDuringOutage.json.usageVerified, false);
+      b2ForceError = false;
+      invalidateStorageUsageCache();
+
+      // Verify conservative bucket quota enforcement (< 10 GB)
+      process.env.S3_BUCKET_QUOTA_BYTES = String(50 * 1024 * 1024);
+      // Add a retained deleted-file version pushing usage near the 50 MB quota
+      b2Versions.push({
+        key: `users/${userAId}/tracks/old-deleted/audio.mp3`,
+        versionId: 'v_deleted_retained',
+        isLatest: false,
+        body: Buffer.alloc(50 * 1024 * 1024),
+        contentType: 'audio/mpeg',
+      });
+      invalidateStorageUsageCache();
+
+      const quotaList = await hostClient.request('/api/local-tracks');
+      assert.equal(quotaList.status, 200);
+      assert.ok(
+        quotaList.json.retainedVersionBytes >= 50 * 1024 * 1024,
+        'Usage calculation must account for retained object versions / deleted files'
+      );
+      assert.ok(quotaList.json.usedBytes >= 50 * 1024 * 1024);
+      assert.ok(quotaList.json.bucketUsedBytes >= 50 * 1024 * 1024);
+
+      const quotaRejectUpload = await hostClient.request('/api/local-tracks', {
+        method: 'POST',
+        headers: {
+          'Content-Type': 'audio/mpeg',
+          'X-Vybe-Filename': 'Over Quota.mp3',
+        },
+        rawBody: b2Mp3Alt,
+      });
+      assert.equal(quotaRejectUpload.status, 413);
+      assert.equal(quotaRejectUpload.json.error, 'QUOTA_EXCEEDED');
+
+      // Delete B2 track: DB row removed; B2 retained version still counted in bucket usage
+      const delB2 = await hostClient.request(
+        `/api/local-tracks/${encodeURIComponent(b2Track.id)}`,
+        { method: 'DELETE' }
+      );
+      assert.equal(delB2.status, 200);
+      assert.ok(delB2.json.usedBytes > 0, 'Retained deleted B2 versions still count toward usage');
+    } finally {
+      delete process.env.S3_ACCESS_KEY_ID;
+      delete process.env.S3_SECRET_ACCESS_KEY;
+      delete process.env.S3_BUCKET;
+      delete process.env.S3_ENDPOINT;
+      delete process.env.S3_REGION;
+      delete process.env.S3_BUCKET_QUOTA_BYTES;
+      invalidateStorageUsageCache();
+      b2MockServer.close();
+    }
+
     assert.ok(userAId && userBId && userCId);
     console.log(
-      'ALL COLLABORATIVE ROOMS, CONCURRENCY, WS SYNC, PRIVATE LOCAL AUDIO, SANITIZATION & REPLAY CHECKS PASSED'
+      'ALL COLLABORATIVE ROOMS, CONCURRENCY, WS SYNC, PRIVATE LOCAL AUDIO, BACKBLAZE B2 S3, SANITIZATION & REPLAY CHECKS PASSED'
     );
   } finally {
     wss.close();
