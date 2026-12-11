@@ -62,6 +62,7 @@ import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
 import { LyricsEngine } from './LyricsEngine';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
+import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 const PODCAST_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
 
@@ -106,15 +107,25 @@ function MobileSeekProgressBar({
   duration,
   seek,
   isPodcast = false,
+  disabled = false,
+  adDurationSec = 0,
 }: {
-  track: Track;
+  track: Track | null;
   duration: number;
   seek: (seconds: number) => void;
   isPodcast?: boolean;
+  disabled?: boolean;
+  adDurationSec?: number;
 }) {
   const { t } = useTranslation();
   const currentTime = usePlaybackTime(true, 150);
-  const safeDuration = duration > 0 ? duration : track.duration || 0;
+  const safeDuration = disabled
+    ? adDurationSec > 0
+      ? adDurationSec
+      : 30
+    : duration > 0
+      ? duration
+      : track?.duration || 0;
   const remainingSec = Math.max(0, safeDuration - currentTime);
   const pct =
     safeDuration > 0
@@ -144,10 +155,12 @@ function MobileSeekProgressBar({
           max={safeDuration || 1}
           step={0.1}
           value={Math.min(currentTime, safeDuration || currentTime)}
-          disabled={safeDuration <= 0}
-          onChange={(e) => seek(Number(e.target.value))}
-          aria-label={t('player.seek')}
-          className="vybe-slider absolute inset-0 w-full h-full opacity-90"
+          disabled={disabled || safeDuration <= 0}
+          onChange={(e) => {
+            if (!disabled) seek(Number(e.target.value));
+          }}
+          aria-label={disabled ? t('player.adControlsDisabled') : t('player.seek')}
+          className="vybe-slider absolute inset-0 w-full h-full opacity-90 disabled:cursor-default"
         />
       </div>
       <div
@@ -171,6 +184,9 @@ export function MobileNowPlaying() {
     isMobileNowPlayingOpen,
     closeMobileNowPlaying,
     currentTrack,
+    adState,
+    isSpotifyFree,
+    devicePlaybackState,
     duration,
     isPlaying,
     togglePlay,
@@ -265,18 +281,24 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
     wasHidden: boolean;
   } | null>(null);
 
+  const isAdActive = adState.active;
+  const adPauseBlocked = isAdActive && isPlaying && !adState.canPause;
+
   const isVisible = Boolean(
-    isMobileViewport && isMobileNowPlayingOpen && currentTrack
+    isMobileViewport && isMobileNowPlayingOpen && (currentTrack || isAdActive)
   );
 
   const mobileMode: 'canvas' | 'lyrics-only' =
-    settings.mobileNowPlayingMode === 'lyrics-only' ? 'lyrics-only' : 'canvas';
+    !isAdActive && settings.mobileNowPlayingMode === 'lyrics-only'
+      ? 'lyrics-only'
+      : 'canvas';
   const lyricsOverlayPref = settings.mobileLyricsOverlay ?? true;
   const wantsSpotifyCanvas =
+    !isAdActive &&
     (settings.canvasBackgroundMode ?? 'spotify-canvas') === 'spotify-canvas';
 
   const spotifyTrackId =
-    currentTrack?.sourceType === 'spotify'
+    !isAdActive && currentTrack?.sourceType === 'spotify'
       ? extractSpotifyTrackId(currentTrack.spotifyId) ||
         extractSpotifyTrackId(currentTrack.id)
       : null;
@@ -465,7 +487,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
 
   // Fetch real Spotify Artist & Album metadata for the scrollable details section
   useEffect(() => {
-    if (!isVisible || !currentTrack) return;
+    if (!isVisible || isAdActive || !currentTrack) return;
     if (currentTrack.sourceType !== 'spotify' || !spotifyStatus?.authenticated) {
       setArtistProfile(null);
       setAlbumDetail(null);
@@ -532,9 +554,10 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
   );
   const hasAnyLyrics = hasSyncedLyrics || hasPlainLyrics;
 
-  const isPodcast = currentTrack?.sourceType === 'podcast';
+  const isPodcast = !isAdActive && currentTrack?.sourceType === 'podcast';
 
   const sourceHeading = useMemo(() => {
+    if (isAdActive) return 'Spotify';
     if (!currentTrack) return '';
     if (isPodcast) {
       return currentTrack.podcastTitle || currentTrack.albumTitle || currentTrack.artistName;
@@ -542,7 +565,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
     if (currentTrack.albumTitle) return currentTrack.albumTitle;
     if (lastPlaylistContext?.kind === 'spotify') return t('playlist.spotifyBadge');
     return currentTrack.sourceLabel || 'VYBE';
-  }, [currentTrack, isPodcast, lastPlaylistContext, t]);
+  }, [isAdActive, currentTrack, isPodcast, lastPlaylistContext, t]);
 
   const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
   const episodeSaved =
@@ -631,12 +654,16 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
   return createPortal(
     <>
       <AnimatePresence>
-        {isVisible && currentTrack && (
+        {isVisible && (currentTrack || isAdActive) && (
           <motion.div
             key="mobile-now-playing-overlay"
             role="dialog"
             aria-modal="true"
-            aria-label={currentTrack.title}
+            aria-label={
+              isAdActive
+                ? adState.label || t('player.adPlaying')
+                : currentTrack?.title || t('player.readyToPlay')
+            }
             data-testid="mobile-now-playing-overlay"
             data-allow-immersive="true"
             data-immersive-suspend={
@@ -744,17 +771,21 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                 />
 
                 {/* Soft Artwork Backdrop Blur when in Canvas mode without video */}
-                {mobileMode === 'canvas' && !showCanvasVideo && currentTrack.artwork && (
-                  <img
-                    src={currentTrack.artwork}
-                    alt=""
-                    aria-hidden="true"
-                    className="absolute inset-0 w-full h-full object-cover scale-110 blur-3xl opacity-35 saturate-125 pointer-events-none"
-                  />
-                )}
+                {!isAdActive &&
+                  mobileMode === 'canvas' &&
+                  !showCanvasVideo &&
+                  currentTrack?.artwork && (
+                    <img
+                      src={currentTrack.artwork}
+                      alt=""
+                      aria-hidden="true"
+                      className="absolute inset-0 w-full h-full object-cover scale-110 blur-3xl opacity-35 saturate-125 pointer-events-none"
+                    />
+                  )}
 
                 {/* Persistent Spotify Canvas Video Layer (mounted for entire Canvas session so toggling controls/lyrics NEVER reloads!) */}
-                {mobileMode === 'canvas' &&
+                {!isAdActive &&
+                  mobileMode === 'canvas' &&
                   activeCanvasUrl &&
                   failedCanvasUrl !== activeCanvasUrl && (
                     <video
@@ -822,8 +853,20 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       : 'pt-[calc(env(safe-area-inset-top,0px)+68px)] pb-[calc(env(safe-area-inset-bottom,0px)+286px)] pointer-events-auto'
                   }`}
                 >
-                  {mobileMode === 'canvas' ? (
-                    lyricsOverlayPref && hasAnyLyrics ? (
+                  {isAdActive ? (
+                    <div
+                      data-testid="mobile-np-ad-stage"
+                      className="flex flex-col items-center justify-center gap-4 px-6 text-center"
+                    >
+                      <div className="w-[min(62vw,240px)] h-[min(62vw,240px)] rounded-3xl overflow-hidden ring-1 ring-white/20 shadow-2xl">
+                        <SpotifyAdArtwork variant="stage" className="w-full h-full" />
+                      </div>
+                      <p className="text-xs text-white/70 max-w-xs leading-relaxed">
+                        {t('player.adControlsDisabled')}
+                      </p>
+                    </div>
+                  ) : mobileMode === 'canvas' ? (
+                    lyricsOverlayPref && hasAnyLyrics && currentTrack ? (
                       <MobileCanvasLyricsStage
                         trackId={currentTrack.id}
                         lines={lyricsState.lines}
@@ -944,7 +987,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                         tabIndex={effectiveHidden ? -1 : 0}
                         onClick={() => {
                           setOverflowOpen(true);
-                          if (spotifyStatus?.authenticated) {
+                          if (spotifyStatus?.authenticated && !isSpotifyFree) {
                             void refreshSpotifyDevices();
                           }
                         }}
@@ -974,89 +1017,115 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     className="px-5 pt-2 pb-[max(1rem,env(safe-area-inset-bottom,0px))] space-y-3"
                   >
                   {/* Track Row: Artwork + Title/Artist + Favorite */}
-                  <div className="flex items-center gap-3 min-w-0" data-no-immersive="true">
-                    <button
-                      type="button"
-                      onClick={() => openAlbumPage()}
-                      aria-label={currentTrack.albumTitle || currentTrack.title}
-                      className="w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-white/[0.08] shadow-lg"
-                    >
-                      {currentTrack.artwork ? (
-                        <ArtworkImage
-                          src={currentTrack.artwork}
-                          alt={currentTrack.title}
-                          className="w-full h-full object-cover"
-                        />
-                      ) : (
-                        <div className="w-full h-full flex items-center justify-center">
-                          {isPodcast ? (
-                            <Radio className="w-5 h-5 text-white/70" />
-                          ) : (
-                            <Disc3 className="w-5 h-5 text-white/70" />
-                          )}
-                        </div>
-                      )}
-                    </button>
-
-                    <div className="min-w-0 flex-1">
-                      <h1
-                        className="font-display text-lg font-bold truncate leading-tight"
-                        style={{ color: 'var(--music-text-primary)' }}
-                      >
-                        {currentTrack.title}
-                      </h1>
-                      <button
-                        type="button"
-                        onClick={openArtistPage}
-                        style={{ color: 'var(--music-text-secondary)' }}
-                        className="text-xs font-medium hover:text-white truncate max-w-full block text-left mt-0.5 transition-colors"
-                      >
-                        {isPodcast
-                          ? currentTrack.podcastTitle || currentTrack.artistName
-                          : currentTrack.artistName}
-                      </button>
+                  {isAdActive ? (
+                    <div className="flex items-center gap-3 min-w-0" data-no-immersive="true">
+                      <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-white/[0.08] shadow-lg">
+                        <SpotifyAdArtwork variant="thumb" className="w-full h-full" />
+                      </div>
+                      <div className="min-w-0 flex-1">
+                        <h1
+                          className="font-display text-lg font-bold truncate leading-tight"
+                          style={{ color: 'var(--music-text-primary)' }}
+                        >
+                          {adState.label || t('player.adPlaying')}
+                        </h1>
+                        <p
+                          style={{ color: 'var(--music-text-secondary)' }}
+                          className="text-xs font-medium truncate max-w-full text-left mt-0.5"
+                        >
+                          {t('player.adSubtitleSpotify')}
+                        </p>
+                      </div>
                     </div>
-
-                    {isPodcast ? (
+                  ) : currentTrack ? (
+                    <div className="flex items-center gap-3 min-w-0" data-no-immersive="true">
                       <button
                         type="button"
-                        data-testid="mobile-np-podcast-bookmark-btn"
-                        onClick={toggleEpisodeSaved}
-                        aria-pressed={episodeSaved}
-                        aria-label={
-                          episodeSaved
-                            ? t('podcast.savedEpisode')
-                            : t('podcast.saveEpisode')
-                        }
-                        className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
+                        onClick={() => openAlbumPage()}
+                        aria-label={currentTrack.albumTitle || currentTrack.title}
+                        className="w-12 h-12 rounded-xl overflow-hidden shrink-0 ring-1 ring-white/20 bg-white/[0.08] shadow-lg"
                       >
-                        {episodeSaved ? (
-                          <BookmarkCheck className="w-5 h-5 text-amber-300" />
+                        {currentTrack.artwork ? (
+                          <ArtworkImage
+                            src={currentTrack.artwork}
+                            alt={currentTrack.title}
+                            className="w-full h-full object-cover"
+                          />
                         ) : (
-                          <Bookmark className="w-5 h-5 text-zinc-200" />
+                          <div className="w-full h-full flex items-center justify-center">
+                            {isPodcast ? (
+                              <Radio className="w-5 h-5 text-white/70" />
+                            ) : (
+                              <Disc3 className="w-5 h-5 text-white/70" />
+                            )}
+                          </div>
                         )}
                       </button>
-                    ) : (
-                      <button
-                        type="button"
-                        onClick={() =>
-                          toggleFavoriteTrack(currentTrack.id, currentTrack)
-                        }
-                        aria-label={
-                          liked ? t('common.removeFavorite') : t('common.favorite')
-                        }
-                        className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
-                      >
-                        <Heart
-                          className={`w-5 h-5 transition-colors ${
-                            liked ? 'fill-rose-400 text-rose-400' : 'text-zinc-200'
-                          }`}
-                        />
-                      </button>
-                    )}
-                  </div>
 
-                  {playbackOwnership.hasOtherActiveOwner &&
+                      <div className="min-w-0 flex-1">
+                        <h1
+                          className="font-display text-lg font-bold truncate leading-tight"
+                          style={{ color: 'var(--music-text-primary)' }}
+                        >
+                          {currentTrack.title}
+                        </h1>
+                        <button
+                          type="button"
+                          onClick={openArtistPage}
+                          style={{ color: 'var(--music-text-secondary)' }}
+                          className="text-xs font-medium hover:text-white truncate max-w-full block text-left mt-0.5 transition-colors"
+                        >
+                          {isPodcast
+                            ? currentTrack.podcastTitle || currentTrack.artistName
+                            : currentTrack.artistName}
+                          {devicePlaybackState.audioOutputMode === 'spotify-preview'
+                            ? ` · ${t('player.previewOnly30s')}`
+                            : ''}
+                        </button>
+                      </div>
+
+                      {isPodcast ? (
+                        <button
+                          type="button"
+                          data-testid="mobile-np-podcast-bookmark-btn"
+                          onClick={toggleEpisodeSaved}
+                          aria-pressed={episodeSaved}
+                          aria-label={
+                            episodeSaved
+                              ? t('podcast.savedEpisode')
+                              : t('podcast.saveEpisode')
+                          }
+                          className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
+                        >
+                          {episodeSaved ? (
+                            <BookmarkCheck className="w-5 h-5 text-amber-300" />
+                          ) : (
+                            <Bookmark className="w-5 h-5 text-zinc-200" />
+                          )}
+                        </button>
+                      ) : (
+                        <button
+                          type="button"
+                          onClick={() =>
+                            toggleFavoriteTrack(currentTrack.id, currentTrack)
+                          }
+                          aria-label={
+                            liked ? t('common.removeFavorite') : t('common.favorite')
+                          }
+                          className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
+                        >
+                          <Heart
+                            className={`w-5 h-5 transition-colors ${
+                              liked ? 'fill-rose-400 text-rose-400' : 'text-zinc-200'
+                            }`}
+                          />
+                        </button>
+                      )}
+                    </div>
+                  ) : null}
+
+                  {!isAdActive &&
+                    playbackOwnership.hasOtherActiveOwner &&
                     playbackOwnership.ownerDeviceLabel && (
                       <div
                         data-no-immersive="true"
@@ -1084,10 +1153,12 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
 
                   {/* Seekable Progress Bar */}
                   <MobileSeekProgressBar
-                    track={currentTrack}
+                    track={isAdActive ? null : currentTrack}
                     duration={duration}
                     seek={seek}
                     isPodcast={isPodcast}
+                    disabled={isAdActive}
+                    adDurationSec={adState.durationSec}
                   />
 
                   {/* Main Transport Controls */}
@@ -1165,6 +1236,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     >
                       <button
                         type="button"
+                        disabled={isAdActive}
                         onClick={toggleShuffle}
                         aria-pressed={shuffle}
                         aria-label={
@@ -1179,7 +1251,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                               }
                             : undefined
                         }
-                        className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
+                        className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border disabled:opacity-35 disabled:pointer-events-none ${
                           shuffle
                             ? ''
                             : 'text-white/65 hover:text-white border-transparent'
@@ -1190,9 +1262,10 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
 
                       <button
                         type="button"
+                        disabled={isAdActive}
                         onClick={prevTrack}
                         aria-label={t('player.previous')}
-                        className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
+                        className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all disabled:opacity-35 disabled:pointer-events-none"
                       >
                         <SkipBack className="w-6 h-6 fill-current" />
                       </button>
@@ -1200,7 +1273,10 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       <button
                         type="button"
                         data-testid="mobile-np-play-btn"
-                        onClick={togglePlay}
+                        disabled={adPauseBlocked}
+                        onClick={() => {
+                          if (!adPauseBlocked) togglePlay();
+                        }}
                         aria-label={isPlaying ? t('common.pause') : t('common.play')}
                         style={{
                           backgroundColor: 'var(--music-accent)',
@@ -1208,7 +1284,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                           boxShadow:
                             'inset 0 1px 0 rgba(255,255,255,0.28), 0 12px 30px -6px rgba(var(--music-accent-rgb), 0.48), 0 8px 22px rgba(0,0,0,0.45)',
                         }}
-                        className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center active:scale-95 transition-[transform,background-color,color,box-shadow] duration-300"
+                        className="w-15 h-15 min-w-[60px] min-h-[60px] rounded-full flex items-center justify-center active:scale-95 transition-[transform,background-color,color,box-shadow] duration-300 disabled:opacity-40 disabled:pointer-events-none"
                       >
                         {isPlaying ? (
                           <Pause className="w-6 h-6 fill-current" />
@@ -1219,15 +1295,17 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
 
                       <button
                         type="button"
+                        disabled={isAdActive}
                         onClick={nextTrack}
                         aria-label={t('player.next')}
-                        className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all"
+                        className="min-w-[48px] min-h-[48px] rounded-full flex items-center justify-center text-white hover:bg-white/10 active:scale-95 transition-all disabled:opacity-35 disabled:pointer-events-none"
                       >
                         <SkipForward className="w-6 h-6 fill-current" />
                       </button>
 
                       <button
                         type="button"
+                        disabled={isAdActive}
                         onClick={cycleRepeat}
                         aria-label={
                           repeat === 'one'
@@ -1245,7 +1323,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                               }
                             : undefined
                         }
-                        className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border ${
+                        className={`min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center transition-[colors,background-color,border-color] duration-200 border disabled:opacity-35 disabled:pointer-events-none ${
                           repeat !== 'off'
                             ? ''
                             : 'text-white/65 hover:text-white border-transparent'
@@ -1313,6 +1391,8 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       ) : (
                         <div />
                       )
+                    ) : isAdActive ? (
+                      <div />
                     ) : (
                     <div className="flex items-center gap-1.5">
                       {/* Quick Lyrics Overlay Toggle (Mic icon — remembers preference, zero Canvas reload) */}
@@ -1428,7 +1508,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     )}
 
                     <div className="flex items-center gap-1.5">
-                      {!isPodcast && (
+                      {!isPodcast && !isAdActive && currentTrack && (
                         <>
                           <button
                             type="button"
@@ -1513,7 +1593,24 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   effectiveHidden ? 'opacity-0 pointer-events-none' : 'opacity-100'
                 }`}
               >
-                {isPodcast ? (
+                {isAdActive ? (
+                  <div
+                    className="rounded-3xl vybe-liquid-glass-card p-5 flex items-center gap-3.5 shadow-xl"
+                    style={{ borderColor: 'var(--music-border)' }}
+                  >
+                    <div className="w-12 h-12 rounded-xl overflow-hidden shrink-0">
+                      <SpotifyAdArtwork variant="thumb" className="w-full h-full" />
+                    </div>
+                    <div className="min-w-0">
+                      <p className="font-display text-sm font-bold text-white truncate">
+                        {adState.label || t('player.adPlaying')}
+                      </p>
+                      <p className="text-xs text-zinc-300 mt-0.5 leading-relaxed">
+                        {t('player.adControlsDisabled')}
+                      </p>
+                    </div>
+                  </div>
+                ) : isPodcast && currentTrack ? (
                   <div
                     data-testid="mobile-np-podcast-details-card"
                     className="rounded-3xl vybe-liquid-glass-card p-5 space-y-4 shadow-xl"
@@ -1586,7 +1683,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                       />
                     </button>
                   </div>
-                ) : (
+                ) : currentTrack ? (
                   <>
                     {/* About the Artist Card (Real Spotify metadata only) */}
                     {artistProfile ? (
@@ -1894,7 +1991,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   </div>
                 )}
                   </>
-                )}
+                ) : null}
               </section>
             </div>
 
@@ -1920,7 +2017,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
       {/* Overflow Options Bottom Sheet */}
       {overflowOpen &&
         isVisible &&
-        currentTrack &&
+        (currentTrack || isAdActive) &&
         createPortal(
           <div
             className="fixed inset-0 z-[190] flex flex-col justify-end"
@@ -1939,18 +2036,30 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-11 h-11 rounded-xl overflow-hidden bg-white/[0.07] shrink-0">
-                    <ArtworkImage
-                      src={currentTrack.artwork}
-                      alt={currentTrack.title}
-                      className="w-full h-full object-cover"
-                    />
+                    {isAdActive ? (
+                      <SpotifyAdArtwork variant="thumb" className="w-full h-full" />
+                    ) : currentTrack?.artwork ? (
+                      <ArtworkImage
+                        src={currentTrack.artwork}
+                        alt={currentTrack.title}
+                        className="w-full h-full object-cover"
+                      />
+                    ) : (
+                      <div className="w-full h-full flex items-center justify-center">
+                        <Disc3 className="w-5 h-5 text-white/70" />
+                      </div>
+                    )}
                   </div>
                   <div className="min-w-0">
                     <p className="text-sm font-semibold text-white truncate">
-                      {currentTrack.title}
+                      {isAdActive
+                        ? adState.label || t('player.adPlaying')
+                        : currentTrack?.title}
                     </p>
                     <p className="text-xs text-white/65 truncate">
-                      {currentTrack.artistName}
+                      {isAdActive
+                        ? t('player.adSubtitleSpotify')
+                        : currentTrack?.artistName}
                     </p>
                   </div>
                 </div>
@@ -1965,7 +2074,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
               </div>
 
               {/* Background Source Switch (Canvas vs Reactive) */}
-              {!isPodcast && (
+              {!isAdActive && !isPodcast && (
                 <div className="space-y-1.5">
                   <p
                     className="text-[11px] font-semibold uppercase tracking-wider"
@@ -2027,7 +2136,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
               )}
 
               {/* Quick Actions */}
-              {isPodcast ? (
+              {isAdActive ? null : isPodcast ? (
                 <div className="space-y-3">
                   <div className="space-y-1.5">
                     <p
@@ -2120,7 +2229,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     )}
                   </div>
                 </div>
-              ) : (
+              ) : currentTrack ? (
                 <div className="grid grid-cols-2 gap-2">
                   <div className="min-h-[44px] rounded-xl bg-white/[0.06] border border-white/10 flex items-center justify-center px-2">
                     <AddToPlaylistButton
@@ -2172,7 +2281,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     <span className="truncate">{t('cinema.title')}</span>
                   </button>
                 </div>
-              )}
+              ) : null}
 
               {/* Spotify Connect Devices */}
               {!isPodcast && spotifyStatus?.authenticated && (
@@ -2181,27 +2290,33 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     <span className="text-xs font-semibold text-white flex items-center gap-1.5">
                       <MonitorSpeaker className="w-4 h-4 text-emerald-400" />
                       <span>
-                        {activeConnectDevice
+                        {activeConnectDevice && !isSpotifyFree
                           ? t('mobilePlayer.playingOnDevice', {
                               device: activeConnectDevice.name,
                             })
                           : t('player.connectDevices')}
                       </span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void refreshSpotifyDevices()}
-                      disabled={spotifyDevicesLoading}
-                      className="min-h-[34px] px-2.5 rounded-lg bg-white/10 text-[11px] text-zinc-200 flex items-center gap-1"
-                    >
-                      <RefreshCw
-                        className={`w-3 h-3 ${spotifyDevicesLoading ? 'animate-spin' : ''}`}
-                      />
-                      <span>{t('common.refresh')}</span>
-                    </button>
+                    {!isSpotifyFree && (
+                      <button
+                        type="button"
+                        onClick={() => void refreshSpotifyDevices()}
+                        disabled={spotifyDevicesLoading}
+                        className="min-h-[34px] px-2.5 rounded-lg bg-white/10 text-[11px] text-zinc-200 flex items-center gap-1"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${spotifyDevicesLoading ? 'animate-spin' : ''}`}
+                        />
+                        <span>{t('common.refresh')}</span>
+                      </button>
+                    )}
                   </div>
 
-                  {spotifyDevices.length === 0 ? (
+                  {isSpotifyFree ? (
+                    <p className="text-xs text-zinc-300 leading-snug">
+                      {t('player.freeConnectNotice')}
+                    </p>
+                  ) : spotifyDevices.length === 0 ? (
                     <p className="text-xs text-zinc-400">
                       {t('player.noDevicesFound')}
                     </p>
@@ -2214,7 +2329,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                           disabled={dev.isRestricted}
                           onClick={() => {
                             setSelectedConnectDeviceId(dev.id);
-                            if (currentTrack.spotifyUri) {
+                            if (currentTrack?.spotifyUri) {
                               void playOnConnectDevice(currentTrack, dev.id);
                             } else {
                               void transferToConnectDevice(dev.id, true);
@@ -2261,7 +2376,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                 </button>
               </div>
 
-              {currentTrack.externalUrl && (
+              {!isAdActive && currentTrack?.externalUrl && (
                 <a
                   href={currentTrack.externalUrl}
                   target="_blank"

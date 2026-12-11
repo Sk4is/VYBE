@@ -9,7 +9,15 @@ export function getRegisteredProviders(
 ): MusicProviderInfo[] {
   const spConfigured = Boolean(spotifyStatus?.configured);
   const spAuthed = Boolean(spotifyStatus?.authenticated);
-  const spPremium = spotifyStatus?.product === 'premium';
+  const tier =
+    spotifyStatus?.subscriptionTier ??
+    (spotifyStatus?.product === 'premium'
+      ? 'premium'
+      : spotifyStatus?.product === 'free' || spotifyStatus?.product === 'open'
+        ? 'free'
+        : 'unknown');
+  const spPremium = tier === 'premium';
+  const spRestricted = Boolean(spotifyStatus?.apiAccessError);
   const spPlaybackReady = Boolean(spAuthed && spPremium && spotifySdkReady);
   const spStatus: MusicProviderInfo['status'] = spAuthed
     ? 'connected'
@@ -18,7 +26,7 @@ export function getRegisteredProviders(
       : 'pending-configuration';
 
   const spAccountLabel = spotifyStatus?.displayName
-    ? ` as ${spotifyStatus.displayName}${spotifyStatus.product ? ` (${spotifyStatus.product})` : ''}`
+    ? ` as ${spotifyStatus.displayName}${tier !== 'unknown' ? ` (${tier === 'premium' ? 'Premium' : 'Free'})` : spotifyStatus.product ? ` (${spotifyStatus.product})` : ''}`
     : '';
 
   return [
@@ -27,27 +35,29 @@ export function getRegisteredProviders(
       name: 'Spotify',
       status: spStatus,
       capabilities: ['search', 'metadata', 'playback'],
-      authRequirement: 'Spotify OAuth 2.0 PKCE + Web Playback SDK (Premium)',
-      requiresSubscription: true,
-      configReason: spotifyStatus?.reason ?? null,
+      authRequirement: spPremium
+        ? 'Spotify OAuth 2.0 PKCE + Web Playback SDK (Premium)'
+        : 'Spotify OAuth 2.0 PKCE (Free: 30s previews & catalog)',
+      requiresSubscription: spPremium,
+      configReason: spotifyStatus?.apiAccessError?.message || spotifyStatus?.reason || null,
       capabilityDetails: {
-        search: spAuthed,
-        metadata: spAuthed,
-        artwork: spAuthed,
-        artistProfiles: spAuthed,
-        albumDiscovery: spAuthed,
-        playback: spPlaybackReady,
+        search: spAuthed && !spRestricted,
+        metadata: spAuthed && !spRestricted,
+        artwork: spAuthed && !spRestricted,
+        artistProfiles: spAuthed && !spRestricted,
+        albumDiscovery: spAuthed && !spRestricted,
+        playback: spAuthed && (spPlaybackReady || !spPremium),
       },
       description: spAuthed
-        ? spPlaybackReady
-          ? `Connected${spAccountLabel}. Full Spotify catalog discovery, artwork, and Chrome Web Playback SDK active.`
-          : `Connected${spAccountLabel}. Catalog discovery, artwork, and metadata active.${
-              spPremium
-                ? ' Web Playback SDK activates automatically in supported browsers (Google Chrome with DRM enabled).'
-                : ' Full track streaming requires Spotify Premium; 30-second previews play when provided by Spotify.'
-            }`
+        ? spRestricted
+          ? `Connected${spAccountLabel}, but Spotify Developer Mode is restricting catalog/profile API calls (HTTP 403).`
+          : spPlaybackReady
+            ? `Connected${spAccountLabel}. Full Spotify catalog discovery, artwork, and browser Web Playback SDK active.`
+            : spPremium
+              ? `Connected${spAccountLabel}. Catalog discovery, artwork, and metadata active. Web Playback SDK activates automatically in supported browsers (Google Chrome with DRM enabled).`
+              : `Connected${spAccountLabel}. Catalog discovery, playlists, 30-second previews, and uploaded local audio fallbacks are available; full Spotify streaming requires Spotify Premium.`
         : spConfigured
-          ? 'Spotify OAuth PKCE is ready. Connect your Spotify account to explore your library, search the catalog, and play music.'
+          ? 'Spotify OAuth PKCE is ready. Connect your own Spotify account to explore your library, search the catalog, and play music.'
           : spotifyStatus?.missingEnvVars && spotifyStatus.missingEnvVars.length > 0
             ? `Pending server configuration. Missing: ${spotifyStatus.missingEnvVars.join(', ')}.`
             : 'Set SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI on the server to enable Spotify sign-in.',

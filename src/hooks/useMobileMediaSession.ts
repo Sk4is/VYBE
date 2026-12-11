@@ -6,12 +6,13 @@ import {
   isMobileDeviceContext,
   PlaybackSourceMode,
 } from '../services/mediaSessionService';
-import { Track } from '../types/music';
+import { SpotifyAdPlaybackState, Track } from '../types/music';
 
 interface UseMobileMediaSessionOptions {
   enabled: boolean;
   isMobileViewport: boolean;
   currentTrack: Track | null;
+  adState?: SpotifyAdPlaybackState | null;
   isPlaying: boolean;
   duration: number;
   playbackMode: PlaybackSourceMode;
@@ -40,6 +41,7 @@ export function useMobileMediaSession({
   enabled,
   isMobileViewport,
   currentTrack,
+  adState = null,
   isPlaying,
   duration,
   playbackMode,
@@ -59,6 +61,7 @@ export function useMobileMediaSession({
   const refs = useRef({
     active,
     currentTrack,
+    adState,
     isPlaying,
     duration,
     playbackMode,
@@ -73,6 +76,7 @@ export function useMobileMediaSession({
   refs.current = {
     active,
     currentTrack,
+    adState,
     isPlaying,
     duration,
     playbackMode,
@@ -111,7 +115,8 @@ export function useMobileMediaSession({
     }
 
     const track = refs.current.currentTrack;
-    if (!refs.current.active || !track) {
+    const ad = refs.current.adState;
+    if (!refs.current.active || (!track && !ad?.active)) {
       if (lastMetaSignatureRef.current !== '' || force) {
         lastMetaSignatureRef.current = '';
         try {
@@ -119,6 +124,26 @@ export function useMobileMediaSession({
         } catch {
           // Ignore browser MediaSession restriction
         }
+      }
+      return;
+    }
+
+    if (ad?.active) {
+      const adTitle = ad.label || 'Publicidad en reproducción';
+      const adSignature = `ad::${ad.source}::${adTitle}`;
+      if (!force && lastMetaSignatureRef.current === adSignature) {
+        return;
+      }
+      lastMetaSignatureRef.current = adSignature;
+      try {
+        navigator.mediaSession.metadata = new MediaMetadata({
+          title: adTitle,
+          artist: 'Spotify',
+          album: '',
+          artwork: [],
+        });
+      } catch {
+        // Ignore MediaMetadata edge errors
       }
       return;
     }
@@ -137,7 +162,7 @@ export function useMobileMediaSession({
     }
 
     const signature = [
-      track.id,
+      track?.id || '',
       refs.current.playbackMode,
       payload.title,
       payload.artist,
@@ -167,8 +192,14 @@ export function useMobileMediaSession({
       return;
     }
     try {
-      if (!refs.current.active || !refs.current.currentTrack) {
+      if (
+        !refs.current.active ||
+        (!refs.current.currentTrack && !refs.current.adState?.active)
+      ) {
         navigator.mediaSession.playbackState = 'none';
+      } else if (refs.current.adState?.active) {
+        navigator.mediaSession.playbackState =
+          explicitState ?? (refs.current.adState.isPlaying ? 'playing' : 'paused');
       } else {
         navigator.mediaSession.playbackState =
           explicitState ?? (refs.current.isPlaying ? 'playing' : 'paused');
@@ -192,6 +223,33 @@ export function useMobileMediaSession({
     }
 
     const track = refs.current.currentTrack;
+    const ad = refs.current.adState;
+    if (ad?.active) {
+      const adDur = Number.isFinite(ad.durationSec) && ad.durationSec > 0 ? ad.durationSec : 0;
+      if (!refs.current.active || adDur <= 0) {
+        try {
+          navigator.mediaSession.setPositionState();
+        } catch {
+          // Ignore
+        }
+        return;
+      }
+      const adPosState = computeValidPositionState({
+        duration: adDur,
+        currentTime: explicitPositionSec ?? ad.progressSec,
+        playbackRate: 1,
+        isPlaying: explicitIsPlaying ?? ad.isPlaying,
+      });
+      if (adPosState) {
+        try {
+          navigator.mediaSession.setPositionState(adPosState);
+        } catch {
+          // Ignore
+        }
+      }
+      return;
+    }
+
     const { effectiveDuration } = getMediaSessionCapabilities({
       track,
       playbackMode: refs.current.playbackMode,
@@ -271,8 +329,9 @@ export function useMobileMediaSession({
     }
     const ms = navigator.mediaSession;
     const track = refs.current.currentTrack;
+    const ad = refs.current.adState;
 
-    if (!refs.current.active || !track) {
+    if (!refs.current.active || (!track && !ad?.active)) {
       for (const action of ALL_MEDIA_ACTIONS) {
         try {
           ms.setActionHandler(action, null);
@@ -283,11 +342,20 @@ export function useMobileMediaSession({
       return;
     }
 
-    const caps = getMediaSessionCapabilities({
-      track,
-      playbackMode: refs.current.playbackMode,
-      duration: refs.current.duration,
-    });
+    const caps = ad?.active
+      ? {
+          canSeek: false,
+          effectiveDuration: ad.durationSec || 0,
+          supportsPlayPause: Boolean(ad.canPause),
+          supportsPrevNext: false,
+          seekBackwardSec: 10,
+          seekForwardSec: 10,
+        }
+      : getMediaSessionCapabilities({
+          track,
+          playbackMode: refs.current.playbackMode,
+          duration: refs.current.duration,
+        });
 
     const allowBurst = (key: string, minGapMs: number): boolean => {
       const now = Date.now();
@@ -420,7 +488,7 @@ export function useMobileMediaSession({
     }
 
     syncActionHandlersNow();
-    if (!active || !currentTrack) {
+    if (!active || (!currentTrack && !adState?.active)) {
       syncMetadataNow(true);
       syncPlaybackStateNow('none');
       syncPositionStateNow(true);
@@ -437,7 +505,7 @@ export function useMobileMediaSession({
       }
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, currentTrack?.id, playbackMode, canSeekCurrentTrack, mediaSyncTick]);
+  }, [active, currentTrack?.id, adState?.active, adState?.canPause, playbackMode, canSeekCurrentTrack, mediaSyncTick]);
 
   // Keep metadata & action handlers synchronized with the active track & re-assert across delayed
   // checkpoints because Spotify Web Playback SDK and YouTube IFrame attach/reset internal media
@@ -445,7 +513,7 @@ export function useMobileMediaSession({
   useEffect(() => {
     syncMetadataNow(true);
     syncActionHandlersNow();
-    if (!active || !currentTrack) return;
+    if (!active || (!currentTrack && !adState?.active)) return;
 
     const checkpointsMs = [80, 420, 1200, 2400];
     const timers = checkpointsMs.map((delay) =>
@@ -472,6 +540,9 @@ export function useMobileMediaSession({
     currentTrack?.podcastTitle,
     currentTrack?.artwork,
     currentTrack?.officialArtwork,
+    adState?.active,
+    adState?.label,
+    adState?.canPause,
     playbackMode,
     mediaSyncTick,
   ]);
@@ -490,16 +561,20 @@ export function useMobileMediaSession({
     playbackMode,
     mediaSyncTick,
     currentTrack?.id,
+    adState?.active,
+    adState?.isPlaying,
+    adState?.durationSec,
+    adState?.progressSec,
   ]);
 
   // Throttled live position updates from real player timing events
   useEffect(() => {
-    if (!active || !currentTrack) return;
+    if (!active || (!currentTrack && !adState?.active)) return;
     return subscribePlaybackTiming(() => {
       syncPositionStateNow(false);
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, currentTrack?.id, subscribePlaybackTiming]);
+  }, [active, currentTrack?.id, adState?.active, subscribePlaybackTiming]);
 
   // Re-assert metadata, handlers, playback state, and position when returning from background/lock screen
   useEffect(() => {

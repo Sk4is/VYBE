@@ -15,6 +15,7 @@ import {
   SpotifySearchFilter,
   SpotifySearchResponse,
   SpotifyStatusInfo,
+  SpotifySubscriptionTier,
   Track,
 } from '../types/music';
 import {
@@ -45,6 +46,17 @@ const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
   userId: null,
   displayName: null,
   product: null,
+  subscriptionTier: 'unknown',
+  capabilities: {
+    canSearchCatalog: false,
+    canBrowseLibrary: false,
+    canStreamFullTracks: false,
+    canUseWebPlaybackSdk: false,
+    canUseConnectPlayback: false,
+    canPlayTrackPreviews: false,
+  },
+  apiAccessError: null,
+  developerModeLimited: false,
   avatarUrl: null,
   expiresAt: null,
   grantedScopes: [],
@@ -61,6 +73,40 @@ const DEFAULT_SPOTIFY_STATUS: SpotifyStatusInfo = {
     'Missing SPOTIFY_CLIENT_ID and SPOTIFY_REDIRECT_URI environment variables on the server.',
   requiredEnvVars: ['SPOTIFY_CLIENT_ID', 'SPOTIFY_REDIRECT_URI'],
 };
+
+let activeClientCacheScope = 'u:anon:none';
+
+export function setSpotifyClientCacheScope(
+  vybeUserId?: string | null,
+  spotifyUserId?: string | null
+): void {
+  const nextScope = `u:${vybeUserId || 'anon'}:${spotifyUserId || 'none'}`;
+  if (nextScope !== activeClientCacheScope) {
+    inflightRequests.clear();
+  }
+  activeClientCacheScope = nextScope;
+}
+
+function getScopedCacheKey(suffix: string): string {
+  return `sp:${activeClientCacheScope}:${suffix}`;
+}
+
+export function normalizeSpotifyTier(
+  status?: Partial<SpotifyStatusInfo> | null
+): SpotifySubscriptionTier {
+  if (!status?.authenticated) return 'unknown';
+  if (
+    status.subscriptionTier === 'premium' ||
+    status.subscriptionTier === 'free' ||
+    status.subscriptionTier === 'unknown'
+  ) {
+    return status.subscriptionTier;
+  }
+  const prod = String(status.product || '').trim().toLowerCase();
+  if (prod === 'premium') return 'premium';
+  if (prod === 'free' || prod === 'open') return 'free';
+  return 'unknown';
+}
 
 export class SpotifyServiceError extends Error {
   code: string;
@@ -109,22 +155,28 @@ async function parseSpotifyErrorResponse(res: Response): Promise<SpotifyServiceE
   const code = body?.error || (res.status === 401 ? 'SPOTIFY_UNAUTHENTICATED' : 'SPOTIFY_ERROR');
   const message =
     body?.message ||
-    (res.status === 429
-      ? translate(lang, 'playback.errSpotifyRateLimit')
-      : res.status === 403
-        ? translate(lang, 'playback.errSpotifyScope')
-        : res.status === 401
-          ? translate(lang, 'playback.errSpotifyExpired')
-          : translate(lang, 'playback.errSpotifyFailed'));
+    (code === 'SPOTIFY_DEV_MODE_RESTRICTED'
+      ? translate(lang, 'playback.errDevModeRestricted')
+      : code === 'SPOTIFY_PREMIUM_REQUIRED'
+        ? translate(lang, 'playback.errPremiumRequired')
+        : res.status === 429
+          ? translate(lang, 'playback.errSpotifyRateLimit')
+          : res.status === 403
+            ? translate(lang, 'playback.errSpotifyScope')
+            : res.status === 401
+              ? translate(lang, 'playback.errSpotifyExpired')
+              : translate(lang, 'playback.errSpotifyFailed'));
   recordClientError(message);
   return new SpotifyServiceError(message, code, res.status, body?.retryAfterSec);
 }
 
 export async function fetchSpotifyStatusStrict(
-  signal?: AbortSignal
+  signal?: AbortSignal,
+  options?: { forceRefresh?: boolean }
 ): Promise<SpotifyStatusInfo | null> {
   try {
-    const res = await fetch('/api/spotify/status', {
+    const suffix = options?.forceRefresh ? '?refresh=1' : '';
+    const res = await fetch(`/api/spotify/status${suffix}`, {
       signal,
       credentials: 'include',
       cache: 'no-store',
@@ -155,6 +207,7 @@ export async function startSpotifyAuthPopup(options?: {
     const openerOrigin = window.location.origin;
     const urlParams = new URLSearchParams({
       openerOrigin,
+      showDialog: '1',
       ...(isSwitch ? { switchAccount: '1' } : {}),
     });
     const res = await fetch(`/api/spotify/auth/url?${urlParams.toString()}`, {
@@ -478,42 +531,45 @@ export async function fetchSpotifyHome(
   forceRefresh = false,
   signal?: AbortSignal
 ): Promise<SpotifyHomeFeed> {
-  const cacheKey = 'sp:home:v1';
+  const cacheKey = getScopedCacheKey('home:v1');
   if (!forceRefresh) {
     const hit = await getPersistentCache<SpotifyHomeFeed>(cacheKey);
     if (hit) return hit;
   }
 
-  return dedupeInflight(`home:${forceRefresh ? 'fresh' : 'cached'}`, async () => {
-    const res = await fetch(
-      `/api/spotify/home${forceRefresh ? '?refresh=1' : ''}`,
-      {
-        signal,
-        credentials: 'include',
-        cache: 'no-store',
+  return dedupeInflight(
+    `${cacheKey}:${forceRefresh ? 'fresh' : 'cached'}`,
+    async () => {
+      const res = await fetch(
+        `/api/spotify/home${forceRefresh ? '?refresh=1' : ''}`,
+        {
+          signal,
+          credentials: 'include',
+          cache: 'no-store',
+        }
+      );
+      if (!res.ok) {
+        throw await parseSpotifyErrorResponse(res);
       }
-    );
-    if (!res.ok) {
-      throw await parseSpotifyErrorResponse(res);
+      const data = (await res.json()) as SpotifyHomeFeed;
+      await setPersistentCache(cacheKey, 'home', data);
+      return data;
     }
-    const data = (await res.json()) as SpotifyHomeFeed;
-    await setPersistentCache(cacheKey, 'home', data);
-    return data;
-  });
+  );
 }
 
 export async function fetchSpotifyCarouselPool(
   forceRefresh = false,
   signal?: AbortSignal
 ): Promise<SpotifyCarouselPool> {
-  const cacheKey = 'sp:carousel-pool:v1';
+  const cacheKey = getScopedCacheKey('carousel-pool:v1');
   if (!forceRefresh) {
     const hit = await getPersistentCache<SpotifyCarouselPool>(cacheKey);
     if (hit) return hit;
   }
 
   return dedupeInflight(
-    `carousel-pool:${forceRefresh ? 'fresh' : 'cached'}`,
+    `${cacheKey}:${forceRefresh ? 'fresh' : 'cached'}`,
     async () => {
       const res = await fetch(
         `/api/spotify/carousel-pool${forceRefresh ? '?refresh=1' : ''}`,
@@ -537,14 +593,14 @@ export async function fetchSpotifyDiscover(
   forceRefresh = false,
   signal?: AbortSignal
 ): Promise<SpotifyDiscoverData> {
-  const cacheKey = 'sp:discover:v1';
+  const cacheKey = getScopedCacheKey('discover:v1');
   if (!forceRefresh) {
     const hit = await getPersistentCache<SpotifyDiscoverData>(cacheKey);
     if (hit) return hit;
   }
 
   return dedupeInflight(
-    `discover:${forceRefresh ? 'fresh' : 'cached'}`,
+    `${cacheKey}:${forceRefresh ? 'fresh' : 'cached'}`,
     async () => {
       const res = await fetch(
         `/api/spotify/discover${forceRefresh ? '?refresh=1' : ''}`,
@@ -603,7 +659,7 @@ export async function searchSpotifyCatalog(
     };
   }
 
-  const cacheKey = `sp:search:${filter}:${q.toLowerCase()}:${offset}`;
+  const cacheKey = getScopedCacheKey(`search:${filter}:${q.toLowerCase()}:${offset}`);
   const hit = await getPersistentCache<SpotifySearchResponse>(cacheKey);
   if (hit) return hit;
 
@@ -633,7 +689,7 @@ export async function fetchSpotifyArtistProfile(
 ): Promise<SpotifyArtistProfileData> {
   const rawId = (options.id || '').trim();
   const rawName = (options.name || '').trim();
-  const cacheKey = `sp:artist:${rawId || rawName.toLowerCase()}`;
+  const cacheKey = getScopedCacheKey(`artist:${rawId || rawName.toLowerCase()}`);
   const hit = await getPersistentCache<SpotifyArtistProfileData>(cacheKey);
   if (hit) return hit;
 
@@ -692,7 +748,7 @@ export async function searchSpotifyArtistCatalog(
   const cleanQuery = query.trim().slice(0, 100);
   const offset = Math.max(0, Math.floor(options.offset ?? 0));
   const limit = Math.min(50, Math.max(1, Math.floor(options.limit ?? 25)));
-  const cacheKey = `sp:artist:search:${cleanId}:${cleanQuery.toLowerCase()}:${offset}:${limit}`;
+  const cacheKey = getScopedCacheKey(`artist:search:${cleanId}:${cleanQuery.toLowerCase()}:${offset}:${limit}`);
   const hit = await getPersistentCache<SpotifyArtistTrackSearchResponse>(cacheKey);
   if (hit) return hit;
 
@@ -733,7 +789,7 @@ export async function setSpotifyArtistFollowing(
   if (!res.ok) {
     throw await parseSpotifyErrorResponse(res);
   }
-  await deletePersistentCacheByPrefix(`sp:artist:${artistId}`);
+  await deletePersistentCacheByPrefix(getScopedCacheKey(`artist:${artistId}`));
   return await res.json();
 }
 
@@ -741,7 +797,7 @@ export async function fetchSpotifyAlbum(
   albumId: string,
   signal?: AbortSignal
 ): Promise<SpotifyAlbumDetailData> {
-  const cacheKey = `sp:album:${albumId}`;
+  const cacheKey = getScopedCacheKey(`album:${albumId}`);
   const hit = await getPersistentCache<SpotifyAlbumDetailData>(cacheKey);
   if (hit) return hit;
 
@@ -772,8 +828,8 @@ export async function setSpotifyAlbumSaved(
   if (!res.ok) {
     throw await parseSpotifyErrorResponse(res);
   }
-  await deletePersistentCacheByPrefix(`sp:album:${albumId}`);
-  await deletePersistentCacheByPrefix('sp:home:');
+  await deletePersistentCacheByPrefix(getScopedCacheKey(`album:${albumId}`));
+  await deletePersistentCacheByPrefix(getScopedCacheKey('home:'));
   return await res.json();
 }
 
@@ -781,7 +837,7 @@ export async function fetchSpotifyPlaylist(
   playlistId: string,
   signal?: AbortSignal
 ): Promise<SpotifyPlaylistDetailData> {
-  const cacheKey = `sp:playlist:v2:${playlistId}`;
+  const cacheKey = getScopedCacheKey(`playlist:v2:${playlistId}`);
   const hit = await getPersistentCache<SpotifyPlaylistDetailData>(cacheKey);
   if (hit) return hit;
 
@@ -805,7 +861,7 @@ export async function fetchSpotifyTrackById(
 ): Promise<Track | null> {
   const cleanId = trackId.replace(/^sp-trk-/, '').replace(/^spotify:track:/, '').trim();
   if (!cleanId) return null;
-  const cacheKey = `sp:track:v1:${cleanId}`;
+  const cacheKey = getScopedCacheKey(`track:v1:${cleanId}`);
   const hit = await getPersistentCache<Track>(cacheKey);
   if (hit) return hit;
 
@@ -831,14 +887,14 @@ export async function fetchSpotifyTrackById(
 async function invalidateSpotifyPlaylistCaches(playlistId?: string) {
   if (playlistId) {
     const cleanId = playlistId.replace(/^sp-pl-/, '');
-    await deletePersistentCacheByPrefix(`sp:playlist:v2:sp-pl-${cleanId}`);
-    await deletePersistentCacheByPrefix(`sp:playlist:v2:${cleanId}`);
-    await deletePersistentCacheByPrefix(`sp:playlist:sp-pl-${cleanId}`);
-    await deletePersistentCacheByPrefix(`sp:playlist:${cleanId}`);
+    await deletePersistentCacheByPrefix(getScopedCacheKey(`playlist:v2:sp-pl-${cleanId}`));
+    await deletePersistentCacheByPrefix(getScopedCacheKey(`playlist:v2:${cleanId}`));
+    await deletePersistentCacheByPrefix(getScopedCacheKey(`playlist:sp-pl-${cleanId}`));
+    await deletePersistentCacheByPrefix(getScopedCacheKey(`playlist:${cleanId}`));
   } else {
-    await deletePersistentCacheByPrefix('sp:playlist:');
+    await deletePersistentCacheByPrefix(getScopedCacheKey('playlist:'));
   }
-  await deletePersistentCacheByPrefix('sp:home:');
+  await deletePersistentCacheByPrefix(getScopedCacheKey('home:'));
 }
 
 export async function createSpotifyPlaylist(options: {
@@ -1007,13 +1063,27 @@ export async function fetchSpotifyRemoteQueue(
   }
 }
 
-export async function fetchSpotifyPlayerState(signal?: AbortSignal): Promise<{
+export interface SpotifyPlayerStateResponse {
   isPlaying: boolean;
   progressSec: number;
+  durationSec?: number;
   timestamp?: number;
+  currentlyPlayingType?: 'track' | 'episode' | 'ad' | 'unknown';
+  isAdPlaying?: boolean;
+  disallows?: {
+    pausing?: boolean;
+    resuming?: boolean;
+    seeking?: boolean;
+    skippingNext?: boolean;
+    skippingPrev?: boolean;
+  };
   device?: SpotifyConnectDevice | null;
   track: Track | null;
-} | null> {
+}
+
+export async function fetchSpotifyPlayerState(
+  signal?: AbortSignal
+): Promise<SpotifyPlayerStateResponse | null> {
   try {
     const res = await fetch('/api/spotify/player/state', {
       signal,
@@ -1021,13 +1091,7 @@ export async function fetchSpotifyPlayerState(signal?: AbortSignal): Promise<{
       cache: 'no-store',
     });
     if (!res.ok) return null;
-    return (await res.json()) as {
-      isPlaying: boolean;
-      progressSec: number;
-      timestamp?: number;
-      device?: SpotifyConnectDevice | null;
-      track: Track | null;
-    };
+    return (await res.json()) as SpotifyPlayerStateResponse;
   } catch {
     return null;
   }

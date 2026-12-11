@@ -27,11 +27,22 @@ export interface SpotifySdkTrackSnapshot {
   durationSec: number;
 }
 
+export interface SpotifySdkDisallows {
+  pausing?: boolean;
+  resuming?: boolean;
+  seeking?: boolean;
+  skippingNext?: boolean;
+  skippingPrev?: boolean;
+}
+
 export interface SpotifyWebPlayerState {
   isPlaying: boolean;
   positionSec: number;
   durationSec: number;
   uri?: string;
+  currentlyPlayingType?: 'track' | 'episode' | 'ad' | 'unknown';
+  isAdPlaying?: boolean;
+  disallows?: SpotifySdkDisallows;
   track?: SpotifySdkTrackSnapshot;
   previousTrackUris?: string[];
   nextTrackUris?: string[];
@@ -40,6 +51,8 @@ export interface SpotifyWebPlayerState {
 interface SpotifySdkRawTrack {
   id?: string;
   uri?: string;
+  type?: string;
+  media_type?: string;
   name?: string;
   duration_ms?: number;
   artists?: Array<{ uri?: string; name?: string }>;
@@ -62,6 +75,13 @@ interface SpotifySdkPlayerInstance {
     paused: boolean;
     position: number;
     duration: number;
+    disallows?: {
+      pausing?: boolean;
+      resuming?: boolean;
+      seeking?: boolean;
+      skipping_next?: boolean;
+      skipping_prev?: boolean;
+    };
     track_window?: {
       current_track?: SpotifySdkRawTrack;
       previous_tracks?: SpotifySdkRawTrack[];
@@ -208,11 +228,18 @@ function extractSpotifyIdFromUri(uri?: string): string {
   return parts.length >= 3 ? parts[parts.length - 1] || '' : '';
 }
 
+function isSdkAdTrack(raw?: SpotifySdkRawTrack): boolean {
+  if (!raw) return false;
+  const typeVal = (raw.type || raw.media_type || '').toLowerCase();
+  const uriVal = (raw.uri || '').toLowerCase();
+  return typeVal === 'ad' || uriVal.startsWith('spotify:ad:');
+}
+
 function mapSdkTrackSnapshot(
   raw?: SpotifySdkRawTrack,
   fallbackDurationMs?: number
 ): SpotifySdkTrackSnapshot | undefined {
-  if (!raw?.uri) return undefined;
+  if (!raw?.uri || isSdkAdTrack(raw)) return undefined;
   const spotifyTrackId = raw.id || extractSpotifyIdFromUri(raw.uri);
   if (!spotifyTrackId) return undefined;
 
@@ -553,6 +580,13 @@ export class SpotifyWebPlaybackController {
             paused?: boolean;
             position?: number;
             duration?: number;
+            disallows?: {
+              pausing?: boolean;
+              resuming?: boolean;
+              seeking?: boolean;
+              skipping_next?: boolean;
+              skipping_prev?: boolean;
+            };
             track_window?: {
               current_track?: SpotifySdkRawTrack;
               previous_tracks?: SpotifySdkRawTrack[];
@@ -563,15 +597,22 @@ export class SpotifyWebPlaybackController {
           const isPlaying = !st.paused;
           const positionSec = (st.position || 0) / 1000;
           const durationSec = (st.duration || 0) / 1000;
-          const uri = st.track_window?.current_track?.uri;
+          const currentRaw = st.track_window?.current_track;
+          const uri = currentRaw?.uri;
+          const isAdPlaying = isSdkAdTrack(currentRaw);
+          const rawType = (currentRaw?.type || currentRaw?.media_type || '').toLowerCase();
+          const currentlyPlayingType = isAdPlaying
+            ? 'ad'
+            : rawType === 'episode'
+              ? 'episode'
+              : currentRaw
+                ? 'track'
+                : 'unknown';
           this.lastPollWasPlaying = isPlaying;
           this.lastEmittedPaused = Boolean(st.paused);
           this.lastEmittedPosSec = positionSec;
           this.lastEmittedUri = uri;
-          const track = mapSdkTrackSnapshot(
-            st.track_window?.current_track,
-            st.duration
-          );
+          const track = mapSdkTrackSnapshot(currentRaw, st.duration);
           const previousTrackUris = (st.track_window?.previous_tracks || [])
             .map((t) => t?.uri)
             .filter((u): u is string => Boolean(u));
@@ -583,6 +624,17 @@ export class SpotifyWebPlaybackController {
             positionSec,
             durationSec,
             uri,
+            currentlyPlayingType,
+            isAdPlaying,
+            disallows: st.disallows
+              ? {
+                  pausing: Boolean(st.disallows.pausing),
+                  resuming: Boolean(st.disallows.resuming),
+                  seeking: Boolean(st.disallows.seeking),
+                  skippingNext: Boolean(st.disallows.skipping_next),
+                  skippingPrev: Boolean(st.disallows.skipping_prev),
+                }
+              : undefined,
             track,
             previousTrackUris,
             nextTrackUris,
@@ -653,10 +705,17 @@ export class SpotifyWebPlaybackController {
       this.lastEmittedPosSec = positionSec;
       this.lastEmittedUri = uri;
 
-      const track = mapSdkTrackSnapshot(
-        st.track_window?.current_track,
-        st.duration
-      );
+      const currentRaw = st.track_window?.current_track;
+      const track = mapSdkTrackSnapshot(currentRaw, st.duration);
+      const isAdPlaying = isSdkAdTrack(currentRaw);
+      const rawType = (currentRaw?.type || currentRaw?.media_type || '').toLowerCase();
+      const currentlyPlayingType = isAdPlaying
+        ? 'ad'
+        : rawType === 'episode'
+          ? 'episode'
+          : currentRaw
+            ? 'track'
+            : 'unknown';
       const previousTrackUris = (st.track_window?.previous_tracks || [])
         .map((t) => t?.uri)
         .filter((u): u is string => Boolean(u));
@@ -669,6 +728,17 @@ export class SpotifyWebPlaybackController {
         positionSec,
         durationSec,
         uri,
+        currentlyPlayingType,
+        isAdPlaying,
+        disallows: st.disallows
+          ? {
+              pausing: Boolean(st.disallows.pausing),
+              resuming: Boolean(st.disallows.resuming),
+              seeking: Boolean(st.disallows.seeking),
+              skippingNext: Boolean(st.disallows.skipping_next),
+              skippingPrev: Boolean(st.disallows.skipping_prev),
+            }
+          : undefined,
         track,
         previousTrackUris,
         nextTrackUris,

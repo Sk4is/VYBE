@@ -4,10 +4,12 @@ import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { formatTime } from '../services/musicProvider';
 import { ArtworkImage } from './ArtworkImage';
+import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 export function NowPlayingCard() {
   const {
     currentTrack,
+    adState,
     isPlaying,
     togglePlay,
     isFavoriteTrack,
@@ -41,7 +43,10 @@ export function NowPlayingCard() {
     };
   }, [isPlaying, currentTrack?.id, getPlaybackTimingSnapshot, subscribePlaybackTiming]);
 
-  if (!currentTrack) {
+  const isAdActive = adState.active;
+  const adPauseBlocked = isAdActive && isPlaying && !adState.canPause;
+
+  if (!currentTrack && !isAdActive) {
     return (
       <section
         aria-label={t('nowPlaying.title')}
@@ -63,14 +68,18 @@ export function NowPlayingCard() {
     );
   }
 
-  const liked = isFavoriteTrack(currentTrack.id);
-  const effectiveDuration = Math.max(0, duration || currentTrack.duration || 0);
+  const liked = !isAdActive && currentTrack ? isFavoriteTrack(currentTrack.id) : false;
+  const effectiveDuration = isAdActive
+    ? Math.max(1, adState.durationSec || 30)
+    : Math.max(0, duration || currentTrack?.duration || 0);
+  const effectiveLiveTime = isAdActive ? adState.progressSec : liveTime;
   const progressPct =
     effectiveDuration > 0
-      ? Math.min(100, Math.max(0, (liveTime / effectiveDuration) * 100))
+      ? Math.min(100, Math.max(0, (effectiveLiveTime / effectiveDuration) * 100))
       : 0;
 
   const openArtist = () => {
+    if (isAdActive || !currentTrack) return;
     navigateTo('artist', {
       artistId: currentTrack.artistId || undefined,
       artistName: currentTrack.artistName,
@@ -78,6 +87,7 @@ export function NowPlayingCard() {
   };
 
   const openAlbum = () => {
+    if (isAdActive || !currentTrack) return;
     if (currentTrack.albumId && currentTrack.albumId.startsWith('sp-alb-')) {
       navigateTo('album', { albumId: currentTrack.albumId });
     } else {
@@ -94,87 +104,113 @@ export function NowPlayingCard() {
         <button
           type="button"
           onClick={togglePlay}
-          aria-label={isPlaying ? t('common.pause') : t('common.play')}
-          className="relative w-12 h-12 @[260px]:w-14 @[260px]:h-14 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 group shadow-lg"
+          disabled={adPauseBlocked}
+          aria-label={
+            adPauseBlocked
+              ? t('player.adControlsDisabled')
+              : isPlaying
+                ? t('common.pause')
+                : t('common.play')
+          }
+          className="relative w-12 h-12 @[260px]:w-14 @[260px]:h-14 rounded-2xl overflow-hidden shrink-0 ring-1 ring-white/20 group shadow-lg disabled:cursor-not-allowed"
         >
-          <ArtworkImage
-            src={currentTrack.artwork}
-            alt={currentTrack.title}
-            className="w-full h-full object-cover"
-          />
-          <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-            {isPlaying ? (
-              <Pause className="w-4 h-4 text-white fill-white" />
-            ) : (
-              <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-            )}
-          </div>
+          {isAdActive ? (
+            <SpotifyAdArtwork variant="card" className="w-full h-full" />
+          ) : (
+            <ArtworkImage
+              src={currentTrack!.artwork}
+              alt={currentTrack!.title}
+              className="w-full h-full object-cover"
+            />
+          )}
+          {!adPauseBlocked && (
+            <div className="absolute inset-0 bg-black/45 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+              {isPlaying ? (
+                <Pause className="w-4 h-4 text-white fill-white" />
+              ) : (
+                <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+              )}
+            </div>
+          )}
         </button>
 
         <div className="min-w-0 flex-1">
           <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-400">
             {t('nowPlaying.title')}
           </p>
-          <button
-            type="button"
-            onClick={openAlbum}
-            className="font-display text-sm font-semibold text-white truncate mt-0.5 hover:underline underline-offset-2 max-w-full text-left block"
-          >
-            {currentTrack.title}
-          </button>
-          <div className="flex items-center gap-1 min-w-0 text-xs text-zinc-300/85">
-            <button
-              type="button"
-              onClick={openArtist}
-              className="hover:text-white hover:underline underline-offset-2 truncate max-w-full text-left"
-            >
-              {currentTrack.artistName}
-            </button>
-            {currentTrack.albumTitle && (
-              <>
-                <span className="text-zinc-500 shrink-0">·</span>
+          {isAdActive ? (
+            <>
+              <p className="font-display text-sm font-semibold text-white truncate mt-0.5">
+                {adState.label || t('player.adPlaying')}
+              </p>
+              <p className="text-xs text-zinc-300/85 truncate">Spotify</p>
+            </>
+          ) : (
+            <>
+              <button
+                type="button"
+                onClick={openAlbum}
+                className="font-display text-sm font-semibold text-white truncate mt-0.5 hover:underline underline-offset-2 max-w-full text-left block"
+              >
+                {currentTrack!.title}
+              </button>
+              <div className="flex items-center gap-1 min-w-0 text-xs text-zinc-300/85">
                 <button
                   type="button"
-                  onClick={openAlbum}
-                  className="text-zinc-400 hover:text-zinc-200 truncate text-left min-w-0"
+                  onClick={openArtist}
+                  className="hover:text-white hover:underline underline-offset-2 truncate max-w-full text-left"
                 >
-                  {currentTrack.albumTitle}
+                  {currentTrack!.artistName}
                 </button>
-              </>
-            )}
-          </div>
+                {currentTrack!.albumTitle && (
+                  <>
+                    <span className="text-zinc-500 shrink-0">·</span>
+                    <button
+                      type="button"
+                      onClick={openAlbum}
+                      className="text-zinc-400 hover:text-zinc-200 truncate text-left min-w-0"
+                    >
+                      {currentTrack!.albumTitle}
+                    </button>
+                  </>
+                )}
+              </div>
+            </>
+          )}
         </div>
 
-        <div className="flex items-center gap-1 shrink-0">
-          <button
-            type="button"
-            onClick={() => openShareTrack(currentTrack)}
-            aria-label={t('songMenu.shareTrack')}
-            title={t('songMenu.shareTrack')}
-            className="p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
-          >
-            <Share2 className="w-4 h-4" />
-          </button>
-          <button
-            type="button"
-            onClick={() => toggleFavoriteTrack(currentTrack.id, currentTrack)}
-            aria-label={liked ? t('common.removeFavorite') : t('common.favorite')}
-            className={`p-2 rounded-xl transition-colors shrink-0 ${
-              liked
-                ? 'text-rose-400 bg-white/10'
-                : 'text-zinc-300 hover:text-white hover:bg-white/10'
-            }`}
-          >
-            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
-          </button>
-        </div>
+        {!isAdActive && currentTrack && (
+          <div className="flex items-center gap-1 shrink-0">
+            <button
+              type="button"
+              onClick={() => openShareTrack(currentTrack)}
+              aria-label={t('songMenu.shareTrack')}
+              title={t('songMenu.shareTrack')}
+              className="p-2 rounded-xl text-zinc-300 hover:text-white hover:bg-white/10 transition-colors shrink-0"
+            >
+              <Share2 className="w-4 h-4" />
+            </button>
+            <button
+              type="button"
+              onClick={() => toggleFavoriteTrack(currentTrack.id, currentTrack)}
+              aria-label={liked ? t('common.removeFavorite') : t('common.favorite')}
+              className={`p-2 rounded-xl transition-colors shrink-0 ${
+                liked
+                  ? 'text-rose-400 bg-white/10'
+                  : 'text-zinc-300 hover:text-white hover:bg-white/10'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+            </button>
+          </div>
+        )}
       </div>
 
       {/* Live Hairline Progress & Footer Metadata */}
       <div className="space-y-1.5 shrink-0">
         {effectiveDuration > 0 && (
           <div className="flex items-center gap-2 text-[10px] font-mono-tabular text-zinc-400">
-            <span className="shrink-0">{formatTime(liveTime)}</span>
+            <span className="shrink-0">{formatTime(effectiveLiveTime)}</span>
             <div className="flex-1 h-1 rounded-full bg-white/10 overflow-hidden">
               <div
                 className="h-full rounded-full transition-[width] duration-300"
@@ -190,12 +226,14 @@ export function NowPlayingCard() {
 
         <div className="flex items-center justify-between gap-2 text-[11px] text-zinc-400 pt-1 border-t border-white/10">
           <span className="truncate">
-            {currentTrack.sourceType === 'local'
-              ? t('nowPlaying.sourceLocal')
-              : currentTrack.sourceLabel || t('nowPlaying.sourceSpotify')}
+            {isAdActive
+              ? t('player.adSubtitleSpotify')
+              : currentTrack?.sourceType === 'local'
+                ? t('nowPlaying.sourceLocal')
+                : currentTrack?.sourceLabel || t('nowPlaying.sourceSpotify')}
           </span>
 
-          {lyricsState.synced && (
+          {!isAdActive && lyricsState.synced && (
             <div className="flex items-center gap-1 shrink-0">
               <span className="text-[10px] text-zinc-400">
                 {t('lyrics.offsetLabel')}

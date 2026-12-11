@@ -16,6 +16,7 @@ import {
   Lock,
   LogOut,
   Mail,
+  Minus,
   Music2,
   Palette,
   RefreshCw,
@@ -72,6 +73,8 @@ export function AccountModal() {
     deleteAccount,
     logout,
     spotifyStatus,
+    isSpotifyPremium,
+    isSpotifyFree,
     refreshSpotifyStatus,
     switchSpotifyAccount,
     settings,
@@ -483,10 +486,15 @@ export function AccountModal() {
   ];
 
   const activeAvatarColor = avatarColor || user.avatarColor || '#334155';
+  const spotifyTierDisplay = spotifyStatus?.authenticated
+    ? isSpotifyPremium
+      ? 'Premium'
+      : isSpotifyFree
+        ? 'Free'
+        : spotifyStatus.product || t('settings.freeTier')
+    : t('account.menuSpotifyDisconnected');
   const spotifyPlanLabel = spotifyStatus?.authenticated
-    ? spotifyStatus.product === 'premium'
-      ? 'Spotify Premium'
-      : spotifyStatus.product || t('settings.freeTier')
+    ? `Spotify ${spotifyTierDisplay}`
     : t('account.menuSpotifyDisconnected');
 
   const inputClass =
@@ -1190,9 +1198,7 @@ export function AccountModal() {
                               <>
                                 <p className="text-xs text-emerald-300/90 tabular-nums">
                                   {t('account.menuSpotifyConnected')} · {t('account.spotifyPlanLabel')}:{' '}
-                                  {spotifyStatus.product === 'premium'
-                                    ? 'Premium'
-                                    : spotifyStatus.product || t('settings.freeTier')}
+                                  {spotifyTierDisplay}
                                 </p>
                                 {spotifyStatus.userId && (
                                   <p className="text-[11px] font-mono text-zinc-400 truncate">
@@ -1201,13 +1207,94 @@ export function AccountModal() {
                                 )}
                               </>
                             )}
-                            <p className="text-xs text-zinc-400 leading-relaxed pt-1">
+                            <p className="text-xs text-zinc-300/90 leading-relaxed pt-1">
                               {spotifyStatus?.authenticated
-                                ? t('account.spotifyPersistentNote')
+                                ? isSpotifyPremium
+                                  ? t('account.spotifyTierPremiumSummary')
+                                  : t('account.spotifyTierFreeSummary')
                                 : t('account.spotifyPremiumNote')}
                             </p>
+                            {spotifyStatus?.authenticated && (
+                              <p className="text-[11px] text-zinc-400 leading-relaxed">
+                                {t('account.spotifyPersistentNote')}
+                              </p>
+                            )}
                           </div>
                         </div>
+
+                        {spotifyStatus?.authenticated && (
+                          <div className="grid grid-cols-1 sm:grid-cols-2 gap-2 pt-3 border-t border-white/10">
+                            {(
+                              [
+                                {
+                                  label: t('account.spotifyCapSearch'),
+                                  enabled: Boolean(
+                                    (spotifyStatus.capabilities?.canSearchCatalog ?? true) &&
+                                      !spotifyStatus.apiAccessError
+                                  ),
+                                },
+                                {
+                                  label: t('account.spotifyCapLibrary'),
+                                  enabled: Boolean(
+                                    (spotifyStatus.capabilities?.canBrowseLibrary ?? true) &&
+                                      !spotifyStatus.apiAccessError
+                                  ),
+                                },
+                                {
+                                  label: t('account.spotifyCapPreviews'),
+                                  enabled: Boolean(
+                                    (spotifyStatus.capabilities?.canPlayTrackPreviews ?? true) &&
+                                      !spotifyStatus.apiAccessError
+                                  ),
+                                },
+                                {
+                                  label: t('account.spotifyCapFullPlayback'),
+                                  enabled: Boolean(
+                                    isSpotifyPremium && !spotifyStatus.apiAccessError
+                                  ),
+                                },
+                              ] as const
+                            ).map((cap) => (
+                              <div
+                                key={cap.label}
+                                className="flex items-center gap-2 text-xs py-1"
+                              >
+                                {cap.enabled ? (
+                                  <Check className="w-3.5 h-3.5 text-emerald-400 shrink-0" />
+                                ) : (
+                                  <Minus className="w-3.5 h-3.5 text-zinc-500 shrink-0" />
+                                )}
+                                <span
+                                  className={
+                                    cap.enabled ? 'text-zinc-100' : 'text-zinc-500'
+                                  }
+                                >
+                                  {cap.label}
+                                </span>
+                              </div>
+                            ))}
+                          </div>
+                        )}
+
+                        {(spotifyStatus?.developerModeLimited ||
+                          Boolean(spotifyStatus?.apiAccessError)) && (
+                            <div
+                              role="alert"
+                              data-testid="spotify-dev-mode-alert"
+                              className="rounded-2xl bg-amber-500/10 border border-amber-400/25 p-3.5 flex items-start gap-2.5"
+                            >
+                              <AlertTriangle className="w-4 h-4 text-amber-300 shrink-0 mt-0.5" />
+                              <div className="space-y-1 min-w-0">
+                                <p className="text-xs font-semibold text-amber-200">
+                                  {t('account.spotifyDevModeTitle')}
+                                </p>
+                                <p className="text-xs text-amber-100/85 leading-relaxed">
+                                  {spotifyStatus?.apiAccessError?.message ||
+                                    t('account.spotifyDevModeDesc')}
+                                </p>
+                              </div>
+                            </div>
+                          )}
 
                         <div className="pt-4 border-t border-white/10 flex flex-wrap items-center gap-2.5">
                           {spotifyStatus?.authenticated ? (

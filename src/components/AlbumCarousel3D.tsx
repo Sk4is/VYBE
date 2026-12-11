@@ -15,6 +15,7 @@ import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { startSpotifyAuthPopup } from '../services/spotifyProvider';
 import { ArtworkImage } from './ArtworkImage';
+import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 function getCircularOffset(index: number, active: number, total: number): number {
   let diff = index - active;
@@ -49,6 +50,7 @@ export function AlbumCarousel3D({
     togglePlay,
     playTrack,
     currentTrack,
+    adState,
     isPlaying,
     isFavoriteTrack,
     toggleFavoriteTrack,
@@ -57,6 +59,7 @@ export function AlbumCarousel3D({
     isUiHidden,
   } = useVybe();
   const { t } = useTranslation();
+  const isAdActive = adState.active;
 
   const total = carouselEntries.length;
   const safeIndex = total > 0 ? carouselIndex % total : 0;
@@ -298,9 +301,16 @@ export function AlbumCarousel3D({
   }
 
   const selected = carouselEntries[safeIndex] ?? carouselEntries[0];
+  const isSelectedShowingAd = isAdActive && selected.isCurrentRelease;
 
   const handleActivateCenter = () => {
     notifyCarouselInteraction();
+    if (isSelectedShowingAd) {
+      if (!isPlaying || adState.canPause) {
+        togglePlay();
+      }
+      return;
+    }
     if (selected.kind === 'spotify-song' && selected.track) {
       if (currentTrack?.id === selected.track.id) {
         togglePlay();
@@ -492,13 +502,20 @@ export function AlbumCarousel3D({
                     : '0 16px 34px -10px rgba(0, 0, 0, 0.72)',
                 }}
               >
-                <ArtworkImage
-                  src={entry.artwork}
-                  alt={`${entry.title} — ${entry.subtitle}`}
-                  fallbackLabel={entry.title}
-                  eager={absOffset <= 2}
-                  className="w-full h-full object-cover object-center"
-                />
+                {isAdActive && entry.isCurrentRelease ? (
+                  <SpotifyAdArtwork
+                    variant="card"
+                    className="w-full h-full"
+                  />
+                ) : (
+                  <ArtworkImage
+                    src={entry.artwork}
+                    alt={`${entry.title} — ${entry.subtitle}`}
+                    fallbackLabel={entry.title}
+                    eager={absOffset <= 2}
+                    className="w-full h-full object-cover object-center"
+                  />
+                )}
 
                 {/* Soft top-glass edge sheen clipped strictly to cover */}
                 <div
@@ -515,11 +532,15 @@ export function AlbumCarousel3D({
                     style={{
                       boxShadow: '0 0 12px rgb(var(--vybe-accent))',
                     }}
-                    title={t('carousel.currentPlayingRelease')}
+                    title={
+                      isAdActive
+                        ? adState.label || t('player.adPlaying')
+                        : t('carousel.currentPlayingRelease')
+                    }
                   />
                 )}
 
-                {!isUiHidden && (
+                {!isUiHidden && !(isAdActive && entry.isCurrentRelease) && (
                   <div className="absolute inset-0 rounded-2xl bg-gradient-to-tr from-black/25 via-transparent to-white/10 opacity-0 group-hover:opacity-100 transition-opacity duration-300 flex items-center justify-center">
                     {isCenter && entry.kind === 'spotify-album' && (
                       <div className="px-3 py-1 rounded-full bg-black/65 backdrop-blur-md text-[11px] font-medium text-white border border-white/20 flex items-center gap-1.5">
@@ -597,7 +618,9 @@ export function AlbumCarousel3D({
             onClick={handleActivateCenter}
             className="text-xs sm:text-[13px] font-semibold tracking-wide text-white/95 hover:text-white transition-colors line-clamp-2 max-w-[min(82vw,24rem)] leading-[1.2] drop-shadow-[0_2px_8px_rgba(0,0,0,0.78)]"
           >
-            {selected.title}
+            {isSelectedShowingAd
+              ? adState.label || t('player.adPlaying')
+              : selected.title}
           </button>
         </div>
 
@@ -609,7 +632,9 @@ export function AlbumCarousel3D({
               : 'h-[18px] leading-[18px]'
           }`}
         >
-          {selected.subtitle || '\u00A0'}
+          {isSelectedShowingAd
+            ? t('player.adSubtitleSpotify')
+            : selected.subtitle || '\u00A0'}
         </p>
 
         <div
@@ -652,7 +677,7 @@ export function AlbumCarousel3D({
             </div>
           )}
 
-          {selected.kind === 'spotify-song' && selected.track && (
+          {!isSelectedShowingAd && selected.kind === 'spotify-song' && selected.track && (
             <div className="flex items-center gap-0.5 shrink-0 pl-1 border-l border-white/15">
               <button
                 type="button"

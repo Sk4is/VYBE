@@ -76,6 +76,7 @@ import {
 } from '../utils/playbackBarLayout';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
+import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 import {
   useMenuCoordination,
   usePortalDismissal,
@@ -288,6 +289,7 @@ export function PlaybackProgressBar({
 }) {
   const {
     currentTrack,
+    adState,
     duration,
     seek,
     activePlaybackBarConfig,
@@ -298,11 +300,19 @@ export function PlaybackProgressBar({
 
   const cfg = configOverride ?? activePlaybackBarConfig;
   const rgb = resolveBarRgb(cfg, activePalette);
+  const isAdActive = !previewMode && adState.active;
 
-  const safeDuration =
-    currentTrack && duration > 0 ? duration : previewMode ? 214 : 0;
-  const safeTime = currentTrack ? currentTime : previewMode ? 82 : 0;
-  const isPodcast = currentTrack?.sourceType === 'podcast';
+  const safeDuration = isAdActive
+    ? adState.durationSec > 0
+      ? adState.durationSec
+      : 30
+    : currentTrack && duration > 0
+      ? duration
+      : previewMode
+        ? 214
+        : 0;
+  const safeTime = isAdActive || currentTrack ? currentTime : previewMode ? 82 : 0;
+  const isPodcast = !isAdActive && currentTrack?.sourceType === 'podcast';
   const remainingSec = Math.max(0, safeDuration - safeTime);
   const rightTimeLabel =
     isPodcast && safeDuration > 0
@@ -396,9 +406,11 @@ export function PlaybackProgressBar({
           max={safeDuration || 1}
           step={0.1}
           value={safeTime}
-          disabled={!currentTrack || safeDuration <= 0}
-          onChange={(e) => seek(Number(e.target.value))}
-          aria-label={t('player.seek')}
+          disabled={isAdActive || !currentTrack || safeDuration <= 0}
+          onChange={(e) => {
+            if (!isAdActive) seek(Number(e.target.value));
+          }}
+          aria-label={isAdActive ? t('player.adControlsDisabled') : t('player.seek')}
           className="vybe-slider absolute inset-0 w-full h-full opacity-0 group-hover:opacity-100 focus:opacity-100 disabled:cursor-default"
         />
       </div>
@@ -449,6 +461,8 @@ function MobileMiniProgressBar({
 function MobileExpandableMiniPlayer() {
   const {
     currentTrack,
+    adState,
+    devicePlaybackState,
     duration,
     queue,
     isPlaying,
@@ -466,16 +480,28 @@ function MobileExpandableMiniPlayer() {
     swiped: boolean;
   } | null>(null);
 
-  const canPlayOrExpand = Boolean(currentTrack) || queue.length > 0;
-  const displayTitle = currentTrack?.title || t('player.readyToPlay');
-  const artistDisplay = currentTrack
-    ? currentTrack.featuredArtists &&
-      currentTrack.featuredArtists.length > 0 &&
-      !currentTrack.artistName.toLowerCase().includes('ft.') &&
-      !currentTrack.artistName.toLowerCase().includes('feat.')
-      ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
-      : currentTrack.artistName
-    : t('player.selectTrackHint');
+  const isAdActive = adState.active;
+  const adPauseBlocked = isAdActive && isPlaying && !adState.canPause;
+  const canPlayOrExpand = isAdActive || Boolean(currentTrack) || queue.length > 0;
+  const displayTitle = isAdActive
+    ? adState.label || t('player.adPlaying')
+    : currentTrack?.title || t('player.readyToPlay');
+  const baseArtistDisplay = isAdActive
+    ? t('player.adSubtitleSpotify')
+    : currentTrack
+      ? currentTrack.featuredArtists &&
+        currentTrack.featuredArtists.length > 0 &&
+        !currentTrack.artistName.toLowerCase().includes('ft.') &&
+        !currentTrack.artistName.toLowerCase().includes('feat.')
+        ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
+        : currentTrack.artistName
+      : t('player.selectTrackHint');
+  const artistDisplay =
+    !isAdActive &&
+    currentTrack &&
+    devicePlaybackState.audioOutputMode === 'spotify-preview'
+      ? `${baseArtistDisplay} · ${t('player.previewOnly30s')}`
+      : baseArtistDisplay;
 
   const handleExpandAction = () => {
     if (canPlayOrExpand) {
@@ -491,7 +517,7 @@ function MobileExpandableMiniPlayer() {
       role="button"
       tabIndex={0}
       aria-label={
-        currentTrack
+        isAdActive || currentTrack
           ? `${t('mobilePlayer.expandAria')}: ${displayTitle}`
           : t('player.searchSpotifyCta')
       }
@@ -577,7 +603,9 @@ function MobileExpandableMiniPlayer() {
           className="w-10 h-10 rounded-xl overflow-hidden shrink-0 ring-1 bg-white/[0.08] flex items-center justify-center shadow-md"
           style={{ borderColor: 'var(--music-border)' }}
         >
-          {currentTrack?.artwork ? (
+          {isAdActive ? (
+            <SpotifyAdArtwork variant="thumb" className="w-full h-full" />
+          ) : currentTrack?.artwork ? (
             <ArtworkImage
               src={currentTrack.artwork}
               alt={`${currentTrack.albumTitle} artwork`}
@@ -614,9 +642,9 @@ function MobileExpandableMiniPlayer() {
           data-testid="mobile-mini-play-btn"
           onClick={(e) => {
             e.stopPropagation();
-            togglePlay();
+            if (!adPauseBlocked) togglePlay();
           }}
-          disabled={!canPlayOrExpand}
+          disabled={!canPlayOrExpand || adPauseBlocked}
           aria-label={isPlaying ? t('common.pause') : t('common.play')}
           style={{
             backgroundColor: 'var(--music-accent)',
@@ -651,8 +679,8 @@ function MobileExpandableMiniPlayer() {
       </div>
 
       <MobileMiniProgressBar
-        hasTrack={Boolean(currentTrack)}
-        duration={duration}
+        hasTrack={Boolean(currentTrack || isAdActive)}
+        duration={isAdActive ? (adState.durationSec > 0 ? adState.durationSec : 30) : duration}
       />
     </div>
   );
@@ -669,6 +697,9 @@ export function PlaybackControlsCapsule({
 }) {
   const {
     currentTrack,
+    adState,
+    isSpotifyFree,
+    devicePlaybackState,
     duration,
     queue,
     isPlaying,
@@ -724,6 +755,8 @@ export function PlaybackControlsCapsule({
     availablePodcastVideoSources,
   } = useVybe();
   const { t, language } = useTranslation();
+  const isAdActive = !previewMode && adState.active;
+  const adPauseBlocked = isAdActive && isPlaying && !adState.canPause;
 
   const [connectOpen, setConnectOpen] = useState(false);
   const [mobileMoreOpen, setMobileMoreOpen] = useState(false);
@@ -775,7 +808,7 @@ export function PlaybackControlsCapsule({
     language,
     spacing: cfg.spacing,
     density: cfg.density,
-    hasCurrentTrack: Boolean(currentTrack || previewMode),
+    hasCurrentTrack: Boolean(isAdActive || currentTrack || previewMode),
     spotifyAuthenticated: Boolean(spotifyStatus?.authenticated),
     previewMode,
     hasActiveConnectDeviceBadge: hasActiveDeviceBadge,
@@ -887,12 +920,12 @@ export function PlaybackControlsCapsule({
   const rgb = resolveBarRgb(cfg, activePalette);
   const currentCanvasBg = settings.canvasBackgroundMode ?? 'spotify-canvas';
 
-  const isPodcast = currentTrack?.sourceType === 'podcast';
-  const liked = currentTrack ? isFavoriteTrack(currentTrack.id) : false;
+  const isPodcast = !isAdActive && currentTrack?.sourceType === 'podcast';
+  const liked = !isAdActive && currentTrack ? isFavoriteTrack(currentTrack.id) : false;
   const episodeSaved =
     isPodcast && currentTrack ? isEpisodeSaved(currentTrack.id) : false;
   const activeVol = isMuted ? 0 : settings.volume;
-  const canPlayOrControl = Boolean(currentTrack) || queue.length > 0;
+  const canPlayOrControl = isAdActive || Boolean(currentTrack) || queue.length > 0;
 
   const cyclePodcastSpeed = () => {
     const idx = PODCAST_SPEEDS.findIndex(
@@ -911,18 +944,20 @@ export function PlaybackControlsCapsule({
     }
   };
 
-  const artistDisplay = currentTrack
-    ? isPodcast
-      ? currentTrack.podcastTitle || currentTrack.albumTitle || currentTrack.artistName
-      : currentTrack.featuredArtists &&
-          currentTrack.featuredArtists.length > 0 &&
-          !currentTrack.artistName.toLowerCase().includes('ft.') &&
-          !currentTrack.artistName.toLowerCase().includes('feat.')
-        ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
-        : currentTrack.artistName
-    : previewMode
-      ? 'Artist Preview'
-      : '';
+  const artistDisplay = isAdActive
+    ? t('player.adSubtitleSpotify')
+    : currentTrack
+      ? isPodcast
+        ? currentTrack.podcastTitle || currentTrack.albumTitle || currentTrack.artistName
+        : currentTrack.featuredArtists &&
+            currentTrack.featuredArtists.length > 0 &&
+            !currentTrack.artistName.toLowerCase().includes('ft.') &&
+            !currentTrack.artistName.toLowerCase().includes('feat.')
+          ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
+          : currentTrack.artistName
+      : previewMode
+        ? 'Artist Preview'
+        : '';
 
   const openPodcastShow = () => {
     if (!currentTrack) return;
@@ -1117,9 +1152,10 @@ export function PlaybackControlsCapsule({
         ? 'hover:bg-white/18'
         : 'hover:bg-white/12';
 
-  const displayTitle =
-    currentTrack?.title ||
-    (previewMode ? 'Midnight Horizon' : t('player.readyToPlay'));
+  const displayTitle = isAdActive
+    ? adState.label || t('player.adPlaying')
+    : currentTrack?.title ||
+      (previewMode ? 'Midnight Horizon' : t('player.readyToPlay'));
 
   if (isMobileViewport && !previewMode) {
     return <MobileExpandableMiniPlayer />;
@@ -1157,7 +1193,36 @@ export function PlaybackControlsCapsule({
         data-testid="playback-left-cluster"
         className="flex items-center gap-1.5 sm:gap-2.5 min-w-0 w-full max-w-[320px] justify-self-start overflow-hidden"
       >
-        {currentTrack || previewMode ? (
+        {isAdActive ? (
+          <>
+            <div
+              style={{ borderRadius: thumbRadiusCss }}
+              className={`${thumbSizeClass} overflow-hidden shrink-0 ring-1 ring-white/25 shadow-md bg-white/10 flex items-center justify-center`}
+            >
+              <SpotifyAdArtwork variant="thumb" className="w-full h-full" />
+            </div>
+            <div
+              className={`min-w-0 flex-1 flex flex-col ${
+                cfg.infoAlign === 'center'
+                  ? 'items-center text-center'
+                  : 'items-start text-left'
+              }`}
+            >
+              <p
+                data-testid="playback-ad-title"
+                className={`block ${titleFontClass} text-white max-w-full w-full truncate`}
+              >
+                {displayTitle}
+              </p>
+              <p
+                data-testid="playback-ad-subtitle"
+                className={`block ${subtitleFontClass} text-zinc-300/80 truncate max-w-full`}
+              >
+                {artistDisplay}
+              </p>
+            </div>
+          </>
+        ) : currentTrack || previewMode ? (
           <>
             <button
               type="button"
@@ -1206,6 +1271,11 @@ export function PlaybackControlsCapsule({
                 {artistDisplay}
                 {!isPodcast && cfg.density === 'expanded' && currentTrack?.albumTitle
                   ? ` · ${currentTrack.albumTitle}`
+                  : ''}
+                {!previewMode &&
+                currentTrack &&
+                devicePlaybackState.audioOutputMode === 'spotify-preview'
+                  ? ` · ${t('player.previewOnly30s')}`
                   : ''}
               </button>
             </div>
@@ -1434,11 +1504,12 @@ export function PlaybackControlsCapsule({
             <button
               type="button"
               onClick={toggleShuffle}
+              disabled={isAdActive}
               aria-label={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
-              title={shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
+              title={isAdActive ? t('player.adControlsDisabled') : shuffle ? t('player.shuffleOn') : t('player.shuffleOff')}
               aria-pressed={shuffle}
               data-testid="playback-shuffle-btn"
-              className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} relative items-center justify-center p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
+              className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} relative items-center justify-center p-1.5 rounded-full transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none shrink-0 ${
                 shuffle
                   ? 'bg-white/16 ring-1 ring-white/20'
                   : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -1458,9 +1529,9 @@ export function PlaybackControlsCapsule({
             <button
               type="button"
               onClick={prevTrack}
-              disabled={!canPlayOrControl && !previewMode}
+              disabled={isAdActive || (!canPlayOrControl && !previewMode)}
               aria-label={t('player.previous')}
-              title={t('player.previous')}
+              title={isAdActive ? t('player.adControlsDisabled') : t('player.previous')}
               className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none shrink-0 ${iconBtnStyleClass}`}
             >
               <SkipBack className="w-4 h-4 fill-current" />
@@ -1470,7 +1541,7 @@ export function PlaybackControlsCapsule({
               type="button"
               data-testid="playback-play-pause-btn"
               onClick={togglePlay}
-              disabled={!canPlayOrControl && !previewMode}
+              disabled={adPauseBlocked || (!canPlayOrControl && !previewMode)}
               aria-label={isPlaying ? t('common.pause') : t('common.play')}
               className={`relative before:content-[''] before:absolute before:-inset-1 sm:before:hidden ${
                 cfg.density === 'expanded' ? 'w-9 h-9 sm:w-10 sm:h-10' : 'w-9 h-9 sm:w-9 sm:h-9'
@@ -1487,9 +1558,9 @@ export function PlaybackControlsCapsule({
             <button
               type="button"
               onClick={nextTrack}
-              disabled={!canPlayOrControl && !previewMode}
+              disabled={isAdActive || (!canPlayOrControl && !previewMode)}
               aria-label={t('player.next')}
-              title={t('player.next')}
+              title={isAdActive ? t('player.adControlsDisabled') : t('player.next')}
               className={`relative before:content-[''] before:absolute before:-inset-1.5 sm:before:hidden w-8 h-9 sm:w-auto sm:h-auto sm:p-1.5 flex items-center justify-center rounded-full text-zinc-100 transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none shrink-0 ${iconBtnStyleClass}`}
             >
               <SkipForward className="w-4 h-4 fill-current" />
@@ -1498,6 +1569,7 @@ export function PlaybackControlsCapsule({
             <button
               type="button"
               onClick={cycleRepeat}
+              disabled={isAdActive}
               data-testid="playback-repeat-btn"
               data-repeat-mode={repeat}
               aria-label={
@@ -1508,13 +1580,15 @@ export function PlaybackControlsCapsule({
                     : t('player.repeatOff')
               }
               title={
-                repeat === 'one'
-                  ? t('player.repeatOne')
-                  : repeat === 'all'
-                    ? t('player.repeatAll')
-                    : t('player.repeatOff')
+                isAdActive
+                  ? t('player.adControlsDisabled')
+                  : repeat === 'one'
+                    ? t('player.repeatOne')
+                    : repeat === 'all'
+                      ? t('player.repeatAll')
+                      : t('player.repeatOff')
               }
-              className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} relative items-center justify-center p-1.5 rounded-full transition-all hover:-translate-y-0.5 shrink-0 ${
+              className={`${!layoutPlan.showFullTransport ? 'hidden' : 'inline-flex'} relative items-center justify-center p-1.5 rounded-full transition-all hover:-translate-y-0.5 disabled:opacity-35 disabled:pointer-events-none shrink-0 ${
                 repeat !== 'off'
                   ? 'bg-white/16 ring-1 ring-white/20'
                   : `text-zinc-300/75 hover:text-white ${iconBtnStyleClass}`
@@ -1642,7 +1716,7 @@ export function PlaybackControlsCapsule({
                 setMobileMoreOpen(false);
                 setModeMenuOpen(false);
                 setConnectOpen(next);
-                if (next) void refreshSpotifyDevices();
+                if (next && !isSpotifyFree) void refreshSpotifyDevices();
               }}
               aria-label={t('player.connectDevices')}
               aria-expanded={connectOpen}
@@ -1658,7 +1732,7 @@ export function PlaybackControlsCapsule({
                     : 'p-1.5 bg-emerald-500/20 border border-emerald-400/35 text-emerald-200 hover:bg-emerald-500/30'
                   : connectOpen
                     ? 'p-1.5 bg-white/20 text-white'
-                    : !spotifyCompatibility.drmSupported
+                    : !spotifyCompatibility.drmSupported && !isSpotifyFree
                       ? 'p-1.5 text-amber-300 hover:bg-white/10'
                       : 'p-1.5 text-zinc-300/80 hover:text-white hover:bg-white/10'
               }`}
@@ -1681,98 +1755,108 @@ export function PlaybackControlsCapsule({
                   <span className="text-xs font-semibold text-white">
                     {t('player.connectDevices')}
                   </span>
-                  <button
-                    type="button"
-                    onClick={() => void refreshSpotifyDevices()}
-                    disabled={spotifyDevicesLoading}
-                    className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] bg-white/10 hover:bg-white/20 text-zinc-200"
-                  >
-                    <RefreshCw
-                      className={`w-2.5 h-2.5 ${
-                        spotifyDevicesLoading ? 'animate-spin' : ''
-                      }`}
-                    />
-                    <span>{t('common.refresh')}</span>
-                  </button>
+                  {!isSpotifyFree && (
+                    <button
+                      type="button"
+                      onClick={() => void refreshSpotifyDevices()}
+                      disabled={spotifyDevicesLoading}
+                      className="flex items-center gap-1 px-2 py-0.5 rounded-lg text-[10px] bg-white/10 hover:bg-white/20 text-zinc-200"
+                    >
+                      <RefreshCw
+                        className={`w-2.5 h-2.5 ${
+                          spotifyDevicesLoading ? 'animate-spin' : ''
+                        }`}
+                      />
+                      <span>{t('common.refresh')}</span>
+                    </button>
+                  )}
                 </div>
 
-                {playbackOwnership.hasOtherActiveOwner &&
-                  playbackOwnership.ownerDeviceLabel && (
-                    <div className="rounded-xl bg-sky-500/12 border border-sky-400/25 p-2.5 space-y-1.5">
-                      <div className="flex items-center justify-between gap-2">
-                        <span className="text-[11px] font-medium text-sky-100 truncate">
-                          {t(
-                            playbackOwnership.remoteIsPlaying
-                              ? 'sync.playingElsewhere'
-                              : 'sync.pausedElsewhere',
-                            {
-                              device: playbackOwnership.ownerDeviceLabel,
-                            }
-                          )}
-                        </span>
-                      </div>
-                      <button
-                        type="button"
-                        onClick={() => {
-                          void takeOverPlaybackHere();
-                          setConnectOpen(false);
-                        }}
-                        className="w-full px-2.5 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-white transition-colors"
-                      >
-                        {t('sync.takeOverHere')}
-                      </button>
-                    </div>
-                  )}
-
-                {!spotifyCompatibility.drmSupported && (
-                  <p className="text-[11px] text-amber-200/90 leading-snug">
-                    {t('settings.drmFallbackDesc', {
-                      browser: spotifyCompatibility.browserName,
-                    })}
-                  </p>
-                )}
-
-                {spotifyDevices.length === 0 ? (
-                  <p className="text-[11px] text-zinc-400 leading-snug">
-                    {t('player.noDevicesFound')}
+                {isSpotifyFree ? (
+                  <p className="text-[11px] text-zinc-300 leading-snug">
+                    {t('player.freeConnectNotice')}
                   </p>
                 ) : (
-                  <div className="space-y-1.5 max-h-44 overflow-y-auto vybe-scroll">
-                    {spotifyDevices.map((dev) => (
-                      <button
-                        key={dev.id}
-                        type="button"
-                        disabled={dev.isRestricted}
-                        onClick={() => {
-                          setSelectedConnectDeviceId(dev.id);
-                          if (currentTrack?.spotifyUri) {
-                            void playOnConnectDevice(currentTrack, dev.id);
-                          } else {
-                            void transferToConnectDevice(dev.id, true);
-                          }
-                          setConnectOpen(false);
-                        }}
-                        className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
-                          dev.isActive || selectedConnectDeviceId === dev.id
-                            ? 'bg-emerald-500/20 text-white border border-emerald-400/35'
-                            : 'bg-white/[0.06] hover:bg-white/12 text-zinc-200'
-                        }`}
-                      >
-                        <div className="min-w-0 text-left">
-                          <p className="font-medium truncate">{dev.name}</p>
-                          <p className="text-[10px] text-zinc-400">
-                            {dev.type}
-                            {dev.isActive ? ` · ${t('player.deviceActive')}` : ''}
-                          </p>
+                  <>
+                    {playbackOwnership.hasOtherActiveOwner &&
+                      playbackOwnership.ownerDeviceLabel && (
+                        <div className="rounded-xl bg-sky-500/12 border border-sky-400/25 p-2.5 space-y-1.5">
+                          <div className="flex items-center justify-between gap-2">
+                            <span className="text-[11px] font-medium text-sky-100 truncate">
+                              {t(
+                                playbackOwnership.remoteIsPlaying
+                                  ? 'sync.playingElsewhere'
+                                  : 'sync.pausedElsewhere',
+                                {
+                                  device: playbackOwnership.ownerDeviceLabel,
+                                }
+                              )}
+                            </span>
+                          </div>
+                          <button
+                            type="button"
+                            onClick={() => {
+                              void takeOverPlaybackHere();
+                              setConnectOpen(false);
+                            }}
+                            className="w-full px-2.5 py-1.5 rounded-lg bg-sky-500/25 hover:bg-sky-500/35 text-[11px] font-semibold text-white transition-colors"
+                          >
+                            {t('sync.takeOverHere')}
+                          </button>
                         </div>
-                        <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
-                          {currentTrack?.spotifyUri
-                            ? t('player.playHere')
-                            : t('player.useDevice')}
-                        </span>
-                      </button>
-                    ))}
-                  </div>
+                      )}
+
+                    {!spotifyCompatibility.drmSupported && (
+                      <p className="text-[11px] text-amber-200/90 leading-snug">
+                        {t('settings.drmFallbackDesc', {
+                          browser: spotifyCompatibility.browserName,
+                        })}
+                      </p>
+                    )}
+
+                    {spotifyDevices.length === 0 ? (
+                      <p className="text-[11px] text-zinc-400 leading-snug">
+                        {t('player.noDevicesFound')}
+                      </p>
+                    ) : (
+                      <div className="space-y-1.5 max-h-44 overflow-y-auto vybe-scroll">
+                        {spotifyDevices.map((dev) => (
+                          <button
+                            key={dev.id}
+                            type="button"
+                            disabled={dev.isRestricted}
+                            onClick={() => {
+                              setSelectedConnectDeviceId(dev.id);
+                              if (currentTrack?.spotifyUri) {
+                                void playOnConnectDevice(currentTrack, dev.id);
+                              } else {
+                                void transferToConnectDevice(dev.id, true);
+                              }
+                              setConnectOpen(false);
+                            }}
+                            className={`w-full flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-xl text-xs transition-colors ${
+                              dev.isActive || selectedConnectDeviceId === dev.id
+                                ? 'bg-emerald-500/20 text-white border border-emerald-400/35'
+                                : 'bg-white/[0.06] hover:bg-white/12 text-zinc-200'
+                            }`}
+                          >
+                            <div className="min-w-0 text-left">
+                              <p className="font-medium truncate">{dev.name}</p>
+                              <p className="text-[10px] text-zinc-400">
+                                {dev.type}
+                                {dev.isActive ? ` · ${t('player.deviceActive')}` : ''}
+                              </p>
+                            </div>
+                            <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
+                              {currentTrack?.spotifyUri
+                                ? t('player.playHere')
+                                : t('player.useDevice')}
+                            </span>
+                          </button>
+                        ))}
+                      </div>
+                    )}
+                  </>
                 )}
 
                 <a
@@ -1824,7 +1908,7 @@ export function PlaybackControlsCapsule({
               setModeMenuOpen(false);
               const next = !mobileMoreOpen;
               setMobileMoreOpen(next);
-              if (next && spotifyStatus?.authenticated) {
+              if (next && spotifyStatus?.authenticated && !isSpotifyFree) {
                 void refreshSpotifyDevices();
               }
             }}
@@ -2018,7 +2102,9 @@ export function PlaybackControlsCapsule({
               <div className="flex items-center justify-between gap-3">
                 <div className="flex items-center gap-3 min-w-0">
                   <div className="w-11 h-11 rounded-xl overflow-hidden bg-white/10 shrink-0">
-                    {currentTrack?.artwork ? (
+                    {isAdActive ? (
+                      <SpotifyAdArtwork variant="thumb" className="w-full h-full" />
+                    ) : currentTrack?.artwork ? (
                       <ArtworkImage
                         src={currentTrack.artwork}
                         alt={currentTrack.title}
@@ -2151,7 +2237,7 @@ export function PlaybackControlsCapsule({
                 </div>
               ) : (
                 <div className="grid grid-cols-2 gap-2">
-                  {currentTrack && (
+                  {!isAdActive && currentTrack && (
                     <button
                       type="button"
                       onClick={() =>
@@ -2168,7 +2254,7 @@ export function PlaybackControlsCapsule({
                     </button>
                   )}
 
-                  {currentTrack && (
+                  {!isAdActive && currentTrack && (
                     <div className="min-h-[44px] rounded-2xl bg-white/[0.06] border border-white/10 flex items-center justify-center px-2">
                       <AddToPlaylistButton
                         trackId={currentTrack.id}
@@ -2177,7 +2263,8 @@ export function PlaybackControlsCapsule({
                     </div>
                   )}
 
-                  {playbackOwnership.hasOtherActiveOwner &&
+                  {!isAdActive &&
+                    playbackOwnership.hasOtherActiveOwner &&
                     playbackOwnership.ownerDeviceLabel && (
                       <div className="col-span-2 rounded-2xl bg-sky-500/12 border border-sky-400/25 p-2.5 flex items-center justify-between gap-2">
                         <span className="text-[11px] font-medium text-sky-100 truncate">
@@ -2205,6 +2292,7 @@ export function PlaybackControlsCapsule({
 
                   <button
                     type="button"
+                    disabled={isAdActive}
                     onClick={toggleShuffle}
                     aria-pressed={shuffle}
                     style={
@@ -2216,7 +2304,7 @@ export function PlaybackControlsCapsule({
                           }
                         : undefined
                     }
-                    className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors ${
+                    className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none ${
                       shuffle
                         ? ''
                         : 'bg-white/[0.06] border-white/10 text-zinc-200'
@@ -2228,6 +2316,7 @@ export function PlaybackControlsCapsule({
 
                   <button
                     type="button"
+                    disabled={isAdActive}
                     onClick={cycleRepeat}
                     style={
                       repeat !== 'off'
@@ -2238,7 +2327,7 @@ export function PlaybackControlsCapsule({
                           }
                         : undefined
                     }
-                    className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors ${
+                    className={`min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl border text-xs font-medium transition-colors disabled:opacity-40 disabled:pointer-events-none ${
                       repeat !== 'off'
                         ? ''
                         : 'bg-white/[0.06] border-white/10 text-zinc-200'
@@ -2362,68 +2451,78 @@ export function PlaybackControlsCapsule({
                       <MonitorSpeaker className="w-4 h-4 text-emerald-400" />
                       <span>{t('player.connectDevices')}</span>
                     </span>
-                    <button
-                      type="button"
-                      onClick={() => void refreshSpotifyDevices()}
-                      disabled={spotifyDevicesLoading}
-                      className="min-h-[34px] flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] bg-white/10 text-zinc-200"
-                    >
-                      <RefreshCw
-                        className={`w-3 h-3 ${spotifyDevicesLoading ? 'animate-spin' : ''}`}
-                      />
-                      <span>{t('common.refresh')}</span>
-                    </button>
+                    {!isSpotifyFree && (
+                      <button
+                        type="button"
+                        onClick={() => void refreshSpotifyDevices()}
+                        disabled={spotifyDevicesLoading}
+                        className="min-h-[34px] flex items-center gap-1 px-2.5 py-1 rounded-xl text-[11px] bg-white/10 text-zinc-200"
+                      >
+                        <RefreshCw
+                          className={`w-3 h-3 ${spotifyDevicesLoading ? 'animate-spin' : ''}`}
+                        />
+                        <span>{t('common.refresh')}</span>
+                      </button>
+                    )}
                   </div>
 
-                  {!spotifyCompatibility.drmSupported && (
-                    <p className="text-[11px] text-amber-200/90 leading-snug">
-                      {t('settings.drmFallbackDesc', {
-                        browser: spotifyCompatibility.browserName,
-                      })}
-                    </p>
-                  )}
-
-                  {spotifyDevices.length === 0 ? (
-                    <p className="text-xs text-zinc-400">
-                      {t('player.noDevicesFound')}
+                  {isSpotifyFree ? (
+                    <p className="text-xs text-zinc-300 leading-snug">
+                      {t('player.freeConnectNotice')}
                     </p>
                   ) : (
-                    <div className="space-y-1.5 max-h-36 overflow-y-auto vybe-scroll">
-                      {spotifyDevices.map((dev) => (
-                        <button
-                          key={dev.id}
-                          type="button"
-                          disabled={dev.isRestricted}
-                          onClick={() => {
-                            setSelectedConnectDeviceId(dev.id);
-                            if (currentTrack?.spotifyUri) {
-                              void playOnConnectDevice(currentTrack, dev.id);
-                            } else {
-                              void transferToConnectDevice(dev.id, true);
-                            }
-                            setMobileMoreOpen(false);
-                          }}
-                          className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs transition-colors ${
-                            dev.isActive || selectedConnectDeviceId === dev.id
-                              ? 'bg-emerald-500/20 text-white border border-emerald-400/35'
-                              : 'bg-white/[0.06] text-zinc-200'
-                          }`}
-                        >
-                          <div className="min-w-0 text-left">
-                            <p className="font-medium truncate">{dev.name}</p>
-                            <p className="text-[10px] text-zinc-400">
-                              {dev.type}
-                              {dev.isActive ? ` · ${t('player.deviceActive')}` : ''}
-                            </p>
-                          </div>
-                          <span className="text-[11px] font-semibold text-emerald-300 shrink-0">
-                            {currentTrack?.spotifyUri
-                              ? t('player.playHere')
-                              : t('player.useDevice')}
-                          </span>
-                        </button>
-                      ))}
-                    </div>
+                    <>
+                      {!spotifyCompatibility.drmSupported && (
+                        <p className="text-[11px] text-amber-200/90 leading-snug">
+                          {t('settings.drmFallbackDesc', {
+                            browser: spotifyCompatibility.browserName,
+                          })}
+                        </p>
+                      )}
+
+                      {spotifyDevices.length === 0 ? (
+                        <p className="text-xs text-zinc-400">
+                          {t('player.noDevicesFound')}
+                        </p>
+                      ) : (
+                        <div className="space-y-1.5 max-h-36 overflow-y-auto vybe-scroll">
+                          {spotifyDevices.map((dev) => (
+                            <button
+                              key={dev.id}
+                              type="button"
+                              disabled={dev.isRestricted}
+                              onClick={() => {
+                                setSelectedConnectDeviceId(dev.id);
+                                if (currentTrack?.spotifyUri) {
+                                  void playOnConnectDevice(currentTrack, dev.id);
+                                } else {
+                                  void transferToConnectDevice(dev.id, true);
+                                }
+                                setMobileMoreOpen(false);
+                              }}
+                              className={`w-full min-h-[44px] flex items-center justify-between gap-2 px-3 py-2 rounded-xl text-xs transition-colors ${
+                                dev.isActive || selectedConnectDeviceId === dev.id
+                                  ? 'bg-emerald-500/20 text-white border border-emerald-400/35'
+                                  : 'bg-white/[0.06] text-zinc-200'
+                              }`}
+                            >
+                              <div className="min-w-0 text-left">
+                                <p className="font-medium truncate">{dev.name}</p>
+                                <p className="text-[10px] text-zinc-400">
+                                  {dev.type}
+                                  {dev.isActive ? ` · ${t('player.deviceActive')}` : ''}
+                                </p>
+                              </div>
+                              <span className="text-[11px] font-semibold text-emerald-300 shrink-0">
+                                {currentTrack?.spotifyUri
+                                  ? t('player.playHere')
+                                  : t('player.useDevice')}
+                              </span>
+                            </button>
+                          ))}
+                        </div>
+                      )}
+                    </>
                   )}
                 </div>
               )}

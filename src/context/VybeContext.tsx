@@ -43,6 +43,8 @@ import {
   SpotifyServiceError,
   startSpotifyAuthPopup,
   transferSpotifyPlayback,
+  normalizeSpotifyTier,
+  setSpotifyClientCacheScope,
 } from '../services/spotifyProvider';
 import {
   buildUnifiedCarouselSelection,
@@ -167,6 +169,7 @@ import {
   ReplayRange,
   RGBTuple,
   SavedCustomLayout,
+  SpotifyAdPlaybackState,
   SpotifyAlbumSummary,
   SpotifyCarouselPool,
   SpotifyConnectDevice,
@@ -174,6 +177,7 @@ import {
   SpotifyHomeFeed,
   SpotifyPlaybackCompatibility,
   SpotifyStatusInfo,
+  SpotifySubscriptionTier,
   ThemePalette,
   Track,
   TrackLyricsOverride,
@@ -1430,6 +1434,10 @@ interface VybeContextValue {
   homeSurfaceMode: HomeSurfaceMode;
   setHomeSurfaceMode: (mode: HomeSurfaceMode) => void;
   spotifyStatus: SpotifyStatusInfo | null;
+  spotifyTier: SpotifySubscriptionTier;
+  isSpotifyPremium: boolean;
+  isSpotifyFree: boolean;
+  adState: SpotifyAdPlaybackState;
   spotifySdkStatus: SpotifySdkStatus;
   spotifySdkReady: boolean;
   spotifyCompatibility: SpotifyPlaybackCompatibility;
@@ -2064,10 +2072,43 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     Record<string, TrackMetadataOverride>
   >({});
 
-  // Spotify status, SDK, DRM Compatibility, Connect devices, Home Feed & Discover
+  // Spotify status, subscription tier, live ad playback, SDK, DRM Compatibility, Connect devices
   const [spotifyStatus, setSpotifyStatus] = useState<SpotifyStatusInfo | null>(
     null
   );
+  const EMPTY_AD_STATE: SpotifyAdPlaybackState = useMemo(
+    () => ({
+      active: false,
+      source: 'none',
+      label: '',
+      isPlaying: false,
+      progressSec: 0,
+      durationSec: 0,
+      canPause: false,
+      canSeek: false,
+      canSkip: false,
+    }),
+    []
+  );
+  const [adState, setAdState] = useState<SpotifyAdPlaybackState>(EMPTY_AD_STATE);
+  const adStateRef = useRef<SpotifyAdPlaybackState>(EMPTY_AD_STATE);
+  adStateRef.current = adState;
+  const clearAdState = useCallback(() => {
+    setAdState((prev) => {
+      if (!prev.active) return prev;
+      adStateRef.current = EMPTY_AD_STATE;
+      return EMPTY_AD_STATE;
+    });
+  }, [EMPTY_AD_STATE]);
+
+  const spotifyTier: SpotifySubscriptionTier = normalizeSpotifyTier(spotifyStatus);
+  const isSpotifyPremium = Boolean(
+    spotifyStatus?.authenticated && spotifyTier === 'premium'
+  );
+  const isSpotifyFree = Boolean(
+    spotifyStatus?.authenticated && spotifyTier === 'free'
+  );
+
   const [spotifySdkStatus, setSpotifySdkStatus] =
     useState<SpotifySdkStatus>('idle');
   const spotifySdkReady = spotifySdkStatus === 'ready';
@@ -2565,6 +2606,60 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     () => [...transientLocalTracks, ...serverLocalTracks],
     [transientLocalTracks, serverLocalTracks]
   );
+  const localAudioTracksRef = useRef<Track[]>([]);
+  localAudioTracksRef.current = localAudioTracks;
+  const playTrackRef = useRef<
+    | ((
+        trackId: string,
+        newQueue?: string[],
+        trackObj?: Track,
+        explicitQueueIndex?: number,
+        contextLabel?: string | null
+      ) => void)
+    | null
+  >(null);
+  const findMatchingAuthorizedLocalTrack = useCallback((target: Track): Track | null => {
+    const normalizeMatch = (value?: string | null): string =>
+      (value || '')
+        .toLowerCase()
+        .normalize('NFKD')
+        .replace(/[\u0300-\u036f]/g, '')
+        .replace(/\([^)]*\)|\[[^\]]*\]/g, ' ')
+        .replace(/[^a-z0-9\s]/g, ' ')
+        .replace(/\s+/g, ' ')
+        .trim();
+
+    const targetTitle = normalizeMatch(target.title);
+    const targetArtist = normalizeMatch(target.artistName);
+    if (!targetTitle || targetTitle.length < 2) return null;
+
+    for (const candidate of localAudioTracksRef.current) {
+      if (
+        candidate.sourceType !== 'local' ||
+        candidate.isPlayable === false ||
+        candidate.mediaAvailable === false ||
+        (!candidate.audioUrl && !candidate.videoUrl)
+      ) {
+        continue;
+      }
+      if (normalizeMatch(candidate.title) !== targetTitle) continue;
+      if (!targetArtist || targetArtist.length < 2) {
+        return candidate;
+      }
+      const candArtist = normalizeMatch(
+        candidate.spotifyArtistName || candidate.artistName
+      );
+      if (
+        candArtist &&
+        (candArtist === targetArtist ||
+          candArtist.includes(targetArtist) ||
+          targetArtist.includes(candArtist))
+      ) {
+        return candidate;
+      }
+    }
+    return null;
+  }, []);
   const [audioAnalyserAvailable, setAudioAnalyserAvailable] =
     useState<boolean>(false);
   const loadedLocalTrackIdRef = useRef<string | null>(null);
@@ -3140,6 +3235,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const refreshSpotifyDevices = useCallback(async (): Promise<
     SpotifyConnectDevice[]
   > => {
+    const spAuth = spotifyStatusRef.current;
+    if (!spAuth?.authenticated || normalizeSpotifyTier(spAuth) !== 'premium') {
+      setSpotifyDevices([]);
+      setActiveConnectDevice(null);
+      setSpotifyDevicesLoading(false);
+      return [];
+    }
     setSpotifyDevicesLoading(true);
     try {
       const devices = await fetchSpotifyDevices();
@@ -3166,6 +3268,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const transferToConnectDevice = useCallback(
     async (deviceId: string, play = true): Promise<boolean> => {
+      const spAuth = spotifyStatusRef.current;
+      if (!spAuth?.authenticated || normalizeSpotifyTier(spAuth) !== 'premium') {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errPremiumRequired')
+        );
+        return false;
+      }
       try {
         await transferSpotifyPlayback(deviceId, play);
         setSelectedConnectDeviceId(deviceId);
@@ -3191,6 +3300,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (!st) return;
     lastSpotifyStatusSyncAtRef.current = Date.now();
     setSpotifyStatus(st);
+    setSpotifyClientCacheScope(
+      userRef.current?.id ?? null,
+      st.authenticated ? st.userId ?? null : null
+    );
     if (st.authenticated) {
       const nextSpUserId = st.userId || null;
       const accountSwitched = Boolean(
@@ -3216,7 +3329,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         refreshRecentlyPlayed(accountSwitched || justConnected),
       ]);
       void refreshDiscover(accountSwitched || justConnected);
-      void refreshSpotifyDevices();
+      if (normalizeSpotifyTier(st) === 'premium') {
+        void refreshSpotifyDevices();
+      } else {
+        setSpotifyDevices([]);
+        setActiveConnectDevice(null);
+      }
     } else {
       if (carouselPoolAbortRef.current) {
         carouselPoolAbortRef.current.abort();
@@ -3224,6 +3342,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (discoverAbortRef.current) {
         discoverAbortRef.current.abort();
       }
+      clearAdState();
       wasSpotifyAuthRef.current = false;
       lastSpotifyAccountIdRef.current = null;
       await clearAllPersistentCache();
@@ -3243,7 +3362,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSpotifyDevices([]);
       setActiveConnectDevice(null);
     }
-  }, [refreshDiscover, refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
+  }, [clearAdState, refreshDiscover, refreshHomeFeed, refreshRecentlyPlayed, refreshSpotifyDevices]);
 
   const sanitizeTrackForPersistence = useCallback((tr: Track): Track => {
     const cleanAudio =
@@ -3445,6 +3564,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
       wsPlaybackRef.current = null;
     }
+    setSpotifyClientCacheScope(null, null);
+    clearAdState();
     setSpotifyStatus(null);
     setSpotifyDevices([]);
     setSelectedConnectDeviceId(null);
@@ -4314,6 +4435,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setAccountHydrationError(null);
       setAccountSaveStatus('saved');
       setUser(nextUser);
+      setSpotifyClientCacheScope(nextUser.id, null);
       void refreshPodcastLibraryRef.current?.();
       await refreshSpotifyStatus();
     },
@@ -6075,7 +6197,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   useEffect(() => {
     const tr = replayTrackerRef.current;
-    if (!isPlaying) {
+    if (!isPlaying || adState.active) {
       if (tr.lastTickMs > 0) {
         const delta = Math.min(3000, Math.max(0, Date.now() - tr.lastTickMs));
         tr.accumulatedMs += delta;
@@ -6090,7 +6212,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const timer = window.setInterval(() => {
       const cur = replayTrackerRef.current;
-      if (!isPlayingRef.current || !cur.track) return;
+      if (!isPlayingRef.current || !cur.track || adStateRef.current.active) return;
       const now = Date.now();
       // Clamp per-tick delta <= 3000ms so laptop sleep / tab freeze never inflates time
       const delta =
@@ -6108,7 +6230,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       window.clearInterval(timer);
       window.removeEventListener('pagehide', onPageHide);
     };
-  }, [isPlaying, user, currentTrack?.id, flushReplayHeartbeat]);
+  }, [isPlaying, adState.active, user, currentTrack?.id, flushReplayHeartbeat]);
 
   useEffect(() => {
     if (!user || !pendingRoomInviteCode) return;
@@ -6287,6 +6409,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       },
       onState: (st) => {
+        if (st.isAdPlaying || st.currentlyPlayingType === 'ad') {
+          clearSdkNearEndTimer();
+          const nextAd: SpotifyAdPlaybackState = {
+            active: true,
+            source: 'spotify-sdk',
+            label: translate(languageRef.current, 'player.adPlaying'),
+            isPlaying: st.isPlaying,
+            progressSec: Math.max(0, st.positionSec || 0),
+            durationSec: st.durationSec > 0 ? st.durationSec : 30,
+            canPause: !st.disallows?.pausing,
+            canSeek: false,
+            canSkip: false,
+          };
+          adStateRef.current = nextAd;
+          setAdState(nextAd);
+          setSpotifyModeSynced('sdk');
+          setIsPlaying(st.isPlaying);
+          setCurrentTime(Math.max(0, st.positionSec || 0));
+          setDuration(nextAd.durationSec);
+          bumpMediaSessionSync();
+          return;
+        }
+        if (adStateRef.current.active && adStateRef.current.source === 'spotify-sdk') {
+          clearAdState();
+        }
+
         const active = currentTrackRef.current;
         const activeUri =
           active?.spotifyUri ||
@@ -6586,7 +6734,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
     spotifySdkRef.current = ctrl;
     return ctrl;
-  }, [adoptExternalSpotifyTrack, bumpMediaSessionSync, clearSdkNearEndTimer, setSpotifyModeSynced]);
+  }, [adoptExternalSpotifyTrack, bumpMediaSessionSync, clearAdState, clearSdkNearEndTimer, setSpotifyModeSynced]);
 
   useEffect(() => {
     if (spotifyStatus && !spotifyStatus.authenticated) {
@@ -6664,7 +6812,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       lastTickMs = now;
       if (dt > 0 && dt < 5 && isPlaying) {
         setCurrentTime((prev) => {
-          const cap = duration > 0 ? duration : currentTrack.duration || 180;
+          const cap = adStateRef.current.active
+            ? adStateRef.current.durationSec || 30
+            : duration > 0
+              ? duration
+              : currentTrack.duration || 180;
           return Math.min(cap, prev + dt);
         });
       }
@@ -6684,6 +6836,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         const st = await fetchSpotifyPlayerState();
         if (cancelled || !st || spotifyActiveModeRef.current !== 'connect') {
           return;
+        }
+        if (st.device) {
+          setActiveConnectDevice(st.device);
+        }
+        if (st.isAdPlaying || st.currentlyPlayingType === 'ad') {
+          const nextAd: SpotifyAdPlaybackState = {
+            active: true,
+            source: 'spotify-connect',
+            label: translate(languageRef.current, 'player.adPlaying'),
+            isPlaying: st.isPlaying,
+            progressSec: Math.max(0, st.progressSec || 0),
+            durationSec: st.durationSec && st.durationSec > 0 ? st.durationSec : 30,
+            canPause: !st.disallows?.pausing,
+            canSeek: false,
+            canSkip: false,
+          };
+          adStateRef.current = nextAd;
+          setAdState(nextAd);
+          setIsPlaying(st.isPlaying);
+          setCurrentTime(Math.max(0, st.progressSec || 0));
+          setDuration(nextAd.durationSec);
+          bumpMediaSessionSync();
+          return;
+        }
+        if (
+          adStateRef.current.active &&
+          adStateRef.current.source === 'spotify-connect'
+        ) {
+          clearAdState();
         }
         const active = currentTrackRef.current;
         if (!active || active.sourceType !== 'spotify') return;
@@ -6864,6 +7045,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     isPlaying,
     duration,
     adoptExternalSpotifyTrack,
+    bumpMediaSessionSync,
+    clearAdState,
   ]);
 
   // Cross-device Spotify Connect synchronization (syncs external playback across desktop/mobile without auto-starting duplicate SDK audio)
@@ -6900,9 +7083,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
-      if (!st.track) return;
       const active = currentTrackRef.current;
-
       // Never override an active local audio/video file
       if (active && active.sourceType === 'local') return;
 
@@ -6911,6 +7092,36 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           spotifySdkRef.current?.getDeviceId() &&
           st.device.id === spotifySdkRef.current.getDeviceId()
       );
+
+      if (st.isAdPlaying || st.currentlyPlayingType === 'ad') {
+        if (!isOurBrowserSdkDevice && st.isPlaying) {
+          setSpotifyModeSynced('connect');
+        }
+        const nextAd: SpotifyAdPlaybackState = {
+          active: true,
+          source: isOurBrowserSdkDevice ? 'spotify-sdk' : 'spotify-connect',
+          label: translate(languageRef.current, 'player.adPlaying'),
+          isPlaying: st.isPlaying,
+          progressSec: Math.max(0, st.progressSec || 0),
+          durationSec: st.durationSec && st.durationSec > 0 ? st.durationSec : 30,
+          canPause: !st.disallows?.pausing,
+          canSeek: false,
+          canSkip: false,
+        };
+        adStateRef.current = nextAd;
+        setAdState(nextAd);
+        setIsPlaying(st.isPlaying);
+        setCurrentTime(Math.max(0, st.progressSec || 0));
+        setDuration(nextAd.durationSec);
+        bumpMediaSessionSync();
+        return;
+      }
+
+      if (adStateRef.current.active && adStateRef.current.source === 'spotify-connect') {
+        clearAdState();
+      }
+
+      if (!st.track) return;
 
       // If another device (phone/desktop) is actively playing, adopt it in Connect sync mode
       // WITHOUT transferring playback or starting duplicate SDK audio on this device.
@@ -6969,10 +7180,17 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       window.removeEventListener('focus', onFocusOrVisible);
       document.removeEventListener('visibilitychange', onFocusOrVisible);
     };
-  }, [spotifyStatus?.authenticated, adoptExternalSpotifyTrack, setCurrentTime]);
+  }, [spotifyStatus?.authenticated, adoptExternalSpotifyTrack, bumpMediaSessionSync, clearAdState, setCurrentTime]);
 
   const playOnConnectDevice = useCallback(
     async (track: Track, explicitDeviceId?: string | null): Promise<boolean> => {
+      const spAuth = spotifyStatusRef.current;
+      if (!spAuth?.authenticated || normalizeSpotifyTier(spAuth) !== 'premium') {
+        setPlaybackError(
+          translate(languageRef.current, 'playback.errPremiumRequired')
+        );
+        return false;
+      }
       const uri =
         track.spotifyUri ||
         (track.spotifyId ? `spotify:track:${track.spotifyId}` : '');
@@ -7117,11 +7335,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       let sdkPlayStatus: number | null = null;
 
-      // 1. Direct Spotify Web Playback SDK ONLY when browser DRM (EME/Widevine) is supported
+      const spTier = normalizeSpotifyTier(spAuth);
+      const isSpPremium = Boolean(spAuth?.authenticated && spTier === 'premium');
+
+      // 1. Direct Spotify Web Playback SDK ONLY when browser DRM (EME/Widevine) is supported AND account is Premium
       if (
         !drmBlocked &&
-        spAuth?.authenticated &&
-        spAuth.product === 'premium' &&
+        isSpPremium &&
         target.spotifyUri
       ) {
         isIssuingSpotifyPlayRef.current = true;
@@ -7204,8 +7424,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       // 2. If browser lacks DRM but user has an active/selected Spotify Connect device & Premium, route to Connect
       if (
         drmBlocked &&
-        spAuth?.authenticated &&
-        spAuth.product === 'premium' &&
+        isSpPremium &&
         target.spotifyUri
       ) {
         const availableDevice =
@@ -7363,12 +7582,28 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         return;
       }
 
+      // If Free tier or missing preview, offer cleanly labeled playback of an authorized matching uploaded local file if available
+      if (!isSpPremium) {
+        const localMatch = findMatchingAuthorizedLocalTrack(target);
+        if (localMatch) {
+          clearAdState();
+          showQueueNotice(
+            'info',
+            translate(languageRef.current, 'playback.freeLocalFallbackNotice', {
+              title: localMatch.title,
+            })
+          );
+          playTrackRef.current?.(localMatch.id, undefined, localMatch);
+          return;
+        }
+      }
+
       setIsPlaying(false);
       if (!spAuth?.authenticated) {
         setPlaybackError(
           translate(languageRef.current, 'playback.errConnectRequired')
         );
-      } else if (spAuth.product !== 'premium') {
+      } else if (!isSpPremium) {
         setPlaybackError(
           translate(languageRef.current, 'playback.errPremiumRequired')
         );
@@ -7385,7 +7620,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         );
       }
     },
-    [clearSdkNearEndTimer, ensureSpotifySdkController, refreshSpotifyCompatibility]
+    [
+      clearAdState,
+      clearSdkNearEndTimer,
+      ensureSpotifySdkController,
+      findMatchingAuthorizedLocalTrack,
+      refreshSpotifyCompatibility,
+      showQueueNotice,
+    ]
   );
 
   // Switch cleanly between Spotify SDK / preview, explicit local files, and podcast episodes
@@ -7398,6 +7640,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (!audio) return;
 
     if (!currentTrack) {
+      clearAdState();
       if (!audio.paused) audio.pause();
       if (previewAudio && !previewAudio.paused) previewAudio.pause();
       if (podcastAudio && !podcastAudio.paused) podcastAudio.pause();
@@ -7420,6 +7663,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     prevSourceSwitchIdRef.current = currentTrack.id;
 
     if (currentTrack.sourceType !== 'spotify') {
+      clearAdState();
       loadedSpotifyTrackIdRef.current = null;
       if (spotifyActiveModeRef.current === 'sdk') {
         void spotifySdkRef.current?.pause();
@@ -7869,6 +8113,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const nextTrack = useCallback(() => {
+    if (adStateRef.current.active && !adStateRef.current.canSkip) {
+      return;
+    }
     const activeQueue = queueRef.current;
     const activeManualQueue = manualQueueRef.current;
     const active = currentTrackRef.current;
@@ -9064,6 +9311,37 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [currentTrack?.id, resolveVideoForCurrentPodcast]);
 
   const togglePlay = useCallback(() => {
+    if (adStateRef.current.active) {
+      if (isPlayingRef.current && !adStateRef.current.canPause) {
+        setPlaybackError(
+          translate(languageRef.current, 'player.adControlsDisabled')
+        );
+        return;
+      }
+      setPlaybackError(null);
+      if (spotifyActiveModeRef.current === 'sdk') {
+        if (isPlayingRef.current) {
+          void spotifySdkRef.current?.pause();
+          setIsPlaying(false);
+        } else {
+          void spotifySdkRef.current?.resume();
+          setIsPlaying(true);
+        }
+        return;
+      }
+      if (spotifyActiveModeRef.current === 'connect') {
+        const targetDeviceId = selectedConnectDeviceIdRef.current;
+        if (isPlayingRef.current) {
+          setIsPlaying(false);
+          void pauseSpotifyRemote(targetDeviceId).catch(() => {});
+        } else {
+          setIsPlaying(true);
+          void resumeSpotifyRemote(targetDeviceId).catch(() => {});
+        }
+        return;
+      }
+      return;
+    }
     if (!currentTrack) return;
     setPlaybackError(null);
 
@@ -9333,6 +9611,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const resumePlayback = useCallback(() => {
+    if (adStateRef.current.active) {
+      setPlaybackError(null);
+      if (spotifyActiveModeRef.current === 'sdk') {
+        void spotifySdkRef.current?.resume();
+        setIsPlaying(true);
+      } else if (spotifyActiveModeRef.current === 'connect') {
+        const targetDeviceId = selectedConnectDeviceIdRef.current;
+        setIsPlaying(true);
+        void resumeSpotifyRemote(targetDeviceId).catch(() => {});
+      }
+      return;
+    }
     const active = currentTrackRef.current;
     if (!active) return;
     setPlaybackError(null);
@@ -9515,6 +9805,20 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [ensureAudioAnalyser, markPlaybackOutcomeStarted, startSpotifyPlayback]);
 
   const pausePlayback = useCallback(() => {
+    if (adStateRef.current.active) {
+      if (!adStateRef.current.canPause) {
+        return;
+      }
+      if (spotifyActiveModeRef.current === 'sdk') {
+        void spotifySdkRef.current?.pause();
+        setIsPlaying(false);
+      } else if (spotifyActiveModeRef.current === 'connect') {
+        const targetDeviceId = selectedConnectDeviceIdRef.current;
+        setIsPlaying(false);
+        void pauseSpotifyRemote(targetDeviceId).catch(() => {});
+      }
+      return;
+    }
     const active = currentTrackRef.current;
     if (!active) return;
 
@@ -10113,8 +10417,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       const compat = await refreshSpotifyCompatibility();
       const drmBlocked = !compat.drmSupported || compat.sdkFailureCode === 'EME_UNSUPPORTED';
+      const isSpPremium = normalizeSpotifyTier(spAuth) === 'premium';
 
-      if (!drmBlocked && spAuth.product === 'premium' && active.spotifyUri) {
+      if (!drmBlocked && isSpPremium && active.spotifyUri) {
         const sdk = ensureSpotifySdkController();
         const ready = await sdk.init(
           toPerceptualGain(isMutedRef.current ? 0 : clampVolume01(volumeRef.current))
@@ -10140,7 +10445,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
 
       // Fallback when browser lacks DRM or SDK failed: check explicit Spotify Connect target or 30s preview
-      if (spAuth.product === 'premium' && selectedConnectDeviceIdRef.current) {
+      if (isSpPremium && selectedConnectDeviceIdRef.current) {
         const ok = await transferToConnectDevice(
           selectedConnectDeviceIdRef.current,
           true
@@ -10189,12 +10494,27 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       }
 
+      if (!isSpPremium) {
+        const localMatch = findMatchingAuthorizedLocalTrack(active);
+        if (localMatch) {
+          clearAdState();
+          showQueueNotice(
+            'info',
+            translate(languageRef.current, 'playback.freeLocalFallbackNotice', {
+              title: localMatch.title,
+            })
+          );
+          playTrackRef.current?.(localMatch.id, undefined, localMatch);
+          return true;
+        }
+      }
+
       setPlaybackError(
         drmBlocked
           ? translate(languageRef.current, 'playback.errDrmUnsupported', {
               browser: compat.browserName,
             })
-          : spAuth.product !== 'premium'
+          : !isSpPremium
             ? translate(languageRef.current, 'playback.errPremiumRequired')
             : translate(languageRef.current, 'sync.playbackTransferFailed')
       );
@@ -10243,8 +10563,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, [
     buildAccountPlaybackSnapshot,
+    clearAdState,
     deviceIdentity,
     ensureAudioAnalyser,
+    findMatchingAuthorizedLocalTrack,
     refreshSpotifyCompatibility,
     ensureSpotifySdkController,
     setSpotifyModeSynced,
@@ -10266,6 +10588,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
       const target = trackObj ?? getTrackById(trackId);
       if (!target) return;
+      if (adStateRef.current.active && target.sourceType !== 'spotify') {
+        clearAdState();
+      }
 
       if (
         currentTrackRef.current?.sourceType === 'podcast' &&
@@ -10506,11 +10831,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       getTrackById,
       ensureAudioAnalyser,
       currentTrack?.id,
+      clearAdState,
       markPlaybackOutcomeStarted,
       startSpotifyPlayback,
       playOnConnectDevice,
     ]
   );
+  playTrackRef.current = playTrack;
 
   const playQueueIndex = useCallback(
     (index: number) => {
@@ -10686,6 +11013,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   );
 
   const prevTrack = useCallback(() => {
+    if (adStateRef.current.active && !adStateRef.current.canSkip) {
+      return;
+    }
     const active = currentTrackRef.current;
     if (!active) return;
     clearSdkNearEndTimer();
@@ -10917,6 +11247,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const seek = useCallback(
     (seconds: number) => {
+      if (adStateRef.current.active && !adStateRef.current.canSeek) return;
       if (!currentTrack) return;
       const maxSeekDur = duration > 0 ? duration : currentTrack.duration || 1;
       const clamped = Math.max(0, Math.min(seconds, maxSeekDur));
@@ -11547,6 +11878,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const enqueueOnSpotifyDevice = useCallback(
     async (track: Track) => {
+      const spAuth = spotifyStatusRef.current;
+      if (!spAuth?.authenticated || normalizeSpotifyTier(spAuth) !== 'premium') {
+        return false;
+      }
       const uri =
         track.spotifyUri ||
         (track.spotifyId ? `spotify:track:${track.spotifyId}` : '');
@@ -14217,6 +14552,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     serverStateVersionRef.current = 0;
     restoredResumeSeekRef.current = null;
     persistedPlaybackPosRef.current = 0;
+    setSpotifyClientCacheScope(null, null);
     await clearAllPersistentCache();
     resetClientSessionState(true);
     setAccountModalOpen(false);
@@ -14473,7 +14809,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     await refreshSpotifyStatus();
 
     const latestStatus = await fetchSpotifyStatusStrict();
-    if (latestStatus?.authenticated && latestStatus.product === 'premium') {
+    if (
+      latestStatus?.authenticated &&
+      normalizeSpotifyTier(latestStatus) === 'premium'
+    ) {
       const compat = await refreshSpotifyCompatibility();
       if (compat.drmSupported) {
         const sdk = ensureSpotifySdkController();
@@ -14509,7 +14848,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const latest = await fetchSpotifyStatusStrict();
       if (
         latest?.authenticated &&
-        latest.product === 'premium' &&
+        normalizeSpotifyTier(latest) === 'premium' &&
         spotifySdkRef.current?.getStatus() === 'error'
       ) {
         try {
@@ -14726,6 +15065,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     enabled: Boolean(user),
     isMobileViewport,
     currentTrack,
+    adState,
     isPlaying,
     duration,
     playbackRate: currentTrack?.sourceType === 'podcast' ? podcastPlaybackSpeed : 1,
@@ -14898,6 +15238,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     homeSurfaceMode,
     setHomeSurfaceMode,
     spotifyStatus,
+    spotifyTier,
+    isSpotifyPremium,
+    isSpotifyFree,
+    adState,
     spotifySdkStatus,
     spotifySdkReady,
     spotifyCompatibility,

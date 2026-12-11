@@ -18,6 +18,7 @@ import { searchManualLyrics } from '../services/lyricsService';
 import { formatTime } from '../services/musicProvider';
 import { LyricLine, LyricsCandidate, LyricStylePreset } from '../types/music';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
+import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 interface LyricsEngineProps {
   variant?: 'scrolling' | 'dimensional-3d';
@@ -130,6 +131,7 @@ export function LyricsEngine({
 }: LyricsEngineProps) {
   const {
     currentTrack,
+    adState,
     getPlaybackTimingSnapshot,
     subscribePlaybackTiming,
     seek,
@@ -862,6 +864,33 @@ export function LyricsEngine({
   const isCanvasVariant = variant === 'dimensional-3d';
   const hideLyricsChrome =
     (isUiHidden || forceHideChrome) && !offsetOpen && !pickerOpen && !syncPickMode;
+
+  if (adState.active) {
+    return (
+      <div className="relative flex flex-col items-center justify-center h-full px-6 text-center">
+        <div
+          className={`rounded-2xl px-7 py-6 max-w-sm flex flex-col items-center gap-3 ${
+            isCanvasVariant ? 'bg-transparent border-0 shadow-none' : 'vybe-glass-subtle'
+          }`}
+          style={
+            isCanvasVariant
+              ? { textShadow: '0 2px 16px rgba(0,0,0,0.85)' }
+              : undefined
+          }
+        >
+          <div className="w-12 h-12 rounded-2xl overflow-hidden ring-1 ring-white/20">
+            <SpotifyAdArtwork variant="card" className="w-full h-full" />
+          </div>
+          <h3 className="font-display text-lg font-medium text-white">
+            {adState.label || t('player.adPlaying')}
+          </h3>
+          <p className="text-xs text-zinc-300 leading-relaxed">
+            {t('player.adSubtitleSpotify')}
+          </p>
+        </div>
+      </div>
+    );
+  }
 
   if (!currentTrack) {
     return (

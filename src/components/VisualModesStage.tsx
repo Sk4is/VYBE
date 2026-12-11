@@ -18,6 +18,7 @@ import { CinemaLyricsPosition, CinemaSubMode } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
 import { LargeClock } from './LargeClock';
 import { LyricsEngine } from './LyricsEngine';
+import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 export function VisualModesStage() {
   const {
@@ -25,6 +26,7 @@ export function VisualModesStage() {
     updateSettings,
     setVisualMode,
     currentTrack,
+    adState,
     navigateTo,
     setHomeSurfaceMode,
     isUiHidden,
@@ -57,8 +59,10 @@ export function VisualModesStage() {
   const fullImmersiveSafePad =
     'pt-[max(20px,env(safe-area-inset-top,0px))] pb-[max(20px,env(safe-area-inset-bottom,0px))]';
 
+  const isAdActive = adState.active;
+
   // Idle stage across visual modes
-  if (!currentTrack) {
+  if (!currentTrack && !isAdActive) {
     if (settings.visualMode === 'canvas-lyrics') {
       return (
         <div
@@ -141,12 +145,18 @@ export function VisualModesStage() {
     );
   }
 
-  const featuredLine =
-    currentTrack.featuredArtists && currentTrack.featuredArtists.length > 0
+  const displayTitle = isAdActive
+    ? adState.label || t('player.adPlaying')
+    : currentTrack?.title || '';
+  const featuredLine = isAdActive
+    ? 'Spotify'
+    : currentTrack?.featuredArtists && currentTrack.featuredArtists.length > 0
       ? `${currentTrack.artistName} ft. ${currentTrack.featuredArtists.join(', ')}`
-      : currentTrack.artistName;
+      : currentTrack?.artistName || '';
+  const displayAlbumTitle = isAdActive ? '' : currentTrack?.albumTitle || '';
 
   const openAlbumOrArtist = () => {
+    if (isAdActive || !currentTrack) return;
     if (currentTrack.albumId && currentTrack.albumId.startsWith('sp-alb-')) {
       navigateTo('album', { albumId: currentTrack.albumId });
     } else if (currentTrack.artistId || currentTrack.artistName) {
@@ -318,7 +328,7 @@ export function VisualModesStage() {
                   {t('cinema.title')}
                 </h3>
                 <p className="text-[11px] text-zinc-400 truncate">
-                  {currentTrack.title} · {currentTrack.artistName}
+                  {displayTitle} · {featuredLine}
                 </p>
               </div>
               <button
@@ -440,18 +450,23 @@ export function VisualModesStage() {
             >
               <button
                 type="button"
+                disabled={isAdActive}
                 onClick={openAlbumOrArtist}
-                className="w-14 h-14 sm:w-20 sm:h-20 lg:w-64 lg:h-64 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-2xl shrink-0"
+                className="w-14 h-14 sm:w-20 sm:h-20 lg:w-64 lg:h-64 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-2xl shrink-0 disabled:cursor-default"
               >
-                <ArtworkImage
-                  src={currentTrack.artwork}
-                  alt={currentTrack.title}
-                  className="w-full h-full object-cover"
-                />
+                {isAdActive ? (
+                  <SpotifyAdArtwork variant="stage" className="w-full h-full" />
+                ) : (
+                  <ArtworkImage
+                    src={currentTrack!.artwork}
+                    alt={displayTitle}
+                    className="w-full h-full object-cover"
+                  />
+                )}
               </button>
               <div className="min-w-0 flex-1 lg:text-center lg:w-full">
                 <h2 className="font-display text-base sm:text-xl font-bold text-white truncate">
-                  {currentTrack.title}
+                  {displayTitle}
                 </h2>
                 <p className="text-xs sm:text-sm text-zinc-300/85 truncate mt-0.5">
                   {featuredLine}
@@ -470,7 +485,7 @@ export function VisualModesStage() {
           </div>
         ) : (
           <div className={`relative z-10 flex-1 w-full min-h-0 flex flex-col items-center ${lyricsAlignClass}`}>
-            {cinemaShowLyrics ? (
+            {cinemaShowLyrics && !isAdActive ? (
               <div className="w-full flex-1 min-h-0 flex items-center justify-center" style={lyricsScaleStyle}>
                 {lyricsState.instrumental ? (
                   <div className="text-center space-y-3">
@@ -480,8 +495,8 @@ export function VisualModesStage() {
                       className="w-44 h-44 sm:w-56 sm:h-56 rounded-2xl overflow-hidden ring-1 ring-white/20 shadow-2xl mx-auto block"
                     >
                       <ArtworkImage
-                        src={currentTrack.artwork}
-                        alt={currentTrack.title}
+                        src={currentTrack!.artwork}
+                        alt={displayTitle}
                         className="w-full h-full object-cover"
                       />
                     </button>
@@ -501,26 +516,36 @@ export function VisualModesStage() {
               >
                 <button
                   type="button"
+                  disabled={isAdActive}
                   onClick={openAlbumOrArtist}
-                  className="w-[min(320px,62vw,38dvh)] h-[min(320px,62vw,38dvh)] rounded-3xl overflow-hidden ring-1 ring-white/20 shadow-2xl hover:scale-[1.02] transition-transform"
+                  className="w-[min(320px,62vw,38dvh)] h-[min(320px,62vw,38dvh)] rounded-3xl overflow-hidden ring-1 ring-white/20 shadow-2xl hover:scale-[1.02] transition-transform disabled:hover:scale-100 disabled:cursor-default"
                   style={{
                     boxShadow:
                       '0 32px 90px -16px rgba(0,0,0,0.8), 0 0 80px -12px rgba(var(--vybe-glow), 0.36)',
                   }}
                 >
-                  <ArtworkImage
-                    src={currentTrack.artwork}
-                    alt={currentTrack.title}
-                    className="w-full h-full object-cover"
-                  />
+                  {isAdActive ? (
+                    <SpotifyAdArtwork variant="stage" className="w-full h-full" />
+                  ) : (
+                    <ArtworkImage
+                      src={currentTrack!.artwork}
+                      alt={displayTitle}
+                      className="w-full h-full object-cover"
+                    />
+                  )}
                 </button>
                 <div className="mt-4 max-w-md px-4">
                   <h2 className="font-display text-lg sm:text-2xl font-bold text-white truncate">
-                    {currentTrack.title}
+                    {displayTitle}
                   </h2>
                   <p className="text-xs sm:text-sm text-zinc-300/85 truncate mt-0.5">
                     {featuredLine}
                   </p>
+                  {isAdActive && (
+                    <p className="text-xs text-zinc-400 mt-1">
+                      {t('player.adSubtitleSpotify')}
+                    </p>
+                  )}
                 </div>
               </div>
             )}
@@ -590,7 +615,7 @@ export function VisualModesStage() {
     </button>
   );
 
-  if (isHtml5VideoActive) {
+  if (isHtml5VideoActive && currentTrack && !isAdActive) {
     return (
       <div
         className={`relative w-full h-full pointer-events-none max-w-7xl mx-auto px-3.5 sm:px-10 grid grid-cols-1 lg:grid-cols-12 gap-3 lg:gap-10 items-end lg:items-center ${stagePadTransition} ${
@@ -654,9 +679,9 @@ export function VisualModesStage() {
       {lyricsHidden && renderVisibilityToggle(false)}
 
       <AnimatePresence mode="wait" initial={false}>
-        {lyricsHidden ? (
+        {lyricsHidden || isAdActive ? (
           <motion.div
-            key="centered-artwork-focus"
+            key={isAdActive ? 'ad-artwork-focus' : 'centered-artwork-focus'}
             data-testid="lyrics-hidden-centered-artwork"
             initial={settings.reducedMotion ? false : { opacity: 0, scale: 0.96 }}
             animate={{ opacity: 1, scale: 1 }}
@@ -666,45 +691,63 @@ export function VisualModesStage() {
           >
             <button
               type="button"
+              disabled={isAdActive}
               onClick={openAlbumOrArtist}
-              className="w-[min(340px,64vw,40dvh)] h-[min(340px,64vw,40dvh)] aspect-square rounded-2xl overflow-hidden ring-1 ring-white/20 hover:scale-[1.02] transition-transform"
+              className="w-[min(340px,64vw,40dvh)] h-[min(340px,64vw,40dvh)] aspect-square rounded-2xl overflow-hidden ring-1 ring-white/20 hover:scale-[1.02] transition-transform disabled:hover:scale-100 disabled:cursor-default"
               style={{
                 boxShadow:
                   '0 32px 80px -14px rgba(0,0,0,0.78), 0 0 70px -12px rgba(var(--vybe-glow), 0.34)',
               }}
-              aria-label={`Inspect ${currentTrack.title}`}
+              aria-label={`Inspect ${displayTitle}`}
             >
-              <ArtworkImage
-                src={currentTrack.artwork}
-                alt={`${currentTrack.albumTitle} artwork`}
-                className="w-full h-full object-cover object-center"
-              />
+              {isAdActive ? (
+                <SpotifyAdArtwork variant="stage" className="w-full h-full" />
+              ) : (
+                <ArtworkImage
+                  src={currentTrack!.artwork}
+                  alt={`${displayAlbumTitle} artwork`}
+                  className="w-full h-full object-cover object-center"
+                />
+              )}
             </button>
 
             <div className="mt-4 sm:mt-5 text-center max-w-md w-full px-4">
               <h2 className="font-display text-lg sm:text-2xl font-semibold text-white tracking-tight truncate drop-shadow-[0_2px_12px_rgba(0,0,0,0.65)]">
-                {currentTrack.title}
+                {displayTitle}
               </h2>
-              <button
-                type="button"
-                onClick={() =>
-                  navigateTo('artist', {
-                    artistId: currentTrack.artistId || undefined,
-                    artistName: currentTrack.artistName,
-                  })
-                }
-                className="text-xs sm:text-sm text-zinc-200/85 hover:text-white hover:underline underline-offset-2 transition-colors mt-1 truncate max-w-full block mx-auto"
-              >
-                {featuredLine}
-              </button>
-              {currentTrack.albumTitle && (
-                <button
-                  type="button"
-                  onClick={openAlbumOrArtist}
-                  className="text-[11px] sm:text-xs text-zinc-400/85 hover:text-zinc-200 hover:underline underline-offset-2 truncate mt-0.5 max-w-full block mx-auto"
-                >
-                  {currentTrack.albumTitle}
-                </button>
+              {isAdActive ? (
+                <>
+                  <p className="text-xs sm:text-sm text-zinc-200/85 mt-1 truncate">
+                    {featuredLine}
+                  </p>
+                  <p className="text-xs text-zinc-400 mt-1">
+                    {t('player.adSubtitleSpotify')}
+                  </p>
+                </>
+              ) : (
+                <>
+                  <button
+                    type="button"
+                    onClick={() =>
+                      navigateTo('artist', {
+                        artistId: currentTrack?.artistId || undefined,
+                        artistName: currentTrack?.artistName || '',
+                      })
+                    }
+                    className="text-xs sm:text-sm text-zinc-200/85 hover:text-white hover:underline underline-offset-2 transition-colors mt-1 truncate max-w-full block mx-auto"
+                  >
+                    {featuredLine}
+                  </button>
+                  {displayAlbumTitle && (
+                    <button
+                      type="button"
+                      onClick={openAlbumOrArtist}
+                      className="text-[11px] sm:text-xs text-zinc-400/85 hover:text-zinc-200 hover:underline underline-offset-2 truncate mt-0.5 max-w-full block mx-auto"
+                    >
+                      {displayAlbumTitle}
+                    </button>
+                  )}
+                </>
               )}
             </div>
           </motion.div>
@@ -727,38 +770,38 @@ export function VisualModesStage() {
                   boxShadow:
                     '0 28px 65px -12px rgba(0,0,0,0.72), 0 0 55px -12px rgba(var(--vybe-glow), 0.28)',
                 }}
-                aria-label={`Inspect ${currentTrack.title}`}
+                aria-label={`Inspect ${displayTitle}`}
               >
                 <ArtworkImage
-                  src={currentTrack.artwork}
-                  alt={`${currentTrack.albumTitle} artwork`}
+                  src={currentTrack!.artwork}
+                  alt={`${displayAlbumTitle} artwork`}
                   className="w-full h-full object-cover object-center"
                 />
               </button>
 
               <div className="lg:mt-4 text-left lg:text-center min-w-0 flex-1 lg:w-full lg:max-w-[288px]">
                 <h2 className="font-display text-sm sm:text-lg font-semibold text-white tracking-tight truncate">
-                  {currentTrack.title}
+                  {displayTitle}
                 </h2>
                 <button
                   type="button"
                   onClick={() =>
                     navigateTo('artist', {
-                      artistId: currentTrack.artistId || undefined,
-                      artistName: currentTrack.artistName,
+                      artistId: currentTrack?.artistId || undefined,
+                      artistName: currentTrack?.artistName || '',
                     })
                   }
                   className="text-xs sm:text-sm text-zinc-300/75 hover:text-white hover:underline underline-offset-2 transition-colors mt-0.5 truncate max-w-full block lg:mx-auto"
                 >
                   {featuredLine}
                 </button>
-                {currentTrack.albumTitle && (
+                {displayAlbumTitle && (
                   <button
                     type="button"
                     onClick={openAlbumOrArtist}
                     className="text-[11px] text-zinc-400/80 hover:text-zinc-200 hover:underline underline-offset-2 truncate mt-0.5 max-w-full block lg:mx-auto"
                   >
-                    {currentTrack.albumTitle}
+                    {displayAlbumTitle}
                   </button>
                 )}
               </div>

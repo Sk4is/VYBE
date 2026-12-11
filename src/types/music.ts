@@ -1050,6 +1050,35 @@ export interface MusicProviderInfo {
   capabilityDetails: MusicProviderCapabilityDetails;
 }
 
+export type SpotifySubscriptionTier = 'premium' | 'free' | 'unknown';
+
+export interface SpotifyCapabilitiesInfo {
+  canSearchCatalog: boolean;
+  canBrowseLibrary: boolean;
+  canStreamFullTracks: boolean;
+  canUseWebPlaybackSdk: boolean;
+  canUseConnectPlayback: boolean;
+  canPlayTrackPreviews: boolean;
+}
+
+export interface SpotifyApiAccessError {
+  code: string;
+  message: string;
+  updatedAt: number;
+}
+
+export interface SpotifyAdPlaybackState {
+  active: boolean;
+  source: 'spotify-sdk' | 'spotify-connect' | 'none';
+  label: string;
+  isPlaying: boolean;
+  progressSec: number;
+  durationSec: number;
+  canPause: boolean;
+  canSeek: boolean;
+  canSkip: boolean;
+}
+
 export interface SpotifyStatusInfo {
   configured: boolean;
   hasClientId: boolean;
@@ -1058,6 +1087,10 @@ export interface SpotifyStatusInfo {
   userId?: string | null;
   displayName: string | null;
   product: string | null;
+  subscriptionTier?: SpotifySubscriptionTier;
+  capabilities?: SpotifyCapabilitiesInfo;
+  apiAccessError?: SpotifyApiAccessError | null;
+  developerModeLimited?: boolean;
   avatarUrl?: string | null;
   expiresAt: number | null;
   grantedScopes: string[];

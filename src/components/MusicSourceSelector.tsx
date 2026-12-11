@@ -11,6 +11,8 @@ export function MusicSourceSelector() {
     settings,
     updateSettings,
     spotifyStatus,
+    isSpotifyPremium,
+    isSpotifyFree,
     spotifySdkReady,
     refreshSpotifyStatus,
     playLocalMediaFile,
@@ -115,6 +117,11 @@ export function MusicSourceSelector() {
               <div className="flex items-center justify-between gap-2">
                 <span className="text-xs font-medium text-white truncate">
                   {provider.name}
+                  {provider.id === 'spotify' && spotifyStatus?.authenticated && (
+                    <span className="text-[10px] font-normal text-zinc-400">
+                      {' '}· {isSpotifyPremium ? 'Premium' : isSpotifyFree ? 'Free' : spotifyStatus.product || t('settings.freeTier')}
+                    </span>
+                  )}
                 </span>
                 {canQuickConnectSpotify ? (
                   <button
@@ -130,23 +137,33 @@ export function MusicSourceSelector() {
                 ) : (
                   <span
                     className={`text-[10px] font-medium shrink-0 ${
-                      connected
-                        ? 'text-emerald-300'
-                        : provider.status === 'pending-configuration'
-                          ? 'text-amber-300'
-                          : 'text-zinc-400'
+                      provider.id === 'spotify' &&
+                      (spotifyStatus?.developerModeLimited ||
+                        Boolean(spotifyStatus?.apiAccessError))
+                        ? 'text-amber-300'
+                        : connected
+                          ? 'text-emerald-300'
+                          : provider.status === 'pending-configuration'
+                            ? 'text-amber-300'
+                            : 'text-zinc-400'
                     }`}
                   >
-                    {connected
-                      ? t('common.active')
-                      : provider.status === 'pending-configuration'
-                        ? t('sources.pendingConfig')
-                        : t('sources.notConnected')}
+                    {provider.id === 'spotify' &&
+                    (spotifyStatus?.developerModeLimited ||
+                      Boolean(spotifyStatus?.apiAccessError))
+                      ? t('account.spotifyDevModeTitle')
+                      : connected
+                        ? t('common.active')
+                        : provider.status === 'pending-configuration'
+                          ? t('sources.pendingConfig')
+                          : t('sources.notConnected')}
                   </span>
                 )}
               </div>
               <p className="text-[11px] text-zinc-400 leading-snug line-clamp-2">
-                {provider.description}
+                {provider.id === 'spotify' && spotifyStatus?.apiAccessError?.message
+                  ? spotifyStatus.apiAccessError.message
+                  : provider.description}
               </p>
             </div>
           );

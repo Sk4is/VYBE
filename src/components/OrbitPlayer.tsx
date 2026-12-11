@@ -10,6 +10,7 @@ import {
 } from '../services/spotifyProvider';
 import { Track } from '../types/music';
 import { ArtworkImage } from './ArtworkImage';
+import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 interface OrbitTrackNode {
   track: Track;
@@ -22,11 +23,13 @@ function OrbitProgressRing({
   glowRgb,
   seek,
   ariaLabel,
+  disabled = false,
 }: {
   duration: number;
   glowRgb: [number, number, number];
   seek: (seconds: number) => void;
   ariaLabel: string;
+  disabled?: boolean;
 }) {
   const currentTime = usePlaybackTime(true, 180);
   const progress =
@@ -37,7 +40,7 @@ function OrbitProgressRing({
   const [r, g, b] = glowRgb;
 
   const handleRingClick = (e: React.MouseEvent<SVGSVGElement>) => {
-    if (duration <= 0) return;
+    if (disabled || duration <= 0) return;
     const rect = e.currentTarget.getBoundingClientRect();
     const cx = rect.left + rect.width / 2;
     const cy = rect.top + rect.height / 2;
@@ -54,10 +57,11 @@ function OrbitProgressRing({
       onClick={handleRingClick}
       role="slider"
       aria-label={ariaLabel}
+      aria-disabled={disabled}
       aria-valuemin={0}
       aria-valuemax={Math.round(duration)}
       aria-valuenow={Math.round(currentTime)}
-      className="absolute inset-0 w-full h-full -rotate-90 cursor-pointer"
+      className={`absolute inset-0 w-full h-full -rotate-90 ${disabled ? 'cursor-default' : 'cursor-pointer'}`}
     >
       <circle
         cx="100"
@@ -89,6 +93,7 @@ function OrbitProgressRing({
 export function OrbitPlayer() {
   const {
     currentTrack,
+    adState,
     activePalette,
     isPlaying,
     togglePlay,
@@ -108,6 +113,8 @@ export function OrbitPlayer() {
     settings,
   } = useVybe();
   const { t } = useTranslation();
+  const isAdActive = adState.active;
+  const adPauseBlocked = isAdActive && isPlaying && !adState.canPause;
 
   const [albumContextTracks, setAlbumContextTracks] = useState<Track[]>([]);
   const [artistContextTracks, setArtistContextTracks] = useState<Track[]>([]);
@@ -439,6 +446,7 @@ export function OrbitPlayer() {
 
   const handleSelectOrbitTrack = useCallback(
     (node: OrbitTrackNode) => {
+      if (isAdActive) return;
       if (
         node.queueIdx >= 0 &&
         node.queueIdx < queue.length &&
@@ -451,11 +459,11 @@ export function OrbitPlayer() {
         playTrackList(contextTracks, node.contextIdx);
       }
     },
-    [queue, playQueueIndex, contextTracks, playTrackList]
+    [isAdActive, queue, playQueueIndex, contextTracks, playTrackList]
   );
 
   const handleWheelKeyDown = (e: React.KeyboardEvent<HTMLElement>) => {
-    if (surroundingNodes.length === 0) return;
+    if (isAdActive || surroundingNodes.length === 0) return;
     if (e.key === 'ArrowRight' || e.key === 'ArrowDown') {
       e.preventDefault();
       setFocusedRingIndex((prev) => (prev + 1) % surroundingNodes.length);
@@ -473,9 +481,12 @@ export function OrbitPlayer() {
     }
   };
 
-  const centerArtwork =
-    centerTrack?.officialArtwork || centerTrack?.artwork || '';
-  const centerTitle = centerTrack?.title || t('player.readyToPlay');
+  const centerArtwork = isAdActive
+    ? ''
+    : centerTrack?.officialArtwork || centerTrack?.artwork || '';
+  const centerTitle = isAdActive
+    ? adState.label || t('player.adPlaying')
+    : centerTrack?.title || t('player.readyToPlay');
   const [r, g, b] = activePalette.glow;
 
   // Compute matched orbital dimensions so top/bottom radial labels stay cleanly inside the field
@@ -529,9 +540,11 @@ export function OrbitPlayer() {
         } truncate max-w-[min(86vw,380px)] text-center shrink-0`}
         style={{ textShadow: '0 2px 8px rgba(0,0,0,0.85)' }}
       >
-        {hoveredNode
-          ? `${t('queue.upNext')} · ${hoveredNode.track.title}`
-          : contextLabel}
+        {isAdActive
+          ? t('player.adControlsDisabled')
+          : hoveredNode
+            ? `${t('queue.upNext')} · ${hoveredNode.track.title}`
+            : contextLabel}
       </p>
 
       {/* Orbital Field Container */}
@@ -617,20 +630,24 @@ export function OrbitPlayer() {
             >
               <button
                 type="button"
+                disabled={isAdActive}
                 onClick={() => handleSelectOrbitTrack(node)}
                 onMouseEnter={() => {
+                  if (isAdActive) return;
                   setHoveredTrackId(node.track.id);
                   setFocusedRingIndex(i);
                 }}
                 onMouseLeave={() => setHoveredTrackId(null)}
                 onFocus={() => setFocusedRingIndex(i)}
                 aria-label={`Play ${node.track.title} by ${node.track.artistName}`}
-                className={`group relative rounded-full overflow-hidden cursor-pointer transition-all duration-200 ${
-                  isHovered
-                    ? 'ring-2 ring-white shadow-2xl'
-                    : isKeyboardFocused
-                      ? 'ring-2 ring-white/65 shadow-xl'
-                      : 'ring-1 ring-white/30 shadow-lg hover:ring-white/80'
+                className={`group relative rounded-full overflow-hidden transition-all duration-200 ${
+                  isAdActive
+                    ? 'opacity-45 cursor-not-allowed ring-1 ring-white/15'
+                    : isHovered
+                      ? 'cursor-pointer ring-2 ring-white shadow-2xl'
+                      : isKeyboardFocused
+                        ? 'cursor-pointer ring-2 ring-white/65 shadow-xl'
+                        : 'cursor-pointer ring-1 ring-white/30 shadow-lg hover:ring-white/80'
                 }`}
                 style={{
                   width: nodeSizePx,
@@ -655,13 +672,17 @@ export function OrbitPlayer() {
               {showRadialLabels && (
                 <button
                   type="button"
+                  disabled={isAdActive}
                   onClick={() => handleSelectOrbitTrack(node)}
                   onMouseEnter={() => {
+                    if (isAdActive) return;
                     setHoveredTrackId(node.track.id);
                     setFocusedRingIndex(i);
                   }}
                   onMouseLeave={() => setHoveredTrackId(null)}
-                  className={`hidden sm:flex flex-col absolute pointer-events-auto w-max min-w-0 px-1.5 py-0.5 rounded-lg transition-colors duration-200 cursor-pointer ${
+                  className={`hidden sm:flex flex-col absolute pointer-events-auto w-max min-w-0 px-1.5 py-0.5 rounded-lg transition-colors duration-200 ${
+                    isAdActive ? 'opacity-45 cursor-not-allowed' : 'cursor-pointer'
+                  } ${
                     isHovered ? 'bg-black/45 backdrop-blur-sm' : 'bg-transparent'
                   } ${labelPlacementClass}`}
                   style={{
@@ -692,16 +713,30 @@ export function OrbitPlayer() {
         >
           {settings.orbitProgressRing && (
             <OrbitProgressRing
-              duration={duration}
+              duration={
+                isAdActive
+                  ? adState.durationSec > 0
+                    ? adState.durationSec
+                    : 30
+                  : duration
+              }
               glowRgb={activePalette.glow}
               seek={seek}
-              ariaLabel={t('orbit.dragScrub')}
+              ariaLabel={
+                isAdActive ? t('player.adControlsDisabled') : t('orbit.dragScrub')
+              }
+              disabled={isAdActive}
             />
           )}
 
           <button
             type="button"
+            disabled={adPauseBlocked}
             onClick={() => {
+              if (isAdActive) {
+                if (!adPauseBlocked) togglePlay();
+                return;
+              }
               if (currentTrack) {
                 togglePlay();
               } else if (centerTrack) {
@@ -711,15 +746,21 @@ export function OrbitPlayer() {
               }
             }}
             aria-label={
-              currentTrack
-                ? isPlaying
-                  ? t('orbit.centerPause')
-                  : t('orbit.centerPlay')
-                : centerTrack
-                  ? `${t('common.play')} ${centerTrack.title}`
-                  : t('player.searchSpotifyCta')
+              isAdActive
+                ? centerTitle
+                : currentTrack
+                  ? isPlaying
+                    ? t('orbit.centerPause')
+                    : t('orbit.centerPlay')
+                  : centerTrack
+                    ? `${t('common.play')} ${centerTrack.title}`
+                    : t('player.searchSpotifyCta')
             }
-            className="group relative rounded-full overflow-hidden ring-2 ring-white/35 shadow-2xl transition-transform hover:scale-[1.03] bg-zinc-950/80 flex items-center justify-center cursor-pointer"
+            className={`group relative rounded-full overflow-hidden ring-2 ring-white/35 shadow-2xl transition-transform bg-zinc-950/80 flex items-center justify-center ${
+              adPauseBlocked
+                ? 'cursor-default'
+                : 'hover:scale-[1.03] cursor-pointer'
+            }`}
             style={{
               width: centerArtPx,
               height: centerArtPx,
@@ -728,7 +769,7 @@ export function OrbitPlayer() {
           >
             <AnimatePresence mode="wait" initial={false}>
               <motion.div
-                key={centerTrack?.id || 'idle'}
+                key={isAdActive ? 'spotify-ad' : centerTrack?.id || 'idle'}
                 initial={
                   settings.reducedMotion ? false : { opacity: 0.4, scale: 0.94 }
                 }
@@ -741,7 +782,9 @@ export function OrbitPlayer() {
                 transition={{ duration: 0.25, ease: [0.22, 1, 0.36, 1] }}
                 className="w-full h-full flex items-center justify-center"
               >
-                {centerArtwork ? (
+                {isAdActive ? (
+                  <SpotifyAdArtwork variant="card" className="w-full h-full" />
+                ) : centerArtwork ? (
                   <ArtworkImage
                     src={centerArtwork}
                     alt={centerTitle}
@@ -761,15 +804,17 @@ export function OrbitPlayer() {
               </motion.div>
             </AnimatePresence>
 
-            <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
-              <div className="w-11 h-11 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center border border-white/25">
-                {isPlaying && currentTrack?.id === centerTrack?.id ? (
-                  <Pause className="w-5 h-5 text-white fill-white" />
-                ) : (
-                  <Play className="w-5 h-5 text-white fill-white ml-0.5" />
-                )}
+            {!adPauseBlocked && (
+              <div className="absolute inset-0 bg-black/35 opacity-0 group-hover:opacity-100 transition-opacity flex items-center justify-center">
+                <div className="w-11 h-11 rounded-full bg-black/65 backdrop-blur-md flex items-center justify-center border border-white/25">
+                  {isPlaying && (isAdActive || currentTrack?.id === centerTrack?.id) ? (
+                    <Pause className="w-5 h-5 text-white fill-white" />
+                  ) : (
+                    <Play className="w-5 h-5 text-white fill-white ml-0.5" />
+                  )}
+                </div>
               </div>
-            </div>
+            )}
           </button>
         </div>
       </div>
@@ -779,8 +824,8 @@ export function OrbitPlayer() {
         <div className="flex items-center justify-center gap-2 min-w-0">
           <span
             className={`w-1.5 h-1.5 rounded-full shrink-0 ${
-              isPlaying && currentTrack
-                ? 'bg-emerald-400 animate-pulse'
+              isPlaying && (isAdActive || currentTrack)
+                ? 'bg-emerald-400'
                 : currentTrack
                   ? 'bg-amber-300/80'
                   : 'bg-zinc-500'
@@ -791,43 +836,49 @@ export function OrbitPlayer() {
           </p>
         </div>
         <div className="flex items-center justify-center gap-1.5 text-xs text-zinc-200/85 min-w-0 mt-0.5">
-          {centerTrack ? (
-            <button
-              type="button"
-              onClick={() =>
-                navigateTo('artist', {
-                  artistId: centerTrack.artistId || undefined,
-                  artistName: centerTrack.artistName,
-                })
-              }
-              className="hover:text-white hover:underline underline-offset-2 truncate min-w-0"
-            >
-              {centerTrack.artistName}
-            </button>
+          {isAdActive ? (
+            <span className="truncate">{t('player.adSubtitleSpotify')}</span>
           ) : (
-            <button
-              type="button"
-              onClick={() => navigateTo('search')}
-              className="hover:text-white hover:underline underline-offset-2 truncate min-w-0"
-            >
-              {t('orbit.emptyBody')}
-            </button>
-          )}
-          {centerTrack?.albumTitle && (
             <>
-              <span className="text-zinc-500 shrink-0">·</span>
-              <button
-                type="button"
-                onClick={() => {
-                  if (centerTrack.albumId?.startsWith('sp-alb-')) {
-                    navigateTo('album', { albumId: centerTrack.albumId });
+              {centerTrack ? (
+                <button
+                  type="button"
+                  onClick={() =>
+                    navigateTo('artist', {
+                      artistId: centerTrack.artistId || undefined,
+                      artistName: centerTrack.artistName,
+                    })
                   }
-                }}
-                className="inline-flex items-center gap-1 text-zinc-300/80 hover:text-white truncate min-w-0 transition-colors"
-              >
-                <Disc3 className="w-3 h-3 shrink-0" />
-                <span className="truncate">{centerTrack.albumTitle}</span>
-              </button>
+                  className="hover:text-white hover:underline underline-offset-2 truncate min-w-0"
+                >
+                  {centerTrack.artistName}
+                </button>
+              ) : (
+                <button
+                  type="button"
+                  onClick={() => navigateTo('search')}
+                  className="hover:text-white hover:underline underline-offset-2 truncate min-w-0"
+                >
+                  {t('orbit.emptyBody')}
+                </button>
+              )}
+              {centerTrack?.albumTitle && (
+                <>
+                  <span className="text-zinc-500 shrink-0">·</span>
+                  <button
+                    type="button"
+                    onClick={() => {
+                      if (centerTrack.albumId?.startsWith('sp-alb-')) {
+                        navigateTo('album', { albumId: centerTrack.albumId });
+                      }
+                    }}
+                    className="inline-flex items-center gap-1 text-zinc-300/80 hover:text-white truncate min-w-0 transition-colors"
+                  >
+                    <Disc3 className="w-3 h-3 shrink-0" />
+                    <span className="truncate">{centerTrack.albumTitle}</span>
+                  </button>
+                </>
+              )}
             </>
           )}
         </div>

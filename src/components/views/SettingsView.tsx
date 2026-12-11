@@ -12,6 +12,7 @@ import {
   Globe,
   LogOut,
   Mic,
+  Minus,
   MonitorSpeaker,
   Move,
   Pencil,
@@ -159,6 +160,8 @@ export function SettingsView() {
     requestSettingsExitGuard,
     audioAnalyserAvailable,
     spotifyStatus,
+    isSpotifyPremium,
+    isSpotifyFree,
     spotifySdkReady,
     spotifyCompatibility,
     refreshSpotifyCompatibility,
@@ -4703,14 +4706,35 @@ export function SettingsView() {
                                       name:
                                         spotifyStatus.displayName ||
                                         t('settings.spotifyUserFallback'),
-                                      product:
-                                        spotifyStatus.product === 'premium'
-                                          ? 'Premium'
+                                      product: isSpotifyPremium
+                                        ? 'Premium'
+                                        : isSpotifyFree
+                                          ? 'Free'
                                           : spotifyStatus.product ||
                                             t('settings.freeTier'),
                                     })}
                                   </p>
                                 </div>
+                                <p className="text-[11px] text-zinc-300/90 leading-snug">
+                                  {isSpotifyPremium
+                                    ? t('account.spotifyTierPremiumSummary')
+                                    : t('account.spotifyTierFreeSummary')}
+                                </p>
+                                {(spotifyStatus.developerModeLimited ||
+                                  Boolean(spotifyStatus.apiAccessError)) && (
+                                  <div
+                                    role="alert"
+                                    className="rounded-xl bg-amber-500/10 border border-amber-400/25 p-2.5 space-y-0.5"
+                                  >
+                                    <p className="text-[11px] font-semibold text-amber-200">
+                                      {t('account.spotifyDevModeTitle')}
+                                    </p>
+                                    <p className="text-[10px] text-amber-100/85 leading-snug">
+                                      {spotifyStatus.apiAccessError?.message ||
+                                        t('account.spotifyDevModeDesc')}
+                                    </p>
+                                  </div>
+                                )}
                                 {spotifyStatus.needsScopeReconnect && (
                                   <button
                                     type="button"
@@ -4829,23 +4853,52 @@ export function SettingsView() {
                           </div>
                         )}
 
-                        <div className="flex flex-wrap gap-1">
+                        <div className="grid grid-cols-2 gap-x-3 gap-y-1">
                           {capEntries.map(({ key, label }) => {
                             const supported = provider.capabilityDetails[key];
                             return (
-                              <span
+                              <div
                                 key={key}
-                                className={`px-1.5 py-0.5 rounded text-[10px] font-medium ${
-                                  supported
-                                    ? 'bg-white/10 text-zinc-200'
-                                    : 'bg-white/[0.03] text-zinc-500 line-through'
+                                className={`flex items-center gap-1.5 text-[11px] ${
+                                  supported ? 'text-zinc-200' : 'text-zinc-500'
                                 }`}
                               >
-                                {label}
-                              </span>
+                                {supported ? (
+                                  <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                                ) : (
+                                  <Minus className="w-3 h-3 text-zinc-500 shrink-0" />
+                                )}
+                                <span className="truncate">{label}</span>
+                              </div>
                             );
                           })}
                         </div>
+                        {provider.id === 'spotify' && spotifyStatus?.authenticated && (
+                          <div className="grid grid-cols-2 gap-x-3 gap-y-1 pt-1.5 border-t border-white/10">
+                            <div className="flex items-center gap-1.5 text-[11px] text-zinc-200">
+                              <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                              <span className="truncate">
+                                {t('account.spotifyCapPreviews')}
+                              </span>
+                            </div>
+                            <div
+                              className={`flex items-center gap-1.5 text-[11px] ${
+                                isSpotifyPremium && !spotifyStatus.apiAccessError
+                                  ? 'text-zinc-200'
+                                  : 'text-zinc-500'
+                              }`}
+                            >
+                              {isSpotifyPremium && !spotifyStatus.apiAccessError ? (
+                                <Check className="w-3 h-3 text-emerald-400 shrink-0" />
+                              ) : (
+                                <Minus className="w-3 h-3 text-zinc-500 shrink-0" />
+                              )}
+                              <span className="truncate">
+                                {t('account.spotifyCapFullPlayback')}
+                              </span>
+                            </div>
+                          </div>
+                        )}
                         <p className="text-[10px] text-zinc-400">
                           {t('settings.authLabel', {
                             req: provider.authRequirement,
@@ -4927,22 +4980,28 @@ export function SettingsView() {
                         <MonitorSpeaker className="w-4 h-4 text-zinc-300" />
                         <span>{t('player.connectDevices')}</span>
                       </div>
-                      <button
-                        type="button"
-                        onClick={() => void refreshSpotifyDevices()}
-                        disabled={spotifyDevicesLoading}
-                        className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
-                      >
-                        <RefreshCw
-                          className={`w-3 h-3 ${
-                            spotifyDevicesLoading ? 'animate-spin' : ''
-                          }`}
-                        />
-                        <span>{t('player.refreshDevices')}</span>
-                      </button>
+                      {!isSpotifyFree && (
+                        <button
+                          type="button"
+                          onClick={() => void refreshSpotifyDevices()}
+                          disabled={spotifyDevicesLoading}
+                          className="flex items-center gap-1.5 px-2.5 py-1 rounded-lg text-[11px] font-medium bg-white/10 hover:bg-white/20 text-zinc-100 disabled:opacity-50 transition-colors"
+                        >
+                          <RefreshCw
+                            className={`w-3 h-3 ${
+                              spotifyDevicesLoading ? 'animate-spin' : ''
+                            }`}
+                          />
+                          <span>{t('player.refreshDevices')}</span>
+                        </button>
+                      )}
                     </div>
 
-                    {spotifyDevices.length === 0 ? (
+                    {isSpotifyFree ? (
+                      <p className="text-xs text-zinc-300/90 leading-relaxed">
+                        {t('player.freeConnectNotice')}
+                      </p>
+                    ) : spotifyDevices.length === 0 ? (
                       <p className="text-xs text-zinc-400">
                         {t('player.noDevicesFound')}
                       </p>

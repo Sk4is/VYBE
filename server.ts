@@ -481,9 +481,19 @@ function cleanEnvSecret(raw?: string): string {
 function clearSpotifyCachesForUser(vybeUserId: string): void {
   if (!vybeUserId) return;
   deleteCachedByPrefix(`sp:home:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:discover:${vybeUserId}`);
   deleteCachedByPrefix(`sp:carousel-pool:${vybeUserId}`);
   deleteCachedByPrefix(`sp:recent:${vybeUserId}`);
   deleteCachedByPrefix(`sp:playlist:v2:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:pl-albums:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:search:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:mood:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:track:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:artist:v1:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:artist:catalog:v1:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:album:v1:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:art-disc:${vybeUserId}`);
+  deleteCachedByPrefix(`sp:art-toptr:${vybeUserId}`);
 }
 
 function getSpotifyConfig() {
@@ -727,13 +737,37 @@ function getSessionScopeSet(session: SpotifySession | null): Set<string> {
   );
 }
 
-function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
+type SpotifySubscriptionTier = 'premium' | 'free' | 'unknown';
+
+function normalizeSpotifySubscriptionTier(
+  product?: string | null
+): SpotifySubscriptionTier {
+  const normalized = (product || '').trim().toLowerCase();
+  if (!normalized) return 'unknown';
+  if (normalized === 'premium') return 'premium';
+  if (normalized === 'free' || normalized === 'open') return 'free';
+  return 'unknown';
+}
+
+const spotifyAccessErrors = new Map<
+  string,
+  { code: string; message: string; updatedAt: number }
+>();
+
+function getSpotifyPublicStatusForSession(
+  session: SpotifySession | null,
+  vybeUserId?: string | null
+) {
   const cfg = getSpotifyConfig();
   const authenticated = Boolean(
     session && (Date.now() < session.expiresAt || session.refreshToken)
   );
   const scopeSet = authenticated ? getSessionScopeSet(session) : new Set<string>();
   const grantedScopes = Array.from(scopeSet);
+  const subscriptionTier = authenticated
+    ? normalizeSpotifySubscriptionTier(session?.product)
+    : 'unknown';
+  const isPremium = authenticated && subscriptionTier === 'premium';
   const canPersonalize =
     authenticated &&
     (scopeSet.has('user-read-recently-played') ||
@@ -765,6 +799,12 @@ function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
       !scopeSet.has('ugc-image-upload') ||
       !scopeSet.has('user-follow-read') ||
       !scopeSet.has('user-follow-modify'));
+  const apiAccessError = vybeUserId
+    ? spotifyAccessErrors.get(vybeUserId) || null
+    : null;
+  const devModeBlocked = Boolean(
+    apiAccessError && apiAccessError.code === 'SPOTIFY_DEV_MODE_RESTRICTED'
+  );
 
   return {
     configured: cfg.configured,
@@ -774,6 +814,7 @@ function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
     userId: authenticated ? session?.userId || null : null,
     displayName: authenticated ? session?.displayName || null : null,
     product: authenticated ? session?.product || null : null,
+    subscriptionTier,
     avatarUrl: authenticated ? session?.avatarUrl || null : null,
     expiresAt: authenticated ? session?.expiresAt || null : null,
     grantedScopes,
@@ -783,6 +824,22 @@ function getSpotifyPublicStatusForSession(session: SpotifySession | null) {
     canModifyPlaylists,
     canUploadPlaylistImage,
     needsScopeReconnect,
+    capabilities: {
+      canSearchCatalog: authenticated && !devModeBlocked,
+      canBrowseLibrary: authenticated && canPersonalize && !devModeBlocked,
+      canStreamFullTracks: isPremium && !devModeBlocked,
+      canUseWebPlaybackSdk: isPremium && !devModeBlocked,
+      canUseConnectPlayback: isPremium && !devModeBlocked,
+      canPlayTrackPreviews: authenticated && !devModeBlocked,
+    },
+    apiAccessError: apiAccessError
+      ? {
+          code: apiAccessError.code,
+          message: apiAccessError.message,
+          updatedAt: apiAccessError.updatedAt,
+        }
+      : null,
+    developerModeLimited: devModeBlocked,
     callbackPath: cfg.callbackPath,
     redirectOrigin: cfg.redirectOrigin,
     missingEnvVars: cfg.missingEnvVars,
@@ -795,7 +852,7 @@ async function getSpotifyPublicStatus(req?: Request) {
   const sessInfo = req
     ? await getSpotifySessionFromReq(req)
     : { sid: null, session: null };
-  return getSpotifyPublicStatusForSession(sessInfo.session);
+  return getSpotifyPublicStatusForSession(sessInfo.session, sessInfo.sid);
 }
 
 function renderOAuthPopupHtml(payload: {
@@ -1531,7 +1588,7 @@ async function createServer() {
               chosenArtistIds.map(async (aid, idx) => {
                 const [albRes, topTrRes] = await Promise.all([
                   cachedFetch(
-                    `sp:art-disc:${aid}:${market}`,
+                    `sp:art-disc:${sid}:${spAccountKey}:${aid}:${market}`,
                     30 * 60 * 1000,
                     () =>
                       fetchSpotifyWithAuth<{ items?: (SpotifyApiAlbum | null)[] }>(
@@ -1544,7 +1601,7 @@ async function createServer() {
                   ),
                   idx < 3
                     ? cachedFetch(
-                        `sp:art-toptr:${aid}:${market}`,
+                        `sp:art-toptr:${sid}:${spAccountKey}:${aid}:${market}`,
                         20 * 60 * 1000,
                         () =>
                           fetchSpotifyWithAuth<{ tracks?: (SpotifyApiTrack | null)[] }>(
@@ -1611,6 +1668,20 @@ async function createServer() {
             ).catch(() => null);
             for (const tr of discTrackSearch?.tracks?.items || []) {
               pushTrack(discoveryTracks, tr, seenDiscTracks);
+            }
+          }
+
+          if (
+            preferenceAlbums.length === 0 &&
+            libraryAlbums.length === 0 &&
+            discoveryAlbums.length === 0 &&
+            preferenceTracks.length === 0 &&
+            libraryTracks.length === 0 &&
+            discoveryTracks.length === 0
+          ) {
+            const accessErr = spotifyAccessErrors.get(sid);
+            if (accessErr) {
+              throw new HttpError(403, accessErr.code, accessErr.message, false);
             }
           }
 
@@ -1725,19 +1796,126 @@ async function createServer() {
   const inflightSpotifyRefreshes = new Map<string, Promise<SpotifyRefreshResult>>();
   const hydratedSpotifyProfileAt = new Map<string, number>();
 
-  async function fetchSpotifyMeProfile(accessToken: string): Promise<{
-    userId?: string;
-    displayName?: string;
-    product?: string;
-    country?: string;
-    avatarUrl?: string;
-  } | null> {
+  type SpotifyMeProfileResult =
+    | {
+        ok: true;
+        profile: {
+          userId?: string;
+          displayName?: string;
+          product?: string;
+          country?: string;
+          avatarUrl?: string;
+        };
+      }
+    | {
+        ok: false;
+        status: number;
+        errorCode: string;
+        message: string;
+      };
+
+  function classifySpotifyHttpError(
+    status: number,
+    rawBodyText: string,
+    requestUrl: string
+  ): { errorCode: string; message: string } {
+    let apiReason = '';
+    let apiMsg = '';
+    if (rawBodyText) {
+      try {
+        const parsed = JSON.parse(rawBodyText) as {
+          error?: { status?: number; message?: string; reason?: string } | string;
+          error_description?: string;
+        };
+        if (parsed && typeof parsed.error === 'object' && parsed.error) {
+          apiReason = String(parsed.error.reason || '').trim();
+          apiMsg = String(parsed.error.message || '').trim();
+        } else if (typeof parsed?.error === 'string') {
+          apiMsg = String(parsed.error_description || parsed.error).trim();
+        }
+      } catch {
+        apiMsg = rawBodyText.slice(0, 240).trim();
+      }
+    }
+
+    const combined = `${apiReason} ${apiMsg}`.toLowerCase();
+
+    if (status === 401) {
+      return {
+        errorCode: 'SPOTIFY_UNAUTHENTICATED',
+        message: 'Spotify session expired. Please reconnect your Spotify account.',
+      };
+    }
+
+    if (status === 403) {
+      if (
+        apiReason.toUpperCase() === 'PREMIUM_REQUIRED' ||
+        /premium\s*required|requires?\s*premium|spotify\s*premium/i.test(combined)
+      ) {
+        return {
+          errorCode: 'SPOTIFY_PREMIUM_REQUIRED',
+          message:
+            'This playback control requires Spotify Premium. On Spotify Free you can browse the catalog, search, and play available 30-second previews.',
+        };
+      }
+
+      if (/insufficient\s*client\s*scope|missing\s*scope|scope/i.test(combined)) {
+        return {
+          errorCode: 'SPOTIFY_INSUFFICIENT_SCOPE',
+          message:
+            'Additional Spotify permissions are needed for this action. Reconnect Spotify in Settings to grant access.',
+        };
+      }
+
+      if (
+        /developer|dashboard|not\s*registered|allowlist|whitelist|development\s*mode|quota/i.test(
+          combined
+        ) ||
+        (requestUrl.includes('/v1/me') && !requestUrl.includes('/v1/me/player/'))
+      ) {
+        return {
+          errorCode: 'SPOTIFY_DEV_MODE_RESTRICTED',
+          message:
+            'Spotify rejected API access for this account (HTTP 403). This Spotify app is in Developer Mode, which restricts API access to up to 25 pre-registered accounts in the Spotify Developer Dashboard Users & Access allowlist.',
+        };
+      }
+
+      return {
+        errorCode: 'SPOTIFY_FORBIDDEN',
+        message: apiMsg
+          ? `Spotify rejected this request (HTTP 403): ${apiMsg}`
+          : 'Spotify rejected this request (HTTP 403). Check account permissions or Spotify Developer Mode allowlist access.',
+      };
+    }
+
+    return {
+      errorCode: 'SPOTIFY_API_ERROR',
+      message: apiMsg || 'Spotify catalog request failed.',
+    };
+  }
+
+  async function fetchSpotifyMeProfile(
+    accessToken: string
+  ): Promise<SpotifyMeProfileResult> {
     try {
       const meRes = await fetch('https://api.spotify.com/v1/me', {
         headers: { Authorization: `Bearer ${accessToken}` },
-        signal: AbortSignal.timeout(4500),
+        signal: AbortSignal.timeout(5000),
       });
-      if (!meRes.ok) return null;
+      if (!meRes.ok) {
+        const rawText = await meRes.text().catch(() => '');
+        const classified = classifySpotifyHttpError(
+          meRes.status,
+          rawText,
+          'https://api.spotify.com/v1/me'
+        );
+        return {
+          ok: false,
+          status: meRes.status,
+          errorCode: classified.errorCode,
+          message: classified.message,
+        };
+      }
       const me = (await meRes.json()) as {
         id?: string;
         display_name?: string;
@@ -1750,28 +1928,58 @@ async function createServer() {
         : [];
       imgs.sort((a, b) => (b.width || 0) - (a.width || 0));
       return {
-        userId: me.id,
-        displayName: me.display_name,
-        product: me.product,
-        country: me.country,
-        avatarUrl: imgs[0]?.url || undefined,
+        ok: true,
+        profile: {
+          userId: me.id,
+          displayName: me.display_name,
+          product: me.product,
+          country: me.country,
+          avatarUrl: imgs[0]?.url || undefined,
+        },
       };
     } catch {
-      return null;
+      return {
+        ok: false,
+        status: 503,
+        errorCode: 'SPOTIFY_TEMP_UNAVAILABLE',
+        message: 'Temporary error communicating with Spotify.',
+      };
     }
   }
 
   async function hydrateSpotifyProfileIfNeeded(
     sid: string,
-    session: SpotifySession
+    session: SpotifySession,
+    force = false
   ): Promise<void> {
     if (!session.accessToken || Date.now() >= session.expiresAt) return;
-    if (session.avatarUrl && session.displayName) return;
     const lastChecked = hydratedSpotifyProfileAt.get(sid) || 0;
-    if (Date.now() - lastChecked < 10 * 60 * 1000) return;
+    const hasCoreProfile = Boolean(
+      session.userId &&
+        session.displayName &&
+        session.product &&
+        session.avatarUrl
+    );
+    if (!force && hasCoreProfile && Date.now() - lastChecked < 15 * 60 * 1000) {
+      return;
+    }
+    if (!force && Date.now() - lastChecked < 60 * 1000 && session.userId) {
+      return;
+    }
     hydratedSpotifyProfileAt.set(sid, Date.now());
-    const me = await fetchSpotifyMeProfile(session.accessToken);
-    if (!me) return;
+    const meResult = await fetchSpotifyMeProfile(session.accessToken);
+    if (!meResult.ok) {
+      if (meResult.status === 403) {
+        spotifyAccessErrors.set(sid, {
+          code: meResult.errorCode,
+          message: meResult.message,
+          updatedAt: Date.now(),
+        });
+      }
+      return;
+    }
+    spotifyAccessErrors.delete(sid);
+    const me = meResult.profile;
     const updated: SpotifySession = {
       ...session,
       userId: me.userId ?? session.userId,
@@ -1877,15 +2085,22 @@ async function createServer() {
               scope: data.scope || latest.scope,
               expiresAt: Date.now() + Number(data.expires_in || 3600) * 1000,
             };
-            if (!updated.avatarUrl || !updated.displayName) {
-              const me = await fetchSpotifyMeProfile(updated.accessToken);
-              if (me) {
-                updated.userId = me.userId ?? updated.userId;
-                updated.displayName = me.displayName ?? updated.displayName;
-                updated.product = me.product ?? updated.product;
-                updated.country = me.country ?? updated.country;
-                updated.avatarUrl = me.avatarUrl ?? updated.avatarUrl ?? null;
-              }
+            const meResult = await fetchSpotifyMeProfile(updated.accessToken);
+            if (meResult.ok) {
+              spotifyAccessErrors.delete(sid);
+              const me = meResult.profile;
+              updated.userId = me.userId ?? updated.userId;
+              updated.displayName = me.displayName ?? updated.displayName;
+              updated.product = me.product ?? updated.product;
+              updated.country = me.country ?? updated.country;
+              updated.avatarUrl = me.avatarUrl ?? updated.avatarUrl ?? null;
+              hydratedSpotifyProfileAt.set(sid, Date.now());
+            } else if (meResult.status === 403) {
+              spotifyAccessErrors.set(sid, {
+                code: meResult.errorCode,
+                message: meResult.message,
+                updatedAt: Date.now(),
+              });
             }
             await upsertUserSpotifyConnection(sid, updated);
             return {
@@ -2018,14 +2233,15 @@ async function createServer() {
   app.get('/api/spotify/status', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     try {
+      const forceProfileRefresh = req.query.refresh === '1';
       const { sid, session } = await getSpotifySessionFromReq(req);
       if (sid && session) {
         if (Date.now() >= session.expiresAt - 90_000) {
           await refreshSpotifySessionBySidResult(sid, session);
         }
         const latest = await getUserSpotifyConnection(sid);
-        if (latest && (!latest.avatarUrl || !latest.displayName)) {
-          await hydrateSpotifyProfileIfNeeded(sid, latest);
+        if (latest) {
+          await hydrateSpotifyProfileIfNeeded(sid, latest, forceProfileRefresh);
         }
       }
       res.json(await getSpotifyPublicStatus(req));
@@ -2089,11 +2305,8 @@ async function createServer() {
       });
 
     const scopes = SPOTIFY_REQUIRED_SCOPES.join(' ');
-    const switchAccount =
-      req.query.switchAccount === '1' ||
-      req.query.switchAccount === 'true' ||
-      req.query.showDialog === '1';
-
+    // Always set show_dialog=true so Spotify never silently auto-approves an existing
+    // browser session belonging to another user (e.g. app owner) on shared devices/browsers.
     const authUrl = new URL('https://accounts.spotify.com/authorize');
     authUrl.searchParams.set('response_type', 'code');
     authUrl.searchParams.set('client_id', cfg.clientId);
@@ -2102,9 +2315,7 @@ async function createServer() {
     authUrl.searchParams.set('state', state);
     authUrl.searchParams.set('code_challenge_method', 'S256');
     authUrl.searchParams.set('code_challenge', codeChallenge);
-    if (switchAccount) {
-      authUrl.searchParams.set('show_dialog', 'true');
-    }
+    authUrl.searchParams.set('show_dialog', 'true');
 
       res.json({
         url: authUrl.toString(),
@@ -2275,13 +2486,41 @@ async function createServer() {
         scope?: string;
       };
 
-      const me = await fetchSpotifyMeProfile(tokenJson.access_token);
+      const meResult = await fetchSpotifyMeProfile(tokenJson.access_token);
+      if (!meResult.ok) {
+        if (meResult.status === 403 || meResult.status === 401) {
+          clearSpotifyCachesForUser(pending.vybeUserId);
+          await deleteUserSpotifyConnection(pending.vybeUserId).catch(() => {});
+          spotifyAccessErrors.set(pending.vybeUserId, {
+            code: meResult.errorCode,
+            message: meResult.message,
+            updatedAt: Date.now(),
+          });
+          recordAuthOutcome(
+            state,
+            pending.vybeUserId,
+            'error',
+            meResult.message
+          );
+          res.status(meResult.status).send(
+            renderOAuthPopupHtml({
+              type: 'SPOTIFY_AUTH_ERROR',
+              message: meResult.message,
+              targetOrigin,
+            })
+          );
+          return;
+        }
+      }
+
+      const me = meResult.ok ? meResult.profile : null;
       const userId = me?.userId;
       const displayName = me?.displayName;
       const product = me?.product;
       const country = me?.country;
       const avatarUrl = me?.avatarUrl ?? null;
 
+      spotifyAccessErrors.delete(pending.vybeUserId);
       clearSpotifyCachesForUser(pending.vybeUserId);
       hydratedSpotifyProfileAt.set(pending.vybeUserId, Date.now());
       await upsertUserSpotifyConnection(
@@ -2395,7 +2634,10 @@ async function createServer() {
         return;
       }
 
-      res.json({ ok: true, status: getSpotifyPublicStatusForSession(session) });
+      res.json({
+        ok: true,
+        status: getSpotifyPublicStatusForSession(session, authUser.id),
+      });
     } catch (err) {
       handleApiError(res, err);
     }
@@ -2459,6 +2701,7 @@ async function createServer() {
       if (sid) {
         clearSpotifyCachesForUser(sid);
         hydratedSpotifyProfileAt.delete(sid);
+        spotifyAccessErrors.delete(sid);
         await deleteUserSpotifyConnection(sid);
       }
       res.json({ ok: true });
@@ -2599,10 +2842,19 @@ async function createServer() {
     }
 
     if (r.status === 403) {
+      const errText = await r.text().catch(() => '');
+      const classified = classifySpotifyHttpError(403, errText, url);
+      if (classified.errorCode === 'SPOTIFY_DEV_MODE_RESTRICTED') {
+        spotifyAccessErrors.set(sid, {
+          code: classified.errorCode,
+          message: classified.message,
+          updatedAt: Date.now(),
+        });
+      }
       throw new HttpError(
         403,
-        'SPOTIFY_INSUFFICIENT_SCOPE',
-        'Additional Spotify permissions are needed for this action. Reconnect Spotify in Settings to grant access.',
+        classified.errorCode,
+        classified.message,
         false
       );
     }
@@ -2935,7 +3187,7 @@ async function createServer() {
       return;
     }
 
-    const statusInfo = getSpotifyPublicStatusForSession(session);
+    const statusInfo = getSpotifyPublicStatusForSession(session, sid);
     const scopeSet = getSessionScopeSet(session);
     const market =
       session.country && /^[A-Z]{2}$/.test(session.country)
@@ -3050,6 +3302,20 @@ async function createServer() {
             newReleases = (fallbackNew?.albums?.items || [])
               .filter((alb): alb is SpotifyApiAlbum => Boolean(alb && alb.id && alb.name))
               .map(mapSpotifyAlbumSummary);
+          }
+
+          if (
+            recentlyPlayed.length === 0 &&
+            playlists.length === 0 &&
+            topArtists.length === 0 &&
+            topTracks.length === 0 &&
+            savedAlbums.length === 0 &&
+            newReleases.length === 0
+          ) {
+            const accessErr = spotifyAccessErrors.get(sid);
+            if (accessErr) {
+              throw new HttpError(403, accessErr.code, accessErr.message, false);
+            }
           }
 
           return {
@@ -3391,6 +3657,19 @@ async function createServer() {
               return true;
             })
             .slice(0, 24);
+
+          if (
+            relatedArtistAlbums.length === 0 &&
+            freshTracks.length === 0 &&
+            newReleases.length === 0 &&
+            curatedShelves.length === 0 &&
+            topArtists.length === 0
+          ) {
+            const accessErr = spotifyAccessErrors.get(sid);
+            if (accessErr) {
+              throw new HttpError(403, accessErr.code, accessErr.message, false);
+            }
+          }
 
           return {
             relatedArtistAlbums,
@@ -3763,9 +4042,9 @@ async function createServer() {
   // Premium Spotify Search (relevance ranked + topResult + pagination)
   app.get('/api/spotify/search', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { session } = await getSpotifySessionFromReq(req);
+    const { sid, session } = await getSpotifySessionFromReq(req);
     const tokenCheck = await ensureFreshSpotifyToken(req);
-    if (!tokenCheck || !session) {
+    if (!tokenCheck || !session || !sid) {
       res.status(401).json({
         error: 'SPOTIFY_UNAUTHENTICATED',
         message: 'Connect a Spotify account before searching Spotify catalog.',
@@ -3808,7 +4087,8 @@ async function createServer() {
         ? session.country
         : 'from_token';
 
-    const cacheKey = `sp:search:${filter}:${market}:${normalizeCompare(q)}:${offset}:${limit}`;
+    const spAccountKey = session.userId || 'sp';
+    const cacheKey = `sp:search:${sid}:${spAccountKey}:${filter}:${market}:${normalizeCompare(q)}:${offset}:${limit}`;
 
     try {
       const payload = await cachedFetch(cacheKey, 90_000, async () => {
@@ -3972,7 +4252,7 @@ async function createServer() {
   // Resolve exact Spotify track by ID
   app.get('/api/spotify/track', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { session } = await getSpotifySessionFromReq(req);
+    const { sid, session } = await getSpotifySessionFromReq(req);
     const token = await ensureFreshSpotifyToken(req);
     if (!token || !session) {
       res.status(401).json({
@@ -3995,7 +4275,7 @@ async function createServer() {
       session.country && /^[A-Z]{2}$/.test(session.country)
         ? session.country
         : 'from_token';
-    const cacheKey = `sp:track:${market}:${rawId}`;
+    const cacheKey = `sp:track:${sid || 'anon'}:${session.userId || 'sp'}:${market}:${rawId}`;
 
     try {
       const track = await cachedFetch(cacheKey, 180_000, async () => {
@@ -4016,7 +4296,7 @@ async function createServer() {
   // Spotify Artist Profile (hero + popular tracks + discography + follow status)
   app.get('/api/spotify/artist', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { session } = await getSpotifySessionFromReq(req);
+    const { sid, session } = await getSpotifySessionFromReq(req);
     const token = await ensureFreshSpotifyToken(req);
     if (!token || !session) {
       res.status(401).json({
@@ -4071,7 +4351,7 @@ async function createServer() {
         spotifyArtistId = best.id;
       }
 
-      const baseCacheKey = `sp:artist:v1:${spotifyArtistId}:${market}`;
+      const baseCacheKey = `sp:artist:v1:${sid || 'anon'}:${session.userId || 'sp'}:${spotifyArtistId}:${market}`;
       const profileCore = await cachedFetch(baseCacheKey, 5 * 60 * 1000, async () => {
         const [artistObj, topTracksRes, primaryAlbumsRes, secondaryAlbumsRes] =
           await Promise.all([
@@ -4235,7 +4515,7 @@ async function createServer() {
   // Exact-Artist Spotify Catalog Track Search (strictly filtered by Spotify artist ID)
   app.get('/api/spotify/artist/search', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { session } = await getSpotifySessionFromReq(req);
+    const { sid, session } = await getSpotifySessionFromReq(req);
     const token = await ensureFreshSpotifyToken(req);
     if (!token || !session) {
       res.status(401).json({
@@ -4277,7 +4557,7 @@ async function createServer() {
         : 'US';
 
     try {
-      const catalogCacheKey = `sp:artist:catalog:v1:${id}:${market}`;
+      const catalogCacheKey = `sp:artist:catalog:v1:${sid || 'anon'}:${session.userId || 'sp'}:${id}:${market}`;
       const catalogIndex = await cachedFetch(
         catalogCacheKey,
         10 * 60 * 1000,
@@ -4589,7 +4869,7 @@ async function createServer() {
   // Full Spotify Album Page (metadata + paginated multi-disc tracklist + save state)
   app.get('/api/spotify/album', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
-    const { session } = await getSpotifySessionFromReq(req);
+    const { sid, session } = await getSpotifySessionFromReq(req);
     const id = stripSpotifyPrefix(String(req.query.id || ''), 'sp-alb-');
     if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
       res.status(400).json({ error: 'INVALID_ID', message: 'Invalid Spotify album ID.' });
@@ -4605,7 +4885,7 @@ async function createServer() {
 
     try {
       const albumCore = await cachedFetch(
-        `sp:album:v1:${id}:${market}`,
+        `sp:album:v1:${sid || 'anon'}:${session?.userId || 'sp'}:${id}:${market}`,
         10 * 60 * 1000,
         async () => {
           const alb = await fetchSpotifyWithAuth<
@@ -5289,6 +5569,26 @@ async function createServer() {
     }
   });
 
+  async function requireSpotifyPremiumSession(req: Request): Promise<void> {
+    const { sid, session } = await getSpotifySessionFromReq(req);
+    if (!sid || !session) return;
+    if (
+      normalizeSpotifySubscriptionTier(session.product) === 'unknown' &&
+      session.accessToken
+    ) {
+      await hydrateSpotifyProfileIfNeeded(sid, session, true);
+    }
+    const latest = await getUserSpotifyConnection(sid);
+    if (latest && normalizeSpotifySubscriptionTier(latest.product) === 'free') {
+      throw new HttpError(
+        403,
+        'SPOTIFY_PREMIUM_REQUIRED',
+        'Spotify Connect playback control requires Spotify Premium. On Spotify Free you can browse the catalog, search, and play available 30-second previews or local tracks.',
+        false
+      );
+    }
+  }
+
   // Read-only current Spotify playback state for external/SDK/cross-device synchronization
   app.get('/api/spotify/player/state', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -5299,6 +5599,9 @@ async function createServer() {
             progress_ms?: number | null;
             timestamp?: number;
             currently_playing_type?: string;
+            actions?: {
+              disallows?: Record<string, boolean>;
+            } | null;
             device?: {
               id?: string | null;
               name?: string;
@@ -5332,27 +5635,80 @@ async function createServer() {
             }
           : null;
 
+      const currentlyPlayingType =
+        data?.currently_playing_type === 'ad'
+          ? 'ad'
+          : data?.currently_playing_type === 'episode'
+            ? 'episode'
+            : data?.currently_playing_type === 'track'
+              ? 'track'
+              : data?.item?.id
+                ? 'track'
+                : 'unknown';
+
+      const isAdPlaying = Boolean(
+        data &&
+          currentlyPlayingType === 'ad' &&
+          (data.is_playing || mappedDevice?.isActive)
+      );
+
+      if (isAdPlaying) {
+        const rawDisallows = data?.actions?.disallows || {};
+        res.json({
+          isPlaying: Boolean(data?.is_playing),
+          isAdPlaying: true,
+          currentlyPlayingType: 'ad',
+          progressSec:
+            typeof data?.progress_ms === 'number' ? data.progress_ms / 1000 : 0,
+          durationSec:
+            typeof data?.item?.duration_ms === 'number' && data.item.duration_ms > 0
+              ? Math.round(data.item.duration_ms / 1000)
+              : 0,
+          timestamp:
+            typeof data?.timestamp === 'number' ? data.timestamp : Date.now(),
+          device: mappedDevice,
+          disallows: {
+            seeking: true,
+            skipping_next: true,
+            skipping_prev: true,
+            ...rawDisallows,
+          },
+          track: null,
+        });
+        return;
+      }
+
       if (
         !data ||
         !data.item ||
         !data.item.id ||
-        data.currently_playing_type === 'episode'
+        currentlyPlayingType === 'episode'
       ) {
         res.json({
           isPlaying: false,
+          isAdPlaying: false,
+          currentlyPlayingType,
           progressSec: 0,
+          durationSec: 0,
           timestamp: Date.now(),
           device: mappedDevice,
+          disallows: data?.actions?.disallows || {},
           track: null,
         });
         return;
       }
       res.json({
         isPlaying: Boolean(data.is_playing),
+        isAdPlaying: false,
+        currentlyPlayingType: 'track',
         progressSec:
           typeof data.progress_ms === 'number' ? data.progress_ms / 1000 : 0,
+        durationSec: data.item.duration_ms
+          ? Math.round(data.item.duration_ms / 1000)
+          : 0,
         timestamp: typeof data.timestamp === 'number' ? data.timestamp : Date.now(),
         device: mappedDevice,
+        disallows: data.actions?.disallows || {},
         track: mapSpotifyTrack(data.item),
       });
     } catch (err) {
@@ -5412,6 +5768,7 @@ async function createServer() {
         : undefined;
 
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/queue');
       url.searchParams.set('uri', uri);
       if (deviceId) url.searchParams.set('device_id', deviceId);
@@ -5490,6 +5847,7 @@ async function createServer() {
     const play = body.play === true;
 
     try {
+      await requireSpotifyPremiumSession(req);
       await fetchSpotifyWithAuth<void>(
         req,
         'https://api.spotify.com/v1/me/player',
@@ -5559,6 +5917,7 @@ async function createServer() {
         : undefined;
 
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/play');
       if (deviceId) url.searchParams.set('device_id', deviceId);
       await fetchSpotifyWithAuth<void>(req, url.toString(), {
@@ -5611,6 +5970,7 @@ async function createServer() {
         : undefined;
 
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/volume');
       url.searchParams.set('volume_percent', String(volumePercent));
       if (deviceId) url.searchParams.set('device_id', deviceId);
@@ -5639,6 +5999,7 @@ async function createServer() {
         ? body.deviceId.trim()
         : undefined;
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/pause');
       if (deviceId) url.searchParams.set('device_id', deviceId);
       await fetchSpotifyWithAuth<void>(req, url.toString(), {
@@ -5665,6 +6026,7 @@ async function createServer() {
         ? body.deviceId.trim()
         : undefined;
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/play');
       if (deviceId) url.searchParams.set('device_id', deviceId);
       await fetchSpotifyWithAuth<void>(req, url.toString(), {
@@ -5691,6 +6053,7 @@ async function createServer() {
         ? body.deviceId.trim()
         : undefined;
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/next');
       if (deviceId) url.searchParams.set('device_id', deviceId);
       await fetchSpotifyWithAuth<void>(req, url.toString(), {
@@ -5717,6 +6080,7 @@ async function createServer() {
         ? body.deviceId.trim()
         : undefined;
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/previous');
       if (deviceId) url.searchParams.set('device_id', deviceId);
       await fetchSpotifyWithAuth<void>(req, url.toString(), {
@@ -5755,6 +6119,7 @@ async function createServer() {
         ? body.deviceId.trim()
         : undefined;
     try {
+      await requireSpotifyPremiumSession(req);
       const url = new URL('https://api.spotify.com/v1/me/player/seek');
       url.searchParams.set('position_ms', String(positionMs));
       if (deviceId) url.searchParams.set('device_id', deviceId);
