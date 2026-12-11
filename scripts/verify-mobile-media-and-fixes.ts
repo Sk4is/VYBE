@@ -21,6 +21,11 @@ import {
 } from '../src/services/vyboVoice';
 import { formatCompactCount } from '../src/utils/musicHubData';
 import { translate } from '../src/i18n/translations';
+import { extractPaletteFromRgbaPixels } from '../src/services/colorEngine';
+import {
+  fetchProxiedImage,
+  sniffImageMimeFromMagicBytes,
+} from '../server/imageProxy';
 
 function makeTrack(
   id: string,
@@ -465,15 +470,21 @@ function testMobileVoiceDiagnosticsAndPermissionsPolicy() {
     'server.ts must emit Permissions-Policy microphone=(self), autoplay=(self)'
   );
 
-  // 3. vyboVoice resolves Android hardware mic contention & cleans up streams
+  // 3. vyboVoice uses synchronous gesture-safe SpeechRecognition without fake amplitude pulses
   const voiceSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/services/vyboVoice.ts'),
     'utf8'
   );
   assert.ok(
-    voiceSrc.includes('if (diag.isMobile || diag.isAndroid)') &&
-      voiceSrc.includes('releaseMeterAndRecorder();'),
-    'vyboVoice must release getUserMedia tracks before SpeechRecognition starts on Android/mobile'
+    voiceSrc.includes('startBrowserSpeechRecognition();') &&
+      voiceSrc.includes('attachDesktopPassiveRmsIfGranted();'),
+    'vyboVoice must invoke SpeechRecognition.start() synchronously inside user gesture and only attach passive RMS on desktop'
+  );
+  assert.equal(
+    voiceSrc.includes('callbacks.onAmplitude(0.55)') ||
+      voiceSrc.includes('callbacks.onAmplitude(0.68)'),
+    false,
+    'vyboVoice must not emit fabricated 0.55/0.68 mobile amplitudes'
   );
   assert.ok(
     voiceSrc.includes('sr.continuous = !diag.isAndroid && !diag.isMobile && Boolean(handsFreeMode);'),
@@ -484,13 +495,19 @@ function testMobileVoiceDiagnosticsAndPermissionsPolicy() {
     'vyboVoice API POSTs must include X-Requested-With for CSRF protection'
   );
 
-  // 4. VyboCompanion & VyboOverlay expose real states, Retry button, and background cleanup
+  // 4. VyboCompanion & VyboOverlay expose real states, race guards, Retry button, and background cleanup
   const companionSrc = fs.readFileSync(
     path.resolve(process.cwd(), 'src/components/vybo/VyboCompanion.tsx'),
     'utf8'
   );
   assert.ok(
-    companionSrc.includes("visibilitychange") && companionSrc.includes("pagehide"),
+    companionSrc.includes('listeningAttemptSeqRef') &&
+      companionSrc.includes('endedDuringStartup') &&
+      companionSrc.includes('updateSettingsRef'),
+    'VyboCompanion must guard async voice startup races and avoid unstable vybe object deps in hands-free effect'
+  );
+  assert.ok(
+    companionSrc.includes('visibilitychange') && companionSrc.includes('pagehide'),
     'VyboCompanion must stop active mic capture when tab/PWA enters background'
   );
   assert.ok(
@@ -503,8 +520,215 @@ function testMobileVoiceDiagnosticsAndPermissionsPolicy() {
     'utf8'
   );
   assert.ok(
-    overlaySrc.includes('data-testid="vybo-mic-retry-btn"'),
-    'VyboOverlay must render an explicit Retry control for recoverable mobile mic errors'
+    overlaySrc.includes('data-testid="vybo-mic-retry-btn"') &&
+      overlaySrc.includes('min-h-[44px]'),
+    'VyboOverlay must render an explicit 44px touch-safe Retry control for recoverable mobile mic errors'
+  );
+}
+
+function testLibraryDefaultOpensPlaylists() {
+  const ctxSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/context/VybeContext.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    ctxSrc.includes("const [libraryTab, setLibraryTab] = useState<LibraryTabId>('playlists');"),
+    'VybeContext must initialize libraryTab to playlists'
+  );
+  assert.ok(
+    ctxSrc.includes("if (view === 'library') {") &&
+      ctxSrc.includes("else if (activeView !== 'library') {\n            setLibraryTab('playlists');"),
+    'Navigating to library from another main section must default libraryTab to playlists without resetting manual in-library tab switches'
+  );
+
+  const topBarSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/TopBar.tsx'),
+    'utf8'
+  );
+  assert.equal(
+    topBarSrc.includes("libraryTab: 'albums'"),
+    false,
+    'TopBar must not override Library navigation to albums'
+  );
+
+  const homeSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/views/SpotifyHomeView.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    homeSrc.includes("navigateTo('library', { libraryTab: 'history' })"),
+    'SpotifyHomeView full history shortcut must preserve explicit history tab deep link'
+  );
+}
+
+async function testAndroidTabletAndDeXMediaSessionNonGated() {
+  // 1. Third-party podcast artwork includes same-origin /api/thumbnail fallback for Android SystemUI fetch resilience
+  const podTrack = makeTrack('pod-ext-1', {
+    sourceType: 'podcast',
+    title: 'Tablet Episode',
+    podcastTitle: 'Daily Tech Show',
+    artwork: 'https://cdn.podcast-example.org/cover.jpg',
+  });
+  const podArtwork = buildMediaArtworkList(podTrack, 'https://vybe.example.app');
+  assert.equal(podArtwork[0]?.src, 'https://cdn.podcast-example.org/cover.jpg');
+  assert.equal(
+    podArtwork.some((a) =>
+      a.src.startsWith('https://vybe.example.app/api/thumbnail?url=https%3A%2F%2Fcdn.podcast-example.org')
+    ),
+    true,
+    'External podcast artwork should expose same-origin /api/thumbnail fallback entry'
+  );
+
+  // 2. Hybrid pointer/touch tablets & DeX helper supports any-pointer: coarse
+  const mediaSvcSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/services/mediaSessionService.ts'),
+    'utf8'
+  );
+  assert.ok(
+    mediaSvcSrc.includes('(any-pointer: coarse)'),
+    'isMobileDeviceContext should support (any-pointer: coarse) for tablets/DeX'
+  );
+
+  // 3. Hook no longer disables MediaSession on landscape tablets / Chrome Desktop site / DeX and never clears handlers mid-session
+  const hookSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/hooks/useMobileMediaSession.ts'),
+    'utf8'
+  );
+  assert.ok(
+    hookSrc.includes('const active = Boolean(enabled);'),
+    'useMobileMediaSession must not gate metadata/handlers behind mobile-only viewport detection'
+  );
+  assert.equal(
+    hookSrc.includes('const active = Boolean(enabled && isMobile'),
+    false,
+    'useMobileMediaSession must not gate activation on isMobile'
+  );
+  assert.ok(
+    hookSrc.includes('// Clear handlers and metadata only when the hook unmounts completely') &&
+      hookSrc.includes('navigator.mediaSession.metadata = null;') &&
+      hookSrc.includes('}, []);'),
+    'useMobileMediaSession must clear Media Session only on final unmount'
+  );
+  assert.ok(
+    hookSrc.includes("document.addEventListener('playing', handleMediaElementFocus, true)"),
+    'useMobileMediaSession must re-assert metadata immediately when an <audio>/<video> element begins playing'
+  );
+}
+
+function makeSolidAndBadgeRgba(
+  bg: [number, number, number],
+  badge: [number, number, number] | null,
+  badgeFraction = 0.1
+): Uint8ClampedArray {
+  const totalPixels = 64 * 64;
+  const badgeCount = badge ? Math.round(totalPixels * badgeFraction) : 0;
+  const buf = new Uint8ClampedArray(totalPixels * 4);
+  for (let i = 0; i < totalPixels; i++) {
+    const [r, g, b] = i < badgeCount && badge ? badge : bg;
+    buf[i * 4] = r;
+    buf[i * 4 + 1] = g;
+    buf[i * 4 + 2] = b;
+    buf[i * 4 + 3] = 255;
+  }
+  return buf;
+}
+
+function rgbSat([r, g, b]: [number, number, number]): number {
+  const max = Math.max(r, g, b) / 255;
+  const min = Math.min(r, g, b) / 255;
+  if (max === min) return 0;
+  const l = (max + min) / 2;
+  const d = max - min;
+  return l > 0.5 ? d / (2 - max - min) : d / (max + min);
+}
+
+async function testPodcastColorExtractionAndImageProxySniffing() {
+  // 1. Solid vivid yellow podcast cover -> bright warm yellow/amber palette, never gray obsidian
+  const yellowPalette = extractPaletteFromRgbaPixels(
+    makeSolidAndBadgeRgba([244, 200, 32], null)
+  );
+  assert.ok(yellowPalette);
+  assert.ok(
+    rgbSat(yellowPalette.primary) >= 0.45 && yellowPalette.primary[0] > yellowPalette.primary[2] + 60,
+    `Expected vibrant warm yellow primary, got ${JSON.stringify(yellowPalette.primary)}`
+  );
+
+  // 2. White studio cover with 10% bright yellow badge -> MUST extract vivid yellow instead of obsidian
+  const whiteWithYellowBadge = extractPaletteFromRgbaPixels(
+    makeSolidAndBadgeRgba([248, 248, 246], [245, 198, 28], 0.1)
+  );
+  assert.ok(whiteWithYellowBadge);
+  assert.ok(
+    rgbSat(whiteWithYellowBadge.primary) >= 0.45 &&
+      whiteWithYellowBadge.primary[0] > whiteWithYellowBadge.primary[2] + 60,
+    `Expected white+yellow-badge podcast cover to preserve yellow theme, got ${JSON.stringify(
+      whiteWithYellowBadge.primary
+    )}`
+  );
+
+  // 3. Dark cover with 10% vivid red logo -> MUST extract rich red instead of neutral slate
+  const darkWithRedBadge = extractPaletteFromRgbaPixels(
+    makeSolidAndBadgeRgba([18, 18, 20], [228, 38, 42], 0.1)
+  );
+  assert.ok(darkWithRedBadge);
+  assert.ok(
+    rgbSat(darkWithRedBadge.primary) >= 0.45 &&
+      darkWithRedBadge.primary[0] > darkWithRedBadge.primary[2] + 60,
+    `Expected dark+red-badge podcast cover to preserve red theme, got ${JSON.stringify(
+      darkWithRedBadge.primary
+    )}`
+  );
+
+  // 4. Genuine monochrome black/gray/white cover stays neutral slate
+  const monoPalette = extractPaletteFromRgbaPixels(
+    makeSolidAndBadgeRgba([38, 40, 42], [220, 222, 224], 0.2)
+  );
+  assert.ok(monoPalette);
+  assert.ok(
+    rgbSat(monoPalette.primary) <= 0.15,
+    `Expected true monochrome cover to stay neutral, got sat=${rgbSat(monoPalette.primary).toFixed(3)}`
+  );
+
+  // 5. Image proxy magic-byte MIME sniffer recognizes binary raster images and rejects SVG/HTML
+  assert.equal(
+    sniffImageMimeFromMagicBytes(Buffer.from([0xff, 0xd8, 0xff, 0xe0, 0x00])),
+    'image/jpeg'
+  );
+  assert.equal(
+    sniffImageMimeFromMagicBytes(
+      Buffer.from([0x89, 0x50, 0x4e, 0x47, 0x0d, 0x0a, 0x1a, 0x0a])
+    ),
+    'image/png'
+  );
+  assert.equal(
+    sniffImageMimeFromMagicBytes(Buffer.from('RIFF\x00\x00\x00\x00WEBP', 'binary')),
+    'image/webp'
+  );
+  assert.equal(sniffImageMimeFromMagicBytes(Buffer.from('GIF89a\x01\x00')), 'image/gif');
+  assert.equal(
+    sniffImageMimeFromMagicBytes(Buffer.from('\x00\x00\x00\x1cftypavif', 'binary')),
+    'image/avif'
+  );
+  assert.equal(
+    sniffImageMimeFromMagicBytes(Buffer.from('<svg xmlns="http://www.w3.org/2000/svg"></svg>')),
+    null
+  );
+
+  // 6. Security: image proxy continues rejecting private/HTTP URLs even with allowPublicHttps
+  const ssrfRes = await fetchProxiedImage('http://127.0.0.1/secret.jpg', {
+    allowPublicHttps: true,
+  });
+  assert.equal(ssrfRes.ok, false);
+
+  // 7. VybeContext resolves podcast fallback covers from podcast library + video cache
+  const ctxSrc = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/context/VybeContext.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    ctxSrc.includes('podcastLibrary.followed.find') &&
+      ctxSrc.includes('podcastVideoCache[currentTrack.id]?.sources'),
+    'VybeContext must resolve fallback podcast show/video artwork for theme extraction'
   );
 }
 
@@ -518,7 +742,10 @@ async function runAll() {
   testMediaSessionMetadataCapabilitiesAndArtworkSafety();
   testPodcastAndMobileMediaSessionExpansion();
   testMobileVoiceDiagnosticsAndPermissionsPolicy();
-  console.log('ALL MOBILE TRACK SELECTION, FOLLOWERS-ONLY, DRAWER, VOICE MIC & MEDIA SESSION CHECKS PASSED');
+  testLibraryDefaultOpensPlaylists();
+  await testAndroidTabletAndDeXMediaSessionNonGated();
+  await testPodcastColorExtractionAndImageProxySniffing();
+  console.log('ALL MOBILE TRACK SELECTION, LIBRARY DEFAULT, VOICE MIC, TABLET MEDIA SESSION & PODCAST THEME CHECKS PASSED');
 }
 
 void runAll();

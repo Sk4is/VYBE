@@ -251,6 +251,17 @@ function resolveReadableArtworkUrl(artworkUrl: string): string {
   return artworkUrl;
 }
 
+async function loadCrossOriginImage(src: string): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const el = new Image();
+    el.crossOrigin = 'anonymous';
+    el.decoding = 'async';
+    el.onload = () => resolve(el);
+    el.onerror = () => reject(new Error('Image load failed'));
+    el.src = src;
+  });
+}
+
 export async function extractArtworkShareSuggestions(
   artworkUrl: string | null | undefined,
   fallbackPalette: ThemePalette
@@ -262,14 +273,22 @@ export async function extractArtworkShareSuggestions(
   if (cached) return cached;
 
   try {
-    const img = await new Promise<HTMLImageElement>((resolve, reject) => {
-      const el = new Image();
-      el.crossOrigin = 'anonymous';
-      el.decoding = 'async';
-      el.onload = () => resolve(el);
-      el.onerror = () => reject(new Error('Image load failed'));
-      el.src = resolveReadableArtworkUrl(artworkUrl);
-    });
+    const resolvedSrc = resolveReadableArtworkUrl(artworkUrl);
+    let img: HTMLImageElement;
+    try {
+      img = await loadCrossOriginImage(resolvedSrc);
+    } catch {
+      const trimmed = artworkUrl.trim();
+      const directHttps = trimmed.startsWith('https://')
+        ? trimmed
+        : trimmed.startsWith('http://')
+          ? `https://${trimmed.slice(7)}`
+          : null;
+      if (!directHttps || directHttps === resolvedSrc) {
+        return getFallbackShareColors(fallbackPalette);
+      }
+      img = await loadCrossOriginImage(directHttps);
+    }
 
     const size = 32;
     const canvas = document.createElement('canvas');
@@ -293,6 +312,7 @@ export async function extractArtworkShareSuggestions(
     const allBuckets = new Map<string, Bucket>();
     let totalCount = 0;
     let chromaticCount = 0;
+    let vividCount = 0;
 
     for (let i = 0; i < data.length; i += 4) {
       const alpha = data[i + 3];
@@ -304,6 +324,9 @@ export async function extractArtworkShareSuggestions(
       totalCount += 1;
       if (sat > 0.14 && light > 0.06 && light < 0.94) {
         chromaticCount += 1;
+      }
+      if (sat > 0.34 && light > 0.10 && light < 0.90) {
+        vividCount += 1;
       }
 
       const key = `${Math.floor(r / 32)}-${Math.floor(g / 32)}-${Math.floor(b / 32)}`;
@@ -319,7 +342,7 @@ export async function extractArtworkShareSuggestions(
       }
 
       if (light < 0.04 || light > 0.95) continue;
-      const score = 1 + sat * 2.0;
+      const score = 1 + sat * 2.0 + (sat > 0.34 && light > 0.1 && light < 0.9 ? 2.5 : 0);
       const prev = buckets.get(key);
       if (prev) {
         prev.rSum += r * score;
@@ -344,8 +367,12 @@ export async function extractArtworkShareSuggestions(
       return getFallbackShareColors(fallbackPalette);
     }
 
-    const isMostlyMonochrome = totalCount > 0 && chromaticCount / totalCount < 0.14;
-    const top = sorted[0];
+    const chromaticRatio = totalCount > 0 ? chromaticCount / totalCount : 0;
+    const vividRatio = totalCount > 0 ? vividCount / totalCount : 0;
+    const isMostlyMonochrome = chromaticRatio < 0.07 && vividRatio < 0.025;
+    const top = isMostlyMonochrome
+      ? sorted[0]
+      : (sorted.find((b) => b.sat > 0.24) ?? sorted[0]);
     const dominant: RGBTuple = [
       clampByte(top.rSum / top.weight),
       clampByte(top.gSum / top.weight),

@@ -2417,7 +2417,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [selectedPodcastFeedUrl, setSelectedPodcastFeedUrl] = useState<
     string | null
   >(null);
-  const [libraryTab, setLibraryTab] = useState<LibraryTabId>('favorites');
+  const [libraryTab, setLibraryTab] = useState<LibraryTabId>('playlists');
   const [podcastLibrary, setPodcastLibrary] = useState<PodcastLibraryResponse>({
     followed: [],
     savedEpisodes: [],
@@ -5388,17 +5388,37 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const isPodcastTrack =
       currentTrack.sourceType === 'podcast' || currentTrack.mediaKind === 'podcast';
-    const podcastShowFallbackArtwork = isPodcastTrack
-      ? podcastLibrary.followed.find(
-          (f) => f.podcastId === (currentTrack.podcastId || currentTrack.albumId)
-        )?.artwork || ''
-      : '';
+    const podcastShowId = currentTrack.podcastId || currentTrack.albumId || '';
+    const podcastLibraryArtworks = isPodcastTrack
+      ? [
+          podcastLibrary.followed.find((f) => f.podcastId === podcastShowId)
+            ?.artwork || '',
+          podcastLibrary.continueListening.find(
+            (p) => p.episodeId === currentTrack.id || p.podcastId === podcastShowId
+          )?.artwork || '',
+          podcastLibrary.savedEpisodes.find(
+            (e) => e.episodeId === currentTrack.id || e.podcastId === podcastShowId
+          )?.artwork || '',
+          podcastLibrary.history.find(
+            (h) => h.episodeId === currentTrack.id || h.podcastId === podcastShowId
+          )?.artwork || '',
+          podcastVideoCache[currentTrack.id]?.sources?.find((s) => Boolean(s.thumbnail))
+            ?.thumbnail || '',
+          podcastVideoCache[currentTrack.id]?.youtubeCandidates?.find((s) =>
+            Boolean(s.thumbnail)
+          )?.thumbnail || '',
+        ]
+      : [];
 
-    const artworkCandidates = [
-      currentTrack.officialArtwork || '',
-      currentTrack.artwork || '',
-      podcastShowFallbackArtwork,
-    ].filter(Boolean);
+    const artworkCandidates = Array.from(
+      new Set(
+        [
+          currentTrack.officialArtwork || '',
+          currentTrack.artwork || '',
+          ...podcastLibraryArtworks,
+        ].filter(Boolean)
+      )
+    );
 
     // Podcasts share albumId === podcastId across every episode; cache per episode/artwork so each episode's art drives its own theme.
     const paletteCacheKey = isPodcastTrack
@@ -5429,6 +5449,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     currentTrack?.artwork,
     currentTrack?.officialArtwork,
     podcastLibrary.followed,
+    podcastLibrary.continueListening,
+    podcastLibrary.savedEpisodes,
+    podcastLibrary.history,
+    podcastVideoCache,
     effectiveSettings.reducedMotion,
     effectiveSettings.layoutPreset,
     previewLayoutPreset,
@@ -12324,8 +12348,38 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setSelectedPlaylistId(params?.playlistId ?? null);
       setSelectedPodcastId(params?.podcastId ?? null);
       setSelectedPodcastFeedUrl(params?.podcastFeedUrl ?? null);
-      if (view === 'library' && params?.libraryTab) {
-        setLibraryTab(params.libraryTab);
+      if (view === 'library') {
+        if (params?.libraryTab) {
+          try {
+            window.sessionStorage.removeItem('vybe_library_initial_tab');
+          } catch {
+            // Ignore
+          }
+          setLibraryTab(params.libraryTab);
+        } else {
+          let pendingSessionTab: LibraryTabId | null = null;
+          try {
+            const rawInitial = window.sessionStorage.getItem('vybe_library_initial_tab');
+            if (
+              rawInitial === 'playlists' ||
+              rawInitial === 'favorites' ||
+              rawInitial === 'albums' ||
+              rawInitial === 'history' ||
+              rawInitial === 'local' ||
+              rawInitial === 'podcasts'
+            ) {
+              pendingSessionTab = rawInitial;
+              window.sessionStorage.removeItem('vybe_library_initial_tab');
+            }
+          } catch {
+            // Ignore
+          }
+          if (pendingSessionTab) {
+            setLibraryTab(pendingSessionTab);
+          } else if (activeView !== 'library') {
+            setLibraryTab('playlists');
+          }
+        }
       }
 
       if (view === 'playlist' && params?.playlistId) {

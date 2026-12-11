@@ -252,13 +252,10 @@ export function TopBar() {
       id: 'library',
       label: t('nav.library'),
       icon: Library,
-      active:
-        activeView === 'library' &&
-        libraryTab !== 'playlists' &&
-        libraryTab !== 'favorites',
+      active: activeView === 'library' && libraryTab !== 'favorites',
       onClick: () => {
         cancelPreviewLayoutPreset();
-        navigateTo('library', { libraryTab: 'albums' });
+        navigateTo('library');
         closeMobileMenu();
       },
     },
@@ -859,7 +856,7 @@ export function TopBar() {
               type="button"
               onClick={() => {
                 cancelPreviewLayoutPreset();
-                navigateTo('library', { libraryTab: 'albums' });
+                navigateTo('library');
               }}
               className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
                 activeView === 'library' || activeView === 'playlist'

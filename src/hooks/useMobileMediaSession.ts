@@ -3,7 +3,6 @@ import {
   buildMediaMetadataPayload,
   computeValidPositionState,
   getMediaSessionCapabilities,
-  isMobileDeviceContext,
   PlaybackSourceMode,
 } from '../services/mediaSessionService';
 import { SpotifyAdPlaybackState, Track } from '../types/music';
@@ -55,8 +54,8 @@ export function useMobileMediaSession({
   onPrevTrack,
   onSeek,
 }: UseMobileMediaSessionOptions): void {
-  const isMobile = isMobileDeviceContext(isMobileViewport);
-  const active = Boolean(enabled && isMobile);
+  void isMobileViewport;
+  const active = Boolean(enabled);
 
   const refs = useRef({
     active,
@@ -481,7 +480,7 @@ export function useMobileMediaSession({
     duration,
   });
 
-  // Register & clean up system media action handlers
+  // Keep system media action handlers registered WITHOUT wiping them to null between seeks/metadata ticks
   useEffect(() => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return;
@@ -492,10 +491,16 @@ export function useMobileMediaSession({
       syncMetadataNow(true);
       syncPlaybackStateNow('none');
       syncPositionStateNow(true);
-      return;
     }
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, currentTrack?.id, adState?.active, adState?.canPause, playbackMode, canSeekCurrentTrack, mediaSyncTick]);
 
+  // Clear handlers and metadata only when the hook unmounts completely
+  useEffect(() => {
     return () => {
+      if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
+        return;
+      }
       for (const action of ALL_MEDIA_ACTIONS) {
         try {
           navigator.mediaSession.setActionHandler(action, null);
@@ -503,9 +508,14 @@ export function useMobileMediaSession({
           // Ignore
         }
       }
+      try {
+        navigator.mediaSession.metadata = null;
+        navigator.mediaSession.playbackState = 'none';
+      } catch {
+        // Ignore
+      }
     };
-    // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, currentTrack?.id, adState?.active, adState?.canPause, playbackMode, canSeekCurrentTrack, mediaSyncTick]);
+  }, []);
 
   // Keep metadata & action handlers synchronized with the active track & re-assert across delayed
   // checkpoints because Spotify Web Playback SDK and YouTube IFrame attach/reset internal media
@@ -515,7 +525,7 @@ export function useMobileMediaSession({
     syncActionHandlersNow();
     if (!active || (!currentTrack && !adState?.active)) return;
 
-    const checkpointsMs = [80, 420, 1200, 2400];
+    const checkpointsMs = [80, 420, 1200, 2400, 4200];
     const timers = checkpointsMs.map((delay) =>
       window.setTimeout(() => {
         syncMetadataNow(true);
@@ -577,6 +587,7 @@ export function useMobileMediaSession({
   }, [active, currentTrack?.id, adState?.active, subscribePlaybackTiming]);
 
   // Re-assert metadata, handlers, playback state, and position when returning from background/lock screen
+  // or immediately when any HTML5 <audio>/<video> element binds hardware audio focus on Android/iOS.
   useEffect(() => {
     if (!active || typeof document === 'undefined') return;
     const handleReconcile = () => {
@@ -587,10 +598,21 @@ export function useMobileMediaSession({
         syncPositionStateNow(true);
       }
     };
+    const handleMediaElementFocus = () => {
+      if (!refs.current.currentTrack && !refs.current.adState?.active) return;
+      syncMetadataNow(true);
+      syncActionHandlersNow();
+      syncPlaybackStateNow();
+      syncPositionStateNow(true);
+    };
     document.addEventListener('visibilitychange', handleReconcile);
+    document.addEventListener('playing', handleMediaElementFocus, true);
+    document.addEventListener('loadedmetadata', handleMediaElementFocus, true);
     window.addEventListener('focus', handleReconcile);
     return () => {
       document.removeEventListener('visibilitychange', handleReconcile);
+      document.removeEventListener('playing', handleMediaElementFocus, true);
+      document.removeEventListener('loadedmetadata', handleMediaElementFocus, true);
       window.removeEventListener('focus', handleReconcile);
     };
     // eslint-disable-next-line react-hooks/exhaustive-deps

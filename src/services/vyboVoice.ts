@@ -931,29 +931,66 @@ export async function startVyboListening(
     callbacks.onFinalTranscript(clean);
   };
 
-  // Start flow cleanly:
-  // Step 1: Request mic permission via getUserMedia when available so Android shows & persists
-  // the real OS/site permission grant and enumerates devices cleanly.
-  callbacks.onStateChange?.('requesting_permission');
+  // Decide capture mode cleanly WITHOUT Android hardware contention or losing user-gesture activation:
+  // 1) If browser lacks SpeechRecognition, OR user chose a specific non-default mic with server transcription ready,
+  //    use dedicated MediaRecorder + real AnalyserNode RMS metering.
+  // 2) Otherwise use SpeechRecognition synchronously inside the user gesture BEFORE awaiting permissions/getUserMedia:
+  //    on Android Chrome / Samsung Internet / PWAs, awaiting getUserMedia first consumes the transient user activation
+  //    and triggers AudioRecord hardware contention with Google Speech Services.
+  const useDedicatedRecorderFirst = Boolean(
+    !SpeechCtor ||
+      (wantsSpecificDevice &&
+        serverTranscriptionAvailable &&
+        diag.hasGetUserMedia &&
+        diag.hasMediaRecorder)
+  );
 
-  const permState = await checkMicrophonePermissionState();
-  if (permState === 'denied') {
-    callbacks.onStateChange?.('error');
-    callbacks.onError(
-      'MIC_PERMISSION_DENIED',
-      tx(
-        language,
-        'Permiso de micrófono denegado. Habilita el micrófono en la configuración del navegador o escribe abajo.',
-        'Microphone permission is denied. Enable mic access in browser settings or type below.'
-      )
-    );
-    return { stop: () => {}, cancel: () => {} };
-  }
+  const attachDesktopPassiveRmsIfGranted = () => {
+    if (diag.isMobile || diag.isAndroid) return;
+    if (typeof navigator === 'undefined' || !navigator.mediaDevices?.getUserMedia) return;
+    void (async () => {
+      const perm = await checkMicrophonePermissionState();
+      if (perm !== 'granted' || finished || cancelled || activeMode !== 'speech_recognition') {
+        return;
+      }
+      const acq = await acquireUserMediaStream();
+      if (!acq.ok) return;
+      if (finished || cancelled || activeMode !== 'speech_recognition') {
+        acq.stream.getTracks().forEach((t) => {
+          try {
+            t.stop();
+          } catch {
+            // ignore
+          }
+        });
+        return;
+      }
+      stream = acq.stream;
+      await attachRmsMeter(acq.stream, false);
+    })();
+  };
 
-  let acquiredSpecificDevice = false;
-  if (typeof navigator !== 'undefined' && typeof navigator.mediaDevices?.getUserMedia === 'function') {
+  if (useDedicatedRecorderFirst) {
+    callbacks.onStateChange?.('requesting_permission');
+    const permState = await checkMicrophonePermissionState();
+    if (cancelled || finished) {
+      return { stop: () => {}, cancel: () => {} };
+    }
+    if (permState === 'denied') {
+      callbacks.onStateChange?.('error');
+      callbacks.onError(
+        'MIC_PERMISSION_DENIED',
+        tx(
+          language,
+          'Permiso de micrófono denegado. Habilita el micrófono en la configuración del navegador o escribe abajo.',
+          'Microphone permission is denied. Enable mic access in browser settings or type below.'
+        )
+      );
+      return { stop: () => {}, cancel: () => {} };
+    }
+
     const acq = await acquireUserMediaStream();
-    if (cancelled) {
+    if (cancelled || finished) {
       if (acq.ok) {
         acq.stream.getTracks().forEach((t) => {
           try {
@@ -970,42 +1007,18 @@ export async function startVyboListening(
       callbacks.onError(acq.code, acq.message);
       return { stop: () => {}, cancel: () => {} };
     }
-    stream = acq.stream;
-    acquiredSpecificDevice = acq.acquiredSpecificDevice;
-  }
 
-  // Decide capture mode cleanly WITHOUT Android hardware contention:
-  // 1) If user picked a specific non-default mic AND server transcription is ready, stay on recorder mode with that exact stream.
-  // 2) If browser lacks SpeechRecognition, use recorder mode (requires server transcription).
-  // 3) Otherwise use SpeechRecognition:
-  //    CRITICAL ANDROID FIX: Release the getUserMedia stream BEFORE calling sr.start() on mobile/Android!
-  //    On Android Chrome & installed PWAs, holding an active getUserMedia/AudioContext stream blocks Android's
-  //    Google Speech Services from capturing microphone audio (causing silent onend or audio-capture errors).
-  const preferDedicatedRecorder = Boolean(
-    (!SpeechCtor || (acquiredSpecificDevice && serverTranscriptionAvailable)) &&
-      stream &&
-      diag.hasMediaRecorder &&
-      serverTranscriptionAvailable
-  );
-
-  if (preferDedicatedRecorder && stream) {
-    const started = await startRecorderCaptureMode(stream);
+    const started = await startRecorderCaptureMode(acq.stream);
     if (!started && !finished && !cancelled) {
       finished = true;
       cleanupHardware();
     }
   } else if (SpeechCtor) {
     activeMode = 'speech_recognition';
+    callbacks.onStateChange?.('requesting_permission');
+    callbacks.onAmplitude(0);
 
-    if (diag.isMobile || diag.isAndroid) {
-      // Release getUserMedia stream before SpeechRecognition acquires Android hardware mic
-      releaseMeterAndRecorder();
-    } else if (stream) {
-      // Desktop browsers allow simultaneous AudioContext RMS metering without mic contention
-      await attachRmsMeter(stream, false);
-    }
-
-    if (acquiredSpecificDevice && !serverTranscriptionAvailable) {
+    if (wantsSpecificDevice && !serverTranscriptionAvailable) {
       callbacks.onNotice?.(
         tx(
           language,
@@ -1033,7 +1046,6 @@ export async function startVyboListening(
         srStartGuardTimer = window.setTimeout(() => {
           srStartGuardTimer = null;
           if (!recognitionStarted && !finished && !cancelled) {
-            // Recognition engine stalled before opening audio
             releaseRecognition();
             if (serverTranscriptionAvailable && diag.hasGetUserMedia && diag.hasMediaRecorder) {
               void startRecorderCaptureMode();
@@ -1051,7 +1063,7 @@ export async function startVyboListening(
               );
             }
           }
-        }, 4000);
+        }, 4200);
 
         sr.onstart = () => {
           recognitionStarted = true;
@@ -1061,6 +1073,7 @@ export async function startVyboListening(
           }
           if (!finished && !cancelled) {
             callbacks.onStateChange?.('listening');
+            attachDesktopPassiveRmsIfGranted();
           }
         };
 
@@ -1078,18 +1091,12 @@ export async function startVyboListening(
         sr.onspeechstart = () => {
           if (!finished && !cancelled) {
             setHearingSpeech(true);
-            if (diag.isAndroid || diag.isMobile) {
-              callbacks.onAmplitude(0.55);
-            }
           }
         };
 
         sr.onspeechend = () => {
           if (!finished && !cancelled) {
             setHearingSpeech(false);
-            if (diag.isAndroid || diag.isMobile) {
-              callbacks.onAmplitude(0);
-            }
           }
         };
 
@@ -1107,9 +1114,6 @@ export async function startVyboListening(
           latestSpeechText = combined.replace(/\s+/g, ' ').trim();
           if (latestSpeechText) {
             setHearingSpeech(true);
-            if (diag.isAndroid || diag.isMobile) {
-              callbacks.onAmplitude(0.68);
-            }
             callbacks.onInterimText(latestSpeechText);
             if (srEndDebounceTimer !== null) {
               window.clearTimeout(srEndDebounceTimer);
@@ -1163,7 +1167,6 @@ export async function startVyboListening(
           }
 
           if (ev.error === 'audio-capture') {
-            // Hardware mic unavailable or locked by another component -> fall back to MediaRecorder if server transcription is ready
             releaseRecognition();
             if (serverTranscriptionAvailable && diag.hasGetUserMedia && diag.hasMediaRecorder) {
               void startRecorderCaptureMode();

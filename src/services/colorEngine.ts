@@ -111,24 +111,28 @@ function colorDistance(a: RGBTuple, b: RGBTuple): number {
   );
 }
 
-function harmonizePaletteFromColors(
+export function harmonizePaletteFromColors(
   rawPrimary: RGBTuple,
   rawSecondary: RGBTuple | null,
   rawThird: RGBTuple | null,
   artworkIsMonochrome = false
 ): ThemePalette {
   const [ph, ps, pl] = rgbToHsl(rawPrimary[0], rawPrimary[1], rawPrimary[2]);
+  const rawChroma =
+    (Math.max(rawPrimary[0], rawPrimary[1], rawPrimary[2]) -
+      Math.min(rawPrimary[0], rawPrimary[1], rawPrimary[2])) /
+    255;
 
   // Preserve the genuine artwork color temperature rather than inventing unrelated hues.
   // For predominantly white/gray/black/monochrome covers, stay refined neutral/slate/off-white.
-  const isNeutral = artworkIsMonochrome || ps < 0.11;
-  const neutralHue = ps < 0.04 ? 0.6 : ph; // subtle cool blue-gray if purely achromatic
+  const isNeutral = artworkIsMonochrome || ps < 0.1 || rawChroma < 0.06;
+  const neutralHue = ps < 0.04 || rawChroma < 0.04 ? 0.6 : ph; // subtle cool blue-gray if purely achromatic
   const primarySat = isNeutral
     ? Math.max(0.03, Math.min(0.14, ps * 1.15 + 0.04))
-    : Math.max(0.28, Math.min(0.9, ps * 1.1));
+    : Math.max(0.3, Math.min(0.92, ps * 1.12));
   const primaryLum = isNeutral
     ? Math.max(0.42, Math.min(0.68, pl < 0.25 ? 0.5 : pl))
-    : Math.max(0.36, Math.min(0.64, pl));
+    : Math.max(0.36, Math.min(0.66, pl));
   const primary = hslToRgb(isNeutral ? neutralHue : ph, primarySat, primaryLum);
 
   let secondary: RGBTuple;
@@ -139,44 +143,51 @@ function harmonizePaletteFromColors(
       rawSecondary[2]
     );
     const secIsNeutral = ss < 0.1;
+    // Shift warm yellow-amber fallback slightly warmer instead of olive-green
+    const warmDerivedHue = ph >= 0.09 && ph <= 0.19 ? Math.max(0.055, ph - 0.04) : ph;
     secondary = hslToRgb(
-      secIsNeutral ? ph : sh,
+      secIsNeutral ? warmDerivedHue : sh,
       secIsNeutral
-        ? Math.max(0.06, primarySat * 0.85)
-        : Math.max(0.24, Math.min(0.82, ss * 1.05)),
-      Math.max(0.16, Math.min(0.36, sl * 0.78))
+        ? Math.max(0.14, primarySat * 0.85)
+        : Math.max(0.26, Math.min(0.84, ss * 1.06)),
+      Math.max(0.18, Math.min(0.38, sl * 0.8))
     );
   } else {
+    const derivedHue = isNeutral
+      ? neutralHue
+      : ph >= 0.09 && ph <= 0.19
+        ? Math.max(0.055, ph - 0.045)
+        : (ph + 0.05) % 1;
     secondary = hslToRgb(
-      isNeutral ? neutralHue : (ph + 0.05) % 1,
-      isNeutral ? Math.min(0.1, primarySat * 0.85) : Math.max(0.12, primarySat * 0.8),
-      isNeutral ? 0.19 : 0.23
+      derivedHue,
+      isNeutral ? Math.min(0.1, primarySat * 0.85) : Math.max(0.18, primarySat * 0.84),
+      isNeutral ? 0.19 : 0.24
     );
   }
 
   let accentSourceHue = isNeutral ? neutralHue : ph;
-  let accentSat = isNeutral ? 0.11 : Math.min(0.94, primarySat + 0.1);
+  let accentSat = isNeutral ? 0.11 : Math.min(0.95, primarySat + 0.1);
   let accentLum = isNeutral ? 0.82 : Math.max(0.62, Math.min(0.78, pl + 0.18));
   if (rawThird && !isNeutral) {
     const [th, ts, tl] = rgbToHsl(rawThird[0], rawThird[1], rawThird[2]);
     if (ts >= 0.16) {
       accentSourceHue = th;
-      accentSat = Math.max(0.38, Math.min(0.94, ts * 1.1));
+      accentSat = Math.max(0.38, Math.min(0.95, ts * 1.1));
       accentLum = Math.max(0.62, Math.min(0.78, tl + 0.14));
     }
   }
   const accent = hslToRgb(accentSourceHue, accentSat, Math.max(0.58, accentLum));
   const glow = hslToRgb(
     isNeutral ? neutralHue : ph,
-    isNeutral ? 0.1 : Math.min(0.92, primarySat + 0.06),
-    Math.max(0.46, Math.min(0.64, primaryLum + 0.05))
+    isNeutral ? 0.1 : Math.min(0.94, primarySat + 0.06),
+    Math.max(0.46, Math.min(0.65, primaryLum + 0.05))
   );
 
   const [secH, secS] = rgbToHsl(secondary[0], secondary[1], secondary[2]);
   const deep = hslToRgb(
     secH,
-    isNeutral ? 0.08 : Math.max(0.22, Math.min(0.62, secS)),
-    0.075
+    isNeutral ? 0.08 : Math.max(0.24, Math.min(0.66, secS)),
+    isNeutral ? 0.075 : 0.09
   );
 
   return {
@@ -225,6 +236,163 @@ function resolveCanvasReadableUrl(artworkUrl: string): string {
   return artworkUrl;
 }
 
+function loadCorsImage(src: string, timeoutMs = 7500): Promise<HTMLImageElement> {
+  return new Promise<HTMLImageElement>((resolve, reject) => {
+    const img = new Image();
+    img.crossOrigin = 'anonymous';
+    const timeout = window.setTimeout(
+      () => reject(new Error('Image load timeout')),
+      timeoutMs
+    );
+    img.onload = () => {
+      window.clearTimeout(timeout);
+      resolve(img);
+    };
+    img.onerror = () => {
+      window.clearTimeout(timeout);
+      reject(new Error('Image failed to load'));
+    };
+    img.src = src;
+  });
+}
+
+export function extractPaletteFromRgbaPixels(
+  data: Uint8ClampedArray | number[]
+): ThemePalette | null {
+  interface Bucket {
+    r: number;
+    g: number;
+    b: number;
+    count: number;
+    score: number;
+  }
+
+  const buckets = new Map<string, Bucket>();
+  const fallbackBuckets = new Map<string, Bucket>();
+  let sampledPixels = 0;
+  let chromaticPixels = 0;
+  let vividChromaticPixels = 0;
+
+  for (let i = 0; i + 3 < data.length; i += 4) {
+    const r = data[i];
+    const g = data[i + 1];
+    const b = data[i + 2];
+    const a = data[i + 3];
+    if (a < 128) continue;
+
+    sampledPixels += 1;
+    const [, sat, lum] = rgbToHsl(r, g, b);
+    const chroma = (Math.max(r, g, b) - Math.min(r, g, b)) / 255;
+    if (sat > 0.14 && chroma > 0.06 && lum > 0.06 && lum < 0.94) {
+      chromaticPixels += 1;
+    }
+    if (sat > 0.32 && chroma > 0.14 && lum > 0.08 && lum < 0.9) {
+      vividChromaticPixels += 1;
+    }
+
+    const qr = Math.round(r / 18) * 18;
+    const qg = Math.round(g / 18) * 18;
+    const qb = Math.round(b / 18) * 18;
+    const key = `${qr},${qg},${qb}`;
+
+    const existingFb = fallbackBuckets.get(key);
+    if (existingFb) {
+      existingFb.r += r;
+      existingFb.g += g;
+      existingFb.b += b;
+      existingFb.count += 1;
+      existingFb.score += 1;
+    } else {
+      fallbackBuckets.set(key, { r, g, b, count: 1, score: 1 });
+    }
+
+    if (lum < 0.03 || lum > 0.97) continue;
+
+    // Balance genuine area dominance with chromatic richness while preventing
+    // large near-white / near-black JPEG backgrounds from suppressing bold cover colors
+    const chromaBoost =
+      chroma < 0.08
+        ? 0.28
+        : Math.pow(sat, 1.2) * 3.4 + (sat > 0.3 && chroma > 0.14 ? 2.4 : 0.9);
+    const lumWeight = 1 - Math.abs(lum - 0.48) * 0.72;
+    const pixelScore = chromaBoost * Math.max(0.34, lumWeight);
+
+    const existing = buckets.get(key);
+    if (existing) {
+      existing.r += r;
+      existing.g += g;
+      existing.b += b;
+      existing.count += 1;
+      existing.score += pixelScore;
+    } else {
+      buckets.set(key, { r, g, b, count: 1, score: pixelScore });
+    }
+  }
+
+  const activeBuckets = buckets.size > 0 ? buckets : fallbackBuckets;
+  if (activeBuckets.size === 0) return null;
+
+  const chromaticRatio = sampledPixels > 0 ? chromaticPixels / sampledPixels : 0;
+  const vividRatio = sampledPixels > 0 ? vividChromaticPixels / sampledPixels : 0;
+  // Recognize covers with bold colored badges/typography/artwork on neutral backgrounds (>= 2.5% vivid OR >= 7% chromatic)
+  const artworkIsMonochrome =
+    sampledPixels > 0 && chromaticRatio < 0.07 && vividRatio < 0.025;
+
+  const ranked = Array.from(activeBuckets.values())
+    .map((b) => {
+      const rgb: RGBTuple = [
+        Math.round(b.r / b.count),
+        Math.round(b.g / b.count),
+        Math.round(b.b / b.count),
+      ];
+      const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
+      const chroma = (Math.max(rgb[0], rgb[1], rgb[2]) - Math.min(rgb[0], rgb[1], rgb[2])) / 255;
+      return { rgb, h, s, chroma, score: b.score };
+    })
+    .sort((a, b) => b.score - a.score);
+
+  const selectedPrimaryRgb = artworkIsMonochrome
+    ? (fallbackBuckets.size > 0
+        ? Array.from(fallbackBuckets.values())
+            .sort((a, b) => b.count - a.count)
+            .map((b) => [
+              Math.round(b.r / b.count),
+              Math.round(b.g / b.count),
+              Math.round(b.b / b.count),
+            ] as RGBTuple)[0]
+        : ranked[0].rgb)
+    : ranked[0].chroma < 0.1
+      ? (ranked.find((c) => c.chroma >= 0.14 && c.s >= 0.25)?.rgb ?? ranked[0].rgb)
+      : ranked[0].rgb;
+
+  const primaryEntry = {
+    rgb: selectedPrimaryRgb,
+    h: rgbToHsl(selectedPrimaryRgb[0], selectedPrimaryRgb[1], selectedPrimaryRgb[2])[0],
+    s: rgbToHsl(selectedPrimaryRgb[0], selectedPrimaryRgb[1], selectedPrimaryRgb[2])[1],
+  };
+
+  const secondaryEntry =
+    ranked.find(
+      (c) =>
+        colorDistance(c.rgb, primaryEntry.rgb) > 42 &&
+        (hueDistance(c.h, primaryEntry.h) > 0.07 || c.s > 0.22)
+    ) ?? null;
+
+  const thirdEntry =
+    ranked.find(
+      (c) =>
+        colorDistance(c.rgb, primaryEntry.rgb) > 36 &&
+        (!secondaryEntry || colorDistance(c.rgb, secondaryEntry.rgb) > 36)
+    ) ?? null;
+
+  return harmonizePaletteFromColors(
+    primaryEntry.rgb,
+    secondaryEntry?.rgb ?? null,
+    thirdEntry?.rgb ?? null,
+    artworkIsMonochrome
+  );
+}
+
 async function extractSingleArtworkPalette(
   artworkUrl: string
 ): Promise<ThemePalette | null> {
@@ -236,25 +404,21 @@ async function extractSingleArtworkPalette(
   }
 
   try {
-    const img = new Image();
-    img.crossOrigin = 'anonymous';
     const readableUrl = resolveCanvasReadableUrl(artworkUrl);
-
-    await new Promise<void>((resolve, reject) => {
-      const timeout = window.setTimeout(
-        () => reject(new Error('Image load timeout')),
-        7500
-      );
-      img.onload = () => {
-        window.clearTimeout(timeout);
-        resolve();
-      };
-      img.onerror = () => {
-        window.clearTimeout(timeout);
-        reject(new Error('Image failed to load'));
-      };
-      img.src = readableUrl;
-    });
+    let img: HTMLImageElement;
+    try {
+      img = await loadCorsImage(readableUrl, 7500);
+    } catch {
+      const trimmed = artworkUrl.trim();
+      const directHttps = trimmed.startsWith('http://')
+        ? `https://${trimmed.slice(7)}`
+        : trimmed;
+      if (directHttps !== readableUrl && directHttps.startsWith('https://')) {
+        img = await loadCorsImage(directHttps, 6500);
+      } else {
+        return null;
+      }
+    }
 
     const natW = img.naturalWidth || img.width;
     const natH = img.naturalHeight || img.height;
@@ -270,123 +434,8 @@ async function extractSingleArtworkPalette(
     ctx.drawImage(img, 0, 0, natW, natH, 0, 0, size, size);
     const { data } = ctx.getImageData(0, 0, size, size);
 
-    interface Bucket {
-      r: number;
-      g: number;
-      b: number;
-      count: number;
-      score: number;
-    }
-
-    const buckets = new Map<string, Bucket>();
-    const fallbackBuckets = new Map<string, Bucket>();
-    let sampledPixels = 0;
-    let chromaticPixels = 0;
-
-    for (let i = 0; i < data.length; i += 4) {
-      const r = data[i];
-      const g = data[i + 1];
-      const b = data[i + 2];
-      const a = data[i + 3];
-      if (a < 128) continue;
-
-      sampledPixels += 1;
-      const [, sat, lum] = rgbToHsl(r, g, b);
-      if (sat > 0.14 && lum > 0.06 && lum < 0.94) {
-        chromaticPixels += 1;
-      }
-
-      const qr = Math.round(r / 18) * 18;
-      const qg = Math.round(g / 18) * 18;
-      const qb = Math.round(b / 18) * 18;
-      const key = `${qr},${qg},${qb}`;
-
-      const existingFb = fallbackBuckets.get(key);
-      if (existingFb) {
-        existingFb.r += r;
-        existingFb.g += g;
-        existingFb.b += b;
-        existingFb.count += 1;
-        existingFb.score += 1;
-      } else {
-        fallbackBuckets.set(key, { r, g, b, count: 1, score: 1 });
-      }
-
-      if (lum < 0.03 || lum > 0.97) continue;
-
-      // Balance genuine area dominance with chromatic richness so both vibrant
-      // album covers and predominantly white/gray/black covers remain faithful
-      const chromaBoost = Math.pow(sat, 1.25) * 2.8 + (sat > 0.16 ? 0.85 : 0.42);
-      const lumWeight = 1 - Math.abs(lum - 0.46) * 0.78;
-      const pixelScore = chromaBoost * Math.max(0.32, lumWeight);
-
-      const existing = buckets.get(key);
-      if (existing) {
-        existing.r += r;
-        existing.g += g;
-        existing.b += b;
-        existing.count += 1;
-        existing.score += pixelScore;
-      } else {
-        buckets.set(key, { r, g, b, count: 1, score: pixelScore });
-      }
-    }
-
-    const activeBuckets = buckets.size > 0 ? buckets : fallbackBuckets;
-    if (activeBuckets.size === 0) return null;
-
-    const artworkIsMonochrome =
-      sampledPixels > 0 && chromaticPixels / sampledPixels < 0.14;
-
-    const ranked = Array.from(activeBuckets.values())
-      .map((b) => {
-        const rgb: RGBTuple = [
-          Math.round(b.r / b.count),
-          Math.round(b.g / b.count),
-          Math.round(b.b / b.count),
-        ];
-        const [h, s] = rgbToHsl(rgb[0], rgb[1], rgb[2]);
-        return { rgb, h, s, score: b.score };
-      })
-      .sort((a, b) => b.score - a.score);
-
-    const neutralPrimary =
-      artworkIsMonochrome && fallbackBuckets.size > 0
-        ? Array.from(fallbackBuckets.values())
-            .sort((a, b) => b.count - a.count)
-            .map((b) => [
-              Math.round(b.r / b.count),
-              Math.round(b.g / b.count),
-              Math.round(b.b / b.count),
-            ] as RGBTuple)[0]
-        : ranked[0].rgb;
-
-    const primaryEntry = {
-      rgb: neutralPrimary,
-      h: rgbToHsl(neutralPrimary[0], neutralPrimary[1], neutralPrimary[2])[0],
-      s: rgbToHsl(neutralPrimary[0], neutralPrimary[1], neutralPrimary[2])[1],
-    };
-
-    const secondaryEntry =
-      ranked.find(
-        (c) =>
-          colorDistance(c.rgb, primaryEntry.rgb) > 42 &&
-          (hueDistance(c.h, primaryEntry.h) > 0.07 || c.s > 0.22)
-      ) ?? null;
-
-    const thirdEntry =
-      ranked.find(
-        (c) =>
-          colorDistance(c.rgb, primaryEntry.rgb) > 36 &&
-          (!secondaryEntry || colorDistance(c.rgb, secondaryEntry.rgb) > 36)
-      ) ?? null;
-
-    const extracted = harmonizePaletteFromColors(
-      primaryEntry.rgb,
-      secondaryEntry?.rgb ?? null,
-      thirdEntry?.rgb ?? null,
-      artworkIsMonochrome
-    );
+    const extracted = extractPaletteFromRgbaPixels(data);
+    if (!extracted) return null;
 
     paletteCache.set(artworkUrl, extracted);
     return extracted;

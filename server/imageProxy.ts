@@ -148,6 +148,57 @@ async function assertHostResolvesPublicIp(hostname: string): Promise<boolean> {
   }
 }
 
+const PROXY_BROWSER_USER_AGENT =
+  'Mozilla/5.0 (Windows NT 10.0; Win64; x64) AppleWebKit/537.36 (KHTML, like Gecko) Chrome/131.0.0.0 Safari/537.36';
+
+export function sniffImageMimeFromMagicBytes(buf: Buffer): string | null {
+  if (!buf || buf.length < 4) return null;
+  // JPEG: FF D8 FF
+  if (buf[0] === 0xff && buf[1] === 0xd8 && buf[2] === 0xff) {
+    return 'image/jpeg';
+  }
+  // PNG: 89 50 4E 47 0D 0A 1A 0A
+  if (
+    buf.length >= 8 &&
+    buf[0] === 0x89 &&
+    buf[1] === 0x50 &&
+    buf[2] === 0x4e &&
+    buf[3] === 0x47 &&
+    buf[4] === 0x0d &&
+    buf[5] === 0x0a &&
+    buf[6] === 0x1a &&
+    buf[7] === 0x0a
+  ) {
+    return 'image/png';
+  }
+  // WebP: RIFF....WEBP
+  if (
+    buf.length >= 12 &&
+    buf.subarray(0, 4).toString('ascii') === 'RIFF' &&
+    buf.subarray(8, 12).toString('ascii') === 'WEBP'
+  ) {
+    return 'image/webp';
+  }
+  // GIF87a / GIF89a
+  if (buf.length >= 6) {
+    const hdr = buf.subarray(0, 6).toString('ascii');
+    if (hdr === 'GIF87a' || hdr === 'GIF89a') {
+      return 'image/gif';
+    }
+  }
+  // AVIF ISO BMFF: ....ftypavif / ....ftypavis
+  if (
+    buf.length >= 12 &&
+    buf.subarray(4, 8).toString('ascii') === 'ftyp'
+  ) {
+    const brand = buf.subarray(8, 12).toString('ascii');
+    if (brand === 'avif' || brand === 'avis') {
+      return 'image/avif';
+    }
+  }
+  return null;
+}
+
 export async function fetchProxiedImage(
   rawUrl: string,
   options: { allowPublicHttps?: boolean } = {}
@@ -178,10 +229,10 @@ export async function fetchProxiedImage(
       const attempt = await fetch(target.toString(), {
         redirect: 'manual',
         headers: {
-          'User-Agent': 'VYBE-Artwork-Proxy/1.0',
-          Accept: 'image/*,*/*;q=0.5',
+          'User-Agent': PROXY_BROWSER_USER_AGENT,
+          Accept: 'image/avif,image/webp,image/apng,image/jpeg,image/png,image/*,*/*;q=0.8',
         },
-        signal: AbortSignal.timeout(6000),
+        signal: AbortSignal.timeout(7000),
       });
 
       if (
@@ -207,7 +258,14 @@ export async function fetchProxiedImage(
 
     const contentType = (upstream.headers.get('content-type') || '').toLowerCase();
     const mimeOnly = contentType.split(';')[0].trim();
-    if (!mimeOnly.startsWith('image/') || mimeOnly === 'image/svg+xml') {
+    if (mimeOnly === 'image/svg+xml') {
+      return { ok: false, status: 415, message: 'Unsupported media type' };
+    }
+    const allowsMagicSniff =
+      !mimeOnly ||
+      mimeOnly === 'application/octet-stream' ||
+      mimeOnly === 'binary/octet-stream';
+    if (!mimeOnly.startsWith('image/') && !allowsMagicSniff) {
       return { ok: false, status: 415, message: 'Unsupported media type' };
     }
 
@@ -219,7 +277,16 @@ export async function fetchProxiedImage(
       return { ok: false, status: 413, message: 'Image exceeds 5 MB limit' };
     }
 
-    return { ok: true, contentType: mimeOnly, buffer: buf };
+    let resolvedMime = mimeOnly;
+    if (!resolvedMime.startsWith('image/')) {
+      const sniffed = sniffImageMimeFromMagicBytes(buf);
+      if (!sniffed) {
+        return { ok: false, status: 415, message: 'Unsupported media type' };
+      }
+      resolvedMime = sniffed;
+    }
+
+    return { ok: true, contentType: resolvedMime, buffer: buf };
   } catch {
     return { ok: false, status: 502, message: 'Artwork proxy request failed' };
   }

@@ -911,7 +911,7 @@ export function VyboOverlay({
               <div className="mt-1 flex flex-wrap items-center justify-center gap-2 max-w-full px-2">
                 <p
                   data-testid="vybo-voice-status-line"
-                  className={`text-center text-[11px] font-medium truncate max-w-full ${
+                  className={`text-center text-[11px] font-medium leading-snug break-words max-w-full ${
                     micMuted || voiceState === 'error' || voiceState === 'unavailable'
                       ? 'text-amber-200/90'
                       : voiceState === 'requesting_permission'
@@ -951,9 +951,9 @@ export function VyboOverlay({
                       type="button"
                       onClick={onRetryListening}
                       data-testid="vybo-mic-retry-btn"
-                      className="min-h-[30px] px-2.5 py-0.5 rounded-xl bg-white/12 hover:bg-white/20 text-[11px] font-semibold text-white inline-flex items-center gap-1 transition-colors shrink-0"
+                      className="min-h-[44px] sm:min-h-[34px] px-3.5 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-[11px] font-semibold text-white inline-flex items-center gap-1.5 transition-colors shrink-0 touch-manipulation"
                     >
-                      <RefreshCw className="w-3 h-3" />
+                      <RefreshCw className="w-3.5 h-3.5" />
                       <span>{t('vybo.micRetry')}</span>
                     </button>
                   )}

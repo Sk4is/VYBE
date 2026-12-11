@@ -51,11 +51,14 @@ export function isMobileDeviceContext(isMobileViewport?: boolean): boolean {
   if (navigator.platform === 'MacIntel' && navigator.maxTouchPoints > 1) {
     return true;
   }
-  // Handle Chrome Android "Desktop site" mode on touch phones/tablets
+  // Handle Chrome Android "Desktop site" mode & Android tablets with external mouse/keyboard (DeX)
   if (
     typeof window !== 'undefined' &&
     navigator.maxTouchPoints > 0 &&
-    Boolean(window.matchMedia?.('(pointer: coarse)').matches)
+    Boolean(
+      window.matchMedia?.('(pointer: coarse)').matches ||
+        window.matchMedia?.('(any-pointer: coarse)').matches
+    )
   ) {
     return true;
   }
@@ -158,6 +161,12 @@ export function buildMediaArtworkList(
     entries.push(entry);
   };
 
+  const resolvedOrigin =
+    origin ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://vybe.app');
+
   for (const url of rawCandidates) {
     const spotifyMatch = url.match(SPOTIFY_CDN_IMAGE_RE);
     if (spotifyMatch) {
@@ -180,6 +189,16 @@ export function buildMediaArtworkList(
       });
     } else {
       pushEntry({ src: url });
+      if (
+        track.sourceType === 'podcast' &&
+        url.startsWith('https://') &&
+        !url.startsWith(resolvedOrigin)
+      ) {
+        pushEntry({
+          src: `${resolvedOrigin.replace(/\/$/, '')}/api/thumbnail?url=${encodeURIComponent(url)}`,
+          sizes: '512x512',
+        });
+      }
     }
   }
 

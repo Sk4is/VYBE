@@ -85,7 +85,7 @@ export function SpotifyHomeView() {
     } catch {
       // Ignore storage errors
     }
-    navigateTo('library');
+    navigateTo('library', { libraryTab: 'history' });
   };
 
   const formatTrackSubtitle = (track: Track, includeAlbum = false) => {
