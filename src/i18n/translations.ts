@@ -242,6 +242,57 @@ export const EN_TRANSLATIONS = {
   'lyricStyle.karaoke-glow.name': 'Karaoke Neon',
   'lyricStyle.karaoke-glow.desc':
     'Energetic neon glow tinted by song accent colors with per-word timing highlight when available.',
+  'lyricStyle.cinematic-kinetic.name': 'Cinematic Kinetic',
+  'lyricStyle.cinematic-kinetic.desc':
+    'Bold condensed uppercase display with stacked hierarchy, subtle camera push-in, and crisp word reveals.',
+  'lyricStyle.spatial-typography.name': 'Spatial Typography',
+  'lyricStyle.spatial-typography.desc':
+    'Expressive words suspended across subtle 3D depth planes with soft focus, artwork highlights, and calm drift.',
+  'lyricStyle.cinematic-impact.name': 'Cinematic Impact',
+  'lyricStyle.cinematic-impact.desc':
+    'Dramatic uppercase condensed poster type with bold key-word hierarchy and fast scale impact.',
+  'lyricStyle.floating-emotion.name': 'Floating Emotion',
+  'lyricStyle.floating-emotion.desc':
+    'Expressive words drifting across 3D depth with mixed weights, soft aura glow, and musical pulse.',
+  'lyricStyle.editorial-motion.name': 'Editorial Motion',
+  'lyricStyle.editorial-motion.desc':
+    'High-contrast editorial serif with italic emphasis, asymmetric layouts, and masked wipe reveals.',
+  'lyricStyle.holographic-3d.name': 'Holographic 3D',
+  'lyricStyle.holographic-3d.desc':
+    'Translucent spatial glass lettering with prism rims, sheen sweep, and reactive 3D tilt.',
+  'lyricStyle.brutalist-type.name': 'Brutalist Type',
+  'lyricStyle.brutalist-type.desc':
+    'Heavy geometric display alternating stark left-right blocks with crisp mechanical snap cuts.',
+  'lyricStyle.dreamy-handwriting.name': 'Dreamy Handwriting',
+  'lyricStyle.dreamy-handwriting.desc':
+    'Intimate glowing script with progressive ink reveal, organic wave float, and gentle starlight motes.',
+  'lyricStyle.retro-vhs.name': 'Retro VHS',
+  'lyricStyle.retro-vhs.desc':
+    'Display retro-tech typography with subtle RGB split layers, soft scanlines, and tape tracking glide.',
+  'lyricStyle.typewriter-cinema.name': 'Typewriter Cinema',
+  'lyricStyle.typewriter-cinema.desc':
+    'Monospace cinema framing with timing-synced character typing and minimal blinking caret.',
+  'lyricStyle.word-explosion.name': 'Word Explosion',
+  'lyricStyle.word-explosion.desc':
+    'Individual words flying in from directional Z-depth vectors to snap cleanly into readable lines.',
+  'lyricStyle.vertical-flow.name': 'Vertical Flow',
+  'lyricStyle.vertical-flow.desc':
+    'Architectural vertical word cascade along an illuminated spine, expressive on tall and desktop stages.',
+
+  // Curated Lyric Font Catalog
+  'lyricFont.default': 'Style Default',
+  'lyricFont.outfit': 'Outfit (Geometric)',
+  'lyricFont.anton': 'Anton (Cinema Poster)',
+  'lyricFont.antonio': 'Antonio (Tall Condensed)',
+  'lyricFont.barlowCondensed': 'Barlow Condensed',
+  'lyricFont.syne': 'Syne (Avant-Garde Heavy)',
+  'lyricFont.playfair': 'Playfair Display (Editorial)',
+  'lyricFont.cormorant': 'Cormorant Garamond (Classic)',
+  'lyricFont.caveat': 'Caveat (Handwritten)',
+  'lyricFont.chakra': 'Chakra Petch (Retro Tech)',
+  'lyricFont.unbounded': 'Unbounded (Futuristic 3D)',
+  'lyricFont.jetbrainsMono': 'JetBrains Mono (Typewriter)',
+  'lyricFont.plusJakarta': 'Plus Jakarta Sans',
 
   // Queue Panel
   'queue.title': 'Playback Queue',
@@ -783,6 +834,42 @@ export const EN_TRANSLATIONS = {
   'settings.lyricsContrast': 'Background contrast',
   'settings.lyricsContrastDesc':
     'Soft radial scrim behind lyrics for crisp readability',
+  'settings.lyricsGroupKinetic': 'Next-Gen Kinetic Typography (12)',
+  'settings.lyricsGroupClassic': 'Classic Spatial Styles (6)',
+  'settings.lyricsResetStyle': 'Reset this style',
+  'settings.lyricsAdvancedTitle': 'Style Typography & Motion Tuning',
+  'settings.lyricsAdvancedDesc':
+    'Customizations apply cleanly to the active style and sync with your VYBE account.',
+  'settings.lyricCfg.fontFamily': 'Typography family',
+  'settings.lyricCfg.fontWeight': 'Font weight',
+  'settings.lyricCfg.fontSizeScale': 'Style scale',
+  'settings.lyricCfg.animationSpeed': 'Animation speed',
+  'settings.lyricCfg.animationIntensity': 'Motion intensity',
+  'settings.lyricCfg.textAlign': 'Alignment',
+  'settings.lyricCfg.alignLeft': 'Left',
+  'settings.lyricCfg.alignCenter': 'Center',
+  'settings.lyricCfg.alignRight': 'Right',
+  'settings.lyricCfg.alignAsymmetric': 'Asymmetric',
+  'settings.lyricCfg.textPosition': 'Stage vertical position',
+  'settings.lyricCfg.posUpper': 'Upper',
+  'settings.lyricCfg.posCenter': 'Center',
+  'settings.lyricCfg.posLower': 'Lower',
+  'settings.lyricCfg.perspectiveDepth': '3D perspective depth',
+  'settings.lyricCfg.glowIntensity': 'Glow intensity',
+  'settings.lyricCfg.blurIntensity': 'Depth blur',
+  'settings.lyricCfg.letterSpacing': 'Letter spacing',
+  'settings.lyricCfg.lineSpacing': 'Line spacing',
+  'settings.lyricCfg.colorMode': 'Lyric color palette',
+  'settings.lyricCfg.colorAdaptive': 'Artwork Adaptive',
+  'settings.lyricCfg.colorWhite': 'Pure White',
+  'settings.lyricCfg.colorCustom': 'Custom',
+  'settings.lyricCfg.customColorHex': 'Custom color',
+  'settings.lyricCfg.contrastTreatment': 'Legibility backing',
+  'settings.lyricCfg.contrastNone': 'Clean',
+  'settings.lyricCfg.contrastShadow': 'Depth Shadow',
+  'settings.lyricCfg.contrastScrim': 'Soft Scrim',
+  'settings.lyricCfg.typewriterJitter': 'Subtle mechanical jitter',
+  'settings.lyricCfg.chromaticSplit': 'RGB chromatic split',
   'settings.lyricsInactiveOpacity': 'Inactive lyric opacity',
   'settings.lyricsInactiveOpacityDesc':
     'Visibility of previous and upcoming lyric lines',
@@ -2539,6 +2626,57 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'lyricStyle.karaoke-glow.name': 'Neón karaoke',
   'lyricStyle.karaoke-glow.desc':
     'Resplandor neón con colores de la canción y resaltado palabra por palabra si está disponible.',
+  'lyricStyle.cinematic-kinetic.name': 'Cinético cinematográfico',
+  'lyricStyle.cinematic-kinetic.desc':
+    'Tipografía condensada en mayúsculas de gran impacto con jerarquía escalonada, empuje sutil de cámara y revelados rápidos.',
+  'lyricStyle.spatial-typography.name': 'Tipografía espacial',
+  'lyricStyle.spatial-typography.desc':
+    'Palabras expresivas distribuidas en planos de profundidad 3D con enfoque suave, destellos cromáticos y deriva serena.',
+  'lyricStyle.cinematic-impact.name': 'Impacto cinematográfico',
+  'lyricStyle.cinematic-impact.desc':
+    'Tipografía condensada en mayúsculas de gran formato con jerarquía dramática y entrada de impacto.',
+  'lyricStyle.floating-emotion.name': 'Emoción flotante',
+  'lyricStyle.floating-emotion.desc':
+    'Palabras expresivas suspendidas en profundidad 3D con pesos mixtos, halo suave y pulso musical.',
+  'lyricStyle.editorial-motion.name': 'Movimiento editorial',
+  'lyricStyle.editorial-motion.desc':
+    'Serif editorial de alto contraste con cursivas expresivas, asimetría y revelados enmascarados.',
+  'lyricStyle.holographic-3d.name': '3D Holográfico',
+  'lyricStyle.holographic-3d.desc':
+    'Letras translúcidas espaciales con bordes prismáticos, destello diagonal e inclinación 3D reactiva.',
+  'lyricStyle.brutalist-type.name': 'Tipografía brutalista',
+  'lyricStyle.brutalist-type.desc':
+    'Bloques geométricos pesados que alternan izquierda y derecha con cortes secos y gran contraste.',
+  'lyricStyle.dreamy-handwriting.name': 'Caligrafía onírica',
+  'lyricStyle.dreamy-handwriting.desc':
+    'Escritura fluida luminosa con revelado progresivo de trazo, oleaje orgánico y destellos suaves.',
+  'lyricStyle.retro-vhs.name': 'VHS Retro',
+  'lyricStyle.retro-vhs.desc':
+    'Tipografía display retro-tech con aberración cromática RGB controlada, líneas de escaneo y deriva VHS.',
+  'lyricStyle.typewriter-cinema.name': 'Máquina cinematográfica',
+  'lyricStyle.typewriter-cinema.desc':
+    'Encuadre minimalista de cine en fuente monoespaciada con escritura sincronizada y cursor sutil.',
+  'lyricStyle.word-explosion.name': 'Explosión de palabras',
+  'lyricStyle.word-explosion.desc':
+    'Cada palabra entra desde trayectorias 3D direccionales para ensamblarse con claridad y dispersarse al salir.',
+  'lyricStyle.vertical-flow.name': 'Flujo vertical',
+  'lyricStyle.vertical-flow.desc':
+    'Cascada arquitectónica vertical sobre un eje luminoso, muy expresiva en móvil y escritorio.',
+
+  // Curated Lyric Font Catalog
+  'lyricFont.default': 'Predeterminada del estilo',
+  'lyricFont.outfit': 'Outfit (Geométrica)',
+  'lyricFont.anton': 'Anton (Póster de cine)',
+  'lyricFont.antonio': 'Antonio (Condensada alta)',
+  'lyricFont.barlowCondensed': 'Barlow Condensed',
+  'lyricFont.syne': 'Syne (Vanguardia pesada)',
+  'lyricFont.playfair': 'Playfair Display (Editorial)',
+  'lyricFont.cormorant': 'Cormorant Garamond (Clásica)',
+  'lyricFont.caveat': 'Caveat (Manuscrita)',
+  'lyricFont.chakra': 'Chakra Petch (Retro Tech)',
+  'lyricFont.unbounded': 'Unbounded (Futurista 3D)',
+  'lyricFont.jetbrainsMono': 'JetBrains Mono (Máquina)',
+  'lyricFont.plusJakarta': 'Plus Jakarta Sans',
 
   // Queue Panel
   'queue.title': 'Cola de reproducción',
@@ -3084,6 +3222,42 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'settings.lyricsContrast': 'Contraste de fondo',
   'settings.lyricsContrastDesc':
     'Sombra radial sutil tras las letras para mejorar la lectura',
+  'settings.lyricsGroupKinetic': 'Tipografía cinética avanzada (12)',
+  'settings.lyricsGroupClassic': 'Estilos espaciales clásicos (6)',
+  'settings.lyricsResetStyle': 'Restablecer este estilo',
+  'settings.lyricsAdvancedTitle': 'Ajuste fino del estilo activo',
+  'settings.lyricsAdvancedDesc':
+    'Cada parámetro se adapta al estilo seleccionado y se sincroniza con tu cuenta VYBE.',
+  'settings.lyricCfg.fontFamily': 'Familia tipográfica',
+  'settings.lyricCfg.fontWeight': 'Grosor de fuente',
+  'settings.lyricCfg.fontSizeScale': 'Escala del estilo',
+  'settings.lyricCfg.animationSpeed': 'Velocidad de animación',
+  'settings.lyricCfg.animationIntensity': 'Intensidad de movimiento',
+  'settings.lyricCfg.textAlign': 'Alineación',
+  'settings.lyricCfg.alignLeft': 'Izquierda',
+  'settings.lyricCfg.alignCenter': 'Centro',
+  'settings.lyricCfg.alignRight': 'Derecha',
+  'settings.lyricCfg.alignAsymmetric': 'Asimétrica',
+  'settings.lyricCfg.textPosition': 'Posición vertical en escena',
+  'settings.lyricCfg.posUpper': 'Superior',
+  'settings.lyricCfg.posCenter': 'Centro',
+  'settings.lyricCfg.posLower': 'Inferior',
+  'settings.lyricCfg.perspectiveDepth': 'Profundidad 3D',
+  'settings.lyricCfg.glowIntensity': 'Intensidad de resplandor',
+  'settings.lyricCfg.blurIntensity': 'Desenfoque de profundidad',
+  'settings.lyricCfg.letterSpacing': 'Espaciado entre letras',
+  'settings.lyricCfg.lineSpacing': 'Interlineado',
+  'settings.lyricCfg.colorMode': 'Paleta cromática de letras',
+  'settings.lyricCfg.colorAdaptive': 'Adaptativo a carátula',
+  'settings.lyricCfg.colorWhite': 'Blanco puro',
+  'settings.lyricCfg.colorCustom': 'Personalizado',
+  'settings.lyricCfg.customColorHex': 'Color personalizado',
+  'settings.lyricCfg.contrastTreatment': 'Respaldo de legibilidad',
+  'settings.lyricCfg.contrastNone': 'Limpio',
+  'settings.lyricCfg.contrastShadow': 'Sombra profunda',
+  'settings.lyricCfg.contrastScrim': 'Velo suave',
+  'settings.lyricCfg.typewriterJitter': 'Micro-vibración mecánica',
+  'settings.lyricCfg.chromaticSplit': 'Separación cromática RGB',
   'settings.lyricsInactiveOpacity': 'Opacidad de líneas inactivas',
   'settings.lyricsInactiveOpacityDesc':
     'Visibilidad de los versos anteriores y siguientes',

@@ -56,7 +56,7 @@ export interface ThemePalette {
   deep?: RGBTuple;
 }
 
-export type LyricStylePreset =
+export type ClassicLyricStylePreset =
   | 'curved-carousel'
   | 'cinematic-3d'
   | 'floating-depth'
@@ -64,6 +64,68 @@ export type LyricStylePreset =
   | 'smooth-flow'
   | 'karaoke-glow'
   | 'minimal';
+
+export type KineticLyricStylePreset =
+  | 'cinematic-kinetic'
+  | 'spatial-typography'
+  | 'cinematic-impact'
+  | 'floating-emotion'
+  | 'editorial-motion'
+  | 'holographic-3d'
+  | 'brutalist-type'
+  | 'dreamy-handwriting'
+  | 'retro-vhs'
+  | 'typewriter-cinema'
+  | 'word-explosion'
+  | 'vertical-flow';
+
+export type LyricStylePreset =
+  | ClassicLyricStylePreset
+  | KineticLyricStylePreset;
+
+export type LyricFontFamilyId =
+  | 'default'
+  | 'outfit'
+  | 'anton'
+  | 'antonio'
+  | 'barlow-condensed'
+  | 'syne'
+  | 'playfair-display'
+  | 'cormorant-garamond'
+  | 'caveat'
+  | 'chakra-petch'
+  | 'unbounded'
+  | 'jetbrains-mono'
+  | 'plus-jakarta';
+
+export type LyricTextAlign = 'left' | 'center' | 'right' | 'asymmetric';
+export type LyricTextPosition = 'upper' | 'center' | 'lower';
+export type LyricColorMode = 'adaptive' | 'white' | 'custom';
+export type LyricContrastTreatment = 'none' | 'shadow' | 'scrim';
+
+export interface LyricStyleCustomization {
+  fontFamily: LyricFontFamilyId;
+  fontWeight: 300 | 400 | 500 | 600 | 700 | 800;
+  fontSizeScale: number; // 70..170 (%)
+  animationSpeed: number; // 0.5..1.8 (multiplier)
+  animationIntensity: LyricIntensityLevel;
+  textAlign: LyricTextAlign;
+  textPosition: LyricTextPosition;
+  perspectiveDepth: number; // 0..100
+  glowIntensity: number; // 0..100
+  blurIntensity: number; // 0..100
+  letterSpacing: number; // -0.06..0.2 (em)
+  lineSpacing: number; // 0.95..1.75
+  colorMode: LyricColorMode;
+  customColor: string; // #RRGGBB
+  contrastTreatment: LyricContrastTreatment;
+  typewriterJitter?: boolean;
+  chromaticSplit?: number; // 0..100
+}
+
+export type LyricStyleConfigMap = Partial<
+  Record<LyricStylePreset, Partial<LyricStyleCustomization>>
+>;
 
 export type LyricSizeLevel =
   | 'small'
@@ -988,6 +1050,7 @@ export interface VybeSettings {
   clockOpacity: number;
   backgroundIntensity: number;
   lyricsStyle: LyricStylePreset;
+  lyricStyleConfigs?: LyricStyleConfigMap;
   lyricsFontSize: LyricSizeLevel;
   lyricsCustomScale?: number;
   lyricsAnimationIntensity: LyricIntensityLevel;

@@ -105,6 +105,10 @@ import {
 } from '../data/layoutPresets';
 import { clearAllPersistentCache } from '../services/persistentCache';
 import {
+  normalizeLyricStyleConfigMap,
+  VALID_LYRIC_STYLE_SET,
+} from '../services/kineticLyricsPresets';
+import {
   AccountHydrationStatus,
   AccountSaveStatus,
   Album,
@@ -130,6 +134,7 @@ import {
   LocalTracksLibraryResponse,
   LyricsCandidate,
   LyricsState,
+  LyricStylePreset,
   ManualQueueItem,
   MobileCanvasLyricsConfig,
   MobileLyricsAnimationStyle,
@@ -363,6 +368,7 @@ const DEFAULT_SETTINGS: VybeSettings = {
   clockOpacity: 78,
   backgroundIntensity: 85,
   lyricsStyle: 'cinematic-3d',
+  lyricStyleConfigs: {},
   lyricsFontSize: 'medium',
   lyricsCustomScale: 100,
   lyricsAnimationIntensity: 'medium',
@@ -819,16 +825,15 @@ export function normalizeVybeSettings(
           ? 'static-artwork'
           : 'visualizer';
 
-    const validLyricsStyle =
-      parsed.lyricsStyle === 'cinematic-3d' ||
-      parsed.lyricsStyle === 'curved-carousel' ||
-      parsed.lyricsStyle === 'cinematic-reveal' ||
-      parsed.lyricsStyle === 'smooth-flow' ||
-      parsed.lyricsStyle === 'karaoke-glow' ||
-      parsed.lyricsStyle === 'floating-depth' ||
-      parsed.lyricsStyle === 'minimal'
-        ? parsed.lyricsStyle
+    const validLyricsStyle: LyricStylePreset =
+      typeof parsed.lyricsStyle === 'string' &&
+      VALID_LYRIC_STYLE_SET.has(parsed.lyricsStyle)
+        ? (parsed.lyricsStyle as LyricStylePreset)
         : DEFAULT_SETTINGS.lyricsStyle;
+
+    const normalizedLyricStyleConfigs = normalizeLyricStyleConfigMap(
+      parsed.lyricStyleConfigs
+    );
 
     const validFontSize =
       parsed.lyricsFontSize === 'small' ||
@@ -1069,6 +1074,7 @@ export function normalizeVybeSettings(
           ? parsed.orbitProgressRing
           : DEFAULT_SETTINGS.orbitProgressRing,
       lyricsStyle: validLyricsStyle,
+      lyricStyleConfigs: normalizedLyricStyleConfigs,
       lyricsFontSize: validFontSize,
       lyricsCustomScale: validCustomScale,
       lyricsAnimationIntensity: validAnimInt,

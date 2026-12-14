@@ -22,6 +22,11 @@ import {
   normalizeMobileCanvasLyricsConfig,
   useVybe,
 } from '../context/VybeContext';
+import {
+  isKineticLyricStyle,
+  resolveLyricStyleConfig,
+} from '../services/kineticLyricsPresets';
+import { KineticLyricsStage } from './KineticLyricsStage';
 
 export interface MobileLyricsLineMetrics {
   scale: number;
@@ -519,6 +524,46 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
 
   // Synced lines rendering (primary Canvas + Lyrics experience)
   if (lines && lines.length > 0) {
+    const activeDesktopStyle = vybe.settings.lyricsStyle;
+    if (!compactPreview && isKineticLyricStyle(activeDesktopStyle)) {
+      const resolvedKinetic = resolveLyricStyleConfig(
+        activeDesktopStyle,
+        vybe.settings
+      );
+      const mobilePosMap =
+        config.position === 'above-center'
+          ? 'upper'
+          : config.position === 'below-center'
+            ? 'lower'
+            : resolvedKinetic.textPosition;
+      const mergedKineticCfg = {
+        ...resolvedKinetic,
+        textPosition: immersiveHidden ? 'center' : mobilePosMap,
+      };
+      return (
+        <div
+          ref={stageRef}
+          data-testid="mobile-canvas-lyrics-overlay"
+          className={`relative w-full h-full flex items-center justify-center overflow-hidden ${
+            immersiveHidden ? 'pointer-events-none' : ''
+          }`}
+        >
+          <KineticLyricsStage
+            trackId={trackId}
+            styleId={activeDesktopStyle}
+            lines={lines}
+            activeIndex={activeIndex}
+            lyricsOffset={lyricsOffset}
+            config={mergedKineticCfg}
+            reducedMotion={reducedMotion}
+            inactiveBaseOpacity={0.42}
+            isMobileViewport
+            seek={seek ?? vybe.seek}
+          />
+        </div>
+      );
+    }
+
     const hasActive = activeIndex >= 0;
     const baseAnchor = hasActive ? activeIndex : 0;
     const isShortStage = stageSize.height > 0 && stageSize.height < 270;

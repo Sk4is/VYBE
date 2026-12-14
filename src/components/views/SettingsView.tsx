@@ -65,6 +65,16 @@ import {
 import { PWAInstallTrigger } from '../PWAInstallControl';
 import { UserAvatar } from '../UserAvatar';
 import {
+  ALL_LYRIC_STYLE_IDS,
+  getActiveFontSupportsWeight,
+  getLyricFontCssFamily,
+  getLyricStyleMeta,
+  isSingleLineOnlyLyricStyle,
+  KINETIC_LYRIC_STYLE_IDS,
+  LYRIC_FONT_CATALOG,
+  resolveLyricStyleConfig,
+} from '../../services/kineticLyricsPresets';
+import {
   AppLanguage,
   BackgroundMode,
   ClockColorSource,
@@ -72,9 +82,15 @@ import {
   ClockFormat,
   ClockSizePreset,
   LayoutPresetId,
+  LyricColorMode,
+  LyricContrastTreatment,
+  LyricFontFamilyId,
   LyricIntensityLevel,
   LyricSizeLevel,
+  LyricStyleCustomization,
   LyricStylePreset,
+  LyricTextAlign,
+  LyricTextPosition,
   MobileCanvasLyricsConfig,
   MobileLyricsAnimationStyle,
   MobileLyricsEmphasis,
@@ -815,21 +831,19 @@ export function SettingsView() {
 
   const lyricStyles: {
     id: LyricStylePreset;
+    group: 'kinetic' | 'classic';
     title: string;
     desc: string;
-  }[] = (
-    [
-      'curved-carousel',
-      'cinematic-3d',
-      'floating-depth',
-      'cinematic-reveal',
-      'smooth-flow',
-      'karaoke-glow',
-    ] as LyricStylePreset[]
-  ).map((id) => ({
+  }[] = ALL_LYRIC_STYLE_IDS.map((id) => ({
     id,
+    group: (KINETIC_LYRIC_STYLE_IDS as readonly string[]).includes(id)
+      ? 'kinetic'
+      : 'classic',
     ...lyricStyleCopy(id),
   }));
+
+  const kineticLyricStyles = lyricStyles.filter((s) => s.group === 'kinetic');
+  const classicLyricStyles = lyricStyles.filter((s) => s.group === 'classic');
 
   const autoHideDelays: {
     id: Extract<VisibilityMode, 'auto-3s' | 'auto-5s' | 'auto-10s' | 'auto-15s'>;
@@ -2992,8 +3006,77 @@ export function SettingsView() {
         )}
 
         {/* 4. Lyrics Appearance */}
-        {showSection('lyrics') && (
-          <section className="space-y-4">
+        {showSection('lyrics') && (() => {
+          const activeStyleId = draft.lyricsStyle;
+          const activeStyleMeta = getLyricStyleMeta(activeStyleId);
+          const activeStyleCfg = resolveLyricStyleConfig(activeStyleId, draft);
+          const hasStyleOverrides = Boolean(
+            draft.lyricStyleConfigs?.[activeStyleId] &&
+              Object.keys(draft.lyricStyleConfigs[activeStyleId] || {}).length > 0
+          );
+          const relevantSet = new Set(activeStyleMeta.relevantControls);
+
+          const updateActiveStyleCfg = (
+            patch: Partial<LyricStyleCustomization>
+          ) => {
+            updateDraft({
+              lyricStyleConfigs: {
+                ...(draft.lyricStyleConfigs || {}),
+                [activeStyleId]: {
+                  ...(draft.lyricStyleConfigs?.[activeStyleId] || {}),
+                  ...patch,
+                },
+              },
+            });
+          };
+
+          const resetActiveStyleCfg = () => {
+            const nextMap = { ...(draft.lyricStyleConfigs || {}) };
+            delete nextMap[activeStyleId];
+            updateDraft({ lyricStyleConfigs: nextMap });
+          };
+
+          const renderStyleCard = (preset: (typeof lyricStyles)[number]) => {
+            const active = draft.lyricsStyle === preset.id;
+            const cardCfg = resolveLyricStyleConfig(preset.id, draft);
+            return (
+              <button
+                key={preset.id}
+                type="button"
+                data-testid={`lyric-style-card-${preset.id}`}
+                onClick={() => updateDraft({ lyricsStyle: preset.id })}
+                className={`p-3 rounded-2xl text-left transition-all border flex flex-col gap-2.5 min-h-[44px] ${
+                  active
+                    ? 'bg-white/15 border-white/40 shadow-lg'
+                    : 'vybe-glass-subtle border-white/8 hover:bg-white/10'
+                }`}
+              >
+                <LyricStyleAnimatedPreview
+                  styleId={preset.id}
+                  compact
+                  configOverride={cardCfg}
+                />
+                <div>
+                  <div className="flex items-center justify-between gap-2">
+                    <p className="text-xs font-semibold text-white">
+                      {preset.title}
+                    </p>
+                    {active && (
+                      <span className="text-[10px] font-semibold text-emerald-300 shrink-0">
+                        {t('common.active')}
+                      </span>
+                    )}
+                  </div>
+                  <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
+                    {preset.desc}
+                  </p>
+                </div>
+              </button>
+            );
+          };
+
+          return (
+          <section className="space-y-5">
             <div className="flex flex-wrap items-center justify-between gap-2">
               <h2 className="font-display text-base font-semibold text-white">
                 {t('settings.lyricsTitle')}
@@ -3003,43 +3086,28 @@ export function SettingsView() {
               </span>
             </div>
 
-            <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
-              {lyricStyles.map((preset) => {
-                const active = draft.lyricsStyle === preset.id;
-                return (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    onClick={() => updateDraft({ lyricsStyle: preset.id })}
-                    className={`p-3 rounded-2xl text-left transition-all border flex flex-col gap-2.5 ${
-                      active
-                        ? 'bg-white/15 border-white/35 shadow-lg'
-                        : 'vybe-glass-subtle border-white/5 hover:bg-white/10'
-                    }`}
-                  >
-                    <LyricStyleAnimatedPreview styleId={preset.id} compact />
-                    <div>
-                      <div className="flex items-center justify-between gap-2">
-                        <p className="text-xs font-semibold text-white">
-                          {preset.title}
-                        </p>
-                        {active && (
-                          <span className="text-[10px] font-semibold text-emerald-300">
-                            {t('common.active')}
-                          </span>
-                        )}
-                      </div>
-                      <p className="text-[11px] text-zinc-400 mt-1 leading-snug">
-                        {preset.desc}
-                      </p>
-                    </div>
-                  </button>
-                );
-              })}
+            {/* Group 1: Next-Gen Kinetic Typography (12) */}
+            <div className="space-y-2.5">
+              <p className="text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
+                {t('settings.lyricsGroupKinetic')}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {kineticLyricStyles.map(renderStyleCard)}
+              </div>
+            </div>
+
+            {/* Group 2: Classic Spatial Styles (6 preserved) */}
+            <div className="space-y-2.5 pt-1">
+              <p className="text-[11px] uppercase tracking-[0.16em] text-zinc-400 font-semibold">
+                {t('settings.lyricsGroupClassic')}
+              </p>
+              <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-3">
+                {classicLyricStyles.map(renderStyleCard)}
+              </div>
             </div>
 
             {/* Live Selected Lyrics Style Preview */}
-            <div className="rounded-2xl border border-white/10 p-4 space-y-2.5 bg-white/[0.03]">
+            <div className="rounded-2xl border border-white/12 p-4 space-y-3 bg-white/[0.03]">
               <div className="flex flex-wrap items-center justify-between gap-2">
                 <p className="text-[11px] uppercase tracking-widest text-zinc-400">
                   {t('settings.lyricsPreviewLabel')} ·{' '}
@@ -3048,13 +3116,618 @@ export function SettingsView() {
                       ?.title || draft.lyricsStyle}
                   </span>
                 </p>
-                <span className="text-[11px] text-zinc-400">
-                  {t('settings.profileNoteIntensity', {
-                    level: intensityLevelLabel(draft.lyricsAnimationIntensity),
-                  })}
-                </span>
+                <div className="flex items-center gap-2">
+                  {hasStyleOverrides && (
+                    <button
+                      type="button"
+                      data-testid="reset-active-lyric-style"
+                      onClick={resetActiveStyleCfg}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-1 min-h-[36px] rounded-xl bg-white/[0.08] hover:bg-white/15 border border-white/15 text-[11px] font-medium text-zinc-200 transition-colors whitespace-nowrap"
+                    >
+                      <RotateCcw className="w-3 h-3" />
+                      <span>{t('settings.lyricsResetStyle')}</span>
+                    </button>
+                  )}
+                </div>
               </div>
-              <LyricStyleAnimatedPreview styleId={draft.lyricsStyle} />
+              <LyricStyleAnimatedPreview
+                styleId={draft.lyricsStyle}
+                configOverride={activeStyleCfg}
+              />
+            </div>
+
+            {/* Context-Aware Per-Style Typography & Motion Tuning */}
+            <div
+              data-testid="lyric-style-advanced-controls"
+              className="vybe-glass-subtle rounded-2xl border border-white/10 divide-y divide-white/10"
+            >
+              <div className="p-4 flex flex-wrap items-center justify-between gap-2">
+                <div>
+                  <h3 className="font-display text-sm font-semibold text-white">
+                    {t('settings.lyricsAdvancedTitle')}
+                  </h3>
+                  <p className="text-xs text-zinc-400 mt-0.5">
+                    {t('settings.lyricsAdvancedDesc')}
+                  </p>
+                </div>
+                <button
+                  type="button"
+                  onClick={resetActiveStyleCfg}
+                  disabled={!hasStyleOverrides}
+                  className="inline-flex items-center gap-1.5 px-3 py-1.5 min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/12 disabled:opacity-40 disabled:pointer-events-none border border-white/10 text-xs font-medium text-zinc-200 transition-colors whitespace-nowrap"
+                >
+                  <RotateCcw className="w-3.5 h-3.5" />
+                  <span>{t('settings.lyricsResetStyle')}</span>
+                </button>
+              </div>
+
+              {/* Font Family Selector */}
+              {relevantSet.has('fontFamily') && (
+                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <label
+                    htmlFor="lyric-font-family-select"
+                    className="text-sm font-medium text-white"
+                  >
+                    {t('settings.lyricCfg.fontFamily')}
+                  </label>
+                  <select
+                    id="lyric-font-family-select"
+                    value={activeStyleCfg.fontFamily}
+                    onChange={(e) =>
+                      updateActiveStyleCfg({
+                        fontFamily: e.target.value as LyricFontFamilyId,
+                      })
+                    }
+                    style={{
+                      fontFamily: getLyricFontCssFamily(
+                        activeStyleCfg.fontFamily,
+                        activeStyleId
+                      ),
+                    }}
+                    className="min-h-[42px] px-3 py-2 rounded-xl bg-zinc-900/90 border border-white/15 text-sm text-white focus:outline-none focus:ring-2 focus:ring-white/30 w-full sm:w-64"
+                  >
+                    {LYRIC_FONT_CATALOG.map((fontDef) => (
+                      <option
+                        key={fontDef.id}
+                        value={fontDef.id}
+                        className="bg-zinc-900 text-white"
+                      >
+                        {t(fontDef.labelKey as TranslationKey)}
+                      </option>
+                    ))}
+                  </select>
+                </div>
+              )}
+
+              {/* Font Weight */}
+              {relevantSet.has('fontWeight') && (
+                <div className="p-4 flex flex-wrap items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-white">
+                    {t('settings.lyricCfg.fontWeight')}
+                  </span>
+                  <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                    {([300, 400, 500, 600, 700, 800] as const).map((w) => {
+                      const snapped = getActiveFontSupportsWeight(
+                        activeStyleCfg.fontFamily,
+                        activeStyleId,
+                        activeStyleCfg.fontWeight
+                      );
+                      const isActive = snapped === w;
+                      return (
+                        <button
+                          key={w}
+                          type="button"
+                          onClick={() =>
+                            updateActiveStyleCfg({ fontWeight: w })
+                          }
+                          className={`px-2.5 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                            isActive
+                              ? 'vybe-adaptive-selected'
+                              : 'text-zinc-400 hover:text-white'
+                          }`}
+                        >
+                          {w}
+                        </button>
+                      );
+                    })}
+                  </div>
+                </div>
+              )}
+
+              {/* Style Font Size Scale */}
+              {relevantSet.has('fontSizeScale') && (
+                <div className="p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                  <span className="text-sm font-medium text-white">
+                    {t('settings.lyricCfg.fontSizeScale')}
+                  </span>
+                  <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[240px]">
+                    <input
+                      type="range"
+                      min={70}
+                      max={170}
+                      step={2}
+                      value={activeStyleCfg.fontSizeScale}
+                      onChange={(e) =>
+                        updateActiveStyleCfg({
+                          fontSizeScale: Number(e.target.value),
+                        })
+                      }
+                      aria-label={t('settings.lyricCfg.fontSizeScale')}
+                      style={{ accentColor: 'var(--vybe-accent-text)' }}
+                      className="flex-1"
+                    />
+                    <span className="text-xs font-mono-tabular text-white w-12 text-right">
+                      {activeStyleCfg.fontSizeScale}%
+                    </span>
+                  </div>
+                </div>
+              )}
+
+              {/* Animation Speed & Motion Intensity */}
+              {(relevantSet.has('animationSpeed') ||
+                relevantSet.has('animationIntensity')) && (
+                <div className="p-4 space-y-4">
+                  {relevantSet.has('animationSpeed') && (
+                    <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-white">
+                        {t('settings.lyricCfg.animationSpeed')}
+                      </span>
+                      <div className="flex items-center gap-3 w-full sm:w-auto sm:min-w-[240px]">
+                        <input
+                          type="range"
+                          min={0.5}
+                          max={1.8}
+                          step={0.05}
+                          value={activeStyleCfg.animationSpeed}
+                          onChange={(e) =>
+                            updateActiveStyleCfg({
+                              animationSpeed: Number(e.target.value),
+                            })
+                          }
+                          aria-label={t('settings.lyricCfg.animationSpeed')}
+                          style={{ accentColor: 'var(--vybe-accent-text)' }}
+                          className="flex-1"
+                        />
+                        <span className="text-xs font-mono-tabular text-white w-12 text-right">
+                          {activeStyleCfg.animationSpeed.toFixed(2)}x
+                        </span>
+                      </div>
+                    </div>
+                  )}
+
+                  {relevantSet.has('animationIntensity') && (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-white">
+                        {t('settings.lyricCfg.animationIntensity')}
+                      </span>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(['low', 'medium', 'high'] as LyricIntensityLevel[]).map(
+                          (lvl) => (
+                            <button
+                              key={lvl}
+                              type="button"
+                              onClick={() =>
+                                updateActiveStyleCfg({
+                                  animationIntensity: lvl,
+                                })
+                              }
+                              className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                                activeStyleCfg.animationIntensity === lvl
+                                  ? 'vybe-adaptive-selected'
+                                  : 'text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              {intensityLevelLabel(lvl)}
+                            </button>
+                          )
+                        )}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Text Alignment & Vertical Stage Position */}
+              {(relevantSet.has('textAlign') ||
+                relevantSet.has('textPosition')) && (
+                <div className="p-4 space-y-4">
+                  {relevantSet.has('textAlign') && (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-white">
+                        {t('settings.lyricCfg.textAlign')}
+                      </span>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            { id: 'left', label: t('settings.lyricCfg.alignLeft') },
+                            { id: 'center', label: t('settings.lyricCfg.alignCenter') },
+                            { id: 'right', label: t('settings.lyricCfg.alignRight') },
+                            ...(activeStyleMeta.supportsAsymmetricAlign
+                              ? [
+                                  {
+                                    id: 'asymmetric' as const,
+                                    label: t('settings.lyricCfg.alignAsymmetric'),
+                                  },
+                                ]
+                              : []),
+                          ] as { id: LyricTextAlign; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateActiveStyleCfg({ textAlign: opt.id })
+                            }
+                            className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                              activeStyleCfg.textAlign === opt.id
+                                ? 'vybe-adaptive-selected'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+
+                  {relevantSet.has('textPosition') && (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-white">
+                        {t('settings.lyricCfg.textPosition')}
+                      </span>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            { id: 'upper', label: t('settings.lyricCfg.posUpper') },
+                            { id: 'center', label: t('settings.lyricCfg.posCenter') },
+                            { id: 'lower', label: t('settings.lyricCfg.posLower') },
+                          ] as { id: LyricTextPosition; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateActiveStyleCfg({ textPosition: opt.id })
+                            }
+                            className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                              activeStyleCfg.textPosition === opt.id
+                                ? 'vybe-adaptive-selected'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Perspective Depth, Glow, Blur, Chromatic Split, Typewriter Jitter */}
+              {(relevantSet.has('perspectiveDepth') ||
+                relevantSet.has('glowIntensity') ||
+                relevantSet.has('blurIntensity') ||
+                relevantSet.has('chromaticSplit') ||
+                relevantSet.has('typewriterJitter')) && (
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {relevantSet.has('perspectiveDepth') && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-white">
+                          {t('settings.lyricCfg.perspectiveDepth')}
+                        </span>
+                        <span className="font-mono-tabular text-zinc-300">
+                          {activeStyleCfg.perspectiveDepth}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={2}
+                        value={activeStyleCfg.perspectiveDepth}
+                        onChange={(e) =>
+                          updateActiveStyleCfg({
+                            perspectiveDepth: Number(e.target.value),
+                          })
+                        }
+                        aria-label={t('settings.lyricCfg.perspectiveDepth')}
+                        style={{ accentColor: 'var(--vybe-accent-text)' }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {relevantSet.has('glowIntensity') && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-white">
+                          {t('settings.lyricCfg.glowIntensity')}
+                        </span>
+                        <span className="font-mono-tabular text-zinc-300">
+                          {activeStyleCfg.glowIntensity}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={2}
+                        value={activeStyleCfg.glowIntensity}
+                        onChange={(e) =>
+                          updateActiveStyleCfg({
+                            glowIntensity: Number(e.target.value),
+                          })
+                        }
+                        aria-label={t('settings.lyricCfg.glowIntensity')}
+                        style={{ accentColor: 'var(--vybe-accent-text)' }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {relevantSet.has('blurIntensity') && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-white">
+                          {t('settings.lyricCfg.blurIntensity')}
+                        </span>
+                        <span className="font-mono-tabular text-zinc-300">
+                          {activeStyleCfg.blurIntensity}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={2}
+                        value={activeStyleCfg.blurIntensity}
+                        onChange={(e) =>
+                          updateActiveStyleCfg({
+                            blurIntensity: Number(e.target.value),
+                          })
+                        }
+                        aria-label={t('settings.lyricCfg.blurIntensity')}
+                        style={{ accentColor: 'var(--vybe-accent-text)' }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {relevantSet.has('chromaticSplit') && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-white">
+                          {t('settings.lyricCfg.chromaticSplit')}
+                        </span>
+                        <span className="font-mono-tabular text-zinc-300">
+                          {activeStyleCfg.chromaticSplit ?? 60}%
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0}
+                        max={100}
+                        step={2}
+                        value={activeStyleCfg.chromaticSplit ?? 60}
+                        onChange={(e) =>
+                          updateActiveStyleCfg({
+                            chromaticSplit: Number(e.target.value),
+                          })
+                        }
+                        aria-label={t('settings.lyricCfg.chromaticSplit')}
+                        style={{ accentColor: 'var(--vybe-accent-text)' }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {relevantSet.has('typewriterJitter') && (
+                    <div className="flex items-center justify-between gap-3 sm:col-span-2">
+                      <span className="text-xs font-medium text-white">
+                        {t('settings.lyricCfg.typewriterJitter')}
+                      </span>
+                      <button
+                        type="button"
+                        role="switch"
+                        aria-checked={Boolean(activeStyleCfg.typewriterJitter)}
+                        onClick={() =>
+                          updateActiveStyleCfg({
+                            typewriterJitter: !activeStyleCfg.typewriterJitter,
+                          })
+                        }
+                        className={`w-11 h-6 rounded-full p-0.5 transition-colors shrink-0 ${
+                          activeStyleCfg.typewriterJitter
+                            ? 'bg-emerald-400/90'
+                            : 'bg-white/15'
+                        }`}
+                      >
+                        <span
+                          className={`block w-5 h-5 rounded-full bg-zinc-950 transition-transform ${
+                            activeStyleCfg.typewriterJitter
+                              ? 'translate-x-5'
+                              : 'translate-x-0'
+                          }`}
+                        />
+                      </button>
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Letter Spacing & Line Spacing */}
+              {(relevantSet.has('letterSpacing') ||
+                relevantSet.has('lineSpacing')) && (
+                <div className="p-4 grid grid-cols-1 sm:grid-cols-2 gap-4">
+                  {relevantSet.has('letterSpacing') && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-white">
+                          {t('settings.lyricCfg.letterSpacing')}
+                        </span>
+                        <span className="font-mono-tabular text-zinc-300">
+                          {activeStyleCfg.letterSpacing.toFixed(2)}em
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={-0.05}
+                        max={0.18}
+                        step={0.01}
+                        value={activeStyleCfg.letterSpacing}
+                        onChange={(e) =>
+                          updateActiveStyleCfg({
+                            letterSpacing: Number(e.target.value),
+                          })
+                        }
+                        aria-label={t('settings.lyricCfg.letterSpacing')}
+                        style={{ accentColor: 'var(--vybe-accent-text)' }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+
+                  {relevantSet.has('lineSpacing') && (
+                    <div className="space-y-1.5">
+                      <div className="flex items-center justify-between text-xs">
+                        <span className="font-medium text-white">
+                          {t('settings.lyricCfg.lineSpacing')}
+                        </span>
+                        <span className="font-mono-tabular text-zinc-300">
+                          {activeStyleCfg.lineSpacing.toFixed(2)}
+                        </span>
+                      </div>
+                      <input
+                        type="range"
+                        min={0.95}
+                        max={1.65}
+                        step={0.03}
+                        value={activeStyleCfg.lineSpacing}
+                        onChange={(e) =>
+                          updateActiveStyleCfg({
+                            lineSpacing: Number(e.target.value),
+                          })
+                        }
+                        aria-label={t('settings.lyricCfg.lineSpacing')}
+                        style={{ accentColor: 'var(--vybe-accent-text)' }}
+                        className="w-full"
+                      />
+                    </div>
+                  )}
+                </div>
+              )}
+
+              {/* Color Mode & Contrast Treatment */}
+              {(relevantSet.has('colorMode') ||
+                relevantSet.has('contrastTreatment')) && (
+                <div className="p-4 space-y-4">
+                  {relevantSet.has('colorMode') && (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-white">
+                        {t('settings.lyricCfg.colorMode')}
+                      </span>
+                      <div className="flex flex-wrap items-center gap-2">
+                        <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                          {(
+                            [
+                              {
+                                id: 'adaptive',
+                                label: t('settings.lyricCfg.colorAdaptive'),
+                              },
+                              {
+                                id: 'white',
+                                label: t('settings.lyricCfg.colorWhite'),
+                              },
+                              {
+                                id: 'custom',
+                                label: t('settings.lyricCfg.colorCustom'),
+                              },
+                            ] as { id: LyricColorMode; label: string }[]
+                          ).map((opt) => (
+                            <button
+                              key={opt.id}
+                              type="button"
+                              onClick={() =>
+                                updateActiveStyleCfg({ colorMode: opt.id })
+                              }
+                              className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                                activeStyleCfg.colorMode === opt.id
+                                  ? 'vybe-adaptive-selected'
+                                  : 'text-zinc-400 hover:text-white'
+                              }`}
+                            >
+                              {opt.label}
+                            </button>
+                          ))}
+                        </div>
+                        {activeStyleCfg.colorMode === 'custom' && (
+                          <label className="inline-flex items-center gap-2 px-2.5 py-1 min-h-[38px] rounded-xl bg-white/[0.06] border border-white/15 cursor-pointer">
+                            <input
+                              type="color"
+                              value={activeStyleCfg.customColor}
+                              onChange={(e) =>
+                                updateActiveStyleCfg({
+                                  customColor: e.target.value,
+                                })
+                              }
+                              aria-label={t('settings.lyricCfg.customColorHex')}
+                              className="w-6 h-6 rounded border-0 bg-transparent cursor-pointer"
+                            />
+                            <span className="text-xs font-mono-tabular text-zinc-200">
+                              {activeStyleCfg.customColor}
+                            </span>
+                          </label>
+                        )}
+                      </div>
+                    </div>
+                  )}
+
+                  {relevantSet.has('contrastTreatment') && (
+                    <div className="flex flex-wrap items-center justify-between gap-3">
+                      <span className="text-sm font-medium text-white">
+                        {t('settings.lyricCfg.contrastTreatment')}
+                      </span>
+                      <div className="flex flex-wrap items-center p-1 rounded-xl bg-white/[0.06] border border-white/10">
+                        {(
+                          [
+                            {
+                              id: 'none',
+                              label: t('settings.lyricCfg.contrastNone'),
+                            },
+                            {
+                              id: 'shadow',
+                              label: t('settings.lyricCfg.contrastShadow'),
+                            },
+                            {
+                              id: 'scrim',
+                              label: t('settings.lyricCfg.contrastScrim'),
+                            },
+                          ] as { id: LyricContrastTreatment; label: string }[]
+                        ).map((opt) => (
+                          <button
+                            key={opt.id}
+                            type="button"
+                            onClick={() =>
+                              updateActiveStyleCfg({
+                                contrastTreatment: opt.id,
+                              })
+                            }
+                            className={`px-3 py-1.5 min-h-[36px] rounded-lg text-xs font-medium transition-colors whitespace-nowrap ${
+                              activeStyleCfg.contrastTreatment === opt.id
+                                ? 'vybe-adaptive-selected'
+                                : 'text-zinc-400 hover:text-white'
+                            }`}
+                          >
+                            {opt.label}
+                          </button>
+                        ))}
+                      </div>
+                    </div>
+                  )}
+                </div>
+              )}
             </div>
 
             <div className="vybe-glass-subtle rounded-2xl divide-y divide-white/10">
@@ -3137,6 +3810,9 @@ export function SettingsView() {
                   );
                   const previewActivePx = Math.round(21 * previewScale);
                   const previewInactivePx = Math.round(16 * previewScale);
+                  const singleLineOnlyPreview = isSingleLineOnlyLyricStyle(
+                    draft.lyricsStyle
+                  );
                   return (
                     <div
                       data-testid="lyrics-size-live-preview"
@@ -3149,15 +3825,17 @@ export function SettingsView() {
                       <p className="text-[10px] uppercase tracking-[0.16em] text-zinc-400 mb-2">
                         {t('settings.lyricsLivePreview')} · {Math.round(previewScale * 100)}%
                       </p>
-                      <p
-                        style={{
-                          fontSize: `${previewInactivePx}px`,
-                          opacity: previewInactiveOpacity,
-                        }}
-                        className="font-display font-medium text-zinc-200 leading-snug transition-all duration-150"
-                      >
-                        {t('settings.lyricsPreviewPrev')}
-                      </p>
+                      {!singleLineOnlyPreview && (
+                        <p
+                          style={{
+                            fontSize: `${previewInactivePx}px`,
+                            opacity: previewInactiveOpacity,
+                          }}
+                          className="font-display font-medium text-zinc-200 leading-snug transition-all duration-150"
+                        >
+                          {t('settings.lyricsPreviewPrev')}
+                        </p>
+                      )}
                       <p
                         style={{
                           fontSize: `${previewActivePx}px`,
@@ -3170,15 +3848,17 @@ export function SettingsView() {
                       >
                         {t('settings.lyricsPreviewActive')}
                       </p>
-                      <p
-                        style={{
-                          fontSize: `${previewInactivePx}px`,
-                          opacity: previewInactiveOpacity,
-                        }}
-                        className="font-display font-medium text-zinc-200 leading-snug transition-all duration-150"
-                      >
-                        {t('settings.lyricsPreviewNext')}
-                      </p>
+                      {!singleLineOnlyPreview && (
+                        <p
+                          style={{
+                            fontSize: `${previewInactivePx}px`,
+                            opacity: previewInactiveOpacity,
+                          }}
+                          className="font-display font-medium text-zinc-200 leading-snug transition-all duration-150"
+                        >
+                          {t('settings.lyricsPreviewNext')}
+                        </p>
+                      )}
                     </div>
                   );
                 })()}
@@ -3665,7 +4345,8 @@ export function SettingsView() {
               );
             })()}
           </section>
-        )}
+        );
+        })()}
 
         {/* 5. Clock Appearance */}
         {showSection('clock') && (

@@ -16,7 +16,23 @@ import { usePlaybackTime, useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { searchManualLyrics } from '../services/lyricsService';
 import { formatTime } from '../services/musicProvider';
-import { LyricLine, LyricsCandidate, LyricStylePreset } from '../types/music';
+import {
+  getActiveFontSupportsWeight,
+  getLyricFontCssFamily,
+  isKineticLyricStyle,
+  resolveLyricStyleConfig,
+  resolveLyricTextColor,
+} from '../services/kineticLyricsPresets';
+import {
+  LyricLine,
+  LyricsCandidate,
+  LyricStyleCustomization,
+  LyricStylePreset,
+} from '../types/music';
+import {
+  KineticLyricsStage,
+  KineticStyleAnimatedPreview,
+} from './KineticLyricsStage';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
 import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
@@ -501,27 +517,55 @@ export function LyricsEngine({
 
   // Appearance preset helpers
   const lyricStyle = settings.lyricsStyle;
+  const resolvedStyleCfg = resolveLyricStyleConfig(lyricStyle, settings);
+  const isKineticStyle = isKineticLyricStyle(lyricStyle);
+  const styleFontFamilyCss = getLyricFontCssFamily(
+    resolvedStyleCfg.fontFamily,
+    lyricStyle
+  );
+  const styleFontWeight = getActiveFontSupportsWeight(
+    resolvedStyleCfg.fontFamily,
+    lyricStyle,
+    resolvedStyleCfg.fontWeight
+  );
+  const styleGlowMult = Math.max(0.2, (resolvedStyleCfg.glowIntensity ?? 55) / 55);
+  const styleBlurMult = Math.max(0, (resolvedStyleCfg.blurIntensity ?? 35) / 35);
+  const hasCustomFontOverride = resolvedStyleCfg.fontFamily !== 'default';
+  const hasCustomColorOverride = resolvedStyleCfg.colorMode !== 'white';
+
   const inactiveBaseOpacity = Math.max(
     0.15,
     Math.min(0.75, settings.lyricsInactiveOpacity / 100)
   );
   const textDepthShadow =
-    settings.lyricsBackdropContrast === 'high'
-      ? '0 2px 14px rgba(0, 0, 0, 0.82), 0 0 6px rgba(0, 0, 0, 0.48)'
-      : settings.lyricsBackdropContrast === 'low'
-        ? '0 1px 6px rgba(0, 0, 0, 0.35)'
-        : '0 2px 10px rgba(0, 0, 0, 0.56)';
+    resolvedStyleCfg.contrastTreatment === 'none'
+      ? 'none'
+      : settings.lyricsBackdropContrast === 'high'
+        ? '0 2px 14px rgba(0, 0, 0, 0.82), 0 0 6px rgba(0, 0, 0, 0.48)'
+        : settings.lyricsBackdropContrast === 'low'
+          ? '0 1px 6px rgba(0, 0, 0, 0.35)'
+          : '0 2px 10px rgba(0, 0, 0, 0.56)';
+  const joinShadows = (...parts: Array<string | undefined | false>) => {
+    const valid = parts.filter((p): p is string => Boolean(p && p !== 'none'));
+    return valid.length > 0 ? valid.join(', ') : 'none';
+  };
 
   const fontSizeMult =
-    settings.lyricsFontSize === 'small'
-      ? 0.85
-      : settings.lyricsFontSize === 'large'
-        ? 1.18
-        : settings.lyricsFontSize === 'xlarge'
-          ? 1.34
-          : settings.lyricsFontSize === 'custom'
-            ? Math.max(0.75, Math.min(1.6, (settings.lyricsCustomScale ?? 100) / 100))
-            : 1;
+    resolvedStyleCfg.fontSizeScale !== undefined &&
+    settings.lyricStyleConfigs?.[lyricStyle]?.fontSizeScale !== undefined
+      ? Math.max(0.7, Math.min(1.7, resolvedStyleCfg.fontSizeScale / 100))
+      : settings.lyricsFontSize === 'small'
+        ? 0.85
+        : settings.lyricsFontSize === 'large'
+          ? 1.18
+          : settings.lyricsFontSize === 'xlarge'
+            ? 1.34
+            : settings.lyricsFontSize === 'custom'
+              ? Math.max(
+                  0.75,
+                  Math.min(1.6, (settings.lyricsCustomScale ?? 100) / 100)
+                )
+              : 1;
 
   const avoidFilterAndClip = isMobileViewport || settings.reducedMotion;
 
@@ -1126,6 +1170,46 @@ export function LyricsEngine({
   // STAGE LYRICS (Canvas + Lyrics mode): Measured Dynamic Non-Overlapping Layout
   // ===========================================================================
   if (variant === 'dimensional-3d') {
+    if (isKineticStyle && isKineticLyricStyle(lyricStyle)) {
+      return (
+        <div
+          data-lyrics-style={lyricStyle}
+          className="relative w-full h-full flex flex-col min-h-0 select-none"
+        >
+          <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+            <KineticLyricsStage
+              trackId={currentTrack.id}
+              styleId={lyricStyle}
+              lines={lines}
+              activeIndex={activeIndex}
+              lyricsOffset={lyricsOffset}
+              config={resolvedStyleCfg}
+              reducedMotion={settings.reducedMotion}
+              inactiveBaseOpacity={inactiveBaseOpacity}
+              compactStage={compactStage}
+              isMobileViewport={isMobileViewport}
+              seek={seek}
+            />
+          </div>
+
+          <div
+            data-testid="lyrics-sync-toolbar"
+            aria-hidden={hideLyricsChrome}
+            className={`shrink-0 flex items-center justify-center z-30 overflow-hidden transition-[max-height,opacity,padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+              hideLyricsChrome
+                ? 'max-h-0 opacity-0 pt-0 pb-0 px-3 pointer-events-none'
+                : 'max-h-20 opacity-100 pt-2 pb-1 px-3'
+            }`}
+          >
+            {renderUtilityControls()}
+          </div>
+
+          {renderOffsetPopover()}
+          {renderPickerModal()}
+        </div>
+      );
+    }
+
     if (isMobileViewport) {
       return (
         <div
@@ -1420,10 +1504,21 @@ export function LyricsEngine({
       return Math.max(isMobileViewport ? 17 : 22, Math.min(68, px));
     };
 
-    // Smooth continuous transition config (no overshoot bounce, fast controlled crossfade on seek)
+    const activeLineSpanSec =
+      lines[baseAnchor + 1] && lines[baseAnchor]
+        ? Math.max(0.25, lines[baseAnchor + 1].time - lines[baseAnchor].time)
+        : 3.4;
+
+    // Smooth continuous transition config (clamped cleanly on short lines so rapid lyrics never lag)
     const getTransition = () => {
       if (settings.reducedMotion) {
         return { duration: 0 };
+      }
+      if (activeLineSpanSec < 0.95) {
+        return {
+          duration: Math.max(0.08, Math.min(0.22, Number((activeLineSpanSec * 0.28).toFixed(2)))),
+          ease: [0.22, 1, 0.36, 1] as const,
+        };
       }
       if (isDistantSeek) {
         return { duration: 0.24, ease: [0.22, 1, 0.36, 1] as const };
@@ -1499,33 +1594,33 @@ export function LyricsEngine({
                   if (isMobileViewport) {
                     if (lyricStyle === 'minimal') return textDepthShadow;
                     if (lyricStyle === 'karaoke-glow') {
-                      return `${textDepthShadow}, 0 0 18px rgba(var(--vybe-accent), 0.72)`;
+                      return joinShadows(textDepthShadow, '0 0 18px rgba(var(--vybe-accent), 0.72)');
                     }
                     if (lyricStyle === 'cinematic-3d' || lyricStyle === 'floating-depth') {
-                      return `${textDepthShadow}, 0 0 22px rgba(var(--vybe-glow), 0.56)`;
+                      return joinShadows(textDepthShadow, '0 0 22px rgba(var(--vybe-glow), 0.56)');
                     }
-                    return `${textDepthShadow}, 0 0 16px rgba(var(--vybe-glow), 0.42)`;
+                    return joinShadows(textDepthShadow, '0 0 16px rgba(var(--vybe-glow), 0.42)');
                   }
                   if (lyricStyle === 'minimal') {
-                    return `${textDepthShadow}, 0 2px 12px rgba(0, 0, 0, 0.38)`;
+                    return joinShadows(textDepthShadow, '0 2px 12px rgba(0, 0, 0, 0.38)');
                   }
                   if (lyricStyle === 'smooth-flow') {
-                    return `${textDepthShadow}, 0 6px 24px rgba(0, 0, 0, 0.48), 0 0 28px rgba(var(--vybe-glow), 0.32)`;
+                    return joinShadows(textDepthShadow, '0 6px 24px rgba(0, 0, 0, 0.48), 0 0 28px rgba(var(--vybe-glow), 0.32)');
                   }
                   if (lyricStyle === 'cinematic-reveal') {
-                    return `${textDepthShadow}, 0 4px 20px rgba(0,0,0,0.55), 0 0 32px rgba(var(--vybe-accent), 0.48)`;
+                    return joinShadows(textDepthShadow, '0 4px 20px rgba(0,0,0,0.55), 0 0 32px rgba(var(--vybe-accent), 0.48)');
                   }
                   if (lyricStyle === 'karaoke-glow') {
-                    return `${textDepthShadow}, 0 0 22px rgba(var(--vybe-accent), 0.88), 0 0 52px rgba(var(--vybe-glow), 0.8), 0 8px 24px rgba(0,0,0,0.6)`;
+                    return joinShadows(textDepthShadow, '0 0 22px rgba(var(--vybe-accent), 0.88), 0 0 52px rgba(var(--vybe-glow), 0.8), 0 8px 24px rgba(0,0,0,0.6)');
                   }
                   if (lyricStyle === 'curved-carousel') {
-                    return `${textDepthShadow}, 0 4px 22px rgba(0, 0, 0, 0.58), 0 0 42px rgba(var(--vybe-glow), 0.58)`;
+                    return joinShadows(textDepthShadow, '0 4px 22px rgba(0, 0, 0, 0.58), 0 0 42px rgba(var(--vybe-glow), 0.58)');
                   }
                   if (lyricStyle === 'floating-depth') {
-                    return `${textDepthShadow}, 0 10px 34px rgba(0, 0, 0, 0.68), 0 0 42px rgba(var(--vybe-glow), 0.58)`;
+                    return joinShadows(textDepthShadow, '0 10px 34px rgba(0, 0, 0, 0.68), 0 0 42px rgba(var(--vybe-glow), 0.58)');
                   }
                   // cinematic-3d (Depth Zoom)
-                  return `${textDepthShadow}, 0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)`;
+                  return joinShadows(textDepthShadow, '0 3px 0 rgba(0,0,0,0.34), 0 7px 0 rgba(0,0,0,0.22), 0 18px 38px rgba(0,0,0,0.62), 0 0 46px rgba(var(--vybe-glow), 0.7)');
                 })();
 
                 const isCinematicReveal = lyricStyle === 'cinematic-reveal';
@@ -1655,13 +1750,29 @@ export function LyricsEngine({
                       }`}
                       style={{
                         fontSize: `${fontPx}px`,
+                        fontFamily: hasCustomFontOverride
+                          ? styleFontFamilyCss
+                          : undefined,
+                        fontWeight: hasCustomFontOverride
+                          ? styleFontWeight
+                          : undefined,
+                        letterSpacing: `${resolvedStyleCfg.letterSpacing}em`,
                         color:
-                          lyricStyle === 'karaoke-glow' &&
-                          isCenter &&
-                          (!line.words || line.words.length === 0)
-                            ? 'rgb(var(--vybe-accent))'
+                          hasCustomColorOverride && isCenter
+                            ? resolveLyricTextColor(resolvedStyleCfg, true)
+                            : lyricStyle === 'karaoke-glow' &&
+                                isCenter &&
+                                (!line.words || line.words.length === 0)
+                              ? 'rgb(var(--vybe-accent))'
+                              : undefined,
+                        textShadow:
+                          styleGlowMult > 1.25 && isCenter
+                            ? joinShadows(textShadow, '0 0 36px rgba(var(--vybe-glow), 0.72)')
+                            : textShadow,
+                        filter:
+                          !isCenter && styleBlurMult > 1.25 && !avoidFilterAndClip
+                            ? `blur(${Math.min(4, metrics.blurPx * styleBlurMult)}px)`
                             : undefined,
-                        textShadow,
                       }}
                     >
                       {renderLineText(line, isCenter)}
@@ -1705,7 +1816,12 @@ export function LyricsEngine({
     )
   );
 
-  const scrollDuration =
+  const scrollActiveSpanSec =
+    lines[baseAnchor + 1] && lines[baseAnchor]
+      ? Math.max(0.25, lines[baseAnchor + 1].time - lines[baseAnchor].time)
+      : 3.4;
+
+  const baseScrollDuration =
     settings.reducedMotion
       ? 0
       : settings.lyricsAnimationIntensity === 'low'
@@ -1713,6 +1829,13 @@ export function LyricsEngine({
         : settings.lyricsAnimationIntensity === 'high'
           ? 0.48
           : 0.36;
+
+  const scrollDuration =
+    settings.reducedMotion
+      ? 0
+      : scrollActiveSpanSec < 0.9
+        ? Math.min(baseScrollDuration, Math.max(0.1, Number((scrollActiveSpanSec * 0.32).toFixed(2))))
+        : baseScrollDuration;
 
   return (
     <div
@@ -1759,11 +1882,11 @@ export function LyricsEngine({
               ? textDepthShadow
               : isMobileViewport
                 ? lyricStyle === 'karaoke-glow'
-                  ? `${textDepthShadow}, 0 0 18px rgba(var(--vybe-accent), 0.72)`
-                  : `${textDepthShadow}, 0 0 18px rgba(var(--vybe-glow), 0.45)`
+                  ? joinShadows(textDepthShadow, '0 0 18px rgba(var(--vybe-accent), 0.72)')
+                  : joinShadows(textDepthShadow, '0 0 18px rgba(var(--vybe-glow), 0.45)')
                 : lyricStyle === 'karaoke-glow'
-                  ? `${textDepthShadow}, 0 0 24px rgba(var(--vybe-accent), 0.78), 0 0 42px rgba(var(--vybe-glow), 0.65)`
-                  : `${textDepthShadow}, 0 0 24px rgba(255, 255, 255, 0.38), 0 0 36px rgba(var(--vybe-glow), 0.52)`;
+                  ? joinShadows(textDepthShadow, '0 0 24px rgba(var(--vybe-accent), 0.78), 0 0 42px rgba(var(--vybe-glow), 0.65)')
+                  : joinShadows(textDepthShadow, '0 0 24px rgba(255, 255, 255, 0.38), 0 0 36px rgba(var(--vybe-glow), 0.52)');
 
           const isFloatingCard = lyricStyle === 'floating-depth';
 
@@ -1831,12 +1954,26 @@ export function LyricsEngine({
                 } ${isActive ? 'text-white' : 'text-white/80 hover:text-white'}`}
                 style={{
                   fontSize: `${scrollFontPx}px`,
+                  fontFamily:
+                    isKineticStyle || hasCustomFontOverride
+                      ? styleFontFamilyCss
+                      : undefined,
+                  fontWeight:
+                    isKineticStyle || hasCustomFontOverride
+                      ? styleFontWeight
+                      : undefined,
+                  letterSpacing: `${resolvedStyleCfg.letterSpacing}em`,
+                  lineHeight: resolvedStyleCfg.lineSpacing,
                   color:
                     isActive &&
-                    lyricStyle === 'karaoke-glow' &&
+                    (hasCustomColorOverride || isKineticStyle) &&
                     (!line.words || line.words.length === 0)
-                      ? 'rgb(var(--vybe-accent))'
-                      : undefined,
+                      ? resolveLyricTextColor(resolvedStyleCfg, true)
+                      : isActive &&
+                          lyricStyle === 'karaoke-glow' &&
+                          (!line.words || line.words.length === 0)
+                        ? 'rgb(var(--vybe-accent))'
+                        : undefined,
                   textShadow: isActive ? activeShadow : textDepthShadow,
                 }}
               >
@@ -1890,13 +2027,14 @@ export function LyricsEngine({
 export function LyricStyleAnimatedPreview({
   styleId,
   compact = false,
+  configOverride,
 }: {
   styleId: LyricStylePreset;
   compact?: boolean;
+  configOverride?: LyricStyleCustomization;
 }) {
   const { settings } = useVybe();
   const { t } = useTranslation();
-  const [step, setStep] = useState(0);
 
   const previewSampleLines = [
     t('lyrics.sample1'),
@@ -1905,33 +2043,108 @@ export function LyricStyleAnimatedPreview({
     t('lyrics.sample4'),
   ];
 
+  const effectiveConfig =
+    configOverride ?? resolveLyricStyleConfig(styleId, settings);
+
+  if (isKineticLyricStyle(styleId)) {
+    return (
+      <KineticStyleAnimatedPreview
+        styleId={styleId}
+        config={effectiveConfig}
+        sampleLinesText={previewSampleLines}
+        reducedMotion={settings.reducedMotion}
+        compact={compact}
+      />
+    );
+  }
+
+  return (
+    <ClassicLyricStyleAnimatedPreview
+      styleId={styleId}
+      compact={compact}
+      effectiveConfig={effectiveConfig}
+      previewSampleLines={previewSampleLines}
+    />
+  );
+}
+
+function ClassicLyricStyleAnimatedPreview({
+  styleId,
+  compact,
+  effectiveConfig,
+  previewSampleLines,
+}: {
+  styleId: LyricStylePreset;
+  compact: boolean;
+  effectiveConfig: LyricStyleCustomization;
+  previewSampleLines: string[];
+}) {
+  const { settings } = useVybe();
+  const [step, setStep] = useState(0);
+  const [isVisible, setIsVisible] = useState(true);
+  const containerRef = useRef<HTMLDivElement | null>(null);
+
   useEffect(() => {
-    if (settings.reducedMotion) return;
-    const ms =
+    const el = containerRef.current;
+    if (!el || typeof IntersectionObserver === 'undefined') return;
+    const obs = new IntersectionObserver(
+      (entries) => {
+        const entry = entries[0];
+        if (entry) {
+          setIsVisible(entry.isIntersecting);
+        }
+      },
+      { rootMargin: '80px', threshold: 0.05 }
+    );
+    obs.observe(el);
+    return () => obs.disconnect();
+  }, []);
+
+  useEffect(() => {
+    if (settings.reducedMotion || !isVisible) return;
+    const baseMs =
       settings.lyricsAnimationIntensity === 'low'
         ? 2200
         : settings.lyricsAnimationIntensity === 'high'
           ? 1350
           : 1700;
+    const ms = Math.round(
+      baseMs / Math.max(0.5, Math.min(1.8, effectiveConfig.animationSpeed))
+    );
     const id = window.setInterval(() => {
       setStep((s) => (s + 1) % 4);
     }, ms);
     return () => window.clearInterval(id);
-  }, [settings.reducedMotion, settings.lyricsAnimationIntensity]);
+  }, [
+    settings.reducedMotion,
+    settings.lyricsAnimationIntensity,
+    effectiveConfig.animationSpeed,
+    isVisible,
+  ]);
 
   const durationSec = settings.reducedMotion
     ? 0
-    : settings.lyricsAnimationIntensity === 'low'
-      ? 0.45
-      : settings.lyricsAnimationIntensity === 'high'
-        ? 0.72
-        : 0.56;
+    : (settings.lyricsAnimationIntensity === 'low'
+        ? 0.45
+        : settings.lyricsAnimationIntensity === 'high'
+          ? 0.72
+          : 0.56) / Math.max(0.5, Math.min(1.8, effectiveConfig.animationSpeed));
+
+  const customFontCss =
+    effectiveConfig.fontFamily !== 'default'
+      ? getLyricFontCssFamily(effectiveConfig.fontFamily, styleId)
+      : undefined;
+  const customColor =
+    effectiveConfig.colorMode !== 'white'
+      ? resolveLyricTextColor(effectiveConfig, true)
+      : undefined;
 
   return (
     <div
+      ref={containerRef}
       data-testid={`lyric-preview-${styleId}`}
       className={`relative w-full overflow-hidden rounded-xl border border-white/10 flex items-center justify-center select-none ${
-        compact ? 'h-24' : 'h-32'
+        compact ? 'h-28' : 'h-40 sm:h-44'
       }`}
       style={{
         perspective: '520px',
@@ -1950,7 +2163,7 @@ export function LyricStyleAnimatedPreview({
           const isCenter = offset === 0;
           const line = previewSampleLines[idx];
 
-          let y = offset * (compact ? 23 : 28);
+          let y = offset * (compact ? 23 : 30);
           let z = 0;
           let rotX = 0;
           let rotY = 0;
@@ -1961,7 +2174,7 @@ export function LyricStyleAnimatedPreview({
           if (styleId === 'curved-carousel') {
             rotX = offset * -24;
             z = isCenter ? 28 : -24;
-            y = offset * (compact ? 22 : 26);
+            y = offset * (compact ? 22 : 28);
           } else if (styleId === 'cinematic-3d') {
             z = isCenter ? 36 : -68;
             scale = isCenter ? 1.05 : 0.68;
@@ -2009,13 +2222,17 @@ export function LyricStyleAnimatedPreview({
             >
               <span
                 className={`block truncate font-display ${
-                  compact ? 'text-[11px]' : 'text-xs sm:text-sm'
+                  compact ? 'text-[11px]' : 'text-sm sm:text-base'
                 } ${isCenter ? 'font-bold text-white' : 'font-medium text-zinc-300'}`}
                 style={{
-                  color:
-                    styleId === 'karaoke-glow' && isCenter
-                      ? 'rgb(var(--vybe-accent))'
-                      : undefined,
+                  fontFamily: customFontCss,
+                  letterSpacing: `${effectiveConfig.letterSpacing}em`,
+                  color: isCenter
+                    ? customColor ??
+                      (styleId === 'karaoke-glow'
+                        ? 'rgb(var(--vybe-accent))'
+                        : undefined)
+                    : undefined,
                   textShadow:
                     styleId === 'karaoke-glow' && isCenter
                       ? '0 0 16px rgba(var(--vybe-accent), 0.9)'
