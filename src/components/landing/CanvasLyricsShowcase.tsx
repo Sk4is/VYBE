@@ -423,19 +423,32 @@ export function CanvasLyricsShowcase({
                       const isActive = idx === activeLyricLine;
                       const distance = idx - activeLyricLine;
 
+                      const baseScale =
+                        lyricStyle === 'curved-carousel'
+                          ? isActive
+                            ? 1.04
+                            : 0.9
+                          : lyricStyle === 'cinematic-3d'
+                            ? isActive
+                              ? 1.06
+                              : 0.89
+                            : isActive
+                              ? 1.06
+                              : 0.88;
+
                       const transformStyle =
                         lyricStyle === 'curved-carousel'
-                          ? `rotateX(${distance * -11}deg) translateZ(${isActive ? 18 : -16}px) scale(${isActive ? 1.03 : 0.94})`
+                          ? `rotateX(${distance * -11}deg) translateZ(${isActive ? 18 : -16}px) scale(${baseScale})`
                           : lyricStyle === 'cinematic-3d'
-                            ? `translateZ(${isActive ? 24 : -20}px) scale(${isActive ? 1.05 : 0.93})`
-                            : undefined;
+                            ? `translateZ(${isActive ? 24 : -20}px) scale(${baseScale})`
+                            : `scale(${baseScale})`;
 
                       return (
                         <button
                           key={line.timeLabel}
                           type="button"
                           onClick={() => setActiveLyricLine(idx)}
-                          className={`w-full text-center transition-all duration-300 px-3 py-1.5 rounded-xl ${
+                          className={`w-full text-center transition-[transform,opacity] duration-300 px-4 py-1.5 rounded-xl ${
                             lyricStyle === 'floating-depth' && isActive
                               ? 'vybe-liquid-glass-card border-white/25'
                               : ''
@@ -446,10 +459,8 @@ export function CanvasLyricsShowcase({
                           }}
                         >
                           <span
-                            className={`block font-display leading-snug transition-all ${
-                              isActive
-                                ? 'text-lg sm:text-xl font-bold'
-                                : 'text-sm font-medium'
+                            className={`block font-display text-base sm:text-lg leading-[1.32] px-1 py-[0.04em] transition-colors duration-300 ${
+                              isActive ? 'font-bold' : 'font-medium'
                             }`}
                             style={{
                               color:

@@ -251,9 +251,9 @@ export const EN_TRANSLATIONS = {
   'lyricStyle.cinematic-impact.name': 'Cinematic Impact',
   'lyricStyle.cinematic-impact.desc':
     'Dramatic uppercase condensed poster type with bold key-word hierarchy and fast scale impact.',
-  'lyricStyle.floating-emotion.name': 'Floating Emotion',
-  'lyricStyle.floating-emotion.desc':
-    'Expressive words drifting across 3D depth with mixed weights, soft aura glow, and musical pulse.',
+  'lyricStyle.dimension-echo.name': 'Dimension Echo',
+  'lyricStyle.dimension-echo.desc':
+    'Wide geometric display lettering backed by translucent depth echoes, artwork-adaptive tones, and calm forward camera drift.',
   'lyricStyle.editorial-motion.name': 'Editorial Motion',
   'lyricStyle.editorial-motion.desc':
     'High-contrast editorial serif with italic emphasis, asymmetric layouts, and masked wipe reveals.',
@@ -263,9 +263,9 @@ export const EN_TRANSLATIONS = {
   'lyricStyle.brutalist-type.name': 'Brutalist Type',
   'lyricStyle.brutalist-type.desc':
     'Heavy geometric display alternating stark left-right blocks with crisp mechanical snap cuts.',
-  'lyricStyle.dreamy-handwriting.name': 'Dreamy Handwriting',
-  'lyricStyle.dreamy-handwriting.desc':
-    'Intimate glowing script with progressive ink reveal, organic wave float, and gentle starlight motes.',
+  'lyricStyle.kinetic-split.name': 'Kinetic Split',
+  'lyricStyle.kinetic-split.desc':
+    'Extra-bold condensed uppercase typography that assembles cleanly from sliding geometric bands with subtle perspective.',
   'lyricStyle.retro-vhs.name': 'Retro VHS',
   'lyricStyle.retro-vhs.desc':
     'Display retro-tech typography with subtle RGB split layers, soft scanlines, and tape tracking glide.',
@@ -2635,9 +2635,9 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'lyricStyle.cinematic-impact.name': 'Impacto cinematográfico',
   'lyricStyle.cinematic-impact.desc':
     'Tipografía condensada en mayúsculas de gran formato con jerarquía dramática y entrada de impacto.',
-  'lyricStyle.floating-emotion.name': 'Emoción flotante',
-  'lyricStyle.floating-emotion.desc':
-    'Palabras expresivas suspendidas en profundidad 3D con pesos mixtos, halo suave y pulso musical.',
+  'lyricStyle.dimension-echo.name': 'Eco dimensional',
+  'lyricStyle.dimension-echo.desc':
+    'Tipografía geométrica amplia rodeada de ecos translúcidos en profundidad, tonos adaptativos y avance suave de cámara.',
   'lyricStyle.editorial-motion.name': 'Movimiento editorial',
   'lyricStyle.editorial-motion.desc':
     'Serif editorial de alto contraste con cursivas expresivas, asimetría y revelados enmascarados.',
@@ -2647,9 +2647,9 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'lyricStyle.brutalist-type.name': 'Tipografía brutalista',
   'lyricStyle.brutalist-type.desc':
     'Bloques geométricos pesados que alternan izquierda y derecha con cortes secos y gran contraste.',
-  'lyricStyle.dreamy-handwriting.name': 'Caligrafía onírica',
-  'lyricStyle.dreamy-handwriting.desc':
-    'Escritura fluida luminosa con revelado progresivo de trazo, oleaje orgánico y destellos suaves.',
+  'lyricStyle.kinetic-split.name': 'Fractura cinética',
+  'lyricStyle.kinetic-split.desc':
+    'Tipografía condensada extragruesa en mayúsculas que se ensambla desde fragmentos geométricos deslizantes con perspectiva sutil.',
   'lyricStyle.retro-vhs.name': 'VHS Retro',
   'lyricStyle.retro-vhs.desc':
     'Tipografía display retro-tech con aberración cromática RGB controlada, líneas de escaneo y deriva VHS.',

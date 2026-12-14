@@ -8,8 +8,10 @@ import {
   computeSafeLyricAnimationBudget,
   getActiveFontSupportsWeight,
   getDefaultStyleCustomization,
+  getInterpolatedSnapshotTimeSec,
   getLyricFontCssFamily,
   getLyricStyleMeta,
+  getSafeLyricLineHeight,
   getWordTimingsOrFallback,
   isKineticLyricStyle,
   isSingleLineOnlyLyricStyle,
@@ -17,8 +19,10 @@ import {
   LYRIC_FONT_CATALOG,
   normalizeLyricStyleConfigMap,
   normalizeLyricStyleConfigPatch,
+  REMOVED_LYRIC_STYLE_IDS,
   resolveLyricStyleConfig,
   resolveLyricTextColor,
+  resolveSupportedLyricStyle,
   VALID_LYRIC_STYLE_SET,
 } from '../src/services/kineticLyricsPresets';
 import { getLocalizedLyricStyleCopy } from '../src/i18n/translations';
@@ -31,11 +35,53 @@ function testStyleCountsAndPreservation() {
   assert.ok(VALID_LYRIC_STYLE_SET.has('minimal'), 'Legacy minimal alias preserved');
   assert.ok(
     KINETIC_LYRIC_STYLE_IDS.includes('cinematic-kinetic'),
-    'Must include new Cinematic Kinetic style'
+    'Must include Cinematic Kinetic style'
   );
   assert.ok(
     KINETIC_LYRIC_STYLE_IDS.includes('spatial-typography'),
-    'Must include new Spatial Typography style'
+    'Must include Spatial Typography style'
+  );
+  assert.ok(
+    KINETIC_LYRIC_STYLE_IDS.includes('kinetic-split'),
+    'Must include new Kinetic Split style'
+  );
+  assert.ok(
+    KINETIC_LYRIC_STYLE_IDS.includes('dimension-echo'),
+    'Must include new Dimension Echo style'
+  );
+  for (const removedId of ['dreamy-handwriting', 'floating-emotion']) {
+    assert.equal(
+      (ALL_LYRIC_STYLE_IDS as readonly string[]).includes(removedId),
+      false,
+      `Removed style ${removedId} must not be present in ALL_LYRIC_STYLE_IDS`
+    );
+    assert.equal(
+      VALID_LYRIC_STYLE_SET.has(removedId),
+      false,
+      `Removed style ${removedId} must not be present in VALID_LYRIC_STYLE_SET`
+    );
+    assert.ok(
+      REMOVED_LYRIC_STYLE_IDS.has(removedId),
+      `Removed style ${removedId} should be tracked for migration`
+    );
+  }
+  assert.equal(
+    resolveSupportedLyricStyle('dreamy-handwriting', 'cinematic-3d'),
+    'cinematic-3d',
+    'Saved dreamy-handwriting preference must migrate cleanly to stable default'
+  );
+  assert.equal(
+    resolveSupportedLyricStyle('floating-emotion', 'cinematic-3d'),
+    'cinematic-3d',
+    'Saved floating-emotion preference must migrate cleanly to stable default'
+  );
+  assert.equal(
+    resolveSupportedLyricStyle('kinetic-split', 'cinematic-3d'),
+    'kinetic-split'
+  );
+  assert.equal(
+    resolveSupportedLyricStyle('dimension-echo', 'cinematic-3d'),
+    'dimension-echo'
   );
 
   for (const id of CLASSIC_LYRIC_STYLE_IDS) {
@@ -180,12 +226,20 @@ function testNormalizationClampingAndReset() {
   const map = normalizeLyricStyleConfigMap({
     'cinematic-kinetic': { fontFamily: 'antonio', colorMode: 'adaptive' },
     'spatial-typography': { fontFamily: 'plus-jakarta', perspectiveDepth: 84 },
+    'kinetic-split': { fontFamily: 'barlow-condensed', letterSpacing: 0.03 },
+    'dimension-echo': { fontFamily: 'outfit', perspectiveDepth: 80 },
     'editorial-motion': { fontFamily: 'playfair-display', colorMode: 'custom', customColor: '#112233' },
+    'dreamy-handwriting': { fontSizeScale: 120 },
+    'floating-emotion': { fontSizeScale: 110 },
     'invalid-style-id': { fontSizeScale: 120 },
   });
   assert.ok(map['cinematic-kinetic']);
   assert.ok(map['spatial-typography']);
+  assert.ok(map['kinetic-split']);
+  assert.ok(map['dimension-echo']);
   assert.ok(map['editorial-motion']);
+  assert.equal((map as Record<string, unknown>)['dreamy-handwriting'], undefined);
+  assert.equal((map as Record<string, unknown>)['floating-emotion'], undefined);
   assert.equal((map as Record<string, unknown>)['invalid-style-id'], undefined);
 
   const settingsMock = {
@@ -313,9 +367,14 @@ function testSourceArchitectureAndReworkInvariants() {
     'Holographic 3D must keep backfaceVisibility visible'
   );
   assert.equal(
-    kineticStage.includes('rotate: -1.8'),
+    kineticStage.includes('dreamy-handwriting'),
     false,
-    'Dreamy Handwriting must use a clean level baseline without awkward slant'
+    'KineticLyricsStage must completely remove dreamy-handwriting'
+  );
+  assert.equal(
+    kineticStage.includes('floating-emotion'),
+    false,
+    'KineticLyricsStage must completely remove floating-emotion'
   );
 
   for (const styleId of KINETIC_LYRIC_STYLE_IDS) {
@@ -327,6 +386,117 @@ function testSourceArchitectureAndReworkInvariants() {
   assert.ok(lyricsEngine.includes('KineticLyricsStage'), 'LyricsEngine must integrate KineticLyricsStage');
   assert.ok(lyricsEngine.includes('activeLineSpanSec'), 'LyricsEngine must clamp rapid/short classic transitions');
   assert.ok(lyricsEngine.includes('joinShadows'), 'LyricsEngine must safely compose text-shadow without invalid none concatenation');
+  assert.ok(
+    lyricsEngine.includes('getSafeLyricLineHeight'),
+    'LyricsEngine must enforce safe glyph line-heights'
+  );
+  assert.ok(
+    lyricsEngine.includes('getInterpolatedSnapshotTimeSec'),
+    'LyricsEngine KaraokeWordsLine must interpolate playback timing at 60Hz'
+  );
+  const karaokeFnSlice = lyricsEngine.slice(
+    lyricsEngine.indexOf('function KaraokeWordsLine'),
+    lyricsEngine.indexOf('function OffsetTimingHeaderStats')
+  );
+  assert.equal(
+    karaokeFnSlice.includes('usePlaybackTime'),
+    false,
+    'KaraokeWordsLine must NOT trigger React re-renders via usePlaybackTime'
+  );
+  assert.equal(
+    lyricsEngine.includes('clipPath'),
+    false,
+    'LyricsEngine must NOT use clipPath masks that crop glyphs or lines'
+  );
+  assert.equal(
+    /filter:\s*.*blur\(/.test(lyricsEngine),
+    false,
+    'LyricsEngine must NOT animate software filter: blur()'
+  );
+  const classicPreviewSlice = lyricsEngine.slice(
+    lyricsEngine.indexOf('function ClassicLyricStyleAnimatedPreview')
+  );
+  assert.equal(
+    /\btruncate\b/.test(classicPreviewSlice),
+    false,
+    'ClassicLyricStyleAnimatedPreview must NOT truncate preview lines'
+  );
+
+  assert.ok(
+    kineticStage.includes('getSafeLyricLineHeight'),
+    'KineticLyricsStage must enforce safe glyph line-heights'
+  );
+  assert.ok(
+    kineticStage.includes('getInterpolatedSnapshotTimeSec'),
+    'KineticLyricsStage must interpolate playback time at 60Hz'
+  );
+  const kineticSplitJsxStart = kineticStage.lastIndexOf("if (styleId === 'kinetic-split')");
+  const retroVhsJsxStart = kineticStage.indexOf("if (styleId === 'retro-vhs')", kineticSplitJsxStart);
+  const nonSplitKineticSlice =
+    kineticStage.slice(0, kineticSplitJsxStart) +
+    kineticStage.slice(retroVhsJsxStart);
+  assert.equal(
+    nonSplitKineticSlice.includes('clipPath'),
+    false,
+    'Non-split kinetic styles must NOT use clipPath masks that slice glyphs'
+  );
+  const kineticSplitSlice = kineticStage.slice(kineticSplitJsxStart, retroVhsJsxStart);
+  assert.ok(
+    kineticSplitSlice.includes('inset(-30% -999px 50% -999px)') &&
+      kineticSplitSlice.includes('inset(50% -999px -30% -999px)'),
+    'kinetic-split must use exact non-overlapping 50% horizontal halves with generous outer bleed'
+  );
+  assert.ok(
+    kineticSplitSlice.includes('splitSettleRef') &&
+      kineticSplitSlice.includes('splitFragmentsRef') &&
+      kineticStage.includes("fragsEl.style.display = 'none'"),
+    'kinetic-split must hide fragment layers upon assembly and settle into one sharp text layer'
+  );
+  assert.equal(
+    kineticSplitSlice.includes('h-[1.5px]'),
+    false,
+    'kinetic-split must NOT render stray decorative lines across the text'
+  );
+  const dimEchoJsxStart = kineticStage.lastIndexOf("if (styleId === 'dimension-echo')");
+  const editorialJsxStart = kineticStage.indexOf("if (styleId === 'editorial-motion')", dimEchoJsxStart);
+  const dimEchoSlice = kineticStage.slice(dimEchoJsxStart, editorialJsxStart);
+  assert.ok(
+    dimEchoSlice.includes('haloRef') &&
+      dimEchoSlice.includes('WebkitTextStroke') &&
+      dimEchoSlice.includes("textShadow: 'none'") &&
+      dimEchoSlice.includes('idx: 3'),
+    'dimension-echo must render 4 distinct spatial silhouette planes + radial halo rather than plain text-shadow'
+  );
+  const retroVhsSlice = kineticStage.slice(
+    kineticStage.indexOf("if (styleId === 'retro-vhs')"),
+    kineticStage.indexOf("if (styleId === 'typewriter-cinema')")
+  );
+  assert.equal(
+    retroVhsSlice.includes('overflow-hidden'),
+    false,
+    'retro-vhs button must NOT have overflow-hidden that clips chromatic split or glyphs'
+  );
+
+  const mobileStage = read('src/components/MobileCanvasLyricsStage.tsx');
+  assert.ok(
+    mobileStage.includes('getInterpolatedSnapshotTimeSec'),
+    'MobileCanvasLyricsStage must interpolate karaoke playback time smoothly'
+  );
+  const mobileKaraokeSlice = mobileStage.slice(
+    mobileStage.indexOf('function MobileCanvasKaraokeLine'),
+    mobileStage.indexOf('interface MobileCanvasLyricsStageProps')
+  );
+  assert.equal(
+    mobileKaraokeSlice.includes('setEffTime'),
+    false,
+    'MobileCanvasKaraokeLine must NOT trigger React state re-renders per frame'
+  );
+
+  const visualStage = read('src/components/VisualModesStage.tsx');
+  assert.ok(
+    visualStage.includes("width: '92%'") && visualStage.includes("scale(1.08)"),
+    'VisualModesStage Cinema xlarge must reserve width headroom so scale(1.08) does not clip'
+  );
 
   const settingsView = read('src/components/views/SettingsView.tsx');
   assert.ok(settingsView.includes('lyric-style-advanced-controls'), 'SettingsView must render context-aware style controls');
@@ -337,6 +507,79 @@ function testSourceArchitectureAndReworkInvariants() {
   const vybeCtx = read('src/context/VybeContext.tsx');
   assert.ok(vybeCtx.includes('VALID_LYRIC_STYLE_SET'), 'VybeContext must validate all 18 lyric styles');
   assert.ok(vybeCtx.includes('normalizeLyricStyleConfigMap'), 'VybeContext must normalize lyricStyleConfigs');
+  assert.ok(
+    vybeCtx.includes('lastTimeAnchorPerfMsRef'),
+    'VybeContext must anchor lastUpdatedPerfMs cleanly via ref instead of per-render performance.now()'
+  );
+}
+
+function testSafeLineHeightsAndTimeInterpolation() {
+  // Script & serif fonts require >= 1.28 line-height to avoid cutting ascenders/descenders/overhangs
+  assert.ok(
+    getSafeLyricLineHeight('caveat', 'kinetic-split', 1.0) >= 1.28,
+    'Script font lineHeight floor must be >= 1.28'
+  );
+  assert.ok(
+    getSafeLyricLineHeight('playfair-display', 'editorial-motion', 1.05) >= 1.28,
+    'Serif font lineHeight floor must be >= 1.28'
+  );
+  assert.ok(
+    getSafeLyricLineHeight('syne', 'brutalist-type', 0.98) >= 1.18,
+    'Brutalist font lineHeight floor must be >= 1.18'
+  );
+  assert.ok(
+    getSafeLyricLineHeight('antonio', 'cinematic-kinetic', 1.0) >= 1.14,
+    'Condensed/standard font lineHeight floor must be >= 1.14'
+  );
+  assert.equal(
+    getSafeLyricLineHeight('outfit', 'smooth-flow', 1.45),
+    1.45,
+    'User lineSpacing above floor must be preserved'
+  );
+
+  // Interpolation: paused returns exact currentTime; playing advances smoothly clamped at +0.65s
+  const simNow = 10000;
+  assert.equal(
+    getInterpolatedSnapshotTimeSec(
+      {
+        isPlaying: false,
+        currentTime: 42.5,
+        duration: 180,
+        lastUpdatedPerfMs: simNow - 300,
+      },
+      simNow
+    ),
+    42.5,
+    'Paused playback must freeze interpolated time at exact currentTime'
+  );
+
+  const playingAdvanced = getInterpolatedSnapshotTimeSec(
+    {
+      isPlaying: true,
+      currentTime: 42.5,
+      duration: 180,
+      lastUpdatedPerfMs: simNow - 200,
+    },
+    simNow
+  );
+  assert.ok(
+    playingAdvanced >= 42.68 && playingAdvanced <= 42.72,
+    `Expected ~42.7s while playing, got ${playingAdvanced}`
+  );
+
+  const playingClamped = getInterpolatedSnapshotTimeSec(
+    {
+      isPlaying: true,
+      currentTime: 42.5,
+      duration: 180,
+      lastUpdatedPerfMs: simNow - 5000,
+    },
+    simNow
+  );
+  assert.ok(
+    Math.abs(playingClamped - 43.15) < 0.001,
+    `Expected drift clamp at +0.65s (43.15s), got ${playingClamped}`
+  );
 }
 
 testStyleCountsAndPreservation();
@@ -344,8 +587,9 @@ testDistinctTypographyAndConfigs();
 testSafeTimingBudgetAndSync();
 testNormalizationClampingAndReset();
 testWordTimingsAndSpanishCharacters();
+testSafeLineHeightsAndTimeInterpolation();
 testSourceArchitectureAndReworkInvariants();
 
 console.log(
-  '✓ Verified all 18 lyric styles (6 classic + 12 next-gen), single-line enforcement, deterministic timing budget, zero-render rAF choreography, Holographic 3D / Dreamy Handwriting / Floating Emotion fixes, and Cinema Kinetic & Spatial Typography.'
+  '✓ Verified all 18 lyric styles (6 classic + 12 next-gen), single-line enforcement, deterministic timing budget, 60Hz time interpolation, safe glyph line-heights, zero clipPath/blur/truncate regressions, and GPU-composited animations.'
 );

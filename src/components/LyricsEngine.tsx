@@ -18,7 +18,9 @@ import { searchManualLyrics } from '../services/lyricsService';
 import { formatTime } from '../services/musicProvider';
 import {
   getActiveFontSupportsWeight,
+  getInterpolatedSnapshotTimeSec,
   getLyricFontCssFamily,
+  getSafeLyricLineHeight,
   isKineticLyricStyle,
   resolveLyricStyleConfig,
   resolveLyricTextColor,
@@ -68,29 +70,82 @@ function KaraokeWordsLine({
   lyricsOffset: number;
   isMobileViewport: boolean;
 }) {
-  const currentTime = usePlaybackTime(true, 85);
-  const effectiveTime = currentTime - lyricsOffset;
+  const { getPlaybackTimingSnapshot, subscribePlaybackTiming } = useVybe();
+  const wordSpanRefs = useRef<(HTMLSpanElement | null)[]>([]);
   const wordGlowShadow = isMobileViewport
     ? '0 0 14px rgba(var(--vybe-glow), 0.72)'
     : '0 0 26px rgba(var(--vybe-glow), 0.9), 0 0 44px rgba(var(--vybe-accent), 0.55)';
 
+  useEffect(() => {
+    const words = line.words;
+    if (!words || words.length === 0) return;
+
+    const applyWords = () => {
+      const snap = getPlaybackTimingSnapshot();
+      const effectiveTime = getInterpolatedSnapshotTimeSec(snap) - lyricsOffset;
+      for (let i = 0; i < words.length; i++) {
+        const el = wordSpanRefs.current[i];
+        if (!el) continue;
+        const reached = effectiveTime >= words[i].time;
+        el.style.color = reached ? 'rgb(var(--vybe-accent))' : '#ffffff';
+        el.style.textShadow = reached ? wordGlowShadow : '';
+      }
+    };
+
+    applyWords();
+
+    let rafId: number | null = null;
+    const step = () => {
+      applyWords();
+      if (getPlaybackTimingSnapshot().isPlaying) {
+        rafId = requestAnimationFrame(step);
+      } else {
+        rafId = null;
+      }
+    };
+
+    const syncLoop = () => {
+      applyWords();
+      const playing = getPlaybackTimingSnapshot().isPlaying;
+      if (playing && rafId === null) {
+        rafId = requestAnimationFrame(step);
+      } else if (!playing && rafId !== null) {
+        cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    syncLoop();
+    const unsub = subscribePlaybackTiming(syncLoop);
+    return () => {
+      if (rafId !== null) cancelAnimationFrame(rafId);
+      unsub();
+    };
+  }, [
+    line.words,
+    lyricsOffset,
+    wordGlowShadow,
+    getPlaybackTimingSnapshot,
+    subscribePlaybackTiming,
+  ]);
+
   return (
     <>
-      {line.words?.map((w, wIdx) => {
-        const reached = effectiveTime >= w.time;
-        return (
+      {line.words?.map((w, wIdx) => (
+        <span key={`${w.time}-${wIdx}`}>
           <span
-            key={`${w.time}-${wIdx}`}
-            className="transition-colors duration-150"
+            ref={(el) => {
+              wordSpanRefs.current[wIdx] = el;
+            }}
+            className="inline py-[0.05em] transition-colors duration-150"
             style={{
-              color: reached ? 'rgb(var(--vybe-accent))' : '#ffffff',
-              textShadow: reached ? wordGlowShadow : undefined,
+              color: '#ffffff',
             }}
           >
-            {w.text}{' '}
-          </span>
-        );
-      })}
+            {w.text}
+          </span>{' '}
+        </span>
+      ))}
     </>
   );
 }
@@ -308,7 +363,7 @@ export function LyricsEngine({
         if (
           h > 0 &&
           (pendingHeightsRef.current[idx] === undefined ||
-            Math.abs(pendingHeightsRef.current[idx] - h) > 1)
+            Math.abs(pendingHeightsRef.current[idx] - h) > 3)
         ) {
           pendingHeightsRef.current[idx] = h;
           changed = true;
@@ -529,9 +584,13 @@ export function LyricsEngine({
     resolvedStyleCfg.fontWeight
   );
   const styleGlowMult = Math.max(0.2, (resolvedStyleCfg.glowIntensity ?? 55) / 55);
-  const styleBlurMult = Math.max(0, (resolvedStyleCfg.blurIntensity ?? 35) / 35);
   const hasCustomFontOverride = resolvedStyleCfg.fontFamily !== 'default';
   const hasCustomColorOverride = resolvedStyleCfg.colorMode !== 'white';
+  const safeStyleLineHeight = getSafeLyricLineHeight(
+    resolvedStyleCfg.fontFamily,
+    lyricStyle,
+    resolvedStyleCfg.lineSpacing
+  );
 
   const inactiveBaseOpacity = Math.max(
     0.15,
@@ -566,8 +625,6 @@ export function LyricsEngine({
                   Math.min(1.6, (settings.lyricsCustomScale ?? 100) / 100)
                 )
               : 1;
-
-  const avoidFilterAndClip = isMobileViewport || settings.reducedMotion;
 
   const renderLineText = (line: LyricLine, isActiveLine: boolean) => {
     // Word-level highlighting strictly ONLY when reliable word-level timestamps exist
@@ -1176,7 +1233,7 @@ export function LyricsEngine({
           data-lyrics-style={lyricStyle}
           className="relative w-full h-full flex flex-col min-h-0 select-none"
         >
-          <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+          <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-x-clip overflow-y-visible">
             <KineticLyricsStage
               trackId={currentTrack.id}
               styleId={lyricStyle}
@@ -1216,7 +1273,7 @@ export function LyricsEngine({
           data-lyrics-style={`mobile-${settings.mobileCanvasLyrics?.animationStyle ?? 'smooth-flow'}`}
           className="relative w-full h-full flex flex-col min-h-0 select-none"
         >
-          <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-hidden">
+          <div className="relative flex-1 min-h-0 w-full flex items-center justify-center overflow-x-clip overflow-y-visible">
             <MobileCanvasLyricsStage
               trackId={currentTrack.id}
               lines={lines}
@@ -1250,7 +1307,7 @@ export function LyricsEngine({
       ? [-3, -2, -1, 0, 1, 2, 3]
       : [-2, -1, 0, 1, 2];
 
-    // Style-specific visual parameters — 6 unmistakably distinct spatial styles
+    // Style-specific visual parameters — 6 unmistakably distinct GPU-composited spatial styles
     const getStyleMetrics = (offset: number) => {
       const absOff = Math.abs(offset);
       const isCenter = offset === 0 && activeIndex >= 0;
@@ -1268,7 +1325,6 @@ export function LyricsEngine({
           rotateZ: 0,
           translateX: 0,
           translateZ: 0,
-          blurPx: 0,
         };
       }
 
@@ -1285,8 +1341,6 @@ export function LyricsEngine({
           rotateZ: 0,
           translateX: 0,
           translateZ: 0,
-          blurPx: isCenter ? 0 : absOff === 1 ? 1.0 : 2.2,
-          clipPath: undefined as string | undefined,
         };
       }
 
@@ -1303,8 +1357,6 @@ export function LyricsEngine({
           rotateZ: 0,
           translateX: isCenter ? 0 : offset < 0 ? -12 : 12,
           translateZ: 0,
-          blurPx: isCenter ? 0 : absOff === 1 ? 0.35 : 0.9,
-          clipPath: isCenter ? 'inset(0 0% 0 0)' : 'inset(0 6% 0 0)',
         };
       }
 
@@ -1321,8 +1373,6 @@ export function LyricsEngine({
           rotateZ: 0,
           translateX: 0,
           translateZ: isCenter ? 46 : absOff === 1 ? -38 : -96,
-          blurPx: isCenter ? 0 : absOff === 1 ? 0.35 : 1.1,
-          clipPath: undefined as string | undefined,
         };
       }
 
@@ -1352,8 +1402,6 @@ export function LyricsEngine({
           rotateZ: 0,
           translateX: 0,
           translateZ: zDrum,
-          blurPx: isCenter ? 0 : absOff === 1 ? 0.45 : absOff === 2 ? 1.25 : 2.3,
-          clipPath: undefined as string | undefined,
         };
       }
 
@@ -1374,8 +1422,6 @@ export function LyricsEngine({
                 Math.sin(offset * 1.2) * (compactStage || isMobileViewport ? 10 : 28)
               ),
           translateZ: isCenter ? 104 : absOff === 1 ? -90 : -210,
-          blurPx: isCenter ? 0 : absOff === 1 ? 0.55 : 1.6,
-          clipPath: undefined as string | undefined,
         };
       }
 
@@ -1392,8 +1438,6 @@ export function LyricsEngine({
         rotateZ: 0,
         translateX: 0,
         translateZ: isCenter ? 96 : absOff === 1 ? -115 : -250,
-        blurPx: isCenter ? 0 : absOff === 1 ? 0.85 : 2.2,
-        clipPath: undefined as string | undefined,
       };
     };
 
@@ -1539,7 +1583,7 @@ export function LyricsEngine({
     };
 
     const transitionConfig = getTransition();
-    const maxSafeHalfSpan = Math.max(140, stageHeight * 0.5);
+    const maxSafeHalfSpan = Math.max(130, (stageHeight - 16) * 0.48);
 
     return (
       <div
@@ -1549,7 +1593,7 @@ export function LyricsEngine({
         {/* Main Lyric Stage Viewport (completely transparent — no rectangular box behind lyrics) */}
         <div
           ref={stageRef}
-          className="relative flex-1 min-h-0 w-full flex items-center justify-center px-3 sm:px-8 overflow-hidden"
+          className="relative flex-1 min-h-0 w-full flex items-center justify-center px-4 sm:px-8 py-2 overflow-x-clip overflow-y-visible"
           style={{
             perspective: isStagePerspective ? `${STAGE_PERSPECTIVE}px` : undefined,
           }}
@@ -1639,15 +1683,9 @@ export function LyricsEngine({
                         : isCinematicReveal
                           ? {
                               opacity: 0,
-                              x: -24,
+                              x: -22,
                               y: targetY + 12,
                               scale: metrics.scale * 0.96,
-                              ...(avoidFilterAndClip
-                                ? {}
-                                : {
-                                    clipPath: 'inset(0 100% 0 0)',
-                                    filter: 'blur(2px)',
-                                  }),
                             }
                           : isDepthZoom
                             ? {
@@ -1657,7 +1695,6 @@ export function LyricsEngine({
                                 z: -240,
                                 rotateX: metrics.rotateX,
                                 scale: 0.52,
-                                ...(avoidFilterAndClip ? {} : { filter: 'blur(2px)' }),
                               }
                             : {
                                 opacity: 0,
@@ -1666,7 +1703,6 @@ export function LyricsEngine({
                                 z: metrics.translateZ - 36,
                                 rotateX: metrics.rotateX,
                                 scale: metrics.scale * 0.92,
-                                ...(avoidFilterAndClip ? {} : { filter: 'blur(1.5px)' }),
                               }
                     }
                     animate={{
@@ -1678,17 +1714,6 @@ export function LyricsEngine({
                       rotateY: metrics.rotateY,
                       rotateZ: metrics.rotateZ,
                       scale: metrics.scale,
-                      ...(avoidFilterAndClip
-                        ? {}
-                        : {
-                            filter:
-                              metrics.blurPx > 0
-                                ? `blur(${metrics.blurPx}px)`
-                                : 'blur(0px)',
-                            ...(isCinematicReveal
-                              ? { clipPath: metrics.clipPath || 'inset(0 0% 0 0)' }
-                              : {}),
-                          }),
                     }}
                     exit={
                       settings.reducedMotion
@@ -1698,12 +1723,7 @@ export function LyricsEngine({
                               opacity: 0,
                               x: 22,
                               y: targetY - 14,
-                              ...(avoidFilterAndClip
-                                ? {}
-                                : {
-                                    clipPath: 'inset(0 0 0 100%)',
-                                    filter: 'blur(2px)',
-                                  }),
+                              scale: metrics.scale * 0.96,
                             }
                           : isDepthZoom
                             ? {
@@ -1711,7 +1731,6 @@ export function LyricsEngine({
                                 y: targetY + (offset <= 0 ? -44 : 44),
                                 z: -240,
                                 scale: 0.58,
-                                ...(avoidFilterAndClip ? {} : { filter: 'blur(2px)' }),
                               }
                             : {
                                 opacity: 0,
@@ -1719,7 +1738,6 @@ export function LyricsEngine({
                                 y: targetY + (offset <= 0 ? -48 : 48),
                                 z: metrics.translateZ - 42,
                                 scale: metrics.scale * 0.88,
-                                ...(avoidFilterAndClip ? {} : { filter: 'blur(1.5px)' }),
                               }
                     }
                     transition={transitionConfig}
@@ -1727,15 +1745,15 @@ export function LyricsEngine({
                       transformStyle: isStagePerspective
                         ? 'preserve-3d'
                         : undefined,
-                      willChange: avoidFilterAndClip
+                      willChange: !settings.reducedMotion
                         ? 'transform, opacity'
-                        : 'transform, opacity, filter',
+                        : undefined,
                       zIndex: 40 - absOff * 10,
                     }}
-                    className="absolute inset-x-0 mx-auto w-full max-w-[min(46rem,calc(100vw-48px))] min-[1200px]:max-w-[min(46rem,56vw)] text-center cursor-pointer focus-visible:outline-none px-2 sm:px-6 bg-transparent border-0 shadow-none"
+                    className="absolute inset-x-0 mx-auto w-full max-w-[min(46rem,calc(100vw-48px))] min-[1200px]:max-w-[min(46rem,56vw)] text-center cursor-pointer focus-visible:outline-none px-3 sm:px-6 py-1.5 bg-transparent border-0 shadow-none"
                   >
                     <span
-                      className={`block max-w-[94%] sm:max-w-[90%] mx-auto tracking-tight text-balance break-words leading-[1.18] transition-colors duration-300 ${
+                      className={`block w-full max-w-[92%] sm:max-w-[90%] mx-auto px-1.5 py-[0.06em] tracking-tight text-balance break-words [overflow-wrap:anywhere] transition-colors duration-300 ${
                         lyricStyle === 'minimal'
                           ? isCenter
                             ? 'font-medium text-white'
@@ -1757,6 +1775,7 @@ export function LyricsEngine({
                           ? styleFontWeight
                           : undefined,
                         letterSpacing: `${resolvedStyleCfg.letterSpacing}em`,
+                        lineHeight: safeStyleLineHeight,
                         color:
                           hasCustomColorOverride && isCenter
                             ? resolveLyricTextColor(resolvedStyleCfg, true)
@@ -1769,10 +1788,6 @@ export function LyricsEngine({
                           styleGlowMult > 1.25 && isCenter
                             ? joinShadows(textShadow, '0 0 36px rgba(var(--vybe-glow), 0.72)')
                             : textShadow,
-                        filter:
-                          !isCenter && styleBlurMult > 1.25 && !avoidFilterAndClip
-                            ? `blur(${Math.min(4, metrics.blurPx * styleBlurMult)}px)`
-                            : undefined,
                       }}
                     >
                       {renderLineText(line, isCenter)}
@@ -1860,7 +1875,7 @@ export function LyricsEngine({
         onWheel={() => setManualScrolling(true)}
         onTouchMove={() => setManualScrolling(true)}
         data-testid="lyrics-scrolling-container"
-        className="flex-1 overflow-y-auto overflow-x-hidden lyrics-scroll-container px-2 sm:px-5 py-[14dvh] sm:py-[22vh] space-y-2.5 sm:space-y-4.5"
+        className="flex-1 overflow-y-auto overflow-x-clip lyrics-scroll-container px-3 sm:px-6 py-[14dvh] sm:py-[22vh] space-y-2.5 sm:space-y-4.5"
         style={{
           maskImage:
             'linear-gradient(to bottom, transparent 0%, rgba(0,0,0,0.82) 10%, black 18%, black 82%, rgba(0,0,0,0.82) 90%, transparent 100%)',
@@ -1889,6 +1904,9 @@ export function LyricsEngine({
                   : joinShadows(textDepthShadow, '0 0 24px rgba(255, 255, 255, 0.38), 0 0 36px rgba(var(--vybe-glow), 0.52)');
 
           const isFloatingCard = lyricStyle === 'floating-depth';
+          const isNearActive =
+            !settings.reducedMotion &&
+            (isActive || Math.abs(index - activeIndex) <= 3);
 
           return (
             <motion.button
@@ -1916,26 +1934,20 @@ export function LyricsEngine({
                 scale: isActive
                   ? lyricStyle === 'minimal'
                     ? 1.025
-                    : 1.045
+                    : 1.04
                   : 0.96,
                 x:
                   lyricStyle === 'cinematic-reveal' && isActive
                     ? 4
                     : 0,
-                ...(avoidFilterAndClip
-                  ? {}
-                  : {
-                      filter:
-                        !isActive && lyricStyle === 'smooth-flow'
-                          ? 'blur(0.75px)'
-                          : 'blur(0px)',
-                    }),
               }}
               transition={{
                 duration: scrollDuration,
                 ease: [0.22, 1, 0.36, 1],
               }}
-              style={{ willChange: 'transform, opacity' }}
+              style={{
+                willChange: isNearActive ? 'transform, opacity' : undefined,
+              }}
               className={`block w-full max-w-full text-left cursor-pointer focus-visible:outline-none focus-visible:ring-1 focus-visible:ring-white/30 origin-left transition-colors ${
                 isFloatingCard
                   ? `rounded-2xl px-3.5 sm:px-4 py-2 sm:py-2.5 border ${
@@ -1943,11 +1955,11 @@ export function LyricsEngine({
                         ? 'bg-white/[0.10] border-white/25'
                         : 'bg-white/[0.03] border-white/10'
                     }`
-                  : 'rounded-lg px-1 py-0.5'
+                  : 'rounded-lg px-2.5 sm:px-3.5 py-1'
               } ${isSyncSelected ? 'ring-1 ring-white/40 px-2 bg-white/10' : ''}`}
             >
               <span
-                className={`block w-[94%] sm:w-[92%] leading-[1.32] sm:leading-[1.38] tracking-tight transition-colors duration-300 break-words [overflow-wrap:anywhere] ${
+                className={`block w-[91%] sm:w-[90%] px-1 py-[0.06em] tracking-tight transition-colors duration-300 break-words [overflow-wrap:anywhere] ${
                   lyricStyle === 'minimal'
                     ? 'font-medium'
                     : 'font-display font-semibold'
@@ -1963,7 +1975,7 @@ export function LyricsEngine({
                       ? styleFontWeight
                       : undefined,
                   letterSpacing: `${resolvedStyleCfg.letterSpacing}em`,
-                  lineHeight: resolvedStyleCfg.lineSpacing,
+                  lineHeight: Math.max(1.32, safeStyleLineHeight),
                   color:
                     isActive &&
                     (hasCustomColorOverride || isKineticStyle) &&
@@ -2139,12 +2151,18 @@ function ClassicLyricStyleAnimatedPreview({
       ? resolveLyricTextColor(effectiveConfig, true)
       : undefined;
 
+  const previewLineHeight = getSafeLyricLineHeight(
+    effectiveConfig.fontFamily,
+    styleId,
+    Math.max(1.26, effectiveConfig.lineSpacing)
+  );
+
   return (
     <div
       ref={containerRef}
       data-testid={`lyric-preview-${styleId}`}
       className={`relative w-full overflow-hidden rounded-xl border border-white/10 flex items-center justify-center select-none ${
-        compact ? 'h-28' : 'h-40 sm:h-44'
+        compact ? 'min-h-[128px] h-32' : 'h-44 sm:h-48'
       }`}
       style={{
         perspective: '520px',
@@ -2163,7 +2181,7 @@ function ClassicLyricStyleAnimatedPreview({
           const isCenter = offset === 0;
           const line = previewSampleLines[idx];
 
-          let y = offset * (compact ? 23 : 30);
+          let y = offset * (compact ? 28 : 35);
           let z = 0;
           let rotX = 0;
           let rotY = 0;
@@ -2174,17 +2192,18 @@ function ClassicLyricStyleAnimatedPreview({
           if (styleId === 'curved-carousel') {
             rotX = offset * -24;
             z = isCenter ? 28 : -24;
-            y = offset * (compact ? 22 : 28);
+            y = offset * (compact ? 26 : 32);
           } else if (styleId === 'cinematic-3d') {
             z = isCenter ? 36 : -68;
-            scale = isCenter ? 1.05 : 0.68;
+            scale = isCenter ? 1.04 : 0.68;
             opacity = isCenter ? 1 : 0.36;
           } else if (styleId === 'floating-depth') {
             z = isCenter ? 32 : -44;
             x = isCenter ? 0 : offset * 10;
             rotY = offset * 8;
           } else if (styleId === 'cinematic-reveal') {
-            x = isCenter ? 0 : offset * 10;
+            x = isCenter ? 0 : offset * 14;
+            opacity = isCenter ? 1 : 0.36;
           } else if (styleId === 'karaoke-glow') {
             scale = isCenter ? 1.04 : 0.76;
           }
@@ -2201,16 +2220,9 @@ function ClassicLyricStyleAnimatedPreview({
                 rotateY: rotY,
                 scale,
                 opacity,
-                ...(styleId === 'cinematic-reveal'
-                  ? {
-                      clipPath: isCenter
-                        ? 'inset(0 0% 0 0)'
-                        : 'inset(0 18% 0 0)',
-                    }
-                  : {}),
               }}
               transition={{ duration: durationSec, ease: [0.22, 1, 0.36, 1] }}
-              className={`absolute inset-x-3 text-center truncate ${
+              className={`absolute inset-x-3 text-center ${
                 styleId === 'floating-depth'
                   ? `rounded-lg px-2.5 py-1 border ${
                       isCenter
@@ -2221,12 +2233,13 @@ function ClassicLyricStyleAnimatedPreview({
               }`}
             >
               <span
-                className={`block truncate font-display ${
+                className={`block line-clamp-2 px-3 py-0.5 font-display ${
                   compact ? 'text-[11px]' : 'text-sm sm:text-base'
                 } ${isCenter ? 'font-bold text-white' : 'font-medium text-zinc-300'}`}
                 style={{
                   fontFamily: customFontCss,
                   letterSpacing: `${effectiveConfig.letterSpacing}em`,
+                  lineHeight: previewLineHeight,
                   color: isCenter
                     ? customColor ??
                       (styleId === 'karaoke-glow'

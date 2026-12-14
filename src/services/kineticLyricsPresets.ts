@@ -27,11 +27,11 @@ export const KINETIC_LYRIC_STYLE_IDS: readonly KineticLyricStylePreset[] = [
   'cinematic-kinetic',
   'spatial-typography',
   'cinematic-impact',
-  'floating-emotion',
+  'dimension-echo',
   'editorial-motion',
   'holographic-3d',
   'brutalist-type',
-  'dreamy-handwriting',
+  'kinetic-split',
   'retro-vhs',
   'typewriter-cinema',
   'word-explosion',
@@ -51,6 +51,21 @@ export const VALID_LYRIC_STYLE_SET = new Set<string>([
   ...ALL_LYRIC_STYLE_IDS,
   'minimal',
 ]);
+
+export const REMOVED_LYRIC_STYLE_IDS = new Set<string>([
+  'floating-emotion',
+  'dreamy-handwriting',
+]);
+
+export function resolveSupportedLyricStyle(
+  rawStyle: unknown,
+  fallback: LyricStylePreset = 'cinematic-3d'
+): LyricStylePreset {
+  if (typeof rawStyle === 'string' && VALID_LYRIC_STYLE_SET.has(rawStyle)) {
+    return rawStyle as LyricStylePreset;
+  }
+  return fallback;
+}
 
 export function isKineticLyricStyle(
   styleId: LyricStylePreset
@@ -418,7 +433,7 @@ export const LYRIC_STYLE_META: Record<
       glowIntensity: 42,
       blurIntensity: 18,
       letterSpacing: -0.015,
-      lineSpacing: 1.04,
+      lineSpacing: 1.14,
       colorMode: 'white',
       contrastTreatment: 'shadow',
     }),
@@ -486,7 +501,7 @@ export const LYRIC_STYLE_META: Record<
       glowIntensity: 34,
       blurIntensity: 10,
       letterSpacing: 0.015,
-      lineSpacing: 1.0,
+      lineSpacing: 1.12,
       colorMode: 'white',
       contrastTreatment: 'shadow',
     }),
@@ -504,21 +519,21 @@ export const LYRIC_STYLE_META: Record<
       'contrastTreatment',
     ],
   },
-  'floating-emotion': {
-    id: 'floating-emotion',
+  'dimension-echo': {
+    id: 'dimension-echo',
     group: 'kinetic',
     defaultFont: 'outfit',
     defaultConfig: makeConfig({
-      fontWeight: 500,
-      fontSizeScale: 106,
-      animationSpeed: 0.92,
+      fontWeight: 700,
+      fontSizeScale: 108,
+      animationSpeed: 0.96,
       animationIntensity: 'medium',
       textAlign: 'center',
-      perspectiveDepth: 72,
+      perspectiveDepth: 78,
       glowIntensity: 66,
-      blurIntensity: 46,
-      letterSpacing: 0.01,
-      lineSpacing: 1.24,
+      blurIntensity: 18,
+      letterSpacing: 0.055,
+      lineSpacing: 1.2,
       colorMode: 'adaptive',
       contrastTreatment: 'shadow',
     }),
@@ -531,8 +546,8 @@ export const LYRIC_STYLE_META: Record<
       'textPosition',
       'perspectiveDepth',
       'glowIntensity',
-      'blurIntensity',
       'letterSpacing',
+      'lineSpacing',
       'colorMode',
       'contrastTreatment',
     ],
@@ -617,7 +632,7 @@ export const LYRIC_STYLE_META: Record<
       glowIntensity: 14,
       blurIntensity: 0,
       letterSpacing: -0.03,
-      lineSpacing: 0.98,
+      lineSpacing: 1.12,
       colorMode: 'white',
       contrastTreatment: 'scrim',
     }),
@@ -636,24 +651,25 @@ export const LYRIC_STYLE_META: Record<
       'contrastTreatment',
     ],
   },
-  'dreamy-handwriting': {
-    id: 'dreamy-handwriting',
+  'kinetic-split': {
+    id: 'kinetic-split',
     group: 'kinetic',
-    defaultFont: 'caveat',
+    defaultFont: 'barlow-condensed',
     defaultConfig: makeConfig({
-      fontWeight: 600,
-      fontSizeScale: 126,
-      animationSpeed: 0.88,
+      fontWeight: 700,
+      fontSizeScale: 116,
+      animationSpeed: 1.1,
       animationIntensity: 'medium',
       textAlign: 'center',
-      perspectiveDepth: 20,
-      glowIntensity: 68,
-      blurIntensity: 30,
-      letterSpacing: 0.015,
-      lineSpacing: 1.2,
-      colorMode: 'adaptive',
+      perspectiveDepth: 48,
+      glowIntensity: 36,
+      blurIntensity: 0,
+      letterSpacing: 0.02,
+      lineSpacing: 1.16,
+      colorMode: 'white',
       contrastTreatment: 'shadow',
     }),
+    supportsAsymmetricAlign: true,
     relevantControls: [
       'fontFamily',
       'fontWeight',
@@ -662,9 +678,10 @@ export const LYRIC_STYLE_META: Record<
       'animationIntensity',
       'textAlign',
       'textPosition',
+      'perspectiveDepth',
       'glowIntensity',
-      'blurIntensity',
       'letterSpacing',
+      'lineSpacing',
       'colorMode',
       'contrastTreatment',
     ],
@@ -808,7 +825,12 @@ export const LYRIC_STYLE_META: Record<
 export function normalizeCanonicalLyricStyle(
   styleId: LyricStylePreset
 ): Exclude<LyricStylePreset, 'minimal'> {
-  return styleId === 'minimal' ? 'smooth-flow' : styleId;
+  if (styleId === 'minimal') return 'smooth-flow';
+  const key = styleId as string;
+  if (key in LYRIC_STYLE_META) {
+    return key as Exclude<LyricStylePreset, 'minimal'>;
+  }
+  return 'cinematic-3d';
 }
 
 export function getLyricStyleMeta(styleId: LyricStylePreset): LyricStyleMeta {
@@ -1271,3 +1293,45 @@ export function computeSafeLyricAnimationBudget(params: {
     exitSec,
   };
 }
+
+export function getSafeLyricLineHeight(
+  fontId: LyricFontFamilyId | undefined,
+  styleId: LyricStylePreset,
+  requestedLineHeight: number
+): number {
+  const def = getLyricFontDefinition(fontId, styleId);
+  const floor =
+    def.category === 'script' || def.category === 'serif'
+      ? 1.28
+      : def.category === 'brutalist' || def.category === 'futuristic'
+        ? 1.18
+        : 1.14;
+  return Number(Math.max(floor, requestedLineHeight).toFixed(2));
+}
+
+export function getInterpolatedSnapshotTimeSec(
+  snap: {
+    isPlaying: boolean;
+    currentTime: number;
+    duration: number;
+    lastUpdatedPerfMs: number;
+  },
+  nowMs?: number
+): number {
+  const perfNow =
+    typeof nowMs === 'number'
+      ? nowMs
+      : typeof performance !== 'undefined'
+        ? performance.now()
+        : 0;
+  if (!snap.isPlaying || snap.lastUpdatedPerfMs <= 0 || perfNow <= 0) {
+    return snap.currentTime;
+  }
+  const dt = Math.min(
+    0.65,
+    Math.max(0, (perfNow - snap.lastUpdatedPerfMs) / 1000)
+  );
+  const raw = snap.currentTime + dt;
+  return snap.duration > 0 ? Math.min(snap.duration, raw) : raw;
+}
+

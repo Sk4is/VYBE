@@ -881,7 +881,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   ) : (
                     <div
                       data-testid="mobile-np-lyrics-only-stage"
-                      className="w-full h-full px-3 pt-1 pb-2 overflow-hidden"
+                      className="w-full h-full px-3.5 pt-2 pb-2 overflow-x-clip overflow-y-hidden"
                     >
                       <LyricsEngine
                         variant="scrolling"

@@ -106,6 +106,7 @@ import {
 import { clearAllPersistentCache } from '../services/persistentCache';
 import {
   normalizeLyricStyleConfigMap,
+  resolveSupportedLyricStyle,
   VALID_LYRIC_STYLE_SET,
 } from '../services/kineticLyricsPresets';
 import {
@@ -825,11 +826,10 @@ export function normalizeVybeSettings(
           ? 'static-artwork'
           : 'visualizer';
 
-    const validLyricsStyle: LyricStylePreset =
-      typeof parsed.lyricsStyle === 'string' &&
-      VALID_LYRIC_STYLE_SET.has(parsed.lyricsStyle)
-        ? (parsed.lyricsStyle as LyricStylePreset)
-        : DEFAULT_SETTINGS.lyricsStyle;
+    const validLyricsStyle: LyricStylePreset = resolveSupportedLyricStyle(
+      parsed.lyricsStyle,
+      DEFAULT_SETTINGS.lyricsStyle
+    );
 
     const normalizedLyricStyleConfigs = normalizeLyricStyleConfigMap(
       parsed.lyricStyleConfigs
@@ -5900,6 +5900,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
   }, []);
 
+  const lastTimeAnchorPerfMsRef = useRef<number>(
+    typeof performance !== 'undefined' ? performance.now() : 0
+  );
   const playbackTimingRef = useRef<{
     isPlaying: boolean;
     currentTime: number;
@@ -5920,8 +5923,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     currentTime: playbackTimeRef.current,
     duration,
     trackSeed: currentTrack?.id || 'idle',
-    lastUpdatedPerfMs:
-      typeof performance !== 'undefined' ? performance.now() : 0,
+    lastUpdatedPerfMs: lastTimeAnchorPerfMsRef.current,
     sourceType: currentTrack?.sourceType ?? 'none',
   };
 
@@ -5952,10 +5954,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       const changed =
         Math.abs(next - playbackTimeRef.current) >= 0.01 ||
         (next === 0 && playbackTimeRef.current !== 0);
+      const nowPerf = typeof performance !== 'undefined' ? performance.now() : 0;
       playbackTimeRef.current = next;
+      lastTimeAnchorPerfMsRef.current = nowPerf;
       playbackTimingRef.current.currentTime = next;
-      playbackTimingRef.current.lastUpdatedPerfMs =
-        typeof performance !== 'undefined' ? performance.now() : 0;
+      playbackTimingRef.current.lastUpdatedPerfMs = nowPerf;
       if (changed) {
         notifyTimingListeners();
       }
@@ -5965,6 +5968,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   setCurrentTimeRef.current = setCurrentTime;
 
   useEffect(() => {
+    const nowPerf = typeof performance !== 'undefined' ? performance.now() : 0;
+    lastTimeAnchorPerfMsRef.current = nowPerf;
+    playbackTimingRef.current.lastUpdatedPerfMs = nowPerf;
     notifyTimingListeners();
   }, [isPlaying, duration, currentTrack?.id, notifyTimingListeners]);
 

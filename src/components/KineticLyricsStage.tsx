@@ -5,7 +5,9 @@ import {
   computeEditorialWordRoles,
   computeSafeLyricAnimationBudget,
   getActiveFontSupportsWeight,
+  getInterpolatedSnapshotTimeSec,
   getLyricFontCssFamily,
+  getSafeLyricLineHeight,
   getWordTimingsOrFallback,
   LyricAnimationTimingBudget,
   resolveLyricTextColor,
@@ -60,10 +62,9 @@ function computeAdaptiveFontPx(
   if (
     styleId === 'cinematic-kinetic' ||
     styleId === 'cinematic-impact' ||
-    styleId === 'brutalist-type'
+    styleId === 'brutalist-type' ||
+    styleId === 'kinetic-split'
   ) {
-    basePx *= previewMode ? 1.12 : 1.16;
-  } else if (styleId === 'dreamy-handwriting') {
     basePx *= previewMode ? 1.12 : 1.16;
   } else if (styleId === 'typewriter-cinema') {
     basePx *= previewMode ? 0.84 : 0.78;
@@ -86,7 +87,7 @@ function computeAdaptiveFontPx(
   const minPx = previewMode ? 12 : isMobileViewport ? 16 : 20;
   const maxPx = previewMode
     ? compactStage
-      ? 23
+      ? 22
       : 34
     : isMobileViewport
       ? 46
@@ -227,7 +228,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
     const snap = getPlaybackTimingSnapshot();
     const effTime = previewMode
       ? line.time
-      : snap.currentTime - lyricsOffset;
+      : getInterpolatedSnapshotTimeSec(snap) - lyricsOffset;
     return computeSafeLyricAnimationBudget({
       lineTime: line.time,
       nextLineTime: nextLine?.time,
@@ -250,6 +251,12 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
 
   const stageLayerRef = useRef<HTMLDivElement | null>(null);
   const wordElsRef = useRef<(HTMLSpanElement | null)[]>([]);
+  const echoRefsRef = useRef<(HTMLSpanElement | null)[]>([]);
+  const haloRef = useRef<HTMLDivElement | null>(null);
+  const splitSettleRef = useRef<HTMLSpanElement | null>(null);
+  const splitFragmentsRef = useRef<HTMLDivElement | null>(null);
+  const splitUpperRef = useRef<HTMLSpanElement | null>(null);
+  const splitLowerRef = useRef<HTMLSpanElement | null>(null);
   const typewriterTextRef = useRef<HTMLSpanElement | null>(null);
   const spineFillRef = useRef<HTMLDivElement | null>(null);
   const tierElsRef = useRef<(HTMLSpanElement | null)[]>([]);
@@ -288,15 +295,23 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
     styleId === 'cinematic-kinetic' ||
       styleId === 'editorial-motion' ||
       styleId === 'brutalist-type' ||
-      styleId === 'cinematic-impact'
+      styleId === 'cinematic-impact' ||
+      styleId === 'kinetic-split'
   );
+
+  const safeLineHeight = getSafeLyricLineHeight(
+    config.fontFamily,
+    styleId,
+    config.lineSpacing
+  );
+  const activeWillChange = !reducedMotion && !paused;
 
   const commonTextStyle: React.CSSProperties = {
     fontFamily: fontCss,
     fontWeight: weight,
     fontSize: `${fontPx}px`,
     letterSpacing: `${config.letterSpacing}em`,
-    lineHeight: config.lineSpacing,
+    lineHeight: safeLineHeight,
     color: textColor,
     textShadow,
   };
@@ -349,20 +364,87 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
         return;
       }
 
-      if (styleId === 'floating-emotion') {
-        wordElsRef.current.forEach((wEl, i) => {
-          if (!wEl) return;
+      if (styleId === 'dimension-echo') {
+        const compactEcho = previewMode || compactStage;
+        const stepY =
+          (compactEcho ? 4.2 : isMobileViewport ? 6.0 : 8.5) *
+          (0.45 + 0.55 * depthScale);
+        const stepZ = (compactEcho ? 22 : 38) * (0.35 + 0.65 * depthScale);
+        const scaleDrop = compactEcho ? 0.052 : 0.058;
+        const baseOpacities = [0.64, 0.48, 0.34, 0.22];
+
+        const el = stageLayerRef.current;
+        if (el) {
           if (reducedMotion) {
-            wEl.style.transform = 'translate3d(0,0,0)';
-            return;
+            el.style.transform = 'scale3d(1, 1, 1)';
+          } else {
+            const camScale =
+              0.985 + p * 0.042 * intensityMult + audioPulse * 0.22;
+            const tiltX =
+              Math.sin(p * Math.PI) * 3.4 * depthScale * intensityMult;
+            const tiltY =
+              Math.sin(p * Math.PI * 1.2 + lineIndex * 0.9) *
+              2.4 *
+              depthScale *
+              intensityMult;
+            el.style.transform = `rotateX(${tiltX.toFixed(2)}deg) rotateY(${tiltY.toFixed(2)}deg) scale3d(${camScale.toFixed(4)}, ${camScale.toFixed(4)}, 1)`;
           }
-          const phase = p * Math.PI * 2 + i * 1.2;
-          const dx = Math.sin(phase * 0.85) * 2.8 * intensityMult;
-          const dy = Math.cos(phase) * 4.5 * intensityMult;
-          const dz = ((i % 2 === 0 ? 1 : -0.5) * 10 * depthScale);
-          const rot = Math.sin(i * 1.9 + p * Math.PI) * 1.1 * intensityMult;
-          wEl.style.transform = `translate3d(${dx.toFixed(2)}px, ${dy.toFixed(2)}px, ${dz.toFixed(1)}px) rotate(${rot.toFixed(2)}deg)`;
-        });
+        }
+
+        if (haloRef.current) {
+          if (reducedMotion) {
+            haloRef.current.style.opacity = '0.35';
+            haloRef.current.style.transform = 'scale3d(1, 1, 1)';
+          } else {
+            const haloOp = Math.min(
+              0.95,
+              0.42 + Math.sin(p * Math.PI) * 0.22 + audioPulse * 2.2
+            );
+            const haloScale = 0.94 + p * 0.12 + audioPulse * 0.6;
+            haloRef.current.style.opacity = haloOp.toFixed(3);
+            haloRef.current.style.transform = `scale3d(${haloScale.toFixed(4)}, ${haloScale.toFixed(4)}, 1)`;
+          }
+        }
+
+        const elapsedSec = p * budget.totalDurationSec;
+        const emergeWindow = Math.min(
+          0.55,
+          Math.max(0.22, budget.totalDurationSec * 0.36)
+        );
+        for (let idx = 0; idx < 4; idx += 1) {
+          const echoEl = echoRefsRef.current[idx];
+          if (!echoEl) continue;
+          const k = idx + 1;
+          if (reducedMotion) {
+            const yStatic = -(k * stepY);
+            const zStatic = -(k * stepZ);
+            const scStatic = 1 - k * scaleDrop;
+            const opStatic = [0.52, 0.38, 0.25, 0.15][idx] ?? 0.15;
+            echoEl.style.transform = `translate3d(0, ${yStatic.toFixed(2)}px, ${zStatic.toFixed(1)}px) scale3d(${scStatic.toFixed(4)}, ${scStatic.toFixed(4)}, 1)`;
+            echoEl.style.opacity = opStatic.toFixed(3);
+          } else {
+            const stagger = idx * 0.14 * emergeWindow;
+            const rawLocal = Math.max(
+              0,
+              Math.min(
+                1,
+                (elapsedSec - stagger) / Math.max(0.12, emergeWindow * 0.65)
+              )
+            );
+            const emerge = 1 - Math.pow(1 - rawLocal, 3);
+            const tunnelPush = p * 0.38 * intensityMult;
+            const y = -(k * stepY) * emerge * (1 + tunnelPush * 0.25);
+            const z =
+              -(k * stepZ) * emerge * (1 + tunnelPush * 0.35 + audioPulse * 1.4);
+            const sc = 1 - k * scaleDrop * emerge * (1 + tunnelPush * 0.15);
+            const op =
+              emerge *
+              baseOpacities[idx] *
+              (0.85 + 0.15 * Math.sin(p * Math.PI) + audioPulse * 1.1);
+            echoEl.style.transform = `translate3d(0, ${y.toFixed(2)}px, ${z.toFixed(1)}px) scale3d(${sc.toFixed(4)}, ${sc.toFixed(4)}, 1)`;
+            echoEl.style.opacity = Math.min(0.85, op).toFixed(3);
+          }
+        }
         return;
       }
 
@@ -381,25 +463,58 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
         return;
       }
 
-      if (styleId === 'dreamy-handwriting') {
-        // Refined sequential word-by-word ink reveal (never slices wrapped rows weirdly)
-        const total = Math.max(1, wordTokens.length);
-        wordElsRef.current.forEach((wEl, i) => {
-          if (!wEl) return;
-          if (reducedMotion) {
-            wEl.style.opacity = '1';
-            wEl.style.transform = 'translate3d(0,0,0)';
-            return;
+      if (styleId === 'kinetic-split') {
+        const el = stageLayerRef.current;
+        const settleEl = splitSettleRef.current;
+        const fragsEl = splitFragmentsRef.current;
+        const upperEl = splitUpperRef.current;
+        const lowerEl = splitLowerRef.current;
+
+        const elapsedSec = p * budget.totalDurationSec;
+        const entranceWindow = Math.max(0.08, budget.entranceSec);
+        const assembled =
+          reducedMotion ||
+          budget.tier === 'very-short' ||
+          elapsedSec >= entranceWindow * 0.98;
+
+        if (settleEl && fragsEl) {
+          if (assembled) {
+            settleEl.style.opacity = '1';
+            fragsEl.style.display = 'none';
+            fragsEl.style.opacity = '0';
+          } else {
+            const dir = lineIndex % 2 === 0 ? 1 : -1;
+            const spreadPx =
+              (previewMode || compactStage ? 20 : 34) * intensityMult;
+            const u = Math.max(0, Math.min(1, elapsedSec / entranceWindow));
+            const eased = 1 - Math.pow(1 - u, 3);
+            const offset = (1 - eased) * spreadPx * dir;
+            const lift = (1 - eased) * 4 * intensityMult;
+            const fragOp = (0.45 + 0.55 * eased).toFixed(3);
+
+            settleEl.style.opacity = '0';
+            fragsEl.style.display = 'block';
+            fragsEl.style.opacity = '1';
+            if (upperEl) {
+              upperEl.style.transform = `translate3d(${(-offset).toFixed(2)}px, ${(-lift).toFixed(2)}px, 0)`;
+              upperEl.style.opacity = fragOp;
+            }
+            if (lowerEl) {
+              lowerEl.style.transform = `translate3d(${offset.toFixed(2)}px, ${lift.toFixed(2)}px, 0)`;
+              lowerEl.style.opacity = fragOp;
+            }
           }
-          const start = (i / total) * 0.78;
-          const span = Math.max(0.18, 1.0 / total + 0.14);
-          const local = Math.max(0, Math.min(1, (revealP - start) / span));
-          // Start immediately readable (0.28 baseline -> 1.0 ink fill) so text never vanishes
-          const opacity = 0.28 + local * 0.72;
-          const dy = (1 - local) * 3.5;
-          wEl.style.opacity = opacity.toFixed(3);
-          wEl.style.transform = `translate3d(0, ${dy.toFixed(2)}px, 0)`;
-        });
+        }
+
+        if (el) {
+          if (reducedMotion) {
+            el.style.transform = 'scale3d(1, 1, 1)';
+          } else {
+            const lockScale =
+              0.994 + p * 0.02 * intensityMult + audioPulse * 0.2;
+            el.style.transform = `scale3d(${lockScale.toFixed(4)}, ${lockScale.toFixed(4)}, 1)`;
+          }
+        }
         return;
       }
 
@@ -450,15 +565,27 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
       }
     };
 
+    const previewStartPerf = typeof performance !== 'undefined' ? performance.now() : 0;
+    const previewSpanMs = Math.round(
+      2100 / Math.max(0.5, Math.min(1.8, config.animationSpeed))
+    );
+
     const readProgressAndPulse = () => {
       if (previewMode) {
+        const previewProgress = reducedMotion
+          ? 1
+          : paused
+            ? 0.65
+            : typeof performance !== 'undefined'
+              ? Math.min(1, (performance.now() - previewStartPerf) / previewSpanMs)
+              : previewElapsedRef?.current ?? 0.65;
         return {
-          progress: previewElapsedRef?.current ?? 0.65,
+          progress: previewProgress,
           audioPulse: 0,
         };
       }
       const snap = getPlaybackTimingSnapshot();
-      const effTime = snap.currentTime - lyricsOffset;
+      const effTime = getInterpolatedSnapshotTimeSec(snap) - lyricsOffset;
       const elapsed = Math.max(0, effTime - line.time);
       const progress = elapsed / Math.max(0.25, budget.totalDurationSec);
       const bands = readAudioBands();
@@ -482,7 +609,11 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
       applyFrame(progress, audioPulse);
 
       if (previewMode) {
-        rafId = requestAnimationFrame(step);
+        if (progress < 1) {
+          rafId = requestAnimationFrame(step);
+        } else {
+          rafId = null;
+        }
         return;
       }
       const snap = getPlaybackTimingSnapshot();
@@ -516,16 +647,22 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
     };
   }, [
     lineKey,
+    lineIndex,
     styleId,
     line.text,
     line.time,
     lyricsOffset,
     budget.totalDurationSec,
+    budget.entranceSec,
     budget.revealDurationSec,
+    budget.tier,
     reducedMotion,
     paused,
     previewMode,
+    compactStage,
+    isMobileViewport,
     previewElapsedRef,
+    config.animationSpeed,
     intensityMult,
     depthScale,
     config.typewriterJitter,
@@ -575,16 +712,16 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           duration: budget.entranceSec,
           ease: [0.16, 1, 0.3, 1],
         }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 uppercase ${alignInfo.alignClass} ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 uppercase ${alignInfo.alignClass} ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
         <div
           ref={stageLayerRef}
-          className={`flex flex-wrap items-baseline gap-x-[0.26em] gap-y-[0.06em] ${alignInfo.justifyClass}`}
+          className={`flex flex-wrap items-baseline gap-x-[0.26em] gap-y-[0.12em] ${alignInfo.justifyClass}`}
           style={{
             ...commonTextStyle,
             transformOrigin: 'center center',
-            willChange: 'transform',
+            willChange: activeWillChange ? 'transform' : undefined,
           }}
         >
           {wordTokens.map((tok, i) => (
@@ -601,7 +738,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
                 delay: i * budget.wordStaggerSec,
                 ease: [0.16, 1, 0.3, 1],
               }}
-              className="inline-block break-words [overflow-wrap:anywhere]"
+              className="inline-block px-[0.05em] py-[0.04em] break-words [overflow-wrap:anywhere]"
               style={{
                 fontSize: tok.isKeyWord ? '1.16em' : '0.84em',
                 color:
@@ -636,17 +773,17 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           duration: budget.entranceSec,
           ease: [0.22, 1, 0.36, 1],
         }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
         <div
           ref={stageLayerRef}
-          className="flex flex-wrap items-baseline justify-center gap-x-[0.34em] gap-y-[0.16em]"
+          className="flex flex-wrap items-baseline justify-center gap-x-[0.34em] gap-y-[0.18em]"
           style={{
             ...commonTextStyle,
             perspective: `${Math.round(1150 - depthScale * 260)}px`,
             transformStyle: 'preserve-3d',
-            willChange: 'transform',
+            willChange: activeWillChange ? 'transform' : undefined,
           }}
         >
           {wordTokens.map((tok, i) => {
@@ -654,9 +791,6 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
             return (
               <motion.span
                 key={`${lineKey}-sp-${i}`}
-                ref={(el) => {
-                  wordElsRef.current[i] = el;
-                }}
                 initial={
                   reducedMotion || budget.tier === 'very-short'
                     ? false
@@ -675,10 +809,17 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
                     tok.isKeyWord && config.colorMode === 'adaptive'
                       ? 'rgb(var(--vybe-accent-text-rgb, var(--vybe-accent)))'
                       : undefined,
-                  willChange: 'transform',
                 }}
               >
-                {tok.word}
+                <span
+                  ref={(el) => {
+                    wordElsRef.current[i] = el;
+                  }}
+                  className="inline-block px-[0.04em] py-[0.04em]"
+                  style={{ willChange: activeWillChange ? 'transform' : undefined }}
+                >
+                  {tok.word}
+                </span>
               </motion.span>
             );
           })}
@@ -706,11 +847,11 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           duration: budget.entranceSec,
           ease: [0.16, 1, 0.3, 1],
         }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 uppercase ${alignInfo.alignClass} ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 uppercase ${alignInfo.alignClass} ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
         <span
-          className={`flex flex-wrap items-baseline gap-x-[0.26em] gap-y-[0.06em] ${alignInfo.justifyClass}`}
+          className={`flex flex-wrap items-baseline gap-x-[0.26em] gap-y-[0.12em] ${alignInfo.justifyClass}`}
           style={commonTextStyle}
         >
           {wordTokens.map((tok, i) => (
@@ -727,7 +868,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
                 delay: i * budget.wordStaggerSec,
                 ease: [0.16, 1, 0.3, 1],
               }}
-              className="inline-block break-words [overflow-wrap:anywhere]"
+              className="inline-block px-[0.05em] py-[0.04em] break-words [overflow-wrap:anywhere]"
               style={{
                 fontSize: tok.isKeyWord ? '1.14em' : '0.86em',
                 color:
@@ -745,59 +886,119 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
   }
 
   // =========================================================================
-  // 4. FLOATING EMOTION (REWORKED) — Restrained spatial drift, zero freezes
+  // 4. DIMENSION ECHO — 4-plane 3D perspective tunnel + adaptive lighting
   // =========================================================================
-  if (styleId === 'floating-emotion') {
-    const useMixedSerif = config.fontFamily === 'default';
+  if (styleId === 'dimension-echo') {
+    const echoPerspective = Math.round(980 - depthScale * 340);
+    const strokePx = previewMode || compactStage ? 0.85 : 1.15;
+    const echoLayers = [
+      {
+        idx: 3,
+        color: 'transparent',
+        stroke: `${strokePx}px rgba(var(--vybe-accent-text-rgb, var(--vybe-accent)), 0.28)`,
+      },
+      {
+        idx: 2,
+        color: 'rgba(var(--vybe-primary), 0.14)',
+        stroke: `${strokePx}px rgba(255, 255, 255, 0.32)`,
+      },
+      {
+        idx: 1,
+        color: 'rgba(var(--vybe-accent-text-rgb, var(--vybe-accent)), 0.24)',
+        stroke: `${strokePx}px rgba(var(--vybe-accent-text-rgb, var(--vybe-accent)), 0.50)`,
+      },
+      {
+        idx: 0,
+        color: 'rgba(var(--vybe-accent-text-rgb, var(--vybe-accent)), 0.40)',
+        stroke: `${strokePx}px rgba(var(--vybe-accent-text-rgb, var(--vybe-accent)), 0.68)`,
+      },
+    ];
+
     return (
       <motion.button
         type="button"
         onClick={onActivate}
-        initial={reducedMotion ? false : { opacity: 0.25, scale: 0.96 }}
+        initial={reducedMotion ? false : { opacity: 0.72, scale: 0.97 }}
         animate={{ opacity: 1, scale: 1 }}
-        exit={quickExit}
-        transition={{
-          duration: budget.entranceSec,
-          ease: [0.22, 1, 0.36, 1],
+        exit={{
+          opacity: 0,
+          position: 'absolute' as const,
+          top: 0,
+          left: 0,
+          right: 0,
+          pointerEvents: 'none' as const,
+          transition: { duration: Math.min(0.08, budget.exitSec || 0.06) },
         }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        transition={{
+          duration: Math.min(0.16, budget.entranceSec || 0.12),
+          ease: [0.16, 1, 0.3, 1],
+        }}
+        className={`relative w-full max-w-full px-3 sm:px-5 pt-4 pb-2 sm:pt-6 sm:pb-3 cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
-        <span
-          className="flex flex-wrap items-baseline justify-center gap-x-[0.34em] gap-y-[0.16em]"
+        <div
+          ref={stageLayerRef}
+          className="relative inline-block max-w-full"
           style={{
-            ...commonTextStyle,
-            perspective: `${Math.round(1200 - depthScale * 240)}px`,
+            perspective: `${echoPerspective}px`,
+            transformStyle: 'preserve-3d',
+            transformOrigin: 'center center',
+            willChange: activeWillChange ? 'transform' : undefined,
           }}
         >
-          {wordTokens.map((tok, i) => (
+          {/* Subtle atmospheric radial stage lighting behind the tunnel */}
+          <div
+            ref={haloRef}
+            aria-hidden="true"
+            className="pointer-events-none select-none absolute -inset-x-6 -inset-y-3 rounded-full"
+            style={{
+              background:
+                'radial-gradient(ellipse at center, rgba(var(--vybe-glow), 0.26) 0%, rgba(var(--vybe-primary), 0.11) 46%, transparent 74%)',
+              opacity: 0.42,
+              willChange: activeWillChange ? 'transform, opacity' : undefined,
+            }}
+          />
+
+          {/* 4 receding 3D perspective silhouette planes */}
+          {echoLayers.map((layer) => (
             <span
-              key={`${lineKey}-fe-${i}`}
+              key={`${lineKey}-de-${layer.idx}`}
+              aria-hidden="true"
               ref={(el) => {
-                wordElsRef.current[i] = el;
+                echoRefsRef.current[layer.idx] = el;
               }}
-              className="inline-block break-words [overflow-wrap:anywhere]"
+              className="pointer-events-none select-none absolute inset-0 px-4 py-2 block max-w-full break-words [overflow-wrap:anywhere]"
               style={{
-                fontFamily:
-                  useMixedSerif && tok.isKeyWord
-                    ? "'Cormorant Garamond', Georgia, serif"
-                    : fontCss,
-                fontStyle: tok.isKeyWord ? 'italic' : 'normal',
-                fontWeight: tok.isKeyWord ? 700 : Math.min(weight, 400),
-                fontSize: tok.isKeyWord ? '1.16em' : '0.92em',
-                willChange: 'transform',
+                ...commonTextStyle,
+                color: layer.color,
+                WebkitTextStroke: layer.stroke,
+                textShadow: 'none',
+                opacity: 0,
+                transformOrigin: 'center center',
+                willChange: activeWillChange ? 'transform, opacity' : undefined,
               }}
             >
-              {tok.word}
+              {line.text}
             </span>
           ))}
-        </span>
+
+          {/* Sharp foreground active lyric */}
+          <span
+            className="relative z-10 block max-w-full px-4 py-2 break-words [overflow-wrap:anywhere]"
+            style={{
+              ...commonTextStyle,
+              transform: 'translate3d(0, 0, 26px)',
+            }}
+          >
+            {line.text}
+          </span>
+        </div>
       </motion.button>
     );
   }
 
   // =========================================================================
-  // 5. EDITORIAL MOTION — High-contrast serif + italic contrast + mask reveal
+  // 5. EDITORIAL MOTION — High-contrast serif + italic contrast (GPU-composited)
   // =========================================================================
   if (styleId === 'editorial-motion') {
     const isRight = alignInfo.textAlignCss === 'right';
@@ -810,23 +1011,23 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           reducedMotion || budget.tier === 'very-short'
             ? false
             : {
-                opacity: 0.2,
+                opacity: 0.15,
                 y: 12 * intensityMult,
-                clipPath: 'inset(0 0 100% 0)',
+                scale: 0.97,
               }
         }
         animate={{
           opacity: 1,
           y: 0,
-          clipPath: 'inset(0 0 0% 0)',
+          scale: 1,
         }}
         exit={quickExit}
         transition={{
           duration: budget.entranceSec,
           ease: [0.22, 1, 0.36, 1],
         }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 flex flex-col ${alignInfo.alignClass} ${containerClass}`}
-        style={{ willChange: 'transform, opacity, clip-path' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 flex flex-col ${alignInfo.alignClass} ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
         <div
           className={`flex items-stretch gap-3 sm:gap-4 max-w-full ${
@@ -844,7 +1045,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
             />
           )}
           <span
-            className={`flex flex-wrap items-baseline gap-x-[0.28em] gap-y-[0.08em] ${alignInfo.justifyClass}`}
+            className={`flex flex-wrap items-baseline gap-x-[0.28em] gap-y-[0.14em] ${alignInfo.justifyClass}`}
             style={commonTextStyle}
           >
             {wordsPlain.map((w, i) => {
@@ -852,7 +1053,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
               return (
                 <span
                   key={`${lineKey}-ed-${i}`}
-                  className="inline-block break-words [overflow-wrap:anywhere]"
+                  className="inline-block px-[0.08em] py-[0.05em] break-words [overflow-wrap:anywhere]"
                   style={{
                     fontStyle: isHero ? 'italic' : 'normal',
                     fontWeight: isHero ? 700 : 500,
@@ -891,17 +1092,17 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           duration: budget.entranceSec,
           ease: [0.22, 1, 0.36, 1],
         }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
         <div
           ref={stageLayerRef}
-          className="inline-block max-w-full"
+          className="inline-block max-w-full px-3 py-2"
           style={{
             backfaceVisibility: 'visible',
             WebkitBackfaceVisibility: 'visible',
             transformOrigin: 'center center',
-            willChange: 'transform',
+            willChange: activeWillChange ? 'transform' : undefined,
           }}
         >
           <span
@@ -943,11 +1144,11 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           duration: Math.min(0.18, budget.entranceSec),
           ease: [0.12, 0.95, 0.2, 1],
         }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 uppercase flex flex-col ${alignInfo.alignClass} ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 uppercase flex flex-col ${alignInfo.alignClass} ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
         <span
-          className={`flex flex-wrap items-baseline gap-x-[0.24em] gap-y-[0.06em] ${alignInfo.justifyClass}`}
+          className={`flex flex-wrap items-baseline gap-x-[0.24em] gap-y-[0.14em] ${alignInfo.justifyClass}`}
           style={commonTextStyle}
         >
           {wordsPlain.map((w, i) => {
@@ -955,9 +1156,9 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
             return (
               <span
                 key={`${lineKey}-br-${i}`}
-                className={`inline-block break-words [overflow-wrap:anywhere] ${
+                className={`inline-block px-[0.05em] py-[0.06em] break-words [overflow-wrap:anywhere] ${
                   isBlock
-                    ? 'border-b-[3px] border-current pb-[0.02em]'
+                    ? 'border-b-[3px] border-current pb-[0.04em]'
                     : 'opacity-88'
                 }`}
                 style={{
@@ -975,46 +1176,95 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
   }
 
   // =========================================================================
-  // 8. DREAMY HANDWRITING (REWORKED) — Level baseline, natural reading reveal
+  // 8. KINETIC SPLIT — Dual-phase split entrance settling to 1 sharp layer
   // =========================================================================
-  if (styleId === 'dreamy-handwriting') {
+  if (styleId === 'kinetic-split') {
+    const isShort = budget.tier === 'very-short';
+    const instantSettle = reducedMotion || isShort;
+
     return (
       <motion.button
         type="button"
         onClick={onActivate}
-        initial={reducedMotion ? false : { opacity: 0.35, y: 6 }}
-        animate={{ opacity: 1, y: 0 }}
-        exit={quickExit}
-        transition={{
-          duration: budget.entranceSec,
-          ease: [0.22, 1, 0.36, 1],
+        initial={reducedMotion ? false : { opacity: 0.55 }}
+        animate={{ opacity: 1 }}
+        exit={{
+          opacity: 0,
+          position: 'absolute' as const,
+          top: 0,
+          left: 0,
+          right: 0,
+          pointerEvents: 'none' as const,
+          transition: { duration: Math.min(0.08, budget.exitSec || 0.06) },
         }}
-        className={`relative w-full max-w-full px-1.5 cursor-pointer focus-visible:outline-none bg-transparent border-0 flex flex-col ${alignInfo.alignClass} ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        transition={{ duration: Math.min(0.12, budget.entranceSec || 0.1) }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 uppercase flex flex-col ${alignInfo.alignClass} ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'opacity' : undefined }}
       >
-        <span
-          className={`flex flex-wrap items-baseline gap-x-[0.24em] gap-y-[0.08em] ${alignInfo.justifyClass}`}
+        <div
+          ref={stageLayerRef}
+          className="relative inline-block max-w-full"
           style={{
-            ...commonTextStyle,
-            lineHeight: Math.max(1.22, config.lineSpacing),
+            transformOrigin: 'center center',
+            willChange: activeWillChange ? 'transform' : undefined,
           }}
         >
-          {wordsPlain.map((w, i) => (
-            <span
-              key={`${lineKey}-dh-${i}`}
-              ref={(el) => {
-                wordElsRef.current[i] = el;
-              }}
-              className="inline-block break-words [overflow-wrap:anywhere]"
-              style={{
-                opacity: reducedMotion ? 1 : 0.28,
-                willChange: 'transform, opacity',
-              }}
+          {/* Single crisp settled text layer (always owns layout; visible the instant entrance completes) */}
+          <span
+            ref={splitSettleRef}
+            className="relative block max-w-full px-4 py-2 break-words [overflow-wrap:anywhere]"
+            style={{
+              ...commonTextStyle,
+              textAlign: alignInfo.textAlignCss,
+              opacity: instantSettle ? 1 : 0,
+            }}
+          >
+            {line.text}
+          </span>
+
+          {/* Transitional 2-half geometric split overlay (hidden via display:none immediately upon assembly) */}
+          {!instantSettle && (
+            <div
+              ref={splitFragmentsRef}
+              aria-hidden="true"
+              className="pointer-events-none select-none absolute inset-0"
+              style={{ display: 'block', opacity: 0 }}
             >
-              {w}
-            </span>
-          ))}
-        </span>
+              <div
+                className="absolute inset-0"
+                style={{ clipPath: 'inset(-30% -999px 50% -999px)' }}
+              >
+                <span
+                  ref={splitUpperRef}
+                  className="block max-w-full px-4 py-2 break-words [overflow-wrap:anywhere]"
+                  style={{
+                    ...commonTextStyle,
+                    textAlign: alignInfo.textAlignCss,
+                    willChange: activeWillChange ? 'transform, opacity' : undefined,
+                  }}
+                >
+                  {line.text}
+                </span>
+              </div>
+              <div
+                className="absolute inset-0"
+                style={{ clipPath: 'inset(50% -999px -30% -999px)' }}
+              >
+                <span
+                  ref={splitLowerRef}
+                  className="block max-w-full px-4 py-2 break-words [overflow-wrap:anywhere]"
+                  style={{
+                    ...commonTextStyle,
+                    textAlign: alignInfo.textAlignCss,
+                    willChange: activeWillChange ? 'transform, opacity' : undefined,
+                  }}
+                >
+                  {line.text}
+                </span>
+              </div>
+            </div>
+          )}
+        </div>
       </motion.button>
     );
   }
@@ -1047,14 +1297,18 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           duration: budget.entranceSec,
           ease: [0.22, 1, 0.36, 1],
         }}
-        className={`relative w-full max-w-full overflow-hidden cursor-pointer focus-visible:outline-none bg-transparent border-0 flex flex-col ${alignInfo.alignClass} ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 flex flex-col ${alignInfo.alignClass} ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
-        <div ref={stageLayerRef} className="relative inline-block max-w-full">
+        <div
+          ref={stageLayerRef}
+          className="relative inline-block max-w-full px-3 py-1.5"
+          style={{ willChange: activeWillChange ? 'transform' : undefined }}
+        >
           {splitPx > 0.1 && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 block max-w-full break-words [overflow-wrap:anywhere]"
+              className="pointer-events-none absolute inset-0 px-3 py-1.5 block max-w-full break-words [overflow-wrap:anywhere]"
               style={{
                 ...commonTextStyle,
                 color: 'rgba(56, 189, 248, 0.42)',
@@ -1068,7 +1322,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
           {splitPx > 0.1 && (
             <span
               aria-hidden="true"
-              className="pointer-events-none absolute inset-0 block max-w-full break-words [overflow-wrap:anywhere]"
+              className="pointer-events-none absolute inset-0 px-3 py-1.5 block max-w-full break-words [overflow-wrap:anywhere]"
               style={{
                 ...commonTextStyle,
                 color: 'rgba(244, 63, 94, 0.38)',
@@ -1108,8 +1362,8 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
         animate={{ opacity: 1 }}
         exit={quickExit}
         transition={{ duration: Math.min(0.16, budget.entranceSec) }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none border-0 flex flex-col ${alignInfo.alignClass}`}
-        style={{ willChange: 'opacity' }}
+        className={`relative w-full max-w-full px-2 sm:px-4 py-1.5 cursor-pointer focus-visible:outline-none border-0 flex flex-col ${alignInfo.alignClass}`}
+        style={{ willChange: activeWillChange ? 'opacity' : undefined }}
       >
         <div
           ref={stageLayerRef}
@@ -1118,7 +1372,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
               ? 'bg-black/42 backdrop-blur-md rounded-xl'
               : ''
           }`}
-          style={{ willChange: 'transform' }}
+          style={{ willChange: activeWillChange ? 'transform' : undefined }}
         >
           <span
             aria-hidden="true"
@@ -1158,11 +1412,11 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
         animate={{ opacity: 1 }}
         exit={quickExit}
         transition={{ duration: budget.entranceSec }}
-        className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
-        style={{ willChange: 'transform, opacity' }}
+        className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 text-center ${containerClass}`}
+        style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
       >
         <span
-          className="flex flex-wrap items-center justify-center gap-x-[0.28em] gap-y-[0.12em]"
+          className="flex flex-wrap items-center justify-center gap-x-[0.28em] gap-y-[0.16em]"
           style={commonTextStyle}
         >
           {wordTokens.map((tok, i) => {
@@ -1196,7 +1450,7 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
                   delay: i * budget.wordStaggerSec,
                   ease: [0.16, 1, 0.3, 1],
                 }}
-                className="inline-block break-words [overflow-wrap:anywhere]"
+                className="inline-block px-[0.05em] py-[0.04em] break-words [overflow-wrap:anywhere]"
               >
                 {tok.word}
               </motion.span>
@@ -1235,8 +1489,8 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
         duration: budget.entranceSec,
         ease: [0.22, 1, 0.36, 1],
       }}
-      className={`relative w-full max-w-full cursor-pointer focus-visible:outline-none bg-transparent border-0 flex items-center justify-center ${containerClass}`}
-      style={{ willChange: 'transform, opacity' }}
+      className={`relative w-full max-w-full px-3 sm:px-5 py-2 cursor-pointer focus-visible:outline-none bg-transparent border-0 flex items-center justify-center ${containerClass}`}
+      style={{ willChange: activeWillChange ? 'transform, opacity' : undefined }}
     >
       <div className="relative inline-flex items-stretch gap-3 sm:gap-4 max-w-full">
         <div
@@ -1256,11 +1510,11 @@ const ActiveKineticLine = memo(function ActiveKineticLine({
         </div>
 
         <div
-          className="flex flex-col items-start gap-y-[0.14em] text-left uppercase"
+          className="flex flex-col items-start gap-y-[0.16em] pr-3 py-1.5 text-left uppercase"
           style={{
             ...commonTextStyle,
             fontSize: `${verticalFontPx}px`,
-            lineHeight: 1.05,
+            lineHeight: Math.max(1.18, safeLineHeight),
           }}
         >
           {verticalTiers.map((tierWords, tierIdx) => (
@@ -1319,7 +1573,8 @@ export const KineticLyricsStage = memo(function KineticLyricsStage({
     styleId === 'cinematic-kinetic' ||
       styleId === 'editorial-motion' ||
       styleId === 'brutalist-type' ||
-      styleId === 'cinematic-impact'
+      styleId === 'cinematic-impact' ||
+      styleId === 'kinetic-split'
   );
 
   const stagePerspective =
@@ -1336,8 +1591,10 @@ export const KineticLyricsStage = memo(function KineticLyricsStage({
       data-testid={`kinetic-lyrics-stage-${styleId}`}
       data-lyrics-style={styleId}
       data-single-line="true"
-      className={`relative w-full h-full flex flex-col items-center ${posClass} overflow-hidden select-none ${
-        previewMode ? 'px-3 py-2' : 'px-4 sm:px-8'
+      className={`relative w-full h-full flex flex-col items-center ${posClass} select-none ${
+        previewMode
+          ? 'overflow-hidden px-3 py-2.5'
+          : 'overflow-x-clip overflow-y-visible px-4 sm:px-8 py-2'
       }`}
       style={{
         perspective: stagePerspective ? `${stagePerspective}px` : undefined,
@@ -1392,7 +1649,6 @@ export function KineticStyleAnimatedPreview({
   const containerRef = useRef<HTMLDivElement | null>(null);
   const [isVisible, setIsVisible] = useState(true);
   const [step, setStep] = useState(0);
-  const previewElapsedRef = useRef<number>(0.65);
 
   const sampleLines: LyricLine[] = useMemo(
     () =>
@@ -1421,31 +1677,16 @@ export function KineticStyleAnimatedPreview({
 
   useEffect(() => {
     if (reducedMotion || !isVisible) {
-      previewElapsedRef.current = 1;
       return;
     }
     const lineMs = Math.round(
       2100 / Math.max(0.5, Math.min(1.8, config.animationSpeed))
     );
-    const startPerf = performance.now();
-    previewElapsedRef.current = 0;
-
-    let rafId: number | null = null;
-    const tick = (now: number) => {
-      const elapsed = now - startPerf;
-      previewElapsedRef.current = Math.min(1, elapsed / lineMs);
-      if (elapsed < lineMs) {
-        rafId = requestAnimationFrame(tick);
-      }
-    };
-    rafId = requestAnimationFrame(tick);
-
     const nextTimer = window.setTimeout(() => {
       setStep((s) => (s + 1) % sampleLines.length);
     }, lineMs);
 
     return () => {
-      if (rafId !== null) cancelAnimationFrame(rafId);
       window.clearTimeout(nextTimer);
     };
   }, [step, reducedMotion, isVisible, config.animationSpeed, sampleLines.length]);
@@ -1455,7 +1696,7 @@ export function KineticStyleAnimatedPreview({
       ref={containerRef}
       data-testid={`lyric-preview-${styleId}`}
       className={`relative w-full overflow-hidden rounded-xl border border-white/10 flex items-center justify-center select-none ${
-        compact ? 'h-28' : 'h-40 sm:h-44'
+        compact ? 'min-h-[128px] h-32' : 'h-44 sm:h-48'
       }`}
       style={{
         background:
@@ -1472,7 +1713,6 @@ export function KineticStyleAnimatedPreview({
         reducedMotion={reducedMotion}
         compactStage={compact}
         previewMode
-        previewElapsedRef={previewElapsedRef}
         paused={!isVisible}
         seek={(sec) => {
           const idx = Math.round(sec / 2.1);

@@ -186,7 +186,13 @@ export function VisualModesStage() {
 
     const lyricsScaleStyle =
       cinemaLyricsSize === 'xlarge'
-        ? { transform: 'scale(1.08)', transformOrigin: 'center center' }
+        ? {
+            transform: 'scale(1.08)',
+            transformOrigin: 'center center',
+            width: '92%',
+            maxWidth: '92%',
+            marginInline: 'auto',
+          }
         : cinemaLyricsSize === 'medium'
           ? { transform: 'scale(0.92)', transformOrigin: 'center center' }
           : undefined;
@@ -194,7 +200,7 @@ export function VisualModesStage() {
     return (
       <div
         data-testid="vybe-cinema-stage"
-        className={`relative w-full h-full flex flex-col items-center justify-center px-3 sm:px-8 overflow-hidden ${stagePadTransition} ${
+        className={`relative w-full h-full flex flex-col items-center justify-center px-4 sm:px-10 overflow-x-clip overflow-y-hidden ${stagePadTransition} ${
           isUiHidden
             ? fullImmersiveSafePad
             : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] sm:pt-[max(60px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)]'

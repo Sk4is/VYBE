@@ -23,6 +23,7 @@ import {
   useVybe,
 } from '../context/VybeContext';
 import {
+  getInterpolatedSnapshotTimeSec,
   isKineticLyricStyle,
   resolveLyricStyleConfig,
 } from '../services/kineticLyricsPresets';
@@ -292,54 +293,94 @@ function MobileCanvasKaraokeLine({
   glowStrength: number;
 }) {
   const { getPlaybackTimingSnapshot, subscribePlaybackTiming } = useVybe();
-  const [effTime, setEffTime] = useState<number>(
-    () => getPlaybackTimingSnapshot().currentTime - lyricsOffset
-  );
+  const wordRefs = useRef<(HTMLSpanElement | null)[]>([]);
+
+  const words = line.words || [];
 
   useEffect(() => {
-    let rafId: number | null = null;
-    const sync = () => {
-      if (rafId !== null) return;
-      rafId = window.requestAnimationFrame(() => {
-        rafId = null;
-        setEffTime(getPlaybackTimingSnapshot().currentTime - lyricsOffset);
-      });
+    if (words.length === 0) return;
+
+    const litShadow =
+      glowStrength > 0.05
+        ? `${BASELINE_SHADOW}, 0 0 18px rgba(var(--music-accent-rgb), ${Math.min(0.85, glowStrength + 0.25).toFixed(2)})`
+        : BASELINE_SHADOW;
+
+    const applyFrame = () => {
+      const snap = getPlaybackTimingSnapshot();
+      const effTime = getInterpolatedSnapshotTimeSec(snap) - lyricsOffset;
+      for (let i = 0; i < words.length; i++) {
+        const el = wordRefs.current[i];
+        if (!el) continue;
+        const w = words[i];
+        const nextWordTime =
+          w.endTime ?? (i + 1 < words.length ? words[i + 1].time : w.time + 0.55);
+        const isLit = effTime >= w.time;
+        const isCurrentWord = effTime >= w.time && effTime < nextWordTime;
+        el.style.opacity = isLit ? '1' : '0.48';
+        el.style.transform = isCurrentWord
+          ? 'translate3d(0, -1px, 0)'
+          : 'translate3d(0, 0, 0)';
+        el.style.textShadow = isCurrentWord ? litShadow : BASELINE_SHADOW;
+      }
     };
-    setEffTime(getPlaybackTimingSnapshot().currentTime - lyricsOffset);
-    const unsub = subscribePlaybackTiming(sync);
+
+    applyFrame();
+
+    let rafId: number | null = null;
+    const step = () => {
+      applyFrame();
+      if (getPlaybackTimingSnapshot().isPlaying) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        rafId = null;
+      }
+    };
+
+    const syncLoop = () => {
+      applyFrame();
+      const playing = getPlaybackTimingSnapshot().isPlaying;
+      if (playing && rafId === null) {
+        rafId = window.requestAnimationFrame(step);
+      } else if (!playing && rafId !== null) {
+        window.cancelAnimationFrame(rafId);
+        rafId = null;
+      }
+    };
+
+    syncLoop();
+    const unsub = subscribePlaybackTiming(syncLoop);
     return () => {
       unsub();
       if (rafId !== null) window.cancelAnimationFrame(rafId);
     };
-  }, [lyricsOffset, getPlaybackTimingSnapshot, subscribePlaybackTiming]);
+  }, [
+    words,
+    lyricsOffset,
+    glowStrength,
+    getPlaybackTimingSnapshot,
+    subscribePlaybackTiming,
+  ]);
 
-  const words = line.words || [];
   if (words.length === 0) return <>{line.text}</>;
 
   return (
     <>
-      {words.map((w, idx) => {
-        const nextWordTime =
-          w.endTime ?? (idx + 1 < words.length ? words[idx + 1].time : w.time + 0.55);
-        const isLit = effTime >= w.time;
-        const isCurrentWord = effTime >= w.time && effTime < nextWordTime;
-        return (
+      {words.map((w, idx) => (
+        <span key={idx}>
           <span
-            key={idx}
-            className="inline-block transition-[opacity,transform] duration-150 ease-out"
+            ref={(el) => {
+              wordRefs.current[idx] = el;
+            }}
+            className="inline-block py-[0.04em] transition-[opacity,transform] duration-150 ease-out"
             style={{
-              opacity: isLit ? 1 : 0.48,
-              transform: isCurrentWord ? 'translate3d(0, -1px, 0)' : 'translate3d(0, 0, 0)',
-              textShadow:
-                isCurrentWord && glowStrength > 0.05
-                  ? `${BASELINE_SHADOW}, 0 0 18px rgba(var(--music-accent-rgb), ${Math.min(0.85, glowStrength + 0.25).toFixed(2)})`
-                  : BASELINE_SHADOW,
+              opacity: 0.48,
+              textShadow: BASELINE_SHADOW,
             }}
           >
-            {w.text}{' '}
-          </span>
-        );
-      })}
+            {w.text}
+          </span>{' '}
+        </span>
+      ))}
     </>
   );
 }
@@ -401,7 +442,7 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
       : typeof window !== 'undefined'
         ? Math.min(440, window.innerWidth)
         : 390,
-    height: compactPreview ? 210 : 420,
+    height: compactPreview ? 236 : 420,
   }));
 
   // Cached natural line heights per (lineIndex) reset when layout width or fontSizeScale changes
@@ -506,7 +547,7 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
         const h = Math.ceil(el.offsetHeight);
         if (h > 0) {
           const prev = heightsMapRef.current.get(lineIndex);
-          if (prev === undefined || Math.abs(prev - h) > 2) {
+          if (prev === undefined || Math.abs(prev - h) > 3) {
             heightsMapRef.current.set(lineIndex, h);
             setHeightsVersion((v) => v + 1);
           }
@@ -544,7 +585,7 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
         <div
           ref={stageRef}
           data-testid="mobile-canvas-lyrics-overlay"
-          className={`relative w-full h-full flex items-center justify-center overflow-hidden ${
+          className={`relative w-full h-full flex items-center justify-center overflow-x-clip overflow-y-visible ${
             immersiveHidden ? 'pointer-events-none' : ''
           }`}
         >
@@ -616,10 +657,15 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
       negCursor = Math.abs(yPositions[-step]) + hUp / 2;
     }
 
-    const anchorOffsetPx =
+    const rawAnchorOffsetPx =
       compactPreview || immersiveHidden
         ? 0
         : getMobileAnchorOffsetPx(config.position, stageSize.height);
+    const safeAnchorRoom = Math.max(0, Math.round(stageSize.height * 0.44 - h0 / 2));
+    const anchorOffsetPx =
+      rawAnchorOffsetPx > 0
+        ? Math.min(rawAnchorOffsetPx, safeAnchorRoom)
+        : Math.max(rawAnchorOffsetPx, -safeAnchorRoom);
     const maxHalfSpan = Math.max(
       115,
       stageSize.height * 0.48 - Math.abs(anchorOffsetPx)
@@ -643,7 +689,7 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
         }
         data-animation-style={config.animationStyle}
         data-lyrics-position={immersiveHidden ? 'center' : config.position}
-        className={`relative w-full h-full flex items-center justify-center overflow-hidden select-none ${
+        className={`relative w-full h-full flex items-center justify-center overflow-x-clip overflow-y-hidden py-2 select-none ${
           immersiveHidden ? 'pointer-events-none' : ''
         } ${compactPreview ? 'px-3' : 'px-4 min-[390px]:px-6'}`}
       >
@@ -727,13 +773,7 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
                   animate={{
                     opacity: metrics.opacity * edgeFade,
                     x: metrics.translateX,
-                    y: canAmbientFloat
-                      ? [
-                          targetY,
-                          targetY - metrics.ambientFloatPx,
-                          targetY,
-                        ]
-                      : targetY,
+                    y: targetY,
                     scale: metrics.scale,
                   }}
                   exit={
@@ -746,71 +786,76 @@ export const MobileCanvasLyricsStage = memo(function MobileCanvasLyricsStage({
                           scale: metrics.scale * metrics.exitScaleFactor,
                         }
                   }
-                  transition={
-                    canAmbientFloat
-                      ? {
-                          opacity: { duration: durationSec, ease },
-                          x: { duration: durationSec, ease },
-                          scale: { duration: durationSec, ease },
-                          y: {
-                            duration: 2.8,
-                            repeat: Infinity,
-                            ease: 'easeInOut',
-                          },
-                        }
-                      : {
-                          duration: durationSec,
-                          ease,
-                        }
-                  }
+                  transition={{
+                    duration: durationSec,
+                    ease,
+                  }}
                   style={{
-                    willChange: 'transform, opacity',
+                    willChange: !reducedMotion ? 'transform, opacity' : undefined,
                     zIndex: 30 - absOff * 6,
                   }}
                   className="absolute inset-x-0 flex justify-center pointer-events-none"
                 >
-                  <button
-                    ref={getLineRef(lineIndex)}
-                    type="button"
-                    data-no-immersive={immersiveHidden ? undefined : 'true'}
-                    tabIndex={immersiveHidden ? -1 : 0}
-                    onClick={(e) => {
-                      if (immersiveHidden) return;
-                      e.stopPropagation();
-                      seek?.(Math.max(0, line.time + lyricsOffset));
-                    }}
-                    className={`bg-transparent border-0 py-1 px-2 text-center focus-visible:outline-none w-fit max-w-[96%] ${
-                      immersiveHidden
-                        ? 'pointer-events-none'
-                        : 'pointer-events-auto cursor-pointer'
-                    }`}
+                  <motion.div
+                    className="w-full flex justify-center"
+                    animate={
+                      canAmbientFloat
+                        ? { y: [0, -metrics.ambientFloatPx, 0] }
+                        : { y: 0 }
+                    }
+                    transition={
+                      canAmbientFloat
+                        ? {
+                            duration: 2.8,
+                            repeat: Infinity,
+                            ease: 'easeInOut',
+                          }
+                        : { duration: 0.2 }
+                    }
                   >
-                    <span
-                      className={`block tracking-tight text-balance break-words [overflow-wrap:anywhere] leading-[1.22] ${
-                        config.animationStyle === 'minimal'
-                          ? isCenter
-                            ? 'font-semibold text-white'
-                            : 'font-medium text-white/90'
-                          : isCenter
-                            ? 'font-display font-bold text-white'
-                            : 'font-display font-semibold text-white/90'
-                      }`}
-                      style={{
-                        fontSize: `${fontPx}px`,
-                        textShadow,
+                    <button
+                      ref={getLineRef(lineIndex)}
+                      type="button"
+                      data-no-immersive={immersiveHidden ? undefined : 'true'}
+                      tabIndex={immersiveHidden ? -1 : 0}
+                      onClick={(e) => {
+                        if (immersiveHidden) return;
+                        e.stopPropagation();
+                        seek?.(Math.max(0, line.time + lyricsOffset));
                       }}
+                      className={`bg-transparent border-0 py-1.5 px-3 text-center focus-visible:outline-none w-fit max-w-[88%] ${
+                        immersiveHidden
+                          ? 'pointer-events-none'
+                          : 'pointer-events-auto cursor-pointer'
+                      }`}
                     >
-                      {hasWords ? (
-                        <MobileCanvasKaraokeLine
-                          line={line}
-                          lyricsOffset={lyricsOffset}
-                          glowStrength={metrics.glowStrength}
-                        />
-                      ) : (
-                        line.text
-                      )}
-                    </span>
-                  </button>
+                      <span
+                        className={`block px-1 py-[0.04em] tracking-tight text-balance break-words [overflow-wrap:anywhere] leading-[1.3] ${
+                          config.animationStyle === 'minimal'
+                            ? isCenter
+                              ? 'font-semibold text-white'
+                              : 'font-medium text-white/90'
+                            : isCenter
+                              ? 'font-display font-bold text-white'
+                              : 'font-display font-semibold text-white/90'
+                        }`}
+                        style={{
+                          fontSize: `${fontPx}px`,
+                          textShadow,
+                        }}
+                      >
+                        {hasWords ? (
+                          <MobileCanvasKaraokeLine
+                            line={line}
+                            lyricsOffset={lyricsOffset}
+                            glowStrength={metrics.glowStrength}
+                          />
+                        ) : (
+                          line.text
+                        )}
+                      </span>
+                    </button>
+                  </motion.div>
                 </motion.div>
               );
             })}
@@ -956,7 +1001,7 @@ export function MobileCanvasLyricsPreview({
       </div>
 
       {/* Simulated Mobile Canvas Stage */}
-      <div className="relative h-[220px] w-full overflow-hidden">
+      <div className="relative h-[236px] w-full overflow-hidden">
         <div
           aria-hidden="true"
           className="pointer-events-none absolute inset-0"
