@@ -5251,6 +5251,83 @@ export function SettingsView() {
                     </span>
                   </div>
                 </div>
+
+                {/* Smart Quick Preview Preferences */}
+                <div className="p-4 space-y-3">
+                  <div>
+                    <p className="text-sm font-medium text-white">
+                      {t('quickPreview.settingsTitle')}
+                    </p>
+                    <p className="text-xs text-zinc-400">
+                      {t('quickPreview.settingsDesc')}
+                    </p>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5 pt-1">
+                    <span className="text-xs text-zinc-300">
+                      {t('quickPreview.settingsDurationLabel')}
+                    </span>
+                    <div className="flex items-center gap-1.5">
+                      {[15, 20, 25, 30].map((sec) => {
+                        const selected =
+                          (draft.quickPreviewDurationSec ?? 20) === sec;
+                        return (
+                          <button
+                            key={sec}
+                            type="button"
+                            onClick={() =>
+                              updateDraft({ quickPreviewDurationSec: sec })
+                            }
+                            className={`min-h-[34px] px-3 rounded-lg text-xs font-mono-tabular font-semibold border transition-colors ${
+                              selected
+                                ? 'bg-white text-zinc-950 border-white'
+                                : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/[0.12]'
+                            }`}
+                          >
+                            {sec}s
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+
+                  <div className="flex flex-col sm:flex-row sm:items-center justify-between gap-2.5">
+                    <span className="text-xs text-zinc-300">
+                      {t('quickPreview.settingsStartModeLabel')}
+                    </span>
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {(
+                        [
+                          [
+                            'highlight_or_midpoint',
+                            'quickPreview.settingsStartMidpoint',
+                          ],
+                          ['start', 'quickPreview.settingsStartBeginning'],
+                        ] as const
+                      ).map(([mode, labelKey]) => {
+                        const selected =
+                          (draft.quickPreviewStartMode ??
+                            'highlight_or_midpoint') === mode;
+                        return (
+                          <button
+                            key={mode}
+                            type="button"
+                            onClick={() =>
+                              updateDraft({ quickPreviewStartMode: mode })
+                            }
+                            className={`min-h-[34px] px-3 rounded-lg text-xs font-medium border transition-colors ${
+                              selected
+                                ? 'bg-white text-zinc-950 border-white font-semibold'
+                                : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/[0.12]'
+                            }`}
+                          >
+                            {t(labelKey)}
+                          </button>
+                        );
+                      })}
+                    </div>
+                  </div>
+                </div>
               </div>
             </section>
 

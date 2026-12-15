@@ -16,6 +16,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
+import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime, formatTotalDuration } from '../../services/musicProvider';
@@ -26,6 +27,7 @@ import {
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import { SpotifyAlbumDetailData, Track } from '../../types/music';
+import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import {
   computeExactAlbumAverage,
   computeMinimumRatedTracks,
@@ -35,6 +37,10 @@ import {
   resolveCanonicalTrackIdentity,
 } from '../../utils/rankingsLogic';
 import { ArtworkImage } from '../ArtworkImage';
+import {
+  QuickPreviewButton,
+  QuickPreviewPanel,
+} from '../QuickPreviewControls';
 import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
@@ -67,6 +73,7 @@ export function AlbumDetailsView() {
     deleteRankingReview,
     user,
   } = useVybe();
+  const { isRowExpanded } = useQuickPreview();
   const { t, language } = useTranslation();
 
   const targetAlbumId =
@@ -854,120 +861,138 @@ export function AlbumDetailsView() {
                       const isActive = currentTrack?.id === track.id;
                       const liked = isFavoriteTrack(track.id);
                       const playable = track.isPlayable !== false;
+                      const previewKey = buildQuickPreviewKey(
+                        track,
+                        `album-details:${album.id}:${flatIdx}`
+                      );
+                      const rowPreviewOpen = isRowExpanded(previewKey);
 
                       return (
-                        <div
-                          key={`${track.id}-${flatIdx}`}
-                          onClick={() => {
-                            if (!playable) return;
-                            if (isActive) {
-                              togglePlay();
-                            } else {
-                              playTrackList(album.tracks, flatIdx);
+                        <div key={`${track.id}-${flatIdx}`}>
+                          <div
+                            onClick={() => {
+                              if (!playable) return;
+                              if (isActive) {
+                                togglePlay();
+                              } else {
+                                playTrackList(album.tracks, flatIdx);
+                              }
+                            }}
+                            className={`group grid grid-cols-[24px_1fr_auto] sm:grid-cols-[32px_1fr_auto] items-center gap-2.5 sm:gap-4 px-2 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
+                              playable
+                                ? 'cursor-pointer'
+                                : 'opacity-50 cursor-not-allowed'
+                            } ${
+                              rowPreviewOpen
+                                ? 'bg-white/[0.1] border border-white/15'
+                                : isActive
+                                  ? 'border border-white/15'
+                                  : 'border border-transparent hover:bg-white/[0.06]'
+                            }`}
+                            style={
+                              isActive && !rowPreviewOpen
+                                ? {
+                                    backgroundColor: 'var(--music-accent-soft)',
+                                    borderColor: 'var(--music-border)',
+                                  }
+                                : undefined
                             }
-                          }}
-                          className={`group grid grid-cols-[24px_1fr_auto] sm:grid-cols-[32px_1fr_auto] items-center gap-2.5 sm:gap-4 px-2 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
-                            playable
-                              ? 'cursor-pointer'
-                              : 'opacity-50 cursor-not-allowed'
-                          } ${
-                            isActive
-                              ? 'border border-white/15'
-                              : 'border border-transparent hover:bg-white/[0.06]'
-                          }`}
-                          style={
-                            isActive
-                              ? {
-                                  backgroundColor: 'var(--music-accent-soft)',
-                                  borderColor: 'var(--music-border)',
-                                }
-                              : undefined
-                          }
-                        >
-                          <div className="flex items-center justify-center text-xs font-mono-tabular text-zinc-400">
-                            {isActive && isPlaying ? (
-                              <Pause className="w-3.5 h-3.5 text-white fill-white" />
-                            ) : isActive ? (
-                              <Play className="w-3.5 h-3.5 text-white fill-white" />
-                            ) : (
-                              <>
-                                <span className="group-hover:hidden">
-                                  {track.trackNumber || flatIdx + 1}
-                                </span>
-                                <Play className="w-3.5 h-3.5 text-white fill-white hidden group-hover:block" />
-                              </>
-                            )}
-                          </div>
-
-                          <div className="min-w-0">
-                            <div className="flex items-center gap-1.5">
-                              <p
-                                className={`text-sm font-medium truncate ${
-                                  isActive ? 'text-white' : 'text-zinc-100'
-                                }`}
-                              >
-                                {track.title}
-                              </p>
-                              {track.explicit && (
-                                <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
-                                  E
-                                </span>
-                              )}
-                              {!playable && (
-                                <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-zinc-400 shrink-0">
-                                  {t('common.unplayable')}
-                                </span>
+                          >
+                            <div className="flex items-center justify-center text-xs font-mono-tabular text-zinc-400">
+                              {isActive && isPlaying ? (
+                                <Pause className="w-3.5 h-3.5 text-white fill-white" />
+                              ) : isActive ? (
+                                <Play className="w-3.5 h-3.5 text-white fill-white" />
+                              ) : (
+                                <>
+                                  <span className="group-hover:hidden">
+                                    {track.trackNumber || flatIdx + 1}
+                                  </span>
+                                  <Play className="w-3.5 h-3.5 text-white fill-white hidden group-hover:block" />
+                                </>
                               )}
                             </div>
-                            <p className="text-xs text-zinc-400 truncate">
-                              {track.artists && track.artists.length > 0
-                                ? track.artists.map((a) => a.name).join(', ')
-                                : track.artistName}
-                            </p>
-                          </div>
 
-                          <div
-                            className="flex items-center gap-1 shrink-0"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <RatingBadge
-                              track={track}
-                              showWhenUnrated
-                              compact
-                              albumContext={albumRankingContext}
-                            />
+                            <div className="min-w-0">
+                              <div className="flex items-center gap-1.5">
+                                <p
+                                  className={`text-sm font-medium truncate ${
+                                    isActive ? 'text-white' : 'text-zinc-100'
+                                  }`}
+                                >
+                                  {track.title}
+                                </p>
+                                {track.explicit && (
+                                  <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                                    E
+                                  </span>
+                                )}
+                                {!playable && (
+                                  <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-zinc-400 shrink-0">
+                                    {t('common.unplayable')}
+                                  </span>
+                                )}
+                              </div>
+                              <p className="text-xs text-zinc-400 truncate">
+                                {track.artists && track.artists.length > 0
+                                  ? track.artists.map((a) => a.name).join(', ')
+                                  : track.artistName}
+                              </p>
+                            </div>
 
-                            <button
-                              type="button"
-                              onClick={() => toggleFavoriteTrack(track.id, track)}
-                              aria-label={
-                                liked
-                                  ? t('common.removeFavorite')
-                                  : t('common.favorite')
-                              }
-                              className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
-                                liked
-                                  ? 'text-rose-400'
-                                  : 'text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
-                              }`}
+                            <div
+                              className="flex items-center gap-1 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
                             >
-                              <Heart
-                                className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                              <QuickPreviewButton
+                                previewKey={previewKey}
+                                track={track}
                               />
-                            </button>
 
-                            <SongRowContextMenu
-                              track={track}
-                              onPlay={() => {
-                                if (!playable) return;
-                                playTrackList(album.tracks, flatIdx);
-                              }}
-                            />
+                              <RatingBadge
+                                track={track}
+                                showWhenUnrated
+                                compact
+                                albumContext={albumRankingContext}
+                              />
 
-                            <span className="text-xs font-mono-tabular text-zinc-400 w-10 sm:w-11 text-right hidden sm:inline-block">
-                              {formatTime(track.duration)}
-                            </span>
+                              <button
+                                type="button"
+                                onClick={() => toggleFavoriteTrack(track.id, track)}
+                                aria-label={
+                                  liked
+                                    ? t('common.removeFavorite')
+                                    : t('common.favorite')
+                                }
+                                className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
+                                  liked
+                                    ? 'text-rose-400'
+                                    : 'text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
+                                }`}
+                              >
+                                <Heart
+                                  className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                                />
+                              </button>
+
+                              <SongRowContextMenu
+                                track={track}
+                                onPlay={() => {
+                                  if (!playable) return;
+                                  playTrackList(album.tracks, flatIdx);
+                                }}
+                              />
+
+                              <span className="text-xs font-mono-tabular text-zinc-400 w-10 sm:w-11 text-right hidden sm:inline-block">
+                                {formatTime(track.duration)}
+                              </span>
+                            </div>
                           </div>
+
+                          <QuickPreviewPanel
+                            previewKey={previewKey}
+                            track={track}
+                          />
                         </div>
                       );
                     })}

@@ -15,6 +15,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
@@ -38,7 +39,12 @@ import {
   ShareColorOption,
 } from '../../utils/artworkPalette';
 import { formatCompactCount } from '../../utils/musicHubData';
+import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import { ArtworkImage } from '../ArtworkImage';
+import {
+  QuickPreviewButton,
+  QuickPreviewPanel,
+} from '../QuickPreviewControls';
 import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
@@ -62,6 +68,7 @@ export function ArtistProfileView() {
     settings,
     activePalette,
   } = useVybe();
+  const { isRowExpanded } = useQuickPreview();
   const { t, locale, formatNumber } = useTranslation();
 
   const targetArtistId =
@@ -473,88 +480,102 @@ export function ArtistProfileView() {
     const isActive = currentTrack?.id === track.id;
     const liked = isFavoriteTrack(track.id);
     const playable = track.isPlayable !== false;
+    const previewKey = buildQuickPreviewKey(
+      track,
+      `artist-profile:${selectedArtistId || 'artist'}:${idx}`
+    );
+    const rowPreviewOpen = isRowExpanded(previewKey);
 
     return (
-      <div
-        key={`${track.id}-${idx}`}
-        onClick={() => {
-          if (!playable) return;
-          if (isActive) togglePlay();
-          else playTrackList(trackList, idx);
-        }}
-        className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
-          playable ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
-        } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
-      >
-        <div className="flex items-center gap-3 min-w-0 flex-1">
-          <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-            {isActive && isPlaying ? (
-              <Pause className="w-3.5 h-3.5 text-white mx-auto" />
-            ) : (
-              idx + 1
-            )}
-          </span>
-          <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
-            <ArtworkImage
-              src={track.artwork}
-              alt={track.title}
-              className="w-full h-full object-cover"
-            />
-          </div>
-          <div className="min-w-0 flex-1">
-            <div className="flex items-center gap-1.5">
-              <p className="text-sm font-medium text-white truncate">
-                {track.title}
+      <div key={`${track.id}-${idx}`}>
+        <div
+          onClick={() => {
+            if (!playable) return;
+            if (isActive) togglePlay();
+            else playTrackList(trackList, idx);
+          }}
+          className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
+            playable ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
+          } ${
+            rowPreviewOpen
+              ? 'bg-white/[0.1] ring-1 ring-white/15'
+              : isActive
+                ? 'bg-white/15'
+                : 'hover:bg-white/[0.06]'
+          }`}
+        >
+          <div className="flex items-center gap-3 min-w-0 flex-1">
+            <span className="w-5 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
+              {isActive && isPlaying ? (
+                <Pause className="w-3.5 h-3.5 text-white mx-auto" />
+              ) : (
+                idx + 1
+              )}
+            </span>
+            <div className="w-10 h-10 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+              <ArtworkImage
+                src={track.artwork}
+                alt={track.title}
+                className="w-full h-full object-cover"
+              />
+            </div>
+            <div className="min-w-0 flex-1">
+              <div className="flex items-center gap-1.5">
+                <p className="text-sm font-medium text-white truncate">
+                  {track.title}
+                </p>
+                {track.explicit && (
+                  <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                    E
+                  </span>
+                )}
+              </div>
+              <p className="text-xs text-zinc-400 truncate">
+                {formatTrackSubtitle(track)}
               </p>
-              {track.explicit && (
-                <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
-                  E
+            </div>
+          </div>
+
+          <div
+            className="flex items-center gap-1 shrink-0"
+            onClick={(e) => e.stopPropagation()}
+          >
+            <QuickPreviewButton previewKey={previewKey} track={track} />
+            <RatingBadge track={track} compact />
+            <button
+              type="button"
+              onClick={() => toggleFavoriteTrack(track.id, track)}
+              aria-label={
+                liked ? t('common.removeFavorite') : t('common.favorite')
+              }
+              className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
+                liked
+                  ? 'text-rose-400'
+                  : 'text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
+              }`}
+            >
+              <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
+            </button>
+            <SongRowContextMenu
+              track={track}
+              onPlay={() => {
+                if (!playable) return;
+                playTrackList(trackList, idx);
+              }}
+            />
+            {typeof track.streamCount === 'number' &&
+              Number.isFinite(track.streamCount) &&
+              track.streamCount > 0 && (
+                <span className="text-xs font-mono-tabular text-zinc-400 hidden md:inline-block pr-2">
+                  {formatNumber(track.streamCount)}
                 </span>
               )}
-            </div>
-            <p className="text-xs text-zinc-400 truncate">
-              {formatTrackSubtitle(track)}
-            </p>
+            <span className="text-xs font-mono-tabular text-zinc-400 w-10 sm:w-11 text-right hidden sm:inline-block">
+              {formatTime(track.duration)}
+            </span>
           </div>
         </div>
-
-        <div
-          className="flex items-center gap-1 shrink-0"
-          onClick={(e) => e.stopPropagation()}
-        >
-          <RatingBadge track={track} compact />
-          <button
-            type="button"
-            onClick={() => toggleFavoriteTrack(track.id, track)}
-            aria-label={
-              liked ? t('common.removeFavorite') : t('common.favorite')
-            }
-            className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
-              liked
-                ? 'text-rose-400'
-                : 'text-zinc-400 opacity-75 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
-            }`}
-          >
-            <Heart className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`} />
-          </button>
-          <SongRowContextMenu
-            track={track}
-            onPlay={() => {
-              if (!playable) return;
-              playTrackList(trackList, idx);
-            }}
-          />
-          {typeof track.streamCount === 'number' &&
-            Number.isFinite(track.streamCount) &&
-            track.streamCount > 0 && (
-              <span className="text-xs font-mono-tabular text-zinc-400 hidden md:inline-block pr-2">
-                {formatNumber(track.streamCount)}
-              </span>
-            )}
-          <span className="text-xs font-mono-tabular text-zinc-400 w-10 sm:w-11 text-right hidden sm:inline-block">
-            {formatTime(track.duration)}
-          </span>
-        </div>
+        <QuickPreviewPanel previewKey={previewKey} track={track} />
       </div>
     );
   };

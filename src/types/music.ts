@@ -269,6 +269,7 @@ export interface Track {
   isPlayable?: boolean;
   explicit?: boolean;
   previewUrl?: string | null;
+  highlightStartSec?: number | null;
   externalUrl?: string | null;
   isOfficialHint?: boolean;
   title: string;
@@ -1089,6 +1090,8 @@ export interface VybeSettings {
   vyboMicMuted?: boolean;
   vyboSilenceTimeoutMs?: number;
   podcastPlaybackSpeed?: number;
+  quickPreviewDurationSec?: number;
+  quickPreviewStartMode?: 'highlight_or_midpoint' | 'start';
   [key: string]: unknown;
 }
 

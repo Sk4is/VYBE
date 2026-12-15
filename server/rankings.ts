@@ -122,6 +122,17 @@ function sanitizeTrackSnapshot(
     duration: fallback.durationSec,
     artwork: fallback.albumArtwork,
     isPlayable: obj.isPlayable !== false,
+    ...(fallback.sourceType === 'local' &&
+    typeof obj.audioUrl === 'string' &&
+    /^\/api\/local-tracks\/[A-Za-z0-9._-]+\/stream$/.test(obj.audioUrl.trim())
+      ? { audioUrl: obj.audioUrl.trim() }
+      : {}),
+    ...(fallback.sourceType === 'local' && typeof obj.localTrackId === 'string'
+      ? { localTrackId: obj.localTrackId.trim().slice(0, 120) }
+      : {}),
+    ...(fallback.sourceType === 'local' && typeof obj.sha256 === 'string'
+      ? { sha256: obj.sha256.trim().slice(0, 80) }
+      : {}),
     ...(typeof obj.previewUrl === 'string' && /^https?:\/\//i.test(obj.previewUrl)
       ? { previewUrl: obj.previewUrl.slice(0, 800) }
       : {}),

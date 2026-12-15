@@ -759,9 +759,13 @@ export class SpotifyWebPlaybackController {
     return this.lastPlayHttpStatus;
   }
 
-  async playUri(spotifyUri: string): Promise<boolean> {
+  async playUri(spotifyUri: string, positionMs?: number): Promise<boolean> {
     if (!this.deviceId || this.status !== 'ready') return false;
     this.lastPlayHttpStatus = null;
+    const safePosMs =
+      typeof positionMs === 'number' && Number.isFinite(positionMs) && positionMs > 0
+        ? Math.round(positionMs)
+        : 0;
     for (let attempt = 0; attempt < 2; attempt++) {
       const token = await fetchShortLivedToken();
       if (!token) return false;
@@ -774,7 +778,10 @@ export class SpotifyWebPlaybackController {
               Authorization: `Bearer ${token}`,
               'Content-Type': 'application/json',
             },
-            body: JSON.stringify({ uris: [spotifyUri] }),
+            body: JSON.stringify({
+              uris: [spotifyUri],
+              ...(safePosMs > 0 ? { position_ms: safePosMs } : {}),
+            }),
           }
         );
         this.lastPlayHttpStatus = res.status;

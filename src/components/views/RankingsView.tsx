@@ -29,10 +29,12 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
+import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
 import type { Track } from '../../types/music';
+import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import {
   buildCanonicalArtistKey,
   DEFAULT_ALBUMS_RANKING_PREFS,
@@ -51,6 +53,10 @@ import {
 } from '../../utils/rankingsLogic';
 import type { CountdownLimit } from '../../utils/rankingsExtendedLogic';
 import { ArtworkImage } from '../ArtworkImage';
+import {
+  QuickPreviewButton,
+  QuickPreviewPanel,
+} from '../QuickPreviewControls';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
 import { RankingsCompareSection } from '../rankings/RankingsCompareSection';
@@ -63,7 +69,10 @@ import { RankingsTierListSection } from '../rankings/RankingsTierListSection';
 type RankingsSubmode = 'rankings' | 'tierlist' | 'compare' | 'stats' | 'pending' | 'history';
 type SortOptionValue = `${AlbumSortField}:${SortDirection}`;
 
-function ratingRecordToTrack(rec: TrackRatingRecord): Track {
+function ratingRecordToTrack(
+  rec: TrackRatingRecord,
+  getTrackById?: (id: string) => Track | undefined
+): Track {
   const snap =
     rec.trackSnapshot && typeof rec.trackSnapshot === 'object'
       ? (rec.trackSnapshot as Partial<Track>)
@@ -72,9 +81,12 @@ function ratingRecordToTrack(rec: TrackRatingRecord): Track {
   const fallbackId = rec.spotifyTrackId
     ? `sp-trk-${rec.spotifyTrackId}`
     : rec.canonicalTrackKey;
+  const resolvedId =
+    typeof snap?.id === 'string' && snap.id ? snap.id : fallbackId;
+  const liveTrack = getTrackById ? getTrackById(resolvedId) : undefined;
 
   return {
-    id: typeof snap?.id === 'string' && snap.id ? snap.id : fallbackId,
+    id: resolvedId,
     title: snap?.title || rec.trackTitle,
     artistId: snap?.artistId ?? rec.artistId ?? '',
     artistName: snap?.artistName || rec.artistName,
@@ -91,8 +103,8 @@ function ratingRecordToTrack(rec: TrackRatingRecord): Track {
       (rec.spotifyAlbumId ? `sp-alb-${rec.spotifyAlbumId}` : rec.canonicalAlbumKey || ''),
     albumTitle: snap?.albumTitle || rec.albumTitle,
     artwork: snap?.artwork || rec.albumArtwork,
-    duration: snap?.duration || rec.durationSec || 0,
-    audioUrl: snap?.audioUrl || '',
+    duration: snap?.duration || rec.durationSec || liveTrack?.duration || 0,
+    audioUrl: snap?.audioUrl || liveTrack?.audioUrl || '',
     sourceType: rec.providerSource === 'local' ? 'local' : 'spotify',
     sourceLabel:
       snap?.sourceLabel || (rec.providerSource === 'local' ? 'Local MP3' : 'Spotify'),
@@ -104,8 +116,11 @@ function ratingRecordToTrack(rec: TrackRatingRecord): Track {
     releaseDate: snap?.releaseDate || rec.albumReleaseDate || undefined,
     discNumber: snap?.discNumber || rec.discNumber || 1,
     trackNumber: snap?.trackNumber || rec.trackNumber || 1,
-    externalUrl: snap?.externalUrl,
-    previewUrl: snap?.previewUrl,
+    externalUrl: snap?.externalUrl || liveTrack?.externalUrl,
+    previewUrl: snap?.previewUrl || liveTrack?.previewUrl,
+    highlightStartSec:
+      snap?.highlightStartSec ?? liveTrack?.highlightStartSec ?? null,
+    sha256: snap?.sha256 || liveTrack?.sha256 || undefined,
     isPlayable: snap?.isPlayable ?? true,
     genre: snap?.genre ?? '',
     lyrics: snap?.lyrics ?? null,
@@ -142,6 +157,7 @@ export function RankingsView() {
     openRankingsShare,
     ratingHistory,
     getRankingReview,
+    getTrackById,
     playTrack,
     playTrackList,
     currentTrack,
@@ -150,6 +166,7 @@ export function RankingsView() {
     navigateTo,
     settings,
   } = useVybe();
+  const { isRowExpanded } = useQuickPreview();
   const { t, language } = useTranslation();
 
   const activeTab = rankingPreferences.activeTab;
@@ -253,8 +270,9 @@ export function RankingsView() {
   );
 
   const displayedSongTracks = useMemo(
-    () => displayedSongs.map((rec) => ratingRecordToTrack(rec)),
-    [displayedSongs]
+    () =>
+      displayedSongs.map((rec) => ratingRecordToTrack(rec, getTrackById)),
+    [displayedSongs, getTrackById]
   );
 
   const belowThresholdAlbums = useMemo(
@@ -1036,34 +1054,55 @@ export function RankingsView() {
                           </div>
 
                           {isExpanded && (
-                            <div className="pt-2 border-t border-white/[0.08] space-y-1 max-h-56 overflow-y-auto vybe-scroll">
+                            <div className="pt-2 border-t border-white/[0.08] space-y-1 max-h-72 overflow-y-auto vybe-scroll">
                               {alb.ratings.map((rec) => {
-                                const tr = ratingRecordToTrack(rec);
+                                const tr = ratingRecordToTrack(rec, getTrackById);
                                 const rCat = getRatingCategoryForTenths(
                                   rec.ratingTenths
                                 );
+                                const previewKey = buildQuickPreviewKey(
+                                  tr,
+                                  `rankings-alb-grid:${alb.canonicalAlbumKey}`
+                                );
+                                const rowPreviewOpen = isRowExpanded(previewKey);
                                 return (
-                                  <div
-                                    key={rec.canonicalTrackKey}
-                                    className="flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg hover:bg-white/[0.05]"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => playTrack(tr.id, undefined, tr)}
-                                      className="min-w-0 flex-1 text-left text-xs text-zinc-200 hover:text-white truncate"
+                                  <div key={rec.canonicalTrackKey}>
+                                    <div
+                                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg transition-colors ${
+                                        rowPreviewOpen
+                                          ? 'bg-white/[0.1] ring-1 ring-white/15'
+                                          : 'hover:bg-white/[0.05]'
+                                      }`}
                                     >
-                                      <span className="font-mono-tabular text-zinc-500 mr-1.5">
-                                        {rec.trackNumber || '·'}.
-                                      </span>
-                                      {rec.trackTitle}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openRatingModal(tr)}
-                                      className={`px-2 py-0.5 rounded-md border text-[11px] font-mono-tabular font-semibold ${rCat.badgeBgClass} ${rCat.badgeBorderClass} ${rCat.badgeTextClass}`}
-                                    >
-                                      {formatSongScoreFromTenths(rec.ratingTenths)}
-                                    </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => playTrack(tr.id, undefined, tr)}
+                                        className="min-w-0 flex-1 text-left text-xs text-zinc-200 hover:text-white truncate"
+                                      >
+                                        <span className="font-mono-tabular text-zinc-500 mr-1.5">
+                                          {rec.trackNumber || '·'}.
+                                        </span>
+                                        {rec.trackTitle}
+                                      </button>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <QuickPreviewButton
+                                          previewKey={previewKey}
+                                          track={tr}
+                                          size="xs"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => openRatingModal(tr)}
+                                          className={`px-2 py-0.5 rounded-md border text-[11px] font-mono-tabular font-semibold ${rCat.badgeBgClass} ${rCat.badgeBorderClass} ${rCat.badgeTextClass}`}
+                                        >
+                                          {formatSongScoreFromTenths(rec.ratingTenths)}
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <QuickPreviewPanel
+                                      previewKey={previewKey}
+                                      track={tr}
+                                    />
                                   </div>
                                 );
                               })}
@@ -1222,34 +1261,55 @@ export function RankingsView() {
                           </div>
 
                           {isExpanded && (
-                            <div className="pl-10 space-y-1">
+                            <div className="pl-4 sm:pl-10 space-y-1">
                               {alb.ratings.map((rec) => {
-                                const tr = ratingRecordToTrack(rec);
+                                const tr = ratingRecordToTrack(rec, getTrackById);
                                 const rCat = getRatingCategoryForTenths(
                                   rec.ratingTenths
                                 );
+                                const previewKey = buildQuickPreviewKey(
+                                  tr,
+                                  `rankings-alb-list:${alb.canonicalAlbumKey}`
+                                );
+                                const rowPreviewOpen = isRowExpanded(previewKey);
                                 return (
-                                  <div
-                                    key={rec.canonicalTrackKey}
-                                    className="flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg hover:bg-white/[0.05]"
-                                  >
-                                    <button
-                                      type="button"
-                                      onClick={() => playTrack(tr.id, undefined, tr)}
-                                      className="min-w-0 flex-1 text-left text-xs text-zinc-200 hover:text-white truncate"
+                                  <div key={rec.canonicalTrackKey}>
+                                    <div
+                                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg transition-colors ${
+                                        rowPreviewOpen
+                                          ? 'bg-white/[0.1] ring-1 ring-white/15'
+                                          : 'hover:bg-white/[0.05]'
+                                      }`}
                                     >
-                                      <span className="font-mono-tabular text-zinc-500 mr-1.5">
-                                        {rec.trackNumber || '·'}.
-                                      </span>
-                                      {rec.trackTitle}
-                                    </button>
-                                    <button
-                                      type="button"
-                                      onClick={() => openRatingModal(tr)}
-                                      className={`px-2 py-0.5 rounded-md border text-[11px] font-mono-tabular font-semibold ${rCat.badgeBgClass} ${rCat.badgeBorderClass} ${rCat.badgeTextClass}`}
-                                    >
-                                      {formatSongScoreFromTenths(rec.ratingTenths)}
-                                    </button>
+                                      <button
+                                        type="button"
+                                        onClick={() => playTrack(tr.id, undefined, tr)}
+                                        className="min-w-0 flex-1 text-left text-xs text-zinc-200 hover:text-white truncate"
+                                      >
+                                        <span className="font-mono-tabular text-zinc-500 mr-1.5">
+                                          {rec.trackNumber || '·'}.
+                                        </span>
+                                        {rec.trackTitle}
+                                      </button>
+                                      <div className="flex items-center gap-1.5 shrink-0">
+                                        <QuickPreviewButton
+                                          previewKey={previewKey}
+                                          track={tr}
+                                          size="xs"
+                                        />
+                                        <button
+                                          type="button"
+                                          onClick={() => openRatingModal(tr)}
+                                          className={`px-2 py-0.5 rounded-md border text-[11px] font-mono-tabular font-semibold ${rCat.badgeBgClass} ${rCat.badgeBorderClass} ${rCat.badgeTextClass}`}
+                                        >
+                                          {formatSongScoreFromTenths(rec.ratingTenths)}
+                                        </button>
+                                      </div>
+                                    </div>
+                                    <QuickPreviewPanel
+                                      previewKey={previewKey}
+                                      track={tr}
+                                    />
                                   </div>
                                 );
                               })}
@@ -1433,174 +1493,198 @@ export function RankingsView() {
                         rec.updatedAt,
                         language
                       );
+                      const previewKey = buildQuickPreviewKey(
+                        track,
+                        'rankings-songs'
+                      );
+                      const rowPreviewOpen = isRowExpanded(previewKey);
 
                       return (
-                        <div
-                          key={rec.canonicalTrackKey}
-                          data-testid={`ranking-song-row-${rec.canonicalTrackKey}`}
-                          onClick={() =>
-                            isActive
-                              ? togglePlay()
-                              : playTrackList(displayedSongTracks, idx)
-                          }
-                          className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 cursor-pointer transition-colors ${
-                            isActive ? 'bg-white/14' : 'hover:bg-white/[0.06]'
-                          }`}
-                        >
-                          <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
-                            <span className="w-6 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
-                              {isActive && isPlaying ? (
-                                <Pause className="w-3.5 h-3.5 text-white mx-auto" />
-                              ) : (
-                                idx + 1
-                              )}
-                            </span>
-
-                            <div className="relative w-11 h-11 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
-                              <ArtworkImage
-                                src={rec.albumArtwork}
-                                alt={rec.trackTitle}
-                                className="w-full h-full object-cover"
-                              />
-                              <div
-                                className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
-                                  isActive
-                                    ? 'opacity-100'
-                                    : 'opacity-0 group-hover:opacity-100'
-                                }`}
-                              >
+                        <div key={rec.canonicalTrackKey}>
+                          <div
+                            data-testid={`ranking-song-row-${rec.canonicalTrackKey}`}
+                            onClick={() =>
+                              isActive
+                                ? togglePlay()
+                                : playTrackList(displayedSongTracks, idx)
+                            }
+                            className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 cursor-pointer transition-colors ${
+                              rowPreviewOpen
+                                ? 'bg-white/[0.11]'
+                                : isActive
+                                  ? 'bg-white/14'
+                                  : 'hover:bg-white/[0.06]'
+                            }`}
+                          >
+                            <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
+                              <span className="w-6 text-center text-xs font-mono-tabular text-zinc-400 shrink-0">
                                 {isActive && isPlaying ? (
-                                  <Pause className="w-4 h-4 text-white fill-white" />
+                                  <Pause className="w-3.5 h-3.5 text-white mx-auto" />
                                 ) : (
-                                  <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                  idx + 1
                                 )}
+                              </span>
+
+                              <div className="relative w-11 h-11 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                                <ArtworkImage
+                                  src={rec.albumArtwork}
+                                  alt={rec.trackTitle}
+                                  className="w-full h-full object-cover"
+                                />
+                                <div
+                                  className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                    isActive
+                                      ? 'opacity-100'
+                                      : 'opacity-0 group-hover:opacity-100'
+                                  }`}
+                                >
+                                  {isActive && isPlaying ? (
+                                    <Pause className="w-4 h-4 text-white fill-white" />
+                                  ) : (
+                                    <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                  )}
+                                </div>
+                              </div>
+
+                              <div className="min-w-0 flex-1">
+                                <div className="flex items-center gap-1.5">
+                                  <p className="text-sm font-medium text-white truncate">
+                                    {rec.trackTitle}
+                                  </p>
+                                  {getRankingReview('song', rec.canonicalTrackKey) && (
+                                    <span
+                                      title={
+                                        getRankingReview('song', rec.canonicalTrackKey)
+                                          ?.shortReview
+                                      }
+                                      className="text-sky-300 shrink-0"
+                                    >
+                                      <MessageSquareText className="w-3.5 h-3.5" />
+                                    </span>
+                                  )}
+                                </div>
+                                <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-400 truncate">
+                                  <button
+                                    type="button"
+                                    onClick={(e) => {
+                                      e.stopPropagation();
+                                      setArtistModalTarget({
+                                        artistId: rec.artistId || undefined,
+                                        artistName: rec.artistName,
+                                        artworkHint: rec.albumArtwork,
+                                      });
+                                    }}
+                                    className="hover:text-white hover:underline underline-offset-2 truncate max-w-[160px] text-left"
+                                  >
+                                    {rec.artistName}
+                                  </button>
+                                  {rec.albumTitle && (
+                                    <>
+                                      <span aria-hidden="true">·</span>
+                                      {rec.spotifyAlbumId ? (
+                                        <button
+                                          type="button"
+                                          onClick={(e) => {
+                                            e.stopPropagation();
+                                            navigateTo('album', {
+                                              albumId: `sp-alb-${rec.spotifyAlbumId}`,
+                                            });
+                                          }}
+                                          className="hover:text-white hover:underline underline-offset-2 truncate max-w-[180px] text-left"
+                                        >
+                                          {rec.albumTitle}
+                                        </button>
+                                      ) : (
+                                        <span className="truncate max-w-[180px]">
+                                          {rec.albumTitle}
+                                        </span>
+                                      )}
+                                    </>
+                                  )}
+                                  {ratedDateLabel && (
+                                    <span className="hidden md:inline text-[11px] text-zinc-500 ml-1">
+                                      · {t('rankings.ratedOnDate', { date: ratedDateLabel })}
+                                    </span>
+                                  )}
+                                </div>
                               </div>
                             </div>
 
-                            <div className="min-w-0 flex-1">
-                              <div className="flex items-center gap-1.5">
-                                <p className="text-sm font-medium text-white truncate">
-                                  {rec.trackTitle}
-                                </p>
-                                {getRankingReview('song', rec.canonicalTrackKey) && (
-                                  <span
-                                    title={
-                                      getRankingReview('song', rec.canonicalTrackKey)
-                                        ?.shortReview
-                                    }
-                                    className="text-sky-300 shrink-0"
-                                  >
-                                    <MessageSquareText className="w-3.5 h-3.5" />
-                                  </span>
-                                )}
-                              </div>
-                              <div className="flex flex-wrap items-center gap-1 text-xs text-zinc-400 truncate">
+                            <div
+                              className="flex items-center gap-1.5 shrink-0"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              <QuickPreviewButton
+                                previewKey={previewKey}
+                                track={track}
+                              />
+
+                              <button
+                                type="button"
+                                onClick={() => openRatingModal(track)}
+                                title={`${scoreText} / 10 · ${catLabel}`}
+                                className={`min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-xl border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors hover:brightness-110 ${cat.badgeBgClass} ${cat.badgeBorderClass} ${cat.badgeTextClass}`}
+                              >
+                                <span
+                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${cat.dotClass}`}
+                                  aria-hidden="true"
+                                />
+                                <span className="font-mono-tabular">{scoreText}</span>
+                                <span className="hidden sm:inline text-[11px] opacity-90">
+                                  {catLabel}
+                                </span>
+                              </button>
+
+                              {confirming ? (
                                 <button
                                   type="button"
-                                  onClick={(e) => {
-                                    e.stopPropagation();
-                                    setArtistModalTarget({
-                                      artistId: rec.artistId || undefined,
-                                      artistName: rec.artistName,
-                                      artworkHint: rec.albumArtwork,
-                                    });
-                                  }}
-                                  className="hover:text-white hover:underline underline-offset-2 truncate max-w-[160px] text-left"
+                                  disabled={deleting}
+                                  onClick={() =>
+                                    void handleConfirmDeleteSong(
+                                      rec.canonicalTrackKey
+                                    )
+                                  }
+                                  className="min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-[11px] font-semibold text-white whitespace-nowrap"
                                 >
-                                  {rec.artistName}
+                                  {t('common.confirm')}
                                 </button>
-                                {rec.albumTitle && (
-                                  <>
-                                    <span aria-hidden="true">·</span>
-                                    {rec.spotifyAlbumId ? (
-                                      <button
-                                        type="button"
-                                        onClick={(e) => {
-                                          e.stopPropagation();
-                                          navigateTo('album', {
-                                            albumId: `sp-alb-${rec.spotifyAlbumId}`,
-                                          });
-                                        }}
-                                        className="hover:text-white hover:underline underline-offset-2 truncate max-w-[180px] text-left"
-                                      >
-                                        {rec.albumTitle}
-                                      </button>
-                                    ) : (
-                                      <span className="truncate max-w-[180px]">
-                                        {rec.albumTitle}
-                                      </span>
-                                    )}
-                                  </>
-                                )}
-                                {ratedDateLabel && (
-                                  <span className="hidden md:inline text-[11px] text-zinc-500 ml-1">
-                                    · {t('rankings.ratedOnDate', { date: ratedDateLabel })}
-                                  </span>
-                                )}
-                              </div>
+                              ) : (
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    setConfirmDeleteKey(rec.canonicalTrackKey)
+                                  }
+                                  aria-label={t('rankings.deleteRating')}
+                                  title={t('rankings.deleteRating')}
+                                  className="min-w-[38px] min-h-[38px] sm:min-w-[32px] sm:min-h-[32px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-rose-300 hover:bg-rose-500/12 transition-colors"
+                                >
+                                  <Trash2 className="w-3.5 h-3.5" />
+                                </button>
+                              )}
+
+                              <SongRowContextMenu
+                                track={track}
+                                onPlay={() =>
+                                  playTrackList(displayedSongTracks, idx)
+                                }
+                              />
+
+                              <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden lg:inline-block">
+                                {rec.durationSec > 0
+                                  ? formatTime(rec.durationSec)
+                                  : '—'}
+                              </span>
                             </div>
                           </div>
 
-                          <div
-                            className="flex items-center gap-1.5 shrink-0"
-                            onClick={(e) => e.stopPropagation()}
-                          >
-                            <button
-                              type="button"
-                              onClick={() => openRatingModal(track)}
-                              title={`${scoreText} / 10 · ${catLabel}`}
-                              className={`min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-xl border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors hover:brightness-110 ${cat.badgeBgClass} ${cat.badgeBorderClass} ${cat.badgeTextClass}`}
-                            >
-                              <span
-                                className={`w-1.5 h-1.5 rounded-full shrink-0 ${cat.dotClass}`}
-                                aria-hidden="true"
+                          {rowPreviewOpen && (
+                            <div className="px-3 sm:px-4 pb-3">
+                              <QuickPreviewPanel
+                                previewKey={previewKey}
+                                track={track}
                               />
-                              <span className="font-mono-tabular">{scoreText}</span>
-                              <span className="hidden sm:inline text-[11px] opacity-90">
-                                {catLabel}
-                              </span>
-                            </button>
-
-                            {confirming ? (
-                              <button
-                                type="button"
-                                disabled={deleting}
-                                onClick={() =>
-                                  void handleConfirmDeleteSong(
-                                    rec.canonicalTrackKey
-                                  )
-                                }
-                                className="min-h-[38px] sm:min-h-[32px] px-2.5 rounded-lg bg-rose-500 hover:bg-rose-400 text-[11px] font-semibold text-white whitespace-nowrap"
-                              >
-                                {t('common.confirm')}
-                              </button>
-                            ) : (
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  setConfirmDeleteKey(rec.canonicalTrackKey)
-                                }
-                                aria-label={t('rankings.deleteRating')}
-                                title={t('rankings.deleteRating')}
-                                className="min-w-[38px] min-h-[38px] sm:min-w-[32px] sm:min-h-[32px] rounded-xl flex items-center justify-center text-zinc-400 hover:text-rose-300 hover:bg-rose-500/12 transition-colors"
-                              >
-                                <Trash2 className="w-3.5 h-3.5" />
-                              </button>
-                            )}
-
-                            <SongRowContextMenu
-                              track={track}
-                              onPlay={() =>
-                                playTrackList(displayedSongTracks, idx)
-                              }
-                            />
-
-                            <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden lg:inline-block">
-                              {rec.durationSec > 0
-                                ? formatTime(rec.durationSec)
-                                : '—'}
-                            </span>
-                          </div>
+                            </div>
+                          )}
                         </div>
                       );
                     })}

@@ -9,14 +9,20 @@ import {
 } from 'lucide-react';
 import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
+import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import type { Track, TrackRatingRecord } from '../../types/music';
+import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import {
   computeArtistRankings,
   type ArtistSubSortField,
 } from '../../utils/rankingsExtendedLogic';
 import { getRatingCategoryForTenths } from '../../utils/rankingsLogic';
+import {
+  QuickPreviewButton,
+  QuickPreviewPanel,
+} from '../QuickPreviewControls';
 
 interface ArtistRankingsModalProps {
   target: {
@@ -28,24 +34,29 @@ interface ArtistRankingsModalProps {
   onClose: () => void;
 }
 
-function recordToTrack(r: TrackRatingRecord): Track {
+function recordToTrack(
+  r: TrackRatingRecord,
+  getTrackById?: (id: string) => Track | undefined
+): Track {
   const snap =
     r.trackSnapshot && typeof r.trackSnapshot === 'object'
       ? (r.trackSnapshot as Partial<Track>)
       : null;
+  const resolvedId =
+    snap?.id ||
+    (r.spotifyTrackId ? `sp-trk-${r.spotifyTrackId}` : r.canonicalTrackKey);
+  const liveTrack = getTrackById ? getTrackById(resolvedId) : undefined;
   return {
-    id:
-      snap?.id ||
-      (r.spotifyTrackId ? `sp-trk-${r.spotifyTrackId}` : r.canonicalTrackKey),
+    id: resolvedId,
     title: snap?.title || r.trackTitle,
     artistId: snap?.artistId || r.artistId || '',
     artistName: snap?.artistName || r.artistName,
     artists: snap?.artists || [],
     albumId: snap?.albumId || r.canonicalAlbumKey || '',
     albumTitle: snap?.albumTitle || r.albumTitle || '',
-    duration: snap?.duration || r.durationSec || 0,
+    duration: snap?.duration || r.durationSec || liveTrack?.duration || 0,
     artwork: snap?.artwork || r.albumArtwork || '',
-    audioUrl: snap?.audioUrl || '',
+    audioUrl: snap?.audioUrl || liveTrack?.audioUrl || '',
     sourceLabel: snap?.sourceLabel || (r.providerSource === 'local' ? 'Local MP3' : 'Spotify'),
     genre: snap?.genre || '',
     lyrics: snap?.lyrics || null,
@@ -58,6 +69,11 @@ function recordToTrack(r: TrackRatingRecord): Track {
     releaseDate: snap?.releaseDate || r.albumReleaseDate || undefined,
     discNumber: snap?.discNumber || r.discNumber,
     trackNumber: snap?.trackNumber || r.trackNumber,
+    externalUrl: snap?.externalUrl || liveTrack?.externalUrl,
+    previewUrl: snap?.previewUrl || liveTrack?.previewUrl,
+    highlightStartSec:
+      snap?.highlightStartSec ?? liveTrack?.highlightStartSec ?? null,
+    sha256: snap?.sha256 || liveTrack?.sha256 || undefined,
   };
 }
 
@@ -68,10 +84,12 @@ export function ArtistRankingsModal({
   const {
     songRatingsList,
     computedAlbums,
+    getTrackById,
     openRatingModal,
     openShowcase,
     navigateTo,
   } = useVybe();
+  const { isRowExpanded } = useQuickPreview();
   const { t, language } = useTranslation();
 
   const [sortField, setSortField] = useState<ArtistSubSortField>('rating');
@@ -305,38 +323,57 @@ export function ArtistRankingsModal({
               <div className="space-y-1.5">
                 {summary.songs.map((s) => {
                   const cat = getRatingCategoryForTenths(s.ratingTenths);
+                  const track = recordToTrack(s, getTrackById);
+                  const previewKey = buildQuickPreviewKey(
+                    track,
+                    'artist-modal'
+                  );
+                  const rowPreviewOpen = isRowExpanded(previewKey);
                   return (
-                    <div
-                      key={s.canonicalTrackKey}
-                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl bg-white/[0.03] border border-white/8"
-                    >
-                      <div className="flex items-center gap-2.5 min-w-0">
-                        <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
-                          {s.albumArtwork && (
-                            <img
-                              src={s.albumArtwork}
-                              alt={s.albumTitle}
-                              className="w-full h-full object-cover"
-                            />
-                          )}
+                    <div key={s.canonicalTrackKey}>
+                      <div
+                        className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-colors ${
+                          rowPreviewOpen
+                            ? 'bg-white/[0.09] border-white/20'
+                            : 'bg-white/[0.03] border-white/8'
+                        }`}
+                      >
+                        <div className="flex items-center gap-2.5 min-w-0">
+                          <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                            {s.albumArtwork && (
+                              <img
+                                src={s.albumArtwork}
+                                alt={s.albumTitle}
+                                className="w-full h-full object-cover"
+                              />
+                            )}
+                          </div>
+                          <div className="min-w-0">
+                            <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                              {s.trackTitle}
+                            </p>
+                            <p className="text-[11px] text-zinc-400 truncate">
+                              {s.albumTitle}
+                            </p>
+                          </div>
                         </div>
-                        <div className="min-w-0">
-                          <p className="text-xs sm:text-sm font-semibold text-white truncate">
-                            {s.trackTitle}
-                          </p>
-                          <p className="text-[11px] text-zinc-400 truncate">
-                            {s.albumTitle}
-                          </p>
+
+                        <div className="flex items-center gap-1.5 shrink-0">
+                          <QuickPreviewButton
+                            previewKey={previewKey}
+                            track={track}
+                            size="xs"
+                          />
+                          <button
+                            type="button"
+                            onClick={() => openRatingModal(track)}
+                            className={`min-w-[48px] px-2.5 py-1 rounded-lg border text-xs font-bold font-mono-tabular transition-colors ${cat.badgeBgClass} ${cat.badgeTextClass} ${cat.badgeBorderClass}`}
+                          >
+                            {s.score.toFixed(1)}
+                          </button>
                         </div>
                       </div>
-
-                      <button
-                        type="button"
-                        onClick={() => openRatingModal(recordToTrack(s))}
-                        className={`min-w-[48px] px-2.5 py-1 rounded-lg border text-xs font-bold font-mono-tabular transition-colors ${cat.badgeBgClass} ${cat.badgeTextClass} ${cat.badgeBorderClass}`}
-                      >
-                        {s.score.toFixed(1)}
-                      </button>
+                      <QuickPreviewPanel previewKey={previewKey} track={track} />
                     </div>
                   );
                 })}

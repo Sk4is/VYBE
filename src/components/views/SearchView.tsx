@@ -14,6 +14,7 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
+import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
@@ -34,7 +35,12 @@ import {
   SpotifySearchResponse,
   Track,
 } from '../../types/music';
+import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import { ArtworkImage } from '../ArtworkImage';
+import {
+  QuickPreviewButton,
+  QuickPreviewPanel,
+} from '../QuickPreviewControls';
 import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
@@ -56,6 +62,7 @@ export function SearchView() {
     navigateTo,
     settings,
   } = useVybe();
+  const { isRowExpanded } = useQuickPreview();
   const { t } = useTranslation();
 
   const [filter, setFilter] = useState<SpotifySearchFilter>('all');
@@ -951,98 +958,122 @@ export function SearchView() {
                               const isActive = currentTrack?.id === track.id;
                               const liked = isFavoriteTrack(track.id);
                               const playable = track.isPlayable !== false;
+                              const previewKey = buildQuickPreviewKey(
+                                track,
+                                `search-all:${idx}`
+                              );
+                              const rowPreviewOpen = isRowExpanded(previewKey);
 
                               return (
-                                <div
-                                  key={track.id}
-                                  onClick={() => {
-                                    if (!playable) return;
-                                    if (isActive) togglePlay();
-                                    else playTrackList(results.tracks, idx);
-                                  }}
-                                  className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-3.5 py-2.5 transition-colors ${
-                                    playable
-                                      ? 'cursor-pointer'
-                                      : 'opacity-50 cursor-not-allowed'
-                                  } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
-                                >
-                                  <div className="flex items-center gap-3 min-w-0 flex-1">
-                                    <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
-                                      <ArtworkImage
-                                        src={track.artwork}
-                                        alt={track.title}
-                                        className="w-full h-full object-cover"
-                                      />
-                                      {playable && (
-                                        <div
-                                          className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
-                                            isActive
-                                              ? 'opacity-100'
-                                              : 'opacity-0 group-hover:opacity-100'
-                                          }`}
-                                        >
-                                          {isActive && isPlaying ? (
-                                            <Pause className="w-4 h-4 text-white fill-white" />
-                                          ) : (
-                                            <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                                          )}
-                                        </div>
-                                      )}
-                                    </div>
-
-                                    <div className="min-w-0">
-                                      <div className="flex items-center gap-1.5">
-                                        <p className="text-sm font-medium text-white truncate">
-                                          {track.title}
-                                        </p>
-                                        {track.explicit && (
-                                          <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
-                                            E
-                                          </span>
+                                <div key={track.id}>
+                                  <div
+                                    onClick={() => {
+                                      if (!playable) return;
+                                      if (isActive) togglePlay();
+                                      else playTrackList(results.tracks, idx);
+                                    }}
+                                    className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-3.5 py-2.5 transition-colors ${
+                                      playable
+                                        ? 'cursor-pointer'
+                                        : 'opacity-50 cursor-not-allowed'
+                                    } ${
+                                      rowPreviewOpen
+                                        ? 'bg-white/[0.11]'
+                                        : isActive
+                                          ? 'bg-white/15'
+                                          : 'hover:bg-white/[0.06]'
+                                    }`}
+                                  >
+                                    <div className="flex items-center gap-3 min-w-0 flex-1">
+                                      <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                                        <ArtworkImage
+                                          src={track.artwork}
+                                          alt={track.title}
+                                          className="w-full h-full object-cover"
+                                        />
+                                        {playable && (
+                                          <div
+                                            className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                              isActive
+                                                ? 'opacity-100'
+                                                : 'opacity-0 group-hover:opacity-100'
+                                            }`}
+                                          >
+                                            {isActive && isPlaying ? (
+                                              <Pause className="w-4 h-4 text-white fill-white" />
+                                            ) : (
+                                              <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                            )}
+                                          </div>
                                         )}
                                       </div>
-                                      <p className="text-xs text-zinc-400 truncate">
-                                        {formatTrackSubtitle(track)}
-                                      </p>
+
+                                      <div className="min-w-0">
+                                        <div className="flex items-center gap-1.5">
+                                          <p className="text-sm font-medium text-white truncate">
+                                            {track.title}
+                                          </p>
+                                          {track.explicit && (
+                                            <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                                              E
+                                            </span>
+                                          )}
+                                        </div>
+                                        <p className="text-xs text-zinc-400 truncate">
+                                          {formatTrackSubtitle(track)}
+                                        </p>
+                                      </div>
+                                    </div>
+
+                                    <div
+                                      className="flex items-center gap-1 shrink-0"
+                                      onClick={(e) => e.stopPropagation()}
+                                    >
+                                      <QuickPreviewButton
+                                        previewKey={previewKey}
+                                        track={track}
+                                      />
+                                      <RatingBadge track={track} compact />
+                                      <button
+                                        type="button"
+                                        onClick={() =>
+                                          toggleFavoriteTrack(track.id, track)
+                                        }
+                                        aria-label={
+                                          liked
+                                            ? t('common.removeFavorite')
+                                            : t('common.favorite')
+                                        }
+                                        className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
+                                          liked
+                                            ? 'text-rose-400'
+                                            : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
+                                        }`}
+                                      >
+                                        <Heart
+                                          className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${liked ? 'fill-rose-400' : ''}`}
+                                        />
+                                      </button>
+                                      <SongRowContextMenu
+                                        track={track}
+                                        onPlay={() => {
+                                          if (!playable) return;
+                                          playTrackList(results.tracks, idx);
+                                        }}
+                                      />
+                                      <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
+                                        {formatTime(track.duration)}
+                                      </span>
                                     </div>
                                   </div>
-
-                                  <div
-                                    className="flex items-center gap-1 shrink-0"
-                                    onClick={(e) => e.stopPropagation()}
-                                  >
-                                    <RatingBadge track={track} compact />
-                                    <button
-                                      type="button"
-                                      onClick={() =>
-                                        toggleFavoriteTrack(track.id, track)
-                                      }
-                                      aria-label={
-                                        liked
-                                          ? t('common.removeFavorite')
-                                          : t('common.favorite')
-                                      }
-                                      className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
-                                        liked
-                                          ? 'text-rose-400'
-                                          : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
-                                      }`}
-                                    >
-                                      <Heart
-                                        className={`w-4 h-4 sm:w-3.5 sm:h-3.5 ${liked ? 'fill-rose-400' : ''}`}
+                                  {rowPreviewOpen && (
+                                    <div className="px-3 sm:px-3.5 pb-3">
+                                      <QuickPreviewPanel
+                                        previewKey={previewKey}
+                                        track={track}
                                       />
-                                    </button>
-                                    <SongRowContextMenu
-                                      track={track}
-                                      onPlay={() => {
-                                        if (!playable) return;
-                                        playTrackList(results.tracks, idx);
-                                      }}
-                                    />
-                                    <span className="text-xs font-mono-tabular text-zinc-400 w-10 text-right hidden sm:inline-block">
-                                      {formatTime(track.duration)}
-                                    </span>
-                                  </div>
+                                    </div>
+                                  )}
                                 </div>
                               );
                             })}
@@ -1063,103 +1094,127 @@ export function SearchView() {
                         const isActive = currentTrack?.id === track.id;
                         const liked = isFavoriteTrack(track.id);
                         const playable = track.isPlayable !== false;
+                        const previewKey = buildQuickPreviewKey(
+                          track,
+                          `search-songs:${idx}`
+                        );
+                        const rowPreviewOpen = isRowExpanded(previewKey);
 
                         return (
-                          <div
-                            key={`${track.id}-${idx}`}
-                            onClick={() => {
-                              if (!playable) return;
-                              if (isActive) togglePlay();
-                              else playTrackList(results.tracks, idx);
-                            }}
-                            className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors ${
-                              playable
-                                ? 'cursor-pointer'
-                                : 'opacity-50 cursor-not-allowed'
-                            } ${isActive ? 'bg-white/15' : 'hover:bg-white/[0.06]'}`}
-                          >
-                            <div className="flex items-center gap-3 min-w-0 flex-1">
-                              <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
-                                <ArtworkImage
-                                  src={track.artwork}
-                                  alt={track.title}
-                                  className="w-full h-full object-cover"
-                                />
-                                {playable && (
-                                  <div
-                                    className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
-                                      isActive
-                                        ? 'opacity-100'
-                                        : 'opacity-0 group-hover:opacity-100'
-                                    }`}
-                                  >
-                                    {isActive && isPlaying ? (
-                                      <Pause className="w-4 h-4 text-white fill-white" />
-                                    ) : (
-                                      <Play className="w-4 h-4 text-white fill-white ml-0.5" />
-                                    )}
-                                  </div>
-                                )}
-                              </div>
-
-                              <div className="min-w-0 flex-1">
-                                <div className="flex items-center gap-1.5">
-                                  <p className="text-sm font-medium text-white truncate">
-                                    {track.title}
-                                  </p>
-                                  {track.explicit && (
-                                    <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
-                                      E
-                                    </span>
-                                  )}
-                                  {!playable && (
-                                    <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-zinc-400 shrink-0">
-                                      {t('common.unplayable')}
-                                    </span>
+                          <div key={`${track.id}-${idx}`}>
+                            <div
+                              onClick={() => {
+                                if (!playable) return;
+                                if (isActive) togglePlay();
+                                else playTrackList(results.tracks, idx);
+                              }}
+                              className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 transition-colors ${
+                                playable
+                                  ? 'cursor-pointer'
+                                  : 'opacity-50 cursor-not-allowed'
+                              } ${
+                                rowPreviewOpen
+                                  ? 'bg-white/[0.11]'
+                                  : isActive
+                                    ? 'bg-white/15'
+                                    : 'hover:bg-white/[0.06]'
+                              }`}
+                            >
+                              <div className="flex items-center gap-3 min-w-0 flex-1">
+                                <div className="relative w-11 h-11 rounded-lg overflow-hidden shrink-0 bg-zinc-900">
+                                  <ArtworkImage
+                                    src={track.artwork}
+                                    alt={track.title}
+                                    className="w-full h-full object-cover"
+                                  />
+                                  {playable && (
+                                    <div
+                                      className={`absolute inset-0 bg-black/45 flex items-center justify-center transition-opacity ${
+                                        isActive
+                                          ? 'opacity-100'
+                                          : 'opacity-0 group-hover:opacity-100'
+                                      }`}
+                                    >
+                                      {isActive && isPlaying ? (
+                                        <Pause className="w-4 h-4 text-white fill-white" />
+                                      ) : (
+                                        <Play className="w-4 h-4 text-white fill-white ml-0.5" />
+                                      )}
+                                    </div>
                                   )}
                                 </div>
-                                <p className="text-xs text-zinc-400 truncate">
-                                  {formatTrackSubtitle(track, true)}
-                                </p>
+
+                                <div className="min-w-0 flex-1">
+                                  <div className="flex items-center gap-1.5">
+                                    <p className="text-sm font-medium text-white truncate">
+                                      {track.title}
+                                    </p>
+                                    {track.explicit && (
+                                      <span className="px-1 py-0.2 rounded bg-white/15 text-[9px] font-semibold text-zinc-300 shrink-0">
+                                        E
+                                      </span>
+                                    )}
+                                    {!playable && (
+                                      <span className="px-1.5 py-0.5 rounded bg-white/10 text-[9px] text-zinc-400 shrink-0">
+                                        {t('common.unplayable')}
+                                      </span>
+                                    )}
+                                  </div>
+                                  <p className="text-xs text-zinc-400 truncate">
+                                    {formatTrackSubtitle(track, true)}
+                                  </p>
+                                </div>
+                              </div>
+
+                              <div
+                                className="flex items-center gap-1 shrink-0"
+                                onClick={(e) => e.stopPropagation()}
+                              >
+                                <QuickPreviewButton
+                                  previewKey={previewKey}
+                                  track={track}
+                                />
+                                <RatingBadge track={track} compact />
+                                <button
+                                  type="button"
+                                  onClick={() =>
+                                    toggleFavoriteTrack(track.id, track)
+                                  }
+                                  aria-label={
+                                    liked
+                                      ? t('common.removeFavorite')
+                                      : t('common.favorite')
+                                  }
+                                  className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
+                                    liked
+                                      ? 'text-rose-400'
+                                      : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
+                                  }`}
+                                >
+                                  <Heart
+                                    className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                                  />
+                                </button>
+                                <SongRowContextMenu
+                                  track={track}
+                                  onPlay={() => {
+                                    if (!playable) return;
+                                    playTrackList(results.tracks, idx);
+                                  }}
+                                />
+                                <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right hidden sm:inline-block">
+                                  {formatTime(track.duration)}
+                                </span>
                               </div>
                             </div>
-
-                            <div
-                              className="flex items-center gap-1 shrink-0"
-                              onClick={(e) => e.stopPropagation()}
-                            >
-                              <RatingBadge track={track} compact />
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  toggleFavoriteTrack(track.id, track)
-                                }
-                                aria-label={
-                                  liked
-                                    ? t('common.removeFavorite')
-                                    : t('common.favorite')
-                                }
-                                className={`p-2 sm:p-1.5 rounded-lg transition-colors ${
-                                  liked
-                                    ? 'text-rose-400'
-                                    : 'text-zinc-400 opacity-80 sm:opacity-0 sm:group-hover:opacity-100 focus:opacity-100 hover:text-white'
-                                }`}
-                              >
-                                <Heart
-                                  className={`w-4 h-4 ${liked ? 'fill-rose-400' : ''}`}
+                            {rowPreviewOpen && (
+                              <div className="px-3 sm:px-4 pb-3">
+                                <QuickPreviewPanel
+                                  previewKey={previewKey}
+                                  track={track}
                                 />
-                              </button>
-                              <SongRowContextMenu
-                                track={track}
-                                onPlay={() => {
-                                  if (!playable) return;
-                                  playTrackList(results.tracks, idx);
-                                }}
-                              />
-                              <span className="text-xs font-mono-tabular text-zinc-400 w-11 text-right hidden sm:inline-block">
-                                {formatTime(track.duration)}
-                              </span>
-                            </div>
+                              </div>
+                            )}
                           </div>
                         );
                       })}
