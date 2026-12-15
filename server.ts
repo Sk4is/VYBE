@@ -35,6 +35,7 @@ import { fetchProxiedImage } from './server/imageProxy.ts';
 import { registerLocalTrackRoutes } from './server/localAudio.ts';
 import { attachPlaybackSyncWebSocketServer } from './server/playbackSync.ts';
 import { registerPodcastRoutes } from './server/podcasts.ts';
+import { registerRankingsRoutes } from './server/rankings.ts';
 import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
 import { getStorageDiagnostics } from './server/storage.ts';
 import { getVyboServerStatus, registerVyboRoutes } from './server/vybo.ts';
@@ -1027,6 +1028,7 @@ async function createServer() {
   registerMoodPreferenceRoutes(app, checkPostOrigin);
   registerRoomRoutes(app, checkPostOrigin);
   registerLocalTrackRoutes(app, checkPostOrigin);
+  registerRankingsRoutes(app, checkPostOrigin);
   let resolveUserSpotifyToken: ((req: Request) => Promise<string | null>) | null = null;
   registerPodcastRoutes(app, checkPostOrigin, {
     getSpotifyAccessToken: async (req) =>
@@ -2924,6 +2926,7 @@ async function createServer() {
     preview_url?: string | null;
     is_playable?: boolean;
     external_urls?: { spotify?: string };
+    external_ids?: { isrc?: string };
     artists?: SpotifyApiArtist[];
     album?: SpotifyApiAlbum;
   }
@@ -3111,6 +3114,7 @@ async function createServer() {
       resolutionStatus: 'resolved' as const,
       metadataStatus: 'verified' as const,
       lyrics: null,
+      ...(t.external_ids?.isrc ? { isrc: t.external_ids.isrc } : {}),
       ...(addedAt ? { addedAt } : {}),
       ...(playedAt ? { playedAt } : {}),
       ...(typeof t.popularity === 'number' ? { popularity: t.popularity } : {}),

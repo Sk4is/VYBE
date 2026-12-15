@@ -41,6 +41,7 @@ export type AppView =
   | 'podcasts'
   | 'podcast'
   | 'replay'
+  | 'rankings'
   | 'rooms'
   | 'settings';
 
@@ -264,6 +265,7 @@ export interface Track {
   sourceType: TrackSourceType;
   spotifyId?: string;
   spotifyUri?: string;
+  isrc?: string;
   isPlayable?: boolean;
   explicit?: boolean;
   previewUrl?: string | null;
@@ -1990,4 +1992,30 @@ export interface VyboAudioInputDevice {
   groupId: string;
   isDefault: boolean;
 }
+
+export type {
+  RatingCategoryId,
+  RatingCategoryMeta,
+  AlbumRankingStatus,
+  RankingsTabId,
+  RankingsLayoutMode,
+  ShowcaseSpeed,
+  TierListId,
+  TierListThresholds,
+  RankingsExtendedPreferences,
+  TrackRatingHistoryEntry,
+  RankingReviewRecord,
+  AlbumSortField,
+  SongSortField,
+  SortDirection,
+  AlbumCompletionFilter,
+  AlbumsRankingPreferences,
+  SongsRankingPreferences,
+  RankingsPreferencesState,
+  TrackRatingArtistRef,
+  TrackRatingRecord,
+  RankingAlbumCatalogEntry,
+  ComputedAlbumRanking,
+} from '../utils/rankingsLogic';
+
 

@@ -24,6 +24,9 @@ import {
   podcastVideoCache,
   pool,
   probePostgresReadOnly,
+  rankingAlbumCatalog,
+  rankingPreferences,
+  rankingReviews,
   roomActivity,
   roomMembers,
   roomQueue,
@@ -32,6 +35,8 @@ import {
   savedEpisodes,
   spotifyConnections,
   spotifyPendingAuth,
+  trackRatingHistory,
+  trackRatings,
   userAvatars,
   users,
   userSessions,
@@ -61,6 +66,9 @@ export {
   podcastVideoCache,
   pool,
   probePostgresReadOnly,
+  rankingAlbumCatalog,
+  rankingPreferences,
+  rankingReviews,
   roomActivity,
   roomMembers,
   roomQueue,
@@ -69,6 +77,8 @@ export {
   savedEpisodes,
   spotifyConnections,
   spotifyPendingAuth,
+  trackRatingHistory,
+  trackRatings,
   userAvatars,
   users,
   userSessions,
@@ -91,6 +101,11 @@ export type DbSavedEpisodeRow = typeof savedEpisodes.$inferSelect;
 export type DbEpisodeProgressRow = typeof episodeProgress.$inferSelect;
 export type DbPodcastListeningEventRow = typeof podcastListeningEvents.$inferSelect;
 export type DbPodcastVideoCacheRow = typeof podcastVideoCache.$inferSelect;
+export type DbTrackRatingRow = typeof trackRatings.$inferSelect;
+export type DbRankingAlbumCatalogRow = typeof rankingAlbumCatalog.$inferSelect;
+export type DbRankingPreferencesRow = typeof rankingPreferences.$inferSelect;
+export type DbTrackRatingHistoryRow = typeof trackRatingHistory.$inferSelect;
+export type DbRankingReviewRow = typeof rankingReviews.$inferSelect;
 
 let legacyMigrationChecked = false;
 let legacyMigrationPromise: Promise<void> | null = null;

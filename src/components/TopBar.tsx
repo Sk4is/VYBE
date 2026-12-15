@@ -1,4 +1,5 @@
 import {
+  Award,
   BarChart3,
   ChevronDown,
   ChevronRight,
@@ -271,6 +272,17 @@ export function TopBar() {
       onClick: () => {
         cancelPreviewLayoutPreset();
         navigateTo('podcasts');
+        closeMobileMenu();
+      },
+    },
+    {
+      id: 'rankings',
+      label: t('nav.rankings'),
+      icon: Award,
+      active: activeView === 'rankings',
+      onClick: () => {
+        cancelPreviewLayoutPreset();
+        navigateTo('rankings');
         closeMobileMenu();
       },
     },
@@ -886,6 +898,21 @@ export function TopBar() {
               }`}
             >
               {t('nav.podcasts')}
+            </button>
+            <button
+              type="button"
+              data-testid="desktop-nav-rankings"
+              onClick={() => {
+                cancelPreviewLayoutPreset();
+                navigateTo('rankings');
+              }}
+              className={`whitespace-nowrap shrink-0 transition-colors py-1 border-b ${
+                activeView === 'rankings'
+                  ? 'text-white border-white/75'
+                  : 'text-zinc-300/75 border-transparent hover:text-white'
+              }`}
+            >
+              {t('nav.rankings')}
             </button>
 
             {user && !isEditingLayout && (

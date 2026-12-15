@@ -535,6 +535,141 @@ export const appConfig = pgTable('app_config', {
   updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
 });
 
+export const trackRatings = pgTable(
+  'track_ratings',
+  {
+    id: text('id').notNull(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    canonicalTrackKey: text('canonical_track_key').notNull(),
+    providerSource: text('provider_source').notNull().default('spotify'),
+    spotifyTrackId: text('spotify_track_id'),
+    isrc: text('isrc'),
+    trackTitle: text('track_title').notNull(),
+    artistId: text('artist_id').notNull().default(''),
+    artistName: text('artist_name').notNull(),
+    artistsJson: text('artists_json').notNull().default('[]'),
+    canonicalAlbumKey: text('canonical_album_key'),
+    spotifyAlbumId: text('spotify_album_id'),
+    albumTitle: text('album_title').notNull().default(''),
+    albumArtwork: text('album_artwork').notNull().default(''),
+    albumReleaseDate: text('album_release_date').notNull().default(''),
+    albumTotalTracks: integer('album_total_tracks'),
+    discNumber: integer('disc_number').notNull().default(1),
+    trackNumber: integer('track_number').notNull().default(1),
+    durationSec: integer('duration_sec').notNull().default(0),
+    ratingTenths: integer('rating_tenths').notNull(),
+    trackSnapshotJson: text('track_snapshot_json'),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.canonicalTrackKey] }),
+    index('idx_track_ratings_user_updated').on(table.userId, table.updatedAt),
+    index('idx_track_ratings_user_album').on(
+      table.userId,
+      table.canonicalAlbumKey
+    ),
+    index('idx_track_ratings_user_artist').on(table.userId, table.artistId),
+  ]
+);
+
+export const rankingAlbumCatalog = pgTable(
+  'ranking_album_catalog',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    canonicalAlbumKey: text('canonical_album_key').notNull(),
+    spotifyAlbumId: text('spotify_album_id'),
+    title: text('title').notNull(),
+    editionLabel: text('edition_label').notNull().default(''),
+    artistId: text('artist_id').notNull().default(''),
+    artistName: text('artist_name').notNull(),
+    artwork: text('artwork').notNull().default(''),
+    releaseDate: text('release_date').notNull().default(''),
+    totalTracks: integer('total_tracks').notNull().default(0),
+    trackKeysJson: text('track_keys_json').notNull().default('[]'),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({ columns: [table.userId, table.canonicalAlbumKey] }),
+    index('idx_ranking_album_catalog_user_updated').on(
+      table.userId,
+      table.updatedAt
+    ),
+  ]
+);
+
+export const rankingPreferences = pgTable('ranking_preferences', {
+  userId: text('user_id')
+    .primaryKey()
+    .references(() => users.id, { onDelete: 'cascade' }),
+  activeTab: text('active_tab').notNull().default('albums'),
+  albumsLayout: text('albums_layout').notNull().default('grid'),
+  albumsPrefsJson: text('albums_prefs_json').notNull().default('{}'),
+  songsPrefsJson: text('songs_prefs_json').notNull().default('{}'),
+  extendedPrefsJson: text('extended_prefs_json').notNull().default('{}'),
+  updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+});
+
+export const trackRatingHistory = pgTable(
+  'track_rating_history',
+  {
+    id: text('id').primaryKey(),
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    canonicalTrackKey: text('canonical_track_key').notNull(),
+    canonicalAlbumKey: text('canonical_album_key'),
+    trackTitle: text('track_title').notNull(),
+    artistName: text('artist_name').notNull(),
+    albumTitle: text('album_title').notNull().default(''),
+    albumArtwork: text('album_artwork').notNull().default(''),
+    previousTenths: integer('previous_tenths'),
+    newTenths: integer('new_tenths'),
+    actionType: text('action_type').notNull().default('update'),
+    changedAt: bigint('changed_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    index('idx_track_rating_history_user_changed').on(
+      table.userId,
+      table.changedAt
+    ),
+    index('idx_track_rating_history_user_album').on(
+      table.userId,
+      table.canonicalAlbumKey,
+      table.changedAt
+    ),
+  ]
+);
+
+export const rankingReviews = pgTable(
+  'ranking_reviews',
+  {
+    userId: text('user_id')
+      .notNull()
+      .references(() => users.id, { onDelete: 'cascade' }),
+    entityType: text('entity_type').notNull(),
+    canonicalEntityKey: text('canonical_entity_key').notNull(),
+    title: text('title').notNull().default(''),
+    artistName: text('artist_name').notNull().default(''),
+    artwork: text('artwork').notNull().default(''),
+    shortReview: text('short_review').notNull().default(''),
+    longNotes: text('long_notes').notNull().default(''),
+    favoriteMoments: text('favorite_moments').notNull().default(''),
+    createdAt: bigint('created_at', { mode: 'number' }).notNull(),
+    updatedAt: bigint('updated_at', { mode: 'number' }).notNull(),
+  },
+  (table) => [
+    primaryKey({
+      columns: [table.userId, table.entityType, table.canonicalEntityKey],
+    }),
+    index('idx_ranking_reviews_user_updated').on(table.userId, table.updatedAt),
+  ]
+);
+
 // Drizzle Relations
 export const usersRelations = relations(users, ({ one, many }) => ({
   avatar: one(userAvatars, {
@@ -553,6 +688,10 @@ export const usersRelations = relations(users, ({ one, many }) => ({
     fields: [users.id],
     references: [moodPreferences.userId],
   }),
+  rankingPreferences: one(rankingPreferences, {
+    fields: [users.id],
+    references: [rankingPreferences.userId],
+  }),
   sessions: many(userSessions),
   listeningEvents: many(listeningEvents),
   playlistUsage: many(playlistUsage),
@@ -564,6 +703,10 @@ export const usersRelations = relations(users, ({ one, many }) => ({
   savedEpisodes: many(savedEpisodes),
   episodeProgress: many(episodeProgress),
   podcastListeningEvents: many(podcastListeningEvents),
+  trackRatings: many(trackRatings),
+  rankingAlbumCatalog: many(rankingAlbumCatalog),
+  trackRatingHistory: many(trackRatingHistory),
+  rankingReviews: many(rankingReviews),
 }));
 
 export const roomsRelations = relations(rooms, ({ one, many }) => ({

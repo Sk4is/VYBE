@@ -1,14 +1,18 @@
 import {
   AlertTriangle,
+  Award,
   Bookmark,
+  ChevronDown,
   Disc3,
   Heart,
   ListPlus,
   Loader2,
+  MessageSquareText,
   Pause,
   Play,
   Shuffle,
   Sparkles,
+  Trash2,
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
@@ -22,7 +26,16 @@ import {
   startSpotifyAuthPopup,
 } from '../../services/spotifyProvider';
 import { SpotifyAlbumDetailData, Track } from '../../types/music';
+import {
+  computeExactAlbumAverage,
+  computeMinimumRatedTracks,
+  getRatingCategoryForScore,
+  getRatingCategoryLabel,
+  resolveCanonicalAlbumKey,
+  resolveCanonicalTrackIdentity,
+} from '../../utils/rankingsLogic';
 import { ArtworkImage } from '../ArtworkImage';
+import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
 export function AlbumDetailsView() {
@@ -44,8 +57,17 @@ export function AlbumDetailsView() {
     toggleFavoriteTrack,
     navigateTo,
     settings,
+    getTrackRating,
+    getAlbumRatingSummary,
+    registerRankingAlbumMetadata,
+    openRatingModal,
+    openShowcase,
+    getRankingReview,
+    saveRankingReview,
+    deleteRankingReview,
+    user,
   } = useVybe();
-  const { t } = useTranslation();
+  const { t, language } = useTranslation();
 
   const targetAlbumId =
     selectedAlbumId ||
@@ -67,6 +89,12 @@ export function AlbumDetailsView() {
   const [saveBusy, setSaveBusy] = useState(false);
   const [saveNotice, setSaveNotice] = useState<string | null>(null);
   const [retryCounter, setRetryCounter] = useState(0);
+  const [albumReviewOpen, setAlbumReviewOpen] = useState(false);
+  const [albumShortReview, setAlbumShortReview] = useState('');
+  const [albumFavoriteMoments, setAlbumFavoriteMoments] = useState('');
+  const [albumLongNotes, setAlbumLongNotes] = useState('');
+  const [albumReviewBusy, setAlbumReviewBusy] = useState(false);
+  const [albumReviewNotice, setAlbumReviewNotice] = useState<string | null>(null);
 
   const translateAlbumType = (rawType?: string) => {
     const normalized = (rawType || '').toLowerCase();
@@ -133,6 +161,135 @@ export function AlbumDetailsView() {
     retryCounter,
     t,
   ]);
+
+  const albumTrackKeys = useMemo(() => {
+    if (!album) return [];
+    const seen = new Set<string>();
+    const keys: string[] = [];
+    for (const tr of album.tracks) {
+      const k = resolveCanonicalTrackIdentity(tr).canonicalTrackKey;
+      if (seen.has(k)) continue;
+      seen.add(k);
+      keys.push(k);
+    }
+    return keys;
+  }, [album]);
+
+  const albumRankingContext = useMemo(() => {
+    if (!album) return undefined;
+    return {
+      albumId: album.id,
+      spotifyAlbumId: album.spotifyId,
+      title: album.title,
+      artistId: album.artists[0]?.id || '',
+      artistName: album.artistName,
+      artwork: album.artwork,
+      releaseDate: album.releaseDate,
+      totalTracks: Math.max(album.totalTracks || 0, album.tracks.length),
+      trackKeys: albumTrackKeys,
+    };
+  }, [album, albumTrackKeys]);
+
+  // Sync canonical album edition metadata to backend for accurate 50% threshold tracking
+  useEffect(() => {
+    if (!user || !album || !albumRankingContext) return;
+    if (albumRankingContext.totalTracks <= 0) return;
+    void registerRankingAlbumMetadata({
+      albumId: album.id,
+      spotifyAlbumId: album.spotifyId,
+      title: album.title,
+      artistId: album.artists[0]?.id || '',
+      artistName: album.artistName,
+      artwork: album.artwork,
+      releaseDate: album.releaseDate,
+      totalTracks: albumRankingContext.totalTracks,
+      trackKeys: albumRankingContext.trackKeys,
+    });
+  }, [user, album, albumRankingContext, registerRankingAlbumMetadata]);
+
+  const liveAlbumRatingSummary = useMemo(() => {
+    if (!album) return null;
+    const totalTracks = Math.max(album.totalTracks || 0, album.tracks.length);
+    const minimumRatedTracks = computeMinimumRatedTracks(totalTracks);
+    const seenKeys = new Set<string>();
+    let sumTenths = 0;
+    let ratedCount = 0;
+    let nextUnrated: Track | null = null;
+
+    for (const tr of album.tracks) {
+      const { canonicalTrackKey } = resolveCanonicalTrackIdentity(tr);
+      if (seenKeys.has(canonicalTrackKey)) continue;
+      seenKeys.add(canonicalTrackKey);
+      const existing = getTrackRating(tr);
+      if (existing) {
+        sumTenths += existing.ratingTenths;
+        ratedCount += 1;
+      } else if (!nextUnrated) {
+        nextUnrated = tr;
+      }
+    }
+
+    const { averageScore, formatted } = computeExactAlbumAverage(
+      sumTenths,
+      ratedCount
+    );
+    const category =
+      averageScore !== null ? getRatingCategoryForScore(averageScore) : null;
+    const status =
+      totalTracks > 0 && ratedCount >= totalTracks
+        ? 'completed'
+        : totalTracks > 0 && ratedCount >= minimumRatedTracks
+          ? 'provisional'
+          : 'below_threshold';
+    const remainingToEligibility = Math.max(0, minimumRatedTracks - ratedCount);
+    const completionPct =
+      totalTracks > 0 ? Math.min(100, Math.round((ratedCount / totalTracks) * 100)) : 0;
+
+    return {
+      totalTracks,
+      minimumRatedTracks,
+      ratedCount,
+      averageScore,
+      formattedAverage: formatted,
+      category,
+      status,
+      remainingToEligibility,
+      completionPct,
+      nextUnrated,
+    };
+  }, [album, getTrackRating]);
+
+  const canonicalAlbumKey = useMemo(() => {
+    if (!album) return null;
+    return resolveCanonicalAlbumKey({
+      albumId: album.id,
+      spotifyAlbumId: album.spotifyId,
+      albumTitle: album.title,
+      artistName: album.artistName,
+    }).canonicalAlbumKey;
+  }, [album]);
+
+  const existingAlbumReview = useMemo(
+    () => (canonicalAlbumKey ? getRankingReview('album', canonicalAlbumKey) : null),
+    [canonicalAlbumKey, getRankingReview]
+  );
+
+  useEffect(() => {
+    setAlbumShortReview(existingAlbumReview?.shortReview || '');
+    setAlbumFavoriteMoments(existingAlbumReview?.favoriteMoments || '');
+    setAlbumLongNotes(existingAlbumReview?.longNotes || '');
+    setAlbumReviewNotice(null);
+  }, [
+    canonicalAlbumKey,
+    existingAlbumReview?.shortReview,
+    existingAlbumReview?.favoriteMoments,
+    existingAlbumReview?.longNotes,
+  ]);
+
+  const computedAlbumForShowcase = useMemo(
+    () => (album ? getAlbumRatingSummary(album.id) : null),
+    [album, getAlbumRatingSummary]
+  );
 
   const saved = album
     ? (album.isSaved ?? isAlbumSaved(album.id))
@@ -409,6 +566,268 @@ export function AlbumDetailsView() {
               </div>
             </div>
 
+            {/* Automatic Album Ranking Summary (Strictly derived from song ratings) */}
+            {liveAlbumRatingSummary && (
+              <div
+                data-testid="album-ranking-summary"
+                className="rounded-2xl bg-white/[0.04] border border-white/10 p-4 flex flex-col sm:flex-row sm:items-center justify-between gap-4"
+              >
+                <div className="flex items-center gap-4 min-w-0">
+                  <div className="shrink-0">
+                    <span className="text-[10px] font-semibold uppercase tracking-wider text-zinc-400 block">
+                      {t('rankings.albumAvgLabel')}
+                    </span>
+                    <div className="flex items-baseline gap-1.5 mt-0.5">
+                      <span
+                        className="font-display font-mono-tabular text-2xl sm:text-3xl font-semibold"
+                        style={{
+                          color:
+                            liveAlbumRatingSummary.category?.accentHex ||
+                            '#a1a1aa',
+                        }}
+                      >
+                        {liveAlbumRatingSummary.formattedAverage ?? '—'}
+                      </span>
+                      <span className="text-xs font-mono-tabular text-zinc-500">
+                        / 10
+                      </span>
+                    </div>
+                  </div>
+
+                  <div className="min-w-0 space-y-1 flex-1">
+                    <div className="flex flex-wrap items-center gap-2">
+                      {liveAlbumRatingSummary.category && (
+                        <span
+                          className={`inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg border text-[11px] font-semibold ${liveAlbumRatingSummary.category.badgeBgClass} ${liveAlbumRatingSummary.category.badgeBorderClass} ${liveAlbumRatingSummary.category.badgeTextClass}`}
+                        >
+                          <span
+                            className={`w-1.5 h-1.5 rounded-full ${liveAlbumRatingSummary.category.dotClass}`}
+                            aria-hidden="true"
+                          />
+                          <span>
+                            {getRatingCategoryLabel(
+                              liveAlbumRatingSummary.category,
+                              language
+                            )}
+                          </span>
+                        </span>
+                      )}
+
+                      <span className="text-xs font-mono-tabular text-zinc-300">
+                        {t('rankings.tracksRatedProgress', {
+                          rated: liveAlbumRatingSummary.ratedCount,
+                          total: liveAlbumRatingSummary.totalTracks,
+                        })}
+                      </span>
+
+                      <span
+                        className={`text-[11px] font-medium ${
+                          liveAlbumRatingSummary.status === 'completed'
+                            ? 'text-emerald-300'
+                            : liveAlbumRatingSummary.status === 'provisional'
+                              ? 'text-sky-300'
+                              : 'text-zinc-400'
+                        }`}
+                      >
+                        ·{' '}
+                        {liveAlbumRatingSummary.status === 'completed'
+                          ? t('rankings.statusCompleted')
+                          : liveAlbumRatingSummary.status === 'provisional'
+                            ? t('rankings.statusProvisional')
+                            : t('rankings.statusBelowThreshold')}
+                      </span>
+                    </div>
+
+                    <div className="w-full max-w-xs h-1.5 rounded-full bg-white/10 overflow-hidden">
+                      <div
+                        className={`h-full rounded-full transition-[width] duration-300 ${
+                          liveAlbumRatingSummary.category?.barClass ||
+                          'bg-white/40'
+                        }`}
+                        style={{
+                          width: `${liveAlbumRatingSummary.completionPct}%`,
+                        }}
+                      />
+                    </div>
+
+                    <p className="text-[11px] text-zinc-400">
+                      {liveAlbumRatingSummary.status === 'below_threshold' &&
+                      liveAlbumRatingSummary.remainingToEligibility > 0
+                        ? t('rankings.needMoreForRanking', {
+                            count: liveAlbumRatingSummary.remainingToEligibility,
+                          })
+                        : t('rankings.autoScoreRule')}
+                    </p>
+                  </div>
+                </div>
+
+                <div className="flex flex-wrap items-center gap-2 shrink-0">
+                  {computedAlbumForShowcase?.isEligibleForRankings && (
+                    <button
+                      type="button"
+                      data-testid="album-play-showcase-btn"
+                      onClick={() =>
+                        openShowcase(computedAlbumForShowcase, {
+                          fullTracks: album.tracks,
+                        })
+                      }
+                      className="min-h-[42px] px-4 py-2 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold flex items-center gap-2 transition-colors whitespace-nowrap"
+                    >
+                      <Sparkles className="w-4 h-4 shrink-0" />
+                      <span>{t('rankings.playAnimation')}</span>
+                    </button>
+                  )}
+
+                  {liveAlbumRatingSummary.nextUnrated ? (
+                    <button
+                      type="button"
+                      data-testid="album-continue-rating-btn"
+                      onClick={() =>
+                        openRatingModal(liveAlbumRatingSummary.nextUnrated!, {
+                          albumContext: albumRankingContext,
+                        })
+                      }
+                      className="min-h-[42px] px-4 py-2 rounded-xl vybe-glass-subtle hover:bg-white/15 border border-white/15 text-xs font-semibold text-white flex items-center gap-2 transition-colors whitespace-nowrap"
+                    >
+                      <Award className="w-4 h-4 vybe-adaptive-text shrink-0" />
+                      <span>{t('rankings.continueRating')}</span>
+                    </button>
+                  ) : (
+                    <span className="min-h-[38px] px-3.5 py-1.5 rounded-xl bg-emerald-500/12 border border-emerald-400/25 text-xs font-medium text-emerald-300 inline-flex items-center gap-1.5 whitespace-nowrap">
+                      <Award className="w-3.5 h-3.5 shrink-0" />
+                      <span>{t('rankings.allTracksRated')}</span>
+                    </span>
+                  )}
+                </div>
+              </div>
+            )}
+
+            {/* Personal Album Review & Notes (Written Opinions Only — Never Alters Numeric Average) */}
+            {user && canonicalAlbumKey && (
+              <div className="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden">
+                <button
+                  type="button"
+                  onClick={() => setAlbumReviewOpen((v) => !v)}
+                  aria-expanded={albumReviewOpen}
+                  className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-zinc-200 hover:bg-white/[0.04] transition-colors"
+                >
+                  <span className="flex items-center gap-2">
+                    <MessageSquareText className="w-4 h-4 text-zinc-400" />
+                    <span>{t('rankings.reviewsSectionTitle')}</span>
+                    {existingAlbumReview && (
+                      <span className="text-[11px] font-normal text-emerald-300">
+                        · {t('rankings.reviewSavedLabel')}
+                      </span>
+                    )}
+                  </span>
+                  <ChevronDown
+                    className={`w-4 h-4 text-zinc-400 transition-transform ${
+                      albumReviewOpen ? 'rotate-180' : ''
+                    }`}
+                  />
+                </button>
+
+                {albumReviewOpen && (
+                  <div className="px-4 pb-4 pt-2 border-t border-white/10 space-y-3">
+                    <p className="text-[11px] text-zinc-400">
+                      {t('rankings.reviewAlbumDisclaimer')}
+                    </p>
+                    <input
+                      type="text"
+                      value={albumShortReview}
+                      maxLength={240}
+                      onChange={(e) => setAlbumShortReview(e.target.value)}
+                      placeholder={t('rankings.reviewShortPlaceholder')}
+                      aria-label={t('rankings.reviewShortLabel')}
+                      className="w-full px-3.5 py-2 rounded-xl bg-black/35 border border-white/12 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
+                    />
+                    <input
+                      type="text"
+                      value={albumFavoriteMoments}
+                      maxLength={400}
+                      onChange={(e) => setAlbumFavoriteMoments(e.target.value)}
+                      placeholder={t('rankings.reviewFavoriteMomentsPlaceholder')}
+                      aria-label={t('rankings.reviewFavoriteMomentsLabel')}
+                      className="w-full px-3.5 py-2 rounded-xl bg-black/35 border border-white/12 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
+                    />
+                    <textarea
+                      rows={3}
+                      value={albumLongNotes}
+                      maxLength={2000}
+                      onChange={(e) => setAlbumLongNotes(e.target.value)}
+                      placeholder={t('rankings.reviewLongNotesPlaceholder')}
+                      aria-label={t('rankings.reviewLongNotesLabel')}
+                      className="w-full px-3.5 py-2 rounded-xl bg-black/35 border border-white/12 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30 resize-none"
+                    />
+                    <div className="flex flex-wrap items-center justify-between gap-2">
+                      {existingAlbumReview ? (
+                        <button
+                          type="button"
+                          disabled={albumReviewBusy}
+                          onClick={async () => {
+                            setAlbumReviewBusy(true);
+                            const res = await deleteRankingReview(
+                              'album',
+                              canonicalAlbumKey
+                            );
+                            setAlbumReviewBusy(false);
+                            if (res.ok) {
+                              setAlbumShortReview('');
+                              setAlbumFavoriteMoments('');
+                              setAlbumLongNotes('');
+                              setAlbumReviewNotice(null);
+                            }
+                          }}
+                          className="min-h-[36px] flex items-center gap-1.5 px-3 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-400/25 text-xs font-medium text-rose-200 disabled:opacity-50"
+                        >
+                          <Trash2 className="w-3.5 h-3.5" />
+                          <span>{t('rankings.reviewDelete')}</span>
+                        </button>
+                      ) : (
+                        <span className="text-[11px] text-emerald-300">
+                          {albumReviewNotice || ''}
+                        </span>
+                      )}
+
+                      <button
+                        type="button"
+                        disabled={
+                          albumReviewBusy ||
+                          (!albumShortReview.trim() &&
+                            !albumLongNotes.trim() &&
+                            !albumFavoriteMoments.trim())
+                        }
+                        onClick={async () => {
+                          setAlbumReviewBusy(true);
+                          setAlbumReviewNotice(null);
+                          const res = await saveRankingReview({
+                            entityType: 'album',
+                            canonicalEntityKey: canonicalAlbumKey,
+                            title: album.title,
+                            artistName: album.artistName,
+                            artwork: album.artwork,
+                            shortReview:
+                              albumShortReview.trim() ||
+                              albumLongNotes.trim().slice(0, 120) ||
+                              albumFavoriteMoments.trim().slice(0, 120),
+                            longNotes: albumLongNotes.trim(),
+                            favoriteMoments: albumFavoriteMoments.trim(),
+                          });
+                          setAlbumReviewBusy(false);
+                          if (res.ok) {
+                            setAlbumReviewNotice(t('rankings.reviewSavedLabel'));
+                          }
+                        }}
+                        className="min-h-[36px] ml-auto px-4 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold disabled:opacity-45"
+                      >
+                        {t('rankings.reviewSave')}
+                      </button>
+                    </div>
+                  </div>
+                )}
+              </div>
+            )}
+
             {/* Complete Tracklist (with multi-disc support) */}
             <div className="mt-8 border-t border-white/10 pt-5 space-y-5">
               <div className="grid grid-cols-[24px_1fr_auto] sm:grid-cols-[32px_1fr_auto] gap-2.5 sm:gap-4 px-2 sm:px-3 pb-1 text-xs text-zinc-400 font-medium">
@@ -511,6 +930,13 @@ export function AlbumDetailsView() {
                             className="flex items-center gap-1 shrink-0"
                             onClick={(e) => e.stopPropagation()}
                           >
+                            <RatingBadge
+                              track={track}
+                              showWhenUnrated
+                              compact
+                              albumContext={albumRankingContext}
+                            />
+
                             <button
                               type="button"
                               onClick={() => toggleFavoriteTrack(track.id, track)}

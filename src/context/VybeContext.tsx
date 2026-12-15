@@ -213,7 +213,34 @@ import {
   VisualizerReducedMotionMode,
   VybeSettings,
   VybeUserProfile,
+  ComputedAlbumRanking,
+  RankingAlbumCatalogEntry,
+  RankingReviewRecord,
+  RankingsPreferencesState,
+  ShowcaseSpeed,
+  TrackRatingHistoryEntry,
+  TrackRatingRecord,
 } from '../types/music';
+import {
+  computeAlbumRankings,
+  createDefaultRankingsPreferences,
+  deduplicateTrackKeys,
+  findTrackRatingInMap,
+  resolveCanonicalAlbumKey,
+  resolveCanonicalTrackIdentity,
+  sanitizeRankingsPreferences,
+} from '../utils/rankingsLogic';
+import {
+  deleteRankingReviewApi,
+  deleteSongRatingApi,
+  fetchRankingsBundle,
+  saveRankingAlbumMetadataApi,
+  saveRankingPreferencesApi,
+  saveRankingReviewApi,
+  saveSongRatingApi,
+  type RankingsBundleResponse,
+} from '../services/rankingsService';
+import type { RankingsSharePayload } from '../components/rankings/RankingsShareModal';
 import {
   clearPodcastHistoryApi,
   episodeToPlayableTrack,
@@ -1750,6 +1777,127 @@ interface VybeContextValue {
     errorMessage?: string | null;
   }) => void;
 
+  // Personal Music Rankings
+  songRatingsMap: Record<string, TrackRatingRecord>;
+  songRatingsList: TrackRatingRecord[];
+  rankingAlbumCatalogMap: Record<string, RankingAlbumCatalogEntry>;
+  computedAlbums: {
+    allAlbums: ComputedAlbumRanking[];
+    eligibleAlbums: ComputedAlbumRanking[];
+    byAlbumKey: Record<string, ComputedAlbumRanking>;
+  };
+  rankingPreferences: RankingsPreferencesState;
+  rankingsLoading: boolean;
+  rankingsSaving: boolean;
+  rankingsError: string | null;
+  ratingModalTarget: {
+    track: Track;
+    albumContext?: {
+      albumId?: string;
+      spotifyAlbumId?: string;
+      title?: string;
+      artistId?: string;
+      artistName?: string;
+      artwork?: string;
+      releaseDate?: string;
+      totalTracks?: number;
+      trackKeys?: string[];
+    };
+    onAfterSave?: (savedRating: TrackRatingRecord) => void;
+    onAfterDelete?: () => void;
+  } | null;
+  refreshRankings: () => Promise<RankingsBundleResponse | null>;
+  getTrackRating: (
+    trackOrKey: Track | string | null | undefined
+  ) => TrackRatingRecord | null;
+  getAlbumRatingSummary: (
+    albumIdOrKey: string | null | undefined
+  ) => ComputedAlbumRanking | null;
+  saveTrackRating: (
+    track: Track,
+    score: number,
+    albumContext?: {
+      albumId?: string;
+      spotifyAlbumId?: string;
+      title?: string;
+      artistId?: string;
+      artistName?: string;
+      artwork?: string;
+      releaseDate?: string;
+      totalTracks?: number;
+      trackKeys?: string[];
+    }
+  ) => Promise<{ ok: boolean; rating?: TrackRatingRecord; error?: string }>;
+  deleteTrackRating: (
+    trackOrKey: Track | string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  registerRankingAlbumMetadata: (album: {
+    albumId: string;
+    spotifyAlbumId?: string | null;
+    title: string;
+    artistId?: string;
+    artistName: string;
+    artwork?: string;
+    releaseDate?: string;
+    totalTracks: number;
+    trackKeys: string[];
+  }) => Promise<void>;
+  updateRankingPreferences: (
+    patch: Partial<RankingsPreferencesState>
+  ) => Promise<void>;
+  openRatingModal: (
+    track: Track,
+    options?: {
+      albumContext?: {
+        albumId?: string;
+        spotifyAlbumId?: string;
+        title?: string;
+        artistId?: string;
+        artistName?: string;
+        artwork?: string;
+        releaseDate?: string;
+        totalTracks?: number;
+        trackKeys?: string[];
+      };
+      onAfterSave?: (savedRating: TrackRatingRecord) => void;
+      onAfterDelete?: () => void;
+    }
+  ) => void;
+  closeRatingModal: () => void;
+  ratingHistory: TrackRatingHistoryEntry[];
+  rankingReviewsMap: Record<string, RankingReviewRecord>;
+  getRankingReview: (
+    entityType: 'song' | 'album',
+    canonicalEntityKey: string | null | undefined
+  ) => RankingReviewRecord | null;
+  saveRankingReview: (params: {
+    entityType: 'song' | 'album';
+    canonicalEntityKey: string;
+    title: string;
+    artistName: string;
+    artwork?: string;
+    shortReview: string;
+    longNotes?: string;
+    favoriteMoments?: string;
+  }) => Promise<{ ok: boolean; review?: RankingReviewRecord; error?: string }>;
+  deleteRankingReview: (
+    entityType: 'song' | 'album',
+    canonicalEntityKey: string
+  ) => Promise<{ ok: boolean; error?: string }>;
+  showcaseTarget: {
+    album: ComputedAlbumRanking;
+    fullTracks?: Track[];
+    initialSpeed?: ShowcaseSpeed;
+  } | null;
+  openShowcase: (
+    album: ComputedAlbumRanking,
+    options?: { fullTracks?: Track[]; initialSpeed?: ShowcaseSpeed }
+  ) => void;
+  closeShowcase: () => void;
+  rankingsSharePayload: RankingsSharePayload | null;
+  openRankingsShare: (payload: RankingsSharePayload) => void;
+  closeRankingsShare: () => void;
+
   // Navigation
   activeView: AppView;
   selectedAlbumId: string | null;
@@ -2499,6 +2647,55 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const refreshPodcastLibraryRef = useRef<
     (() => Promise<PodcastLibraryResponse | null>) | null
   >(null);
+  const [songRatingsMap, setSongRatingsMap] = useState<
+    Record<string, TrackRatingRecord>
+  >({});
+  const songRatingsMapRef = useRef(songRatingsMap);
+  songRatingsMapRef.current = songRatingsMap;
+  const [rankingAlbumCatalogMap, setRankingAlbumCatalogMap] = useState<
+    Record<string, RankingAlbumCatalogEntry>
+  >({});
+  const rankingAlbumCatalogMapRef = useRef(rankingAlbumCatalogMap);
+  rankingAlbumCatalogMapRef.current = rankingAlbumCatalogMap;
+  const [rankingPreferences, setRankingPreferences] =
+    useState<RankingsPreferencesState>(() => createDefaultRankingsPreferences());
+  const rankingPreferencesRef = useRef(rankingPreferences);
+  rankingPreferencesRef.current = rankingPreferences;
+  const [rankingsLoading, setRankingsLoading] = useState(false);
+  const [rankingsSaving, setRankingsSaving] = useState(false);
+  const [rankingsError, setRankingsError] = useState<string | null>(null);
+  const [ratingModalTarget, setRatingModalTarget] = useState<{
+    track: Track;
+    albumContext?: {
+      albumId?: string;
+      spotifyAlbumId?: string;
+      title?: string;
+      artistId?: string;
+      artistName?: string;
+      artwork?: string;
+      releaseDate?: string;
+      totalTracks?: number;
+      trackKeys?: string[];
+    };
+    onAfterSave?: (savedRating: TrackRatingRecord) => void;
+    onAfterDelete?: () => void;
+  } | null>(null);
+  const refreshRankingsRef = useRef<
+    (() => Promise<RankingsBundleResponse | null>) | null
+  >(null);
+  const rankingPrefsSaveTimerRef = useRef<number | null>(null);
+  const syncedAlbumMetaSigRef = useRef<Record<string, string>>({});
+  const [ratingHistory, setRatingHistory] = useState<TrackRatingHistoryEntry[]>([]);
+  const [rankingReviewsMap, setRankingReviewsMap] = useState<
+    Record<string, RankingReviewRecord>
+  >({});
+  const [showcaseTarget, setShowcaseTarget] = useState<{
+    album: ComputedAlbumRanking;
+    fullTracks?: Track[];
+    initialSpeed?: ShowcaseSpeed;
+  } | null>(null);
+  const [rankingsSharePayload, setRankingsSharePayload] =
+    useState<RankingsSharePayload | null>(null);
   const [podcastPlaybackSpeed, setPodcastPlaybackSpeedState] = useState<number>(
     () => {
       try {
@@ -3585,6 +3782,22 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       continueListening: [],
       history: [],
     });
+    setSongRatingsMap({});
+    setRankingAlbumCatalogMap({});
+    setRankingPreferences(createDefaultRankingsPreferences());
+    setRankingsLoading(false);
+    setRankingsSaving(false);
+    setRankingsError(null);
+    setRatingModalTarget(null);
+    setRatingHistory([]);
+    setRankingReviewsMap({});
+    setShowcaseTarget(null);
+    setRankingsSharePayload(null);
+    syncedAlbumMetaSigRef.current = {};
+    if (rankingPrefsSaveTimerRef.current !== null) {
+      window.clearTimeout(rankingPrefsSaveTimerRef.current);
+      rankingPrefsSaveTimerRef.current = null;
+    }
     liveRegisteredTracksRef.current.clear();
     queueRef.current = [];
     queueIndexRef.current = -1;
@@ -4496,6 +4709,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setUser(nextUser);
       setSpotifyClientCacheScope(nextUser.id, null);
       void refreshPodcastLibraryRef.current?.();
+      void refreshRankingsRef.current?.();
       await refreshSpotifyStatus();
     },
     [
@@ -8625,6 +8839,503 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
   }, []);
   refreshPodcastLibraryRef.current = refreshPodcastLibrary;
+
+  // Personal Music Rankings Persistence & Computation
+  const songRatingsList = useMemo(
+    () => Object.values(songRatingsMap),
+    [songRatingsMap]
+  );
+
+  const computedAlbums = useMemo(
+    () => computeAlbumRankings(songRatingsMap, rankingAlbumCatalogMap),
+    [songRatingsMap, rankingAlbumCatalogMap]
+  );
+
+  const refreshRankings = useCallback(async (): Promise<RankingsBundleResponse | null> => {
+    const activeUser = userRef.current;
+    if (!activeUser) return null;
+    const reqUserId = activeUser.id;
+    setRankingsLoading(true);
+    setRankingsError(null);
+    try {
+      const bundle = await fetchRankingsBundle();
+      if (userRef.current?.id !== reqUserId) {
+        return null;
+      }
+      const nextRatings: Record<string, TrackRatingRecord> = {};
+      for (const r of bundle.songRatings) {
+        if (!r?.canonicalTrackKey) continue;
+        nextRatings[r.canonicalTrackKey] = r;
+        if (r.trackSnapshot && typeof r.trackSnapshot === 'object') {
+          const snap = r.trackSnapshot as unknown as Track;
+          if (snap.id) {
+            liveRegisteredTracksRef.current.set(snap.id, snap);
+          }
+        }
+      }
+      const nextCatalog: Record<string, RankingAlbumCatalogEntry> = {};
+      for (const entry of bundle.albumCatalog) {
+        if (!entry?.canonicalAlbumKey) continue;
+        nextCatalog[entry.canonicalAlbumKey] = entry;
+      }
+      const nextReviews: Record<string, RankingReviewRecord> = {};
+      for (const rev of bundle.reviews || []) {
+        if (!rev?.entityType || !rev?.canonicalEntityKey) continue;
+        nextReviews[`${rev.entityType}:${rev.canonicalEntityKey}`] = rev;
+      }
+      setSongRatingsMap(nextRatings);
+      setRankingAlbumCatalogMap(nextCatalog);
+      setRankingPreferences(sanitizeRankingsPreferences(bundle.preferences));
+      setRatingHistory(Array.isArray(bundle.ratingHistory) ? bundle.ratingHistory : []);
+      setRankingReviewsMap(nextReviews);
+      return bundle;
+    } catch (err) {
+      if (userRef.current?.id === reqUserId) {
+        setRankingsError(
+          err instanceof Error ? err.message : 'Unable to load rankings.'
+        );
+      }
+      return null;
+    } finally {
+      if (userRef.current?.id === reqUserId) {
+        setRankingsLoading(false);
+      }
+    }
+  }, []);
+  refreshRankingsRef.current = refreshRankings;
+
+  const getTrackRating = useCallback(
+    (trackOrKey: Track | string | null | undefined): TrackRatingRecord | null => {
+      if (!trackOrKey) return null;
+      if (typeof trackOrKey === 'string') {
+        const direct = songRatingsMap[trackOrKey];
+        if (direct) return direct;
+        return findTrackRatingInMap(songRatingsMap, { id: trackOrKey });
+      }
+      return findTrackRatingInMap(songRatingsMap, trackOrKey);
+    },
+    [songRatingsMap]
+  );
+
+  const getAlbumRatingSummary = useCallback(
+    (albumIdOrKey: string | null | undefined): ComputedAlbumRanking | null => {
+      if (!albumIdOrKey) return null;
+      if (computedAlbums.byAlbumKey[albumIdOrKey]) {
+        return computedAlbums.byAlbumKey[albumIdOrKey];
+      }
+      const resolved = resolveCanonicalAlbumKey({ albumId: albumIdOrKey });
+      if (
+        resolved.canonicalAlbumKey &&
+        computedAlbums.byAlbumKey[resolved.canonicalAlbumKey]
+      ) {
+        return computedAlbums.byAlbumKey[resolved.canonicalAlbumKey];
+      }
+      return null;
+    },
+    [computedAlbums]
+  );
+
+  const saveTrackRating = useCallback(
+    async (
+      track: Track,
+      score: number,
+      albumContext?: {
+        albumId?: string;
+        spotifyAlbumId?: string;
+        title?: string;
+        artistId?: string;
+        artistName?: string;
+        artwork?: string;
+        releaseDate?: string;
+        totalTracks?: number;
+        trackKeys?: string[];
+      }
+    ): Promise<{ ok: boolean; rating?: TrackRatingRecord; error?: string }> => {
+      const activeUser = userRef.current;
+      if (!activeUser) {
+        setAuthModalOpen('login');
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errAuthRequired'),
+        };
+      }
+      if (track.sourceType === 'podcast') {
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'rankings.podcastNotRateable'),
+        };
+      }
+
+      setRankingsSaving(true);
+      setRankingsError(null);
+      const reqUserId = activeUser.id;
+      try {
+        const res = await saveSongRatingApi({
+          track,
+          score,
+          albumMetadata: albumContext,
+        });
+        if (userRef.current?.id !== reqUserId) {
+          return { ok: false, error: 'Session changed.' };
+        }
+        setSongRatingsMap((prev) => ({
+          ...prev,
+          [res.rating.canonicalTrackKey]: res.rating,
+        }));
+        if (res.albumCatalogEntry) {
+          const catEntry = res.albumCatalogEntry;
+          setRankingAlbumCatalogMap((prev) => ({
+            ...prev,
+            [catEntry.canonicalAlbumKey]: catEntry,
+          }));
+        }
+        if (res.historyEntry) {
+          const hist = res.historyEntry;
+          setRatingHistory((prev) => [hist, ...prev].slice(0, 500));
+        }
+        liveRegisteredTracksRef.current.set(track.id, track);
+        return { ok: true, rating: res.rating };
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : translate(languageRef.current, 'rankings.saveError');
+        setRankingsError(message);
+        return { ok: false, error: message };
+      } finally {
+        setRankingsSaving(false);
+      }
+    },
+    []
+  );
+
+  const deleteTrackRating = useCallback(
+    async (
+      trackOrKey: Track | string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const activeUser = userRef.current;
+      if (!activeUser) {
+        setAuthModalOpen('login');
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errAuthRequired'),
+        };
+      }
+      const existing =
+        typeof trackOrKey === 'string'
+          ? songRatingsMapRef.current[trackOrKey] ??
+            findTrackRatingInMap(songRatingsMapRef.current, { id: trackOrKey })
+          : findTrackRatingInMap(songRatingsMapRef.current, trackOrKey);
+      const key =
+        existing?.canonicalTrackKey ||
+        (typeof trackOrKey === 'string'
+          ? trackOrKey
+          : resolveCanonicalTrackIdentity(trackOrKey).canonicalTrackKey);
+
+      setRankingsSaving(true);
+      setRankingsError(null);
+      const reqUserId = activeUser.id;
+      try {
+        const res = await deleteSongRatingApi(key);
+        if (userRef.current?.id !== reqUserId) {
+          return { ok: false, error: 'Session changed.' };
+        }
+        setSongRatingsMap((prev) => {
+          if (!(key in prev)) return prev;
+          const next = { ...prev };
+          delete next[key];
+          return next;
+        });
+        if (res.historyEntry) {
+          const hist = res.historyEntry;
+          setRatingHistory((prev) => [hist, ...prev].slice(0, 500));
+        }
+        return { ok: true };
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : translate(languageRef.current, 'rankings.deleteError');
+        setRankingsError(message);
+        return { ok: false, error: message };
+      } finally {
+        setRankingsSaving(false);
+      }
+    },
+    []
+  );
+
+  const registerRankingAlbumMetadata = useCallback(
+    async (album: {
+      albumId: string;
+      spotifyAlbumId?: string | null;
+      title: string;
+      artistId?: string;
+      artistName: string;
+      artwork?: string;
+      releaseDate?: string;
+      totalTracks: number;
+      trackKeys: string[];
+    }) => {
+      const activeUser = userRef.current;
+      if (!activeUser || !album.title || album.totalTracks <= 0) return;
+      const resolved = resolveCanonicalAlbumKey({
+        albumId: album.albumId,
+        spotifyAlbumId: album.spotifyAlbumId,
+        albumTitle: album.title,
+        artistName: album.artistName,
+      });
+      if (!resolved.canonicalAlbumKey) return;
+
+      const dedupedKeys = deduplicateTrackKeys(album.trackKeys);
+      const sig = `${activeUser.id}|${resolved.canonicalAlbumKey}|${album.totalTracks}|${dedupedKeys.length}|${album.title}|${album.releaseDate || ''}`;
+      if (syncedAlbumMetaSigRef.current[resolved.canonicalAlbumKey] === sig) {
+        return;
+      }
+      syncedAlbumMetaSigRef.current[resolved.canonicalAlbumKey] = sig;
+
+      const reqUserId = activeUser.id;
+      try {
+        const entry = await saveRankingAlbumMetadataApi({
+          ...album,
+          trackKeys: dedupedKeys,
+        });
+        if (userRef.current?.id !== reqUserId) return;
+        setRankingAlbumCatalogMap((prev) => ({
+          ...prev,
+          [entry.canonicalAlbumKey]: entry,
+        }));
+      } catch {
+        // Non-blocking catalog metadata cache sync
+        delete syncedAlbumMetaSigRef.current[resolved.canonicalAlbumKey];
+      }
+    },
+    []
+  );
+
+  const updateRankingPreferences = useCallback(
+    async (patch: Partial<RankingsPreferencesState>) => {
+      const next = sanitizeRankingsPreferences({
+        ...rankingPreferencesRef.current,
+        ...patch,
+        albums: patch.albums
+          ? { ...rankingPreferencesRef.current.albums, ...patch.albums }
+          : rankingPreferencesRef.current.albums,
+        songs: patch.songs
+          ? { ...rankingPreferencesRef.current.songs, ...patch.songs }
+          : rankingPreferencesRef.current.songs,
+        extended: patch.extended
+          ? {
+              ...rankingPreferencesRef.current.extended,
+              ...patch.extended,
+              tierThresholds: patch.extended.tierThresholds
+                ? {
+                    ...rankingPreferencesRef.current.extended.tierThresholds,
+                    ...patch.extended.tierThresholds,
+                  }
+                : rankingPreferencesRef.current.extended.tierThresholds,
+            }
+          : rankingPreferencesRef.current.extended,
+        updatedAt: Date.now(),
+      });
+      rankingPreferencesRef.current = next;
+      setRankingPreferences(next);
+
+      const activeUser = userRef.current;
+      if (!activeUser) return;
+
+      if (rankingPrefsSaveTimerRef.current !== null) {
+        window.clearTimeout(rankingPrefsSaveTimerRef.current);
+      }
+      const reqUserId = activeUser.id;
+      rankingPrefsSaveTimerRef.current = window.setTimeout(async () => {
+        rankingPrefsSaveTimerRef.current = null;
+        if (userRef.current?.id !== reqUserId) return;
+        try {
+          const saved = await saveRankingPreferencesApi(rankingPreferencesRef.current);
+          if (userRef.current?.id === reqUserId) {
+            setRankingPreferences(saved);
+          }
+        } catch {
+          // Keep optimistic local preferences if transient save fails
+        }
+      }, 220);
+    },
+    []
+  );
+
+  const openRatingModal = useCallback(
+    (
+      track: Track,
+      options?: {
+        albumContext?: {
+          albumId?: string;
+          spotifyAlbumId?: string;
+          title?: string;
+          artistId?: string;
+          artistName?: string;
+          artwork?: string;
+          releaseDate?: string;
+          totalTracks?: number;
+          trackKeys?: string[];
+        };
+        onAfterSave?: (savedRating: TrackRatingRecord) => void;
+        onAfterDelete?: () => void;
+      }
+    ) => {
+      if (track.sourceType === 'podcast') {
+        showQueueNotice(
+          'info',
+          translate(languageRef.current, 'rankings.podcastNotRateable')
+        );
+        return;
+      }
+      if (!userRef.current) {
+        setAuthModalOpen('login');
+        return;
+      }
+      setRatingModalTarget({
+        track,
+        albumContext: options?.albumContext,
+        onAfterSave: options?.onAfterSave,
+        onAfterDelete: options?.onAfterDelete,
+      });
+    },
+    [showQueueNotice]
+  );
+
+  const closeRatingModal = useCallback(() => {
+    setRatingModalTarget(null);
+  }, []);
+
+  const getRankingReview = useCallback(
+    (
+      entityType: 'song' | 'album',
+      canonicalEntityKey: string | null | undefined
+    ): RankingReviewRecord | null => {
+      if (!canonicalEntityKey) return null;
+      return rankingReviewsMap[`${entityType}:${canonicalEntityKey}`] ?? null;
+    },
+    [rankingReviewsMap]
+  );
+
+  const saveRankingReview = useCallback(
+    async (params: {
+      entityType: 'song' | 'album';
+      canonicalEntityKey: string;
+      title: string;
+      artistName: string;
+      artwork?: string;
+      shortReview: string;
+      longNotes?: string;
+      favoriteMoments?: string;
+    }): Promise<{ ok: boolean; review?: RankingReviewRecord; error?: string }> => {
+      const activeUser = userRef.current;
+      if (!activeUser) {
+        setAuthModalOpen('login');
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errAuthRequired'),
+        };
+      }
+      setRankingsSaving(true);
+      setRankingsError(null);
+      const reqUserId = activeUser.id;
+      try {
+        const review = await saveRankingReviewApi(params);
+        if (userRef.current?.id !== reqUserId) {
+          return { ok: false, error: 'Session changed.' };
+        }
+        setRankingReviewsMap((prev) => ({
+          ...prev,
+          [`${review.entityType}:${review.canonicalEntityKey}`]: review,
+        }));
+        return { ok: true, review };
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : translate(languageRef.current, 'rankings.saveError');
+        setRankingsError(message);
+        return { ok: false, error: message };
+      } finally {
+        setRankingsSaving(false);
+      }
+    },
+    []
+  );
+
+  const deleteRankingReview = useCallback(
+    async (
+      entityType: 'song' | 'album',
+      canonicalEntityKey: string
+    ): Promise<{ ok: boolean; error?: string }> => {
+      const activeUser = userRef.current;
+      if (!activeUser) {
+        setAuthModalOpen('login');
+        return {
+          ok: false,
+          error: translate(languageRef.current, 'auth.errAuthRequired'),
+        };
+      }
+      setRankingsSaving(true);
+      setRankingsError(null);
+      const reqUserId = activeUser.id;
+      try {
+        await deleteRankingReviewApi(entityType, canonicalEntityKey);
+        if (userRef.current?.id !== reqUserId) {
+          return { ok: false, error: 'Session changed.' };
+        }
+        const composite = `${entityType}:${canonicalEntityKey}`;
+        setRankingReviewsMap((prev) => {
+          if (!(composite in prev)) return prev;
+          const next = { ...prev };
+          delete next[composite];
+          return next;
+        });
+        return { ok: true };
+      } catch (err) {
+        const message =
+          err instanceof Error
+            ? err.message
+            : translate(languageRef.current, 'rankings.deleteError');
+        setRankingsError(message);
+        return { ok: false, error: message };
+      } finally {
+        setRankingsSaving(false);
+      }
+    },
+    []
+  );
+
+  const openShowcase = useCallback(
+    (
+      album: ComputedAlbumRanking,
+      options?: { fullTracks?: Track[]; initialSpeed?: ShowcaseSpeed }
+    ) => {
+      if (!album.isEligibleForRankings || album.averageScore === null) {
+        return;
+      }
+      setShowcaseTarget({
+        album,
+        fullTracks: options?.fullTracks,
+        initialSpeed: options?.initialSpeed,
+      });
+    },
+    []
+  );
+
+  const closeShowcase = useCallback(() => {
+    setShowcaseTarget(null);
+  }, []);
+
+  const openRankingsShare = useCallback((payload: RankingsSharePayload) => {
+    setRankingsSharePayload(payload);
+  }, []);
+
+  const closeRankingsShare = useCallback(() => {
+    setRankingsSharePayload(null);
+  }, []);
 
   const persistCurrentPodcastProgress = useCallback(
     (
@@ -15685,6 +16396,35 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     registerPodcastVideoElement,
     registerPodcastExternalController,
     reportExternalPodcastPlaybackState,
+    songRatingsMap,
+    songRatingsList,
+    rankingAlbumCatalogMap,
+    computedAlbums,
+    rankingPreferences,
+    rankingsLoading,
+    rankingsSaving,
+    rankingsError,
+    ratingModalTarget,
+    refreshRankings,
+    getTrackRating,
+    getAlbumRatingSummary,
+    saveTrackRating,
+    deleteTrackRating,
+    registerRankingAlbumMetadata,
+    updateRankingPreferences,
+    openRatingModal,
+    closeRatingModal,
+    ratingHistory,
+    rankingReviewsMap,
+    getRankingReview,
+    saveRankingReview,
+    deleteRankingReview,
+    showcaseTarget,
+    openShowcase,
+    closeShowcase,
+    rankingsSharePayload,
+    openRankingsShare,
+    closeRankingsShare,
     activeView,
     selectedAlbumId,
     selectedArtistId,

@@ -40,6 +40,7 @@ import { PlaylistArtwork } from '../PlaylistArtwork';
 import { PlaylistEditorModal } from '../PlaylistEditorModal';
 import { PlaylistSongSearch } from '../PlaylistSongSearch';
 import { PlaylistSortControl } from '../PlaylistSortControl';
+import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
 export function PlaylistView() {
@@ -800,6 +801,7 @@ export function PlaylistView() {
                             className="flex items-center gap-1 shrink-0"
                             onClick={(e) => e.stopPropagation()}
                           >
+                            <RatingBadge track={track} compact />
                             <button
                               type="button"
                               onClick={() => toggleFavoriteTrack(track.id, track)}
@@ -1235,6 +1237,7 @@ export function PlaylistView() {
                       className="flex items-center gap-1 shrink-0"
                       onClick={(e) => e.stopPropagation()}
                     >
+                      <RatingBadge track={track} compact />
                       <button
                         type="button"
                         onClick={() => toggleFavoriteTrack(track.id, track)}

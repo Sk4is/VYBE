@@ -929,6 +929,97 @@ const POSTGRES_ADDITIVE_DDL: string[] = [
     "value" text NOT NULL,
     "updated_at" bigint NOT NULL
   )`,
+
+  `CREATE TABLE IF NOT EXISTS "track_ratings" (
+    "id" text NOT NULL,
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "canonical_track_key" text NOT NULL,
+    "provider_source" text DEFAULT 'spotify' NOT NULL,
+    "spotify_track_id" text,
+    "isrc" text,
+    "track_title" text NOT NULL,
+    "artist_id" text DEFAULT '' NOT NULL,
+    "artist_name" text NOT NULL,
+    "artists_json" text DEFAULT '[]' NOT NULL,
+    "canonical_album_key" text,
+    "spotify_album_id" text,
+    "album_title" text DEFAULT '' NOT NULL,
+    "album_artwork" text DEFAULT '' NOT NULL,
+    "album_release_date" text DEFAULT '' NOT NULL,
+    "album_total_tracks" integer,
+    "disc_number" integer DEFAULT 1 NOT NULL,
+    "track_number" integer DEFAULT 1 NOT NULL,
+    "duration_sec" integer DEFAULT 0 NOT NULL,
+    "rating_tenths" integer NOT NULL,
+    "track_snapshot_json" text,
+    "created_at" bigint NOT NULL,
+    "updated_at" bigint NOT NULL,
+    PRIMARY KEY("user_id", "canonical_track_key")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_ratings_user_updated" ON "track_ratings" ("user_id", "updated_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_ratings_user_album" ON "track_ratings" ("user_id", "canonical_album_key")`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_ratings_user_artist" ON "track_ratings" ("user_id", "artist_id")`,
+
+  `CREATE TABLE IF NOT EXISTS "ranking_album_catalog" (
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "canonical_album_key" text NOT NULL,
+    "spotify_album_id" text,
+    "title" text NOT NULL,
+    "edition_label" text DEFAULT '' NOT NULL,
+    "artist_id" text DEFAULT '' NOT NULL,
+    "artist_name" text NOT NULL,
+    "artwork" text DEFAULT '' NOT NULL,
+    "release_date" text DEFAULT '' NOT NULL,
+    "total_tracks" integer DEFAULT 0 NOT NULL,
+    "track_keys_json" text DEFAULT '[]' NOT NULL,
+    "updated_at" bigint NOT NULL,
+    PRIMARY KEY("user_id", "canonical_album_key")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_ranking_album_catalog_user_updated" ON "ranking_album_catalog" ("user_id", "updated_at")`,
+
+  `CREATE TABLE IF NOT EXISTS "ranking_preferences" (
+    "user_id" text PRIMARY KEY NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "active_tab" text DEFAULT 'albums' NOT NULL,
+    "albums_layout" text DEFAULT 'grid' NOT NULL,
+    "albums_prefs_json" text DEFAULT '{}' NOT NULL,
+    "songs_prefs_json" text DEFAULT '{}' NOT NULL,
+    "extended_prefs_json" text DEFAULT '{}' NOT NULL,
+    "updated_at" bigint NOT NULL
+  )`,
+  `ALTER TABLE "ranking_preferences" ADD COLUMN IF NOT EXISTS "extended_prefs_json" text DEFAULT '{}' NOT NULL`,
+
+  `CREATE TABLE IF NOT EXISTS "track_rating_history" (
+    "id" text PRIMARY KEY NOT NULL,
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "canonical_track_key" text NOT NULL,
+    "canonical_album_key" text,
+    "track_title" text NOT NULL,
+    "artist_name" text NOT NULL,
+    "album_title" text DEFAULT '' NOT NULL,
+    "album_artwork" text DEFAULT '' NOT NULL,
+    "previous_tenths" integer,
+    "new_tenths" integer,
+    "action_type" text DEFAULT 'update' NOT NULL,
+    "changed_at" bigint NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_rating_history_user_changed" ON "track_rating_history" ("user_id", "changed_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_rating_history_user_album" ON "track_rating_history" ("user_id", "canonical_album_key", "changed_at")`,
+
+  `CREATE TABLE IF NOT EXISTS "ranking_reviews" (
+    "user_id" text NOT NULL REFERENCES "users"("id") ON DELETE cascade,
+    "entity_type" text NOT NULL,
+    "canonical_entity_key" text NOT NULL,
+    "title" text DEFAULT '' NOT NULL,
+    "artist_name" text DEFAULT '' NOT NULL,
+    "artwork" text DEFAULT '' NOT NULL,
+    "short_review" text DEFAULT '' NOT NULL,
+    "long_notes" text DEFAULT '' NOT NULL,
+    "favorite_moments" text DEFAULT '' NOT NULL,
+    "created_at" bigint NOT NULL,
+    "updated_at" bigint NOT NULL,
+    PRIMARY KEY("user_id", "entity_type", "canonical_entity_key")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_ranking_reviews_user_updated" ON "ranking_reviews" ("user_id", "updated_at")`,
 ];
 
 const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
@@ -1263,6 +1354,91 @@ const SQLITE_ADDITIVE_TABLES_DDL: string[] = [
     "value" TEXT NOT NULL,
     "updated_at" INTEGER NOT NULL
   )`,
+  `CREATE TABLE IF NOT EXISTS "track_ratings" (
+    "id" TEXT NOT NULL,
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "canonical_track_key" TEXT NOT NULL,
+    "provider_source" TEXT NOT NULL DEFAULT 'spotify',
+    "spotify_track_id" TEXT,
+    "isrc" TEXT,
+    "track_title" TEXT NOT NULL,
+    "artist_id" TEXT NOT NULL DEFAULT '',
+    "artist_name" TEXT NOT NULL,
+    "artists_json" TEXT NOT NULL DEFAULT '[]',
+    "canonical_album_key" TEXT,
+    "spotify_album_id" TEXT,
+    "album_title" TEXT NOT NULL DEFAULT '',
+    "album_artwork" TEXT NOT NULL DEFAULT '',
+    "album_release_date" TEXT NOT NULL DEFAULT '',
+    "album_total_tracks" INTEGER,
+    "disc_number" INTEGER NOT NULL DEFAULT 1,
+    "track_number" INTEGER NOT NULL DEFAULT 1,
+    "duration_sec" INTEGER NOT NULL DEFAULT 0,
+    "rating_tenths" INTEGER NOT NULL,
+    "track_snapshot_json" TEXT,
+    "created_at" INTEGER NOT NULL,
+    "updated_at" INTEGER NOT NULL,
+    PRIMARY KEY("user_id", "canonical_track_key")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_ratings_user_updated" ON "track_ratings" ("user_id", "updated_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_ratings_user_album" ON "track_ratings" ("user_id", "canonical_album_key")`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_ratings_user_artist" ON "track_ratings" ("user_id", "artist_id")`,
+  `CREATE TABLE IF NOT EXISTS "ranking_album_catalog" (
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "canonical_album_key" TEXT NOT NULL,
+    "spotify_album_id" TEXT,
+    "title" TEXT NOT NULL,
+    "edition_label" TEXT NOT NULL DEFAULT '',
+    "artist_id" TEXT NOT NULL DEFAULT '',
+    "artist_name" TEXT NOT NULL,
+    "artwork" TEXT NOT NULL DEFAULT '',
+    "release_date" TEXT NOT NULL DEFAULT '',
+    "total_tracks" INTEGER NOT NULL DEFAULT 0,
+    "track_keys_json" TEXT NOT NULL DEFAULT '[]',
+    "updated_at" INTEGER NOT NULL,
+    PRIMARY KEY("user_id", "canonical_album_key")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_ranking_album_catalog_user_updated" ON "ranking_album_catalog" ("user_id", "updated_at")`,
+  `CREATE TABLE IF NOT EXISTS "ranking_preferences" (
+    "user_id" TEXT PRIMARY KEY NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "active_tab" TEXT NOT NULL DEFAULT 'albums',
+    "albums_layout" TEXT NOT NULL DEFAULT 'grid',
+    "albums_prefs_json" TEXT NOT NULL DEFAULT '{}',
+    "songs_prefs_json" TEXT NOT NULL DEFAULT '{}',
+    "extended_prefs_json" TEXT NOT NULL DEFAULT '{}',
+    "updated_at" INTEGER NOT NULL
+  )`,
+  `CREATE TABLE IF NOT EXISTS "track_rating_history" (
+    "id" TEXT PRIMARY KEY NOT NULL,
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "canonical_track_key" TEXT NOT NULL,
+    "canonical_album_key" TEXT,
+    "track_title" TEXT NOT NULL,
+    "artist_name" TEXT NOT NULL,
+    "album_title" TEXT NOT NULL DEFAULT '',
+    "album_artwork" TEXT NOT NULL DEFAULT '',
+    "previous_tenths" INTEGER,
+    "new_tenths" INTEGER,
+    "action_type" TEXT NOT NULL DEFAULT 'update',
+    "changed_at" INTEGER NOT NULL
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_rating_history_user_changed" ON "track_rating_history" ("user_id", "changed_at")`,
+  `CREATE INDEX IF NOT EXISTS "idx_track_rating_history_user_album" ON "track_rating_history" ("user_id", "canonical_album_key", "changed_at")`,
+  `CREATE TABLE IF NOT EXISTS "ranking_reviews" (
+    "user_id" TEXT NOT NULL REFERENCES "users"("id") ON DELETE CASCADE,
+    "entity_type" TEXT NOT NULL,
+    "canonical_entity_key" TEXT NOT NULL,
+    "title" TEXT NOT NULL DEFAULT '',
+    "artist_name" TEXT NOT NULL DEFAULT '',
+    "artwork" TEXT NOT NULL DEFAULT '',
+    "short_review" TEXT NOT NULL DEFAULT '',
+    "long_notes" TEXT NOT NULL DEFAULT '',
+    "favorite_moments" TEXT NOT NULL DEFAULT '',
+    "created_at" INTEGER NOT NULL,
+    "updated_at" INTEGER NOT NULL,
+    PRIMARY KEY("user_id", "entity_type", "canonical_entity_key")
+  )`,
+  `CREATE INDEX IF NOT EXISTS "idx_ranking_reviews_user_updated" ON "ranking_reviews" ("user_id", "updated_at")`,
 ];
 
 async function verifyAndEnsurePostgresSchema(): Promise<void> {
@@ -1301,6 +1477,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   const requiredRoomQueueCols = ['approved_by_user_id', 'updated_at'];
   const requiredRoomVoteCols = ['vote'];
   const requiredEpisodeProgressCols = ['updated_at'];
+  const requiredRankingPrefsCols = ['extended_prefs_json'];
 
   const colRes = await pool.query<{ table_name: string; column_name: string }>(
     `SELECT table_name, column_name
@@ -1314,7 +1491,9 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
            'mood_feedback', 'rooms', 'room_members', 'room_queue',
            'room_votes', 'room_activity', 'local_tracks',
            'followed_podcasts', 'saved_episodes', 'episode_progress',
-           'podcast_listening_events', 'podcast_video_cache', 'app_config'
+           'podcast_listening_events', 'podcast_video_cache', 'app_config',
+           'track_ratings', 'ranking_album_catalog', 'ranking_preferences',
+           'track_rating_history', 'ranking_reviews'
          )`
   );
 
@@ -1353,6 +1532,11 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     'podcast_listening_events',
     'podcast_video_cache',
     'app_config',
+    'track_ratings',
+    'ranking_album_catalog',
+    'ranking_preferences',
+    'track_rating_history',
+    'ranking_reviews',
   ];
 
   const userCols = byTable.get('users');
@@ -1362,6 +1546,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   const roomQueueCols = byTable.get('room_queue');
   const roomVoteCols = byTable.get('room_votes');
   const episodeProgressCols = byTable.get('episode_progress');
+  const rankingPrefsCols = byTable.get('ranking_preferences');
   const allTablesExist = expectedTables.every((t) => byTable.has(t));
   const usersMatch =
     Boolean(userCols) && requiredUserCols.every((c) => userCols!.has(c));
@@ -1382,6 +1567,9 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   const episodeProgressMatch =
     Boolean(episodeProgressCols) &&
     requiredEpisodeProgressCols.every((c) => episodeProgressCols!.has(c));
+  const rankingPrefsMatch =
+    Boolean(rankingPrefsCols) &&
+    requiredRankingPrefsCols.every((c) => rankingPrefsCols!.has(c));
 
   if (
     allTablesExist &&
@@ -1391,7 +1579,8 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     roomsMatch &&
     roomQueueMatch &&
     roomVotesMatch &&
-    episodeProgressMatch
+    episodeProgressMatch &&
+    rankingPrefsMatch
   ) {
     return;
   }
@@ -1418,7 +1607,7 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
     `SELECT table_name, column_name
      FROM information_schema.columns
      WHERE table_schema = 'public'
-       AND table_name IN ('users', 'user_sessions', 'user_state', 'rooms', 'room_queue', 'room_votes', 'local_tracks', 'room_activity', 'followed_podcasts', 'saved_episodes', 'episode_progress', 'podcast_listening_events', 'podcast_video_cache')`
+       AND table_name IN ('users', 'user_sessions', 'user_state', 'rooms', 'room_queue', 'room_votes', 'local_tracks', 'room_activity', 'followed_podcasts', 'saved_episodes', 'episode_progress', 'podcast_listening_events', 'podcast_video_cache', 'track_ratings', 'ranking_album_catalog', 'ranking_preferences', 'track_rating_history', 'ranking_reviews')`
   );
   const recheckMap = new Map<string, Set<string>>();
   for (const r of recheck.rows) {
@@ -1485,6 +1674,27 @@ async function verifyAndEnsurePostgresSchema(): Promise<void> {
   }
   if (!recheckMap.has('podcast_video_cache')) {
     missing.push('podcast_video_cache');
+  }
+  if (!recheckMap.has('track_ratings')) {
+    missing.push('track_ratings');
+  }
+  if (!recheckMap.has('ranking_album_catalog')) {
+    missing.push('ranking_album_catalog');
+  }
+  if (!recheckMap.has('ranking_preferences')) {
+    missing.push('ranking_preferences');
+  } else {
+    for (const c of requiredRankingPrefsCols) {
+      if (!recheckMap.get('ranking_preferences')?.has(c)) {
+        missing.push(`ranking_preferences.${c}`);
+      }
+    }
+  }
+  if (!recheckMap.has('track_rating_history')) {
+    missing.push('track_rating_history');
+  }
+  if (!recheckMap.has('ranking_reviews')) {
+    missing.push('ranking_reviews');
   }
   if (missing.length > 0) {
     throw new Error(
@@ -1612,6 +1822,13 @@ function verifyAndEnsureSqliteSchema(): void {
       `ALTER TABLE "episode_progress" ADD COLUMN "updated_at" INTEGER NOT NULL DEFAULT 0`
     );
   }
+
+  const rankingPrefCols = getCols('ranking_preferences');
+  if (!rankingPrefCols.has('extended_prefs_json')) {
+    sqlite.exec(
+      `ALTER TABLE "ranking_preferences" ADD COLUMN "extended_prefs_json" TEXT NOT NULL DEFAULT '{}'`
+    );
+  }
 }
 
 export async function ensureDatabaseReady(): Promise<void> {
@@ -1670,6 +1887,9 @@ const EXPECTED_PUBLIC_TABLES = [
   'playlist_usage',
   'podcast_listening_events',
   'podcast_video_cache',
+  'ranking_album_catalog',
+  'ranking_preferences',
+  'ranking_reviews',
   'room_activity',
   'room_members',
   'room_queue',
@@ -1678,6 +1898,8 @@ const EXPECTED_PUBLIC_TABLES = [
   'saved_episodes',
   'spotify_connections',
   'spotify_pending_auth',
+  'track_rating_history',
+  'track_ratings',
   'user_avatars',
   'user_sessions',
   'user_state',

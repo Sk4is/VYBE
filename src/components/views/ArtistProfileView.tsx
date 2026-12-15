@@ -1,5 +1,6 @@
 import {
   AlertTriangle,
+  Award,
   Check,
   Disc3,
   Heart,
@@ -38,7 +39,9 @@ import {
 } from '../../utils/artworkPalette';
 import { formatCompactCount } from '../../utils/musicHubData';
 import { ArtworkImage } from '../ArtworkImage';
+import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
+import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
 
 type DiscographyTab = 'album' | 'single' | 'compilation' | 'appears_on';
 
@@ -110,6 +113,7 @@ export function ArtistProfileView() {
     secondaryHex: string;
     accentHex: string;
   } | null>(null);
+  const [artistRankingsOpen, setArtistRankingsOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const formatFollowers = (count: number | null): string | null => {
@@ -518,6 +522,7 @@ export function ArtistProfileView() {
           className="flex items-center gap-1 shrink-0"
           onClick={(e) => e.stopPropagation()}
         >
+          <RatingBadge track={track} compact />
           <button
             type="button"
             onClick={() => toggleFavoriteTrack(track.id, track)}
@@ -800,12 +805,33 @@ export function ArtistProfileView() {
                       </>
                     )}
                   </button>
+
+                  <button
+                    type="button"
+                    onClick={() => setArtistRankingsOpen(true)}
+                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
+                  >
+                    <Award className="w-4 h-4 vybe-adaptive-text" />
+                    <span>{t('rankings.artistViewRankings')}</span>
+                  </button>
                 </div>
 
                   {followNotice && (
                     <p className="mt-2 text-xs text-amber-200">{followNotice}</p>
                   )}
                 </div>
+                <ArtistRankingsModal
+                  target={
+                    artistRankingsOpen && profile
+                      ? {
+                          artistId: profile.id,
+                          artistName: profile.name,
+                          artworkHint: profile.artwork,
+                        }
+                      : null
+                  }
+                  onClose={() => setArtistRankingsOpen(false)}
+                />
               </div>
             </div>
 

@@ -43,6 +43,7 @@ import { AddToPlaylistButton } from '../AddToPlaylistButton';
 import { ArtworkImage } from '../ArtworkImage';
 import { PlaylistArtwork } from '../PlaylistArtwork';
 import { PlaylistEditorModal } from '../PlaylistEditorModal';
+import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
 type LibraryTab =
@@ -700,6 +701,7 @@ export function LibraryView() {
                         className="flex items-center gap-1 shrink-0"
                         onClick={(e) => e.stopPropagation()}
                       >
+                        <RatingBadge track={track} compact />
                         <button
                           type="button"
                           onClick={() => toggleFavoriteTrack(track.id)}
@@ -968,6 +970,7 @@ export function LibraryView() {
                               {playedLabel}
                             </span>
                           )}
+                          <RatingBadge track={track} compact />
                           <button
                             type="button"
                             onClick={() => toggleFavoriteTrack(track.id, track)}
@@ -1400,6 +1403,7 @@ export function LibraryView() {
                           </button>
                         )}
 
+                        <RatingBadge track={tr} compact />
                         <AddToPlaylistButton trackId={tr.id} trackObj={tr} compact />
 
                         <button

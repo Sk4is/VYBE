@@ -31,7 +31,10 @@ import {
 import { OfflineConnectivityBanner } from './components/PWAInstallControl';
 import { QueueOverlayLauncher, QueuePanel } from './components/QueuePanel';
 import { TopBar } from './components/TopBar';
+import { TrackRatingModal } from './components/TrackRatingModal';
 import { UnsavedSettingsDialog } from './components/UnsavedSettingsDialog';
+import { RankingsShareModal } from './components/rankings/RankingsShareModal';
+import { VybeShowcaseModal } from './components/rankings/VybeShowcaseModal';
 import { VisualModesStage } from './components/VisualModesStage';
 import { AlbumDetailsView } from './components/views/AlbumDetailsView';
 import { ArtistProfileView } from './components/views/ArtistProfileView';
@@ -40,6 +43,7 @@ import { LibraryView } from './components/views/LibraryView';
 import { PlaylistView } from './components/views/PlaylistView';
 import { PodcastDetailsView } from './components/views/PodcastDetailsView';
 import { PodcastsView } from './components/views/PodcastsView';
+import { RankingsView } from './components/views/RankingsView';
 import { ReplayView } from './components/views/ReplayView';
 import { RoomsView } from './components/views/RoomsView';
 import { SearchView } from './components/views/SearchView';
@@ -349,6 +353,8 @@ function VybeShell() {
         return <PodcastsView />;
       case 'podcast':
         return <PodcastDetailsView />;
+      case 'rankings':
+        return <RankingsView />;
       case 'replay':
         return <ReplayView />;
       case 'rooms':
@@ -828,6 +834,9 @@ function VybeRoot() {
     shareModalTrack,
     shareModalCanvasUrl,
     closeShareModal,
+    rankingsSharePayload,
+    openRankingsShare,
+    closeRankingsShare,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -863,6 +872,20 @@ function VybeRoot() {
       <AuthModal />
       <AccountModal />
       <LocalTrackEditorModal />
+      <TrackRatingModal />
+      <VybeShowcaseModal
+        onShareAlbum={(album, tracks) =>
+          openRankingsShare({
+            template: 'album',
+            album,
+            showcaseTracks: tracks,
+          })
+        }
+      />
+      <RankingsShareModal
+        payload={rankingsSharePayload}
+        onClose={closeRankingsShare}
+      />
       <UnsavedSettingsDialog />
       {shareModalTrack && (
         <MobileShareSheet

@@ -11,6 +11,7 @@ import {
   Play,
   Plus,
   Share2,
+  Star,
   Trash2,
   UserRound,
   X,
@@ -21,6 +22,10 @@ import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { addTracksToSpotifyPlaylist } from '../services/spotifyProvider';
 import { Track } from '../types/music';
+import {
+  formatSongScoreFromTenths,
+  getRatingCategoryForTenths,
+} from '../utils/rankingsLogic';
 
 interface SongRowContextMenuProps {
   track: Track;
@@ -51,6 +56,8 @@ export function SongRowContextMenu({
     setMenuInteracting,
     openShareTrack,
     openLocalTrackEditor,
+    getTrackRating,
+    openRatingModal,
   } = useVybe();
   const { t } = useTranslation();
 
@@ -68,6 +75,11 @@ export function SongRowContextMenu({
   const menuRef = useRef<HTMLDivElement | null>(null);
 
   const fav = isFavoriteTrack(track.id);
+  const existingRating =
+    track.sourceType !== 'podcast' ? getTrackRating(track) : null;
+  const ratingCategory = existingRating
+    ? getRatingCategoryForTenths(existingRating.ratingTenths)
+    : null;
   const canOpenAlbum = Boolean(track.albumId && track.albumId.startsWith('sp-alb-'));
   const canOpenArtist = Boolean(track.artistId || track.artistName);
 
@@ -295,6 +307,33 @@ export function SongRowContextMenu({
               {fav ? t('songMenu.removeFavorite') : t('songMenu.toggleFavorite')}
             </span>
           </button>
+
+          {track.sourceType !== 'podcast' && (
+            <button
+              type="button"
+              onClick={() => {
+                closeMenu();
+                openRatingModal(track);
+              }}
+              className="w-full min-h-[42px] md:min-h-[36px] px-3 rounded-xl flex items-center justify-between gap-2.5 text-xs font-medium text-white hover:bg-white/12 transition-colors text-left"
+            >
+              <span className="flex items-center gap-2.5">
+                <Star className="w-3.5 h-3.5 vybe-adaptive-text shrink-0" />
+                <span>
+                  {existingRating
+                    ? t('rankings.editRating')
+                    : t('rankings.rateSong')}
+                </span>
+              </span>
+              {existingRating && ratingCategory && (
+                <span
+                  className={`px-1.5 py-0.5 rounded-md border text-[11px] font-mono-tabular font-semibold ${ratingCategory.badgeBgClass} ${ratingCategory.badgeBorderClass} ${ratingCategory.badgeTextClass}`}
+                >
+                  {formatSongScoreFromTenths(existingRating.ratingTenths)}
+                </span>
+              )}
+            </button>
+          )}
 
           {canOpenAlbum && (
             <button

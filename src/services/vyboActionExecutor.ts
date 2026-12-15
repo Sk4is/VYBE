@@ -1816,6 +1816,7 @@ export async function executeVyboIntent(
       library: tx(lang, 'Biblioteca', 'Library'),
       podcasts: tx(lang, 'Podcasts', 'Podcasts'),
       podcast: tx(lang, 'Podcast', 'Podcast'),
+      rankings: 'Rankings',
       replay: 'Replay',
       rooms: tx(lang, 'Salas de escucha', 'Listening Rooms'),
       settings: tx(lang, 'Ajustes', 'Settings'),

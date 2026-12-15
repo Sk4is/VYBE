@@ -32,6 +32,7 @@ import {
   SkipBack,
   SkipForward,
   Sparkles,
+  Star,
   Headphones,
   Upload,
   User,
@@ -65,6 +66,7 @@ import { ArtworkImage } from './ArtworkImage';
 import { ImmersiveMusicCanvas } from './ImmersiveMusicCanvas';
 import { LyricsEngine } from './LyricsEngine';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
+import { RatingBadge } from './RatingBadge';
 import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 const PODCAST_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
@@ -242,6 +244,8 @@ export function MobileNowPlaying() {
     availablePodcastVideoSources,
     isFullscreenActive,
     toggleImmersiveFullscreen,
+    getTrackRating,
+    openRatingModal,
   } = useVybe();
   const { t, locale } = useTranslation();
 
@@ -1143,22 +1147,30 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                           )}
                         </button>
                       ) : (
-                        <button
-                          type="button"
-                          onClick={() =>
-                            toggleFavoriteTrack(currentTrack.id, currentTrack)
-                          }
-                          aria-label={
-                            liked ? t('common.removeFavorite') : t('common.favorite')
-                          }
-                          className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
-                        >
-                          <Heart
-                            className={`w-5 h-5 transition-colors ${
-                              liked ? 'fill-rose-400 text-rose-400' : 'text-zinc-200'
-                            }`}
+                        <div className="flex items-center gap-0.5 shrink-0">
+                          <RatingBadge
+                            track={currentTrack}
+                            showWhenUnrated
+                            compact
+                            className="min-h-[40px]"
                           />
-                        </button>
+                          <button
+                            type="button"
+                            onClick={() =>
+                              toggleFavoriteTrack(currentTrack.id, currentTrack)
+                            }
+                            aria-label={
+                              liked ? t('common.removeFavorite') : t('common.favorite')
+                            }
+                            className="min-w-[44px] min-h-[44px] rounded-full flex items-center justify-center hover:bg-white/10 transition-colors shrink-0"
+                          >
+                            <Heart
+                              className={`w-5 h-5 transition-colors ${
+                                liked ? 'fill-rose-400 text-rose-400' : 'text-zinc-200'
+                              }`}
+                            />
+                          </button>
+                        </div>
                       )}
                     </div>
                   ) : null}
@@ -2305,6 +2317,25 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   >
                     <Disc3 className="w-4 h-4 text-white/75" />
                     <span className="truncate">{t('songMenu.viewAlbum')}</span>
+                  </button>
+
+                  <button
+                    type="button"
+                    onClick={() => {
+                      setOverflowOpen(false);
+                      openRatingModal(currentTrack);
+                    }}
+                    className="col-span-2 min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
+                  >
+                    <Star className="w-4 h-4 vybe-adaptive-text shrink-0" />
+                    <span className="truncate">
+                      {(() => {
+                        const existing = getTrackRating(currentTrack);
+                        return existing
+                          ? `${t('rankings.editRating')} (${existing.score.toFixed(1)})`
+                          : t('rankings.rateSong');
+                      })()}
+                    </span>
                   </button>
 
                   <button

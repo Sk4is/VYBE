@@ -35,6 +35,7 @@ import {
   Track,
 } from '../../types/music';
 import { ArtworkImage } from '../ArtworkImage';
+import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
 export function SearchView() {
@@ -1010,6 +1011,7 @@ export function SearchView() {
                                     className="flex items-center gap-1 shrink-0"
                                     onClick={(e) => e.stopPropagation()}
                                   >
+                                    <RatingBadge track={track} compact />
                                     <button
                                       type="button"
                                       onClick={() =>
@@ -1126,6 +1128,7 @@ export function SearchView() {
                               className="flex items-center gap-1 shrink-0"
                               onClick={(e) => e.stopPropagation()}
                             >
+                              <RatingBadge track={track} compact />
                               <button
                                 type="button"
                                 onClick={() =>
