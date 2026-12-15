@@ -62,7 +62,7 @@ import {
   subscribeVyboAudioDeviceChanges,
   unlockMicrophoneLabelsWithPermission,
 } from '../../services/vyboVoice';
-import { PWAInstallTrigger } from '../PWAInstallControl';
+import { PWAInstallSettingsSection } from '../PWAInstallControl';
 import { UserAvatar } from '../UserAvatar';
 import {
   ALL_LYRIC_STYLE_IDS,
@@ -1065,7 +1065,9 @@ export function SettingsView() {
           </div>
         </div>
 
-        <PWAInstallTrigger variant="card" />
+        {(activeTab === 'all' || activeTab === 'interface-audio') && (
+          <PWAInstallSettingsSection />
+        )}
 
         {/* Account & Privacy Quick Card */}
         {user && (activeTab === 'all' || activeTab === 'interface-audio') && (

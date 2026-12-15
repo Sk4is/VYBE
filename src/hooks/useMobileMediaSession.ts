@@ -3,6 +3,7 @@ import {
   buildMediaMetadataPayload,
   computeValidPositionState,
   getMediaSessionCapabilities,
+  MediaSessionDisallows,
   PlaybackSourceMode,
 } from '../services/mediaSessionService';
 import { SpotifyAdPlaybackState, Track } from '../types/music';
@@ -11,6 +12,8 @@ interface UseMobileMediaSessionOptions {
   enabled: boolean;
   isMobileViewport: boolean;
   currentTrack: Track | null;
+  fallbackArtwork?: string | null;
+  spotifyDisallows?: MediaSessionDisallows | null;
   adState?: SpotifyAdPlaybackState | null;
   isPlaying: boolean;
   duration: number;
@@ -40,6 +43,8 @@ export function useMobileMediaSession({
   enabled,
   isMobileViewport,
   currentTrack,
+  fallbackArtwork = null,
+  spotifyDisallows = null,
   adState = null,
   isPlaying,
   duration,
@@ -60,6 +65,8 @@ export function useMobileMediaSession({
   const refs = useRef({
     active,
     currentTrack,
+    fallbackArtwork,
+    spotifyDisallows,
     adState,
     isPlaying,
     duration,
@@ -75,6 +82,8 @@ export function useMobileMediaSession({
   refs.current = {
     active,
     currentTrack,
+    fallbackArtwork,
+    spotifyDisallows,
     adState,
     isPlaying,
     duration,
@@ -147,7 +156,11 @@ export function useMobileMediaSession({
       return;
     }
 
-    const payload = buildMediaMetadataPayload(track);
+    const payload = buildMediaMetadataPayload(
+      track,
+      undefined,
+      refs.current.fallbackArtwork
+    );
     if (!payload) {
       if (lastMetaSignatureRef.current !== '' || force) {
         lastMetaSignatureRef.current = '';
@@ -253,6 +266,7 @@ export function useMobileMediaSession({
       track,
       playbackMode: refs.current.playbackMode,
       duration: refs.current.duration,
+      spotifyDisallows: refs.current.spotifyDisallows,
     });
 
     if (!refs.current.active || !track || effectiveDuration <= 0) {
@@ -347,6 +361,10 @@ export function useMobileMediaSession({
           effectiveDuration: ad.durationSec || 0,
           supportsPlayPause: Boolean(ad.canPause),
           supportsPrevNext: false,
+          supportsPlay: Boolean(ad.canPause),
+          supportsPause: Boolean(ad.canPause),
+          supportsPrev: false,
+          supportsNext: false,
           seekBackwardSec: 10,
           seekForwardSec: 10,
         }
@@ -354,6 +372,7 @@ export function useMobileMediaSession({
           track,
           playbackMode: refs.current.playbackMode,
           duration: refs.current.duration,
+          spotifyDisallows: refs.current.spotifyDisallows,
         });
 
     const allowBurst = (key: string, minGapMs: number): boolean => {
@@ -375,13 +394,23 @@ export function useMobileMediaSession({
       }
     };
 
-    if (caps.supportsPlayPause) {
+    const allowPlay = caps.supportsPlay ?? caps.supportsPlayPause;
+    const allowPause = caps.supportsPause ?? caps.supportsPlayPause;
+    const allowPrev = caps.supportsPrev ?? caps.supportsPrevNext;
+    const allowNext = caps.supportsNext ?? caps.supportsPrevNext;
+
+    if (allowPlay) {
       setHandler('play', () => {
         if (!allowBurst('play', 140)) return;
         refs.current.onPlay();
         syncPlaybackStateNow('playing');
         syncPositionStateNow(true, undefined, true);
       });
+    } else {
+      setHandler('play', null);
+    }
+
+    if (allowPause) {
       setHandler('pause', () => {
         if (!allowBurst('pause', 140)) return;
         refs.current.onPause();
@@ -389,21 +418,24 @@ export function useMobileMediaSession({
         syncPositionStateNow(true, undefined, false);
       });
     } else {
-      setHandler('play', null);
       setHandler('pause', null);
     }
 
-    if (caps.supportsPrevNext) {
+    if (allowPrev) {
       setHandler('previoustrack', () => {
         if (!allowBurst('prev', 180)) return;
         refs.current.onPrevTrack();
       });
+    } else {
+      setHandler('previoustrack', null);
+    }
+
+    if (allowNext) {
       setHandler('nexttrack', () => {
         if (!allowBurst('next', 180)) return;
         refs.current.onNextTrack();
       });
     } else {
-      setHandler('previoustrack', null);
       setHandler('nexttrack', null);
     }
 
@@ -414,6 +446,7 @@ export function useMobileMediaSession({
           track: refs.current.currentTrack,
           playbackMode: refs.current.playbackMode,
           duration: refs.current.duration,
+          spotifyDisallows: refs.current.spotifyDisallows,
         });
         const offset =
           typeof details?.seekOffset === 'number' &&
@@ -432,6 +465,7 @@ export function useMobileMediaSession({
           track: refs.current.currentTrack,
           playbackMode: refs.current.playbackMode,
           duration: refs.current.duration,
+          spotifyDisallows: refs.current.spotifyDisallows,
         });
         const offset =
           typeof details?.seekOffset === 'number' &&
@@ -459,6 +493,7 @@ export function useMobileMediaSession({
           track: refs.current.currentTrack,
           playbackMode: refs.current.playbackMode,
           duration: refs.current.duration,
+          spotifyDisallows: refs.current.spotifyDisallows,
         });
         const clamped =
           latestCaps.effectiveDuration > 0
@@ -474,10 +509,15 @@ export function useMobileMediaSession({
     }
   };
 
-  const { canSeek: canSeekCurrentTrack } = getMediaSessionCapabilities({
+  const {
+    canSeek: canSeekCurrentTrack,
+    supportsPlayPause: canPlayPauseCurrentTrack,
+    supportsPrevNext: canPrevNextCurrentTrack,
+  } = getMediaSessionCapabilities({
     track: currentTrack,
     playbackMode,
     duration,
+    spotifyDisallows,
   });
 
   // Keep system media action handlers registered WITHOUT wiping them to null between seeks/metadata ticks
@@ -493,7 +533,22 @@ export function useMobileMediaSession({
       syncPositionStateNow(true);
     }
     // eslint-disable-next-line react-hooks/exhaustive-deps
-  }, [active, currentTrack?.id, adState?.active, adState?.canPause, playbackMode, canSeekCurrentTrack, mediaSyncTick]);
+  }, [
+    active,
+    currentTrack?.id,
+    adState?.active,
+    adState?.canPause,
+    playbackMode,
+    canSeekCurrentTrack,
+    canPlayPauseCurrentTrack,
+    canPrevNextCurrentTrack,
+    spotifyDisallows?.pausing,
+    spotifyDisallows?.resuming,
+    spotifyDisallows?.seeking,
+    spotifyDisallows?.skippingNext,
+    spotifyDisallows?.skippingPrev,
+    mediaSyncTick,
+  ]);
 
   // Clear handlers and metadata only when the hook unmounts completely
   useEffect(() => {
@@ -525,7 +580,10 @@ export function useMobileMediaSession({
     syncActionHandlersNow();
     if (!active || (!currentTrack && !adState?.active)) return;
 
-    const checkpointsMs = [80, 420, 1200, 2400, 4200];
+    const checkpointsMs =
+      playbackMode === 'sdk' || playbackMode === 'podcast-youtube'
+        ? [80, 420, 1200, 2400, 4200]
+        : [80, 420];
     const timers = checkpointsMs.map((delay) =>
       window.setTimeout(() => {
         syncMetadataNow(true);
@@ -550,6 +608,7 @@ export function useMobileMediaSession({
     currentTrack?.podcastTitle,
     currentTrack?.artwork,
     currentTrack?.officialArtwork,
+    fallbackArtwork,
     adState?.active,
     adState?.label,
     adState?.canPause,
@@ -585,6 +644,70 @@ export function useMobileMediaSession({
     });
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [active, currentTrack?.id, adState?.active, subscribePlaybackTiming]);
+
+  // Re-assert top-frame Media Session metadata/handlers if Spotify Web Playback SDK inserts or reloads
+  // its hidden cross-origin DRM iframe (sdk.scdn.co) after playback begins.
+  useEffect(() => {
+    if (
+      !active ||
+      playbackMode !== 'sdk' ||
+      typeof document === 'undefined' ||
+      typeof MutationObserver === 'undefined'
+    ) {
+      return;
+    }
+
+    const attachedIframes = new Set<HTMLIFrameElement>();
+    const onIframeLoad = () => {
+      if (!refs.current.currentTrack && !refs.current.adState?.active) return;
+      syncMetadataNow(true);
+      syncActionHandlersNow();
+      syncPlaybackStateNow();
+      syncPositionStateNow(true);
+    };
+
+    const inspectNode = (node: Node) => {
+      if (!(node instanceof HTMLElement)) return;
+      const frames: HTMLIFrameElement[] = [];
+      if (node.tagName === 'IFRAME') {
+        frames.push(node as HTMLIFrameElement);
+      } else if (node.querySelectorAll) {
+        frames.push(...Array.from(node.querySelectorAll<HTMLIFrameElement>('iframe')));
+      }
+      for (const frame of frames) {
+        const src = frame.getAttribute('src') || frame.src || '';
+        if (!/sdk\.scdn\.co/i.test(src) || attachedIframes.has(frame)) continue;
+        attachedIframes.add(frame);
+        frame.addEventListener('load', onIframeLoad);
+        onIframeLoad();
+      }
+    };
+
+    if (document.body) {
+      inspectNode(document.body);
+    }
+
+    const mo = new MutationObserver((mutations) => {
+      for (const m of mutations) {
+        for (const added of Array.from(m.addedNodes)) {
+          inspectNode(added);
+        }
+      }
+    });
+
+    if (document.body) {
+      mo.observe(document.body, { childList: true, subtree: true });
+    }
+
+    return () => {
+      mo.disconnect();
+      for (const frame of attachedIframes) {
+        frame.removeEventListener('load', onIframeLoad);
+      }
+      attachedIframes.clear();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [active, playbackMode, currentTrack?.id]);
 
   // Re-assert metadata, handlers, playback state, and position when returning from background/lock screen
   // or immediately when any HTML5 <audio>/<video> element binds hardware audio focus on Android/iOS.

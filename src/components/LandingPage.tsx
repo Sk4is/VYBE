@@ -75,7 +75,7 @@ export function LandingPage() {
   ];
 
   return (
-    <div className="relative min-h-[100dvh] w-full bg-[#06070A] text-[#F8FAFC] selection:bg-white/25 selection:text-white overflow-x-hidden">
+    <div className="relative h-full min-h-full w-full bg-[#06070A] text-[#F8FAFC] selection:bg-white/25 selection:text-white overflow-y-auto overflow-x-hidden">
       {/* Subtle Obsidian & Neutral Glass Atmospheric Lighting */}
       <div
         aria-hidden="true"

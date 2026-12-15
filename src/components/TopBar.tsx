@@ -12,7 +12,9 @@ import {
   Library,
   ListMusic,
   LogOut,
+  Maximize2,
   Menu,
+  Minimize2,
   Move,
   Music2,
   Radio,
@@ -47,6 +49,8 @@ export function TopBar() {
     setIsEditingLayout,
     cancelPreviewLayoutPreset,
     isImmersivePlayerView,
+    isFullscreenActive,
+    toggleImmersiveFullscreen,
     hideControlsManually,
     user,
     spotifyStatus,
@@ -749,10 +753,12 @@ export function TopBar() {
       <header
         className={`w-full pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] sm:pl-[max(20px,env(safe-area-inset-left,0px))] sm:pr-[max(20px,env(safe-area-inset-right,0px))] lg:pl-[max(28px,env(safe-area-inset-left,0px))] lg:pr-[max(28px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-1 sm:gap-4 z-30 transition-all duration-300 ${
           isUltraMinimal
-            ? 'bg-gradient-to-b from-black/50 via-black/15 to-transparent max-md:from-black/22 max-md:via-black/5 max-md:to-transparent'
-            : activeView === 'home' && homeSurfaceMode === 'stage' && settings.visualMode === 'normal'
-              ? 'bg-gradient-to-b from-black/60 via-black/20 to-transparent max-md:from-black/24 max-md:via-black/6 max-md:to-transparent'
-              : 'bg-gradient-to-b from-black/85 via-black/55 to-transparent backdrop-blur-[6px] max-md:from-[#08070D]/38 max-md:via-[#08070D]/14 max-md:to-transparent max-md:backdrop-blur-[4px]'
+            ? 'bg-gradient-to-b from-black/45 via-black/10 to-transparent max-md:from-black/14 max-md:via-transparent max-md:to-transparent'
+            : activeView === 'home' && settings.visualMode !== 'normal'
+              ? 'bg-gradient-to-b from-[#040509]/34 via-transparent to-transparent'
+              : activeView === 'home' && homeSurfaceMode === 'stage' && settings.visualMode === 'normal'
+                ? 'bg-gradient-to-b from-black/50 via-black/15 to-transparent max-md:from-black/18 max-md:via-transparent max-md:to-transparent'
+                : 'bg-gradient-to-b from-black/85 via-black/55 to-transparent backdrop-blur-[6px] max-md:from-[#040509]/42 max-md:via-[#040509]/14 max-md:to-transparent'
         }`}
         style={
           isUltraMinimal
@@ -977,6 +983,32 @@ export function TopBar() {
               <EyeOff className="w-3.5 h-3.5" />
               {!isUltraMinimal && (
                 <span className="hidden min-[1100px]:inline">{t('nav.hideUi')}</span>
+              )}
+            </button>
+          )}
+
+          {isImmersivePlayerView && !isEditingLayout && (
+            <button
+              type="button"
+              data-testid="topbar-fullscreen-btn"
+              onClick={() => void toggleImmersiveFullscreen()}
+              aria-pressed={isFullscreenActive}
+              title={
+                isFullscreenActive
+                  ? t('nav.exitFullscreen')
+                  : t('nav.enterFullscreen')
+              }
+              aria-label={
+                isFullscreenActive
+                  ? t('nav.exitFullscreen')
+                  : t('nav.enterFullscreen')
+              }
+              className={`hidden min-[800px]:flex items-center gap-1.5 px-2.5 py-1.5 rounded-xl text-xs font-medium transition-colors whitespace-nowrap shrink-0 ${ghostBtnClass}`}
+            >
+              {isFullscreenActive ? (
+                <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+              ) : (
+                <Maximize2 className="w-3.5 h-3.5 shrink-0" />
               )}
             </button>
           )}

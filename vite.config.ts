@@ -38,8 +38,8 @@ export default defineConfig(() => {
           display_override: ['standalone', 'minimal-ui'],
           orientation: 'any',
           lang: 'es-ES',
-          theme_color: '#08070D',
-          background_color: '#08070D',
+          theme_color: '#040509',
+          background_color: '#040509',
           categories: ['music', 'entertainment'],
           icons: [
             {
@@ -89,12 +89,13 @@ export default defineConfig(() => {
             '**/*.mov',
           ],
           navigateFallback: '/index.html',
-          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/ws\//],
+          navigateFallbackDenylist: [/^\/api\//, /^\/auth\//, /^\/ws\//, /\/oauth/i],
           runtimeCaching: [
             {
               urlPattern: ({url}) =>
                 url.pathname.startsWith('/api/') ||
-                url.pathname.startsWith('/auth/'),
+                url.pathname.startsWith('/auth/') ||
+                url.pathname.startsWith('/ws/'),
               handler: 'NetworkOnly',
             },
             {
@@ -107,6 +108,9 @@ export default defineConfig(() => {
               urlPattern: ({url}) =>
                 url.hostname === 'accounts.spotify.com' ||
                 url.hostname === 'api.spotify.com' ||
+                url.hostname === 'accounts.google.com' ||
+                url.hostname === 'oauth2.googleapis.com' ||
+                url.hostname === 'www.googleapis.com' ||
                 url.hostname.endsWith('spotifycdn.com') ||
                 (url.hostname.endsWith('scdn.co') &&
                   /\.(mp4|webm|m3u8)(\?|$)/i.test(url.pathname)),

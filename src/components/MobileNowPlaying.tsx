@@ -11,8 +11,10 @@ import {
   Heart,
   ListMusic,
   Loader2,
+  Maximize2,
   Mic2,
   MicOff,
+  Minimize2,
   MonitorSpeaker,
   MoreHorizontal,
   Music2,
@@ -60,6 +62,7 @@ import {
 import { formatCompactCount } from '../utils/musicHubData';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
+import { ImmersiveMusicCanvas } from './ImmersiveMusicCanvas';
 import { LyricsEngine } from './LyricsEngine';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
 import { SpotifyAdArtwork } from './SpotifyAdArtwork';
@@ -237,6 +240,8 @@ export function MobileNowPlaying() {
     setPodcastMediaMode,
     podcastVideoResolving,
     availablePodcastVideoSources,
+    isFullscreenActive,
+    toggleImmersiveFullscreen,
   } = useVybe();
   const { t, locale } = useTranslation();
 
@@ -680,7 +685,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                 : { duration: 0.34, ease: [0.16, 1, 0.3, 1] }
             }
             style={{ willChange: 'transform, opacity' }}
-            className="fixed inset-0 z-[150] md:hidden bg-[#08070D] text-[#F8F7FF] flex flex-col overflow-hidden"
+            className="fixed inset-0 z-[150] md:hidden bg-[#040509] text-[#F8F7FF] flex flex-col overflow-hidden"
           >
             {/* Scrollable Root: Section 1 (100dvh Player) + Section 2 (About Artist & Track Details) */}
             <div
@@ -761,7 +766,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     scrollContainerRef.current?.scrollTop ?? 0;
                   setControlsHidden(true);
                 }}
-                className="relative w-full h-[100dvh] min-h-[100dvh] overflow-hidden shrink-0"
+                className="relative w-full h-full min-h-full overflow-hidden shrink-0"
               >
                 {/* Reactive Ambient Layer (Always Ready Fallback) */}
                 <div
@@ -769,6 +774,14 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   style={ambientBgStyle}
                   className="absolute inset-0 pointer-events-none"
                 />
+                {!isAdActive && !settings.reducedMotion && (
+                  <ImmersiveMusicCanvas
+                    embedded
+                    suspended={
+                      !isVisible || showCanvasVideo || scrolledDown || isQueueOpen
+                    }
+                  />
+                )}
 
                 {/* Soft Artwork Backdrop Blur when in Canvas mode without video */}
                 {!isAdActive &&
@@ -828,7 +841,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                   }`}
                   style={{
                     background:
-                      'linear-gradient(180deg, rgba(8,7,13,0.34) 0%, rgba(8,7,13,0.06) 24%, rgba(8,7,13,0.12) 56%, rgba(8,7,13,0.70) 86%, rgba(8,7,13,0.88) 100%)',
+                      'linear-gradient(180deg, rgba(4,5,9,0.18) 0%, rgba(4,5,9,0.03) 22%, rgba(4,5,9,0.12) 58%, rgba(4,5,9,0.70) 86%, rgba(4,5,9,0.88) 100%)',
                   }}
                 />
                 <div
@@ -981,21 +994,47 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                         </p>
                       </div>
 
-                      <button
-                        type="button"
-                        data-testid="mobile-np-overflow-btn"
-                        tabIndex={effectiveHidden ? -1 : 0}
-                        onClick={() => {
-                          setOverflowOpen(true);
-                          if (spotifyStatus?.authenticated && !isSpotifyFree) {
-                            void refreshSpotifyDevices();
+                      <div className="flex items-center gap-0.5 shrink-0">
+                        <button
+                          type="button"
+                          data-testid="mobile-np-fullscreen-btn"
+                          tabIndex={effectiveHidden ? -1 : 0}
+                          onClick={() => void toggleImmersiveFullscreen()}
+                          aria-pressed={isFullscreenActive}
+                          aria-label={
+                            isFullscreenActive
+                              ? t('nav.exitFullscreen')
+                              : t('nav.enterFullscreen')
                           }
-                        }}
-                        aria-label={t('mobilePlayer.optionsBtn')}
-                        className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
-                      >
-                        <MoreHorizontal className="w-5 h-5" />
-                      </button>
+                          title={
+                            isFullscreenActive
+                              ? t('nav.exitFullscreen')
+                              : t('nav.enterFullscreen')
+                          }
+                          className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
+                        >
+                          {isFullscreenActive ? (
+                            <Minimize2 className="w-4 h-4" />
+                          ) : (
+                            <Maximize2 className="w-4 h-4" />
+                          )}
+                        </button>
+                        <button
+                          type="button"
+                          data-testid="mobile-np-overflow-btn"
+                          tabIndex={effectiveHidden ? -1 : 0}
+                          onClick={() => {
+                            setOverflowOpen(true);
+                            if (spotifyStatus?.authenticated && !isSpotifyFree) {
+                              void refreshSpotifyDevices();
+                            }
+                          }}
+                          aria-label={t('mobilePlayer.optionsBtn')}
+                          className="min-w-[44px] min-h-[44px] rounded-xl flex items-center justify-center text-[#F8F7FF] hover:bg-white/10 active:scale-95 transition-all shrink-0"
+                        >
+                          <MoreHorizontal className="w-5 h-5" />
+                        </button>
+                      </div>
                     </div>
                   </header>
                 </div>

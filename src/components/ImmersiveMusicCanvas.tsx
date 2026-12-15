@@ -1,5 +1,6 @@
 import { useEffect, useMemo, useRef, useState } from 'react';
 import { useVybe } from '../context/VybeContext';
+import { computeVisualShaderTargets } from '../services/audioReactivityController';
 import { VisualizerConfig } from '../types/music';
 
 type CompositionMode = 0 | 1 | 2 | 3;
@@ -159,6 +160,9 @@ uniform float u_energy;
 uniform float u_bass;
 uniform float u_mid;
 uniform float u_treble;
+uniform float u_ambientWave;
+uniform float u_ambientDepth;
+uniform float u_ambientEdge;
 uniform float u_intensity;
 uniform float u_glowScale;
 uniform float u_smoothness;
@@ -237,12 +241,13 @@ float map3D(vec3 p) {
   vec3 p3 = p - u_blob3;
 
   float bassExpand = u_bass * 0.048 * mix(1.0, 0.65, u_lyricsOnly);
-  float d1 = length(p1) - (0.68 + bassExpand + 0.12 * sin(u_auxPhase.x + p.y * 2.0));
-  float d2 = length(p2) - (0.60 + bassExpand * 0.85 + 0.10 * cos(u_auxPhase.y + p.x * 2.2));
-  float d3 = length(p3) - (0.54 + bassExpand * 0.70);
+  float ambientExpand = u_ambientDepth * 0.044 * mix(1.0, 0.70, u_lyricsOnly);
+  float d1 = length(p1) - (0.68 + bassExpand + ambientExpand + 0.12 * sin(u_auxPhase.x + p.y * 2.0));
+  float d2 = length(p2) - (0.60 + bassExpand * 0.85 + ambientExpand * 0.90 + 0.10 * cos(u_auxPhase.y + p.x * 2.2));
+  float d3 = length(p3) - (0.54 + bassExpand * 0.70 + ambientExpand * 0.75);
 
   float blob = smin(smin(d1, d2, 0.88), d3, 0.88);
-  float fold = sin(p.x * 2.0 + u_auxPhase.z) * cos(p.y * 1.8 - u_auxPhase.w) * 0.13;
+  float fold = sin(p.x * 2.0 + u_auxPhase.z) * cos(p.y * 1.8 - u_auxPhase.w) * (0.13 + u_ambientWave * 0.035);
   return blob + fold;
 }
 
@@ -307,10 +312,13 @@ void main() {
   float bass = u_bass * reactScale;
   float mid = u_mid * reactScale;
   float treble = u_treble * reactScale;
+  float ambWave = u_ambientWave * reactScale;
+  float ambDepth = u_ambientDepth * reactScale;
+  float ambEdge = u_ambientEdge * reactScale;
 
   vec3 baseCol = mix(u_deep * 0.72, u_secondary, smoothstep(0.12, 0.78, field));
   baseCol = mix(baseCol, u_primary, smoothstep(0.28, 0.92, dot(q, r) * 1.42));
-  baseCol += u_glow * pow(ridge, 2.1) * (0.24 + e * 0.22 + bass * 0.10 + treble * 0.08) * u_glowScale;
+  baseCol += u_glow * pow(ridge, 2.1) * (0.24 + e * 0.22 + bass * 0.10 + treble * 0.08 + ambEdge * 0.14) * u_glowScale;
 
   // 2. Layered Luminous Volumetric Waves (strict 1.0 phase multipliers — zero loop seams)
   float waveAccum = 0.0;
@@ -321,8 +329,8 @@ void main() {
   float waveYBase = mix(-0.32, -0.46, portraitFactor);
   float waveYStep = mix(0.22, 0.31, portraitFactor);
   float waveAmp = mix(1.0, 1.15, portraitFactor);
-  float waveMainAmp = 0.238 * (1.0 + bass * 0.22 + e * 0.14);
-  float waveSecAmp = 0.148 * (1.0 + mid * 0.24 + e * 0.12);
+  float waveMainAmp = 0.238 * (1.0 + bass * 0.22 + e * 0.14 + ambWave * 0.26);
+  float waveSecAmp = 0.148 * (1.0 + mid * 0.24 + e * 0.12 + ambDepth * 0.28);
 
   for (int i = 0; i < 4; i++) {
     float fi = float(i);
@@ -330,15 +338,15 @@ void main() {
     float cosBandP = i == 0 ? u_waveCosPhase.x : (i == 1 ? u_waveCosPhase.y : (i == 2 ? u_waveCosPhase.z : u_waveCosPhase.w));
     float phase = bandP + fi * 1.45 + seedOff;
     float cosPhase = cosBandP + fi * 1.05 + seedOff * 0.7;
-    float midPhaseBend = mid * 0.22 * sin(u_auxPhase.y + fi * 1.15);
+    float midPhaseBend = mid * 0.22 * sin(u_auxPhase.y + fi * 1.15) + ambWave * 0.18 * cos(u_auxPhase.x + fi * 1.35);
     float curve =
       (sin(aspectUv.x * (freqScale + fi * 0.48) + phase + q.x * 1.85) * waveMainAmp +
-      cos(aspectUv.x * 1.32 - cosPhase + r.y * (1.45 + mid * 0.26) + midPhaseBend) * waveSecAmp) * waveAmp;
+      cos(aspectUv.x * 1.32 - cosPhase + r.y * (1.45 + mid * 0.26 + ambDepth * 0.18) + midPhaseBend) * waveSecAmp) * waveAmp;
     float yTarget = waveYBase + fi * waveYStep + ptr.y * 0.38;
     float dist = abs(aspectUv.y - yTarget - curve);
     float band = exp(-dist * (sharpness - fi * 0.72));
-    waveAccum += band * (0.26 + 0.055 * sin(u_auxPhase.w + fi));
-    waveSecondary += exp(-dist * ribbonWidth) * (0.21 + treble * 0.045 + e * 0.035);
+    waveAccum += band * (0.26 + 0.055 * sin(u_auxPhase.w + fi) + ambWave * 0.06);
+    waveSecondary += exp(-dist * ribbonWidth) * (0.21 + treble * 0.045 + e * 0.035 + ambEdge * 0.055);
   }
 
   // 3. Slowly Shifting 3D Spatial Structure + Soft Volumetric Lighting
@@ -373,26 +381,29 @@ void main() {
   }
 
   vec3 col = baseCol;
-  col += mix(u_primary, u_accent, 0.55) * waveAccum * (0.54 + bass * 0.18 + e * 0.28);
-  col += u_accent * waveSecondary * (0.31 + mid * 0.14 + treble * 0.10 + e * 0.20) * u_glowScale;
+  col += mix(u_primary, u_accent, 0.55) * waveAccum * (0.54 + bass * 0.18 + e * 0.28 + ambWave * 0.22);
+  col += u_accent * waveSecondary * (0.31 + mid * 0.14 + treble * 0.10 + e * 0.20 + ambEdge * 0.18) * u_glowScale;
 
   if (u_lyricsOnly < 0.5) {
     vec3 lightColor = mix(u_glow, u_accent, 0.45);
-    col += lightColor * volGlow * (0.46 + bass * 0.16 + e * 0.26) * u_glowScale;
-    col += u_accent * volRim * (0.32 + treble * 0.14 + bass * 0.10 + e * 0.22) * u_glowScale;
+    col += lightColor * volGlow * (0.46 + bass * 0.16 + e * 0.26 + ambDepth * 0.22) * u_glowScale;
+    col += u_accent * volRim * (0.32 + treble * 0.14 + bass * 0.10 + e * 0.22 + ambEdge * 0.20) * u_glowScale;
   } else {
     col = mix(col, mix(u_primary, u_secondary, 0.5), 0.22);
-    col += u_glow * pow(field, 2.0) * (0.24 + e * 0.12) * u_glowScale;
+    col += u_glow * pow(field, 2.0) * (0.24 + e * 0.12 + ambEdge * 0.12) * u_glowScale;
   }
 
   // 4. Organic Atmospheric Drifting Particles
   float pDust = particleField(aspectUv + ptr * 0.32, u_particles, seedOff);
-  col += mix(u_accent, vec3(1.0), 0.35) * pDust * (0.40 + treble * 0.18 + e * 0.24) * u_glowScale;
+  col += mix(u_accent, vec3(1.0), 0.35) * pDust * (0.40 + treble * 0.18 + e * 0.24 + ambEdge * 0.16) * u_glowScale;
 
-  // 5. Soft Atmospheric Vignette (aspect-adaptive on portrait to avoid black bands)
+  // 5. Soft Atmospheric Vignette + Palette Perimeter Breathing (aspect-adaptive on portrait to avoid black bands)
   vec2 vigScale = vec2(0.88, mix(1.05, 0.64, portraitFactor));
   float vigOuter = mix(1.42, 1.54, portraitFactor);
-  float vig = smoothstep(vigOuter, 0.25, length(aspectUv * vigScale));
+  float vigDist = length(aspectUv * vigScale);
+  float vig = smoothstep(vigOuter, 0.25, vigDist);
+  float rimAura = smoothstep(0.32, 1.18, vigDist) * (1.0 - smoothstep(1.18, 1.65, vigDist));
+  col += mix(u_primary, u_accent, 0.55) * rimAura * ambEdge * 0.12 * u_glowScale;
   col *= mix(mix(0.46, 0.58, portraitFactor), 1.0, vig);
 
   float master = mix(0.35, 1.08, u_intensity) * mix(1.0, 0.42, u_videoDim);
@@ -400,9 +411,9 @@ void main() {
 
   // Subtle music-driven vibrancy & luminance envelope (preserving palette fidelity & softness)
   float lum = dot(col, vec3(0.2126, 0.7152, 0.0722));
-  float vibrancyBoost = 1.0 + clamp(e * 0.14 + bass * 0.04, 0.0, 0.18);
+  float vibrancyBoost = 1.0 + clamp(e * 0.14 + bass * 0.04 + ambEdge * 0.05, 0.0, 0.18);
   col = max(mix(vec3(lum), col, vibrancyBoost), vec3(0.0));
-  col *= 1.0 + clamp(e * 0.12 + bass * 0.04, 0.0, 0.15);
+  col *= 1.0 + clamp(e * 0.12 + bass * 0.04 + ambDepth * 0.04, 0.0, 0.15);
 
   col = col / (1.0 + col * 0.22);
   col = pow(max(col, vec3(0.0)), vec3(0.95));
@@ -414,9 +425,13 @@ void main() {
 export function ImmersiveMusicCanvas({
   configOverride,
   previewMode = false,
+  embedded = false,
+  suspended = false,
 }: {
   configOverride?: VisualizerConfig;
   previewMode?: boolean;
+  embedded?: boolean;
+  suspended?: boolean;
 }) {
   const {
     currentTrack,
@@ -429,6 +444,7 @@ export function ImmersiveMusicCanvas({
     activePalette,
     activeMoodAtmosphere,
     isMobileViewport,
+    isMobileNowPlayingOpen,
     isCanvasVideoCoveringStage,
   } = useVybe();
 
@@ -461,12 +477,16 @@ export function ImmersiveMusicCanvas({
     hasHtml5Video;
 
   const isVisualizerActive =
-    (visConfig.enabled || isCanvasLyricsMode || isCinemaMode) &&
+    (visConfig.enabled || isCanvasLyricsMode || isCinemaMode || embedded) &&
     !isVideoBg &&
     !isStaticArtworkBg;
   const isOccluded =
-    !previewMode &&
-    (isCanvasVideoCoveringStage || (activeView === 'settings' && isMobileViewport));
+    Boolean(suspended) ||
+    (!previewMode &&
+      !embedded &&
+      (isCanvasVideoCoveringStage ||
+        (activeView === 'settings' && isMobileViewport) ||
+        (isMobileViewport && isMobileNowPlayingOpen)));
 
   const effectiveReducedMotion =
     visConfig.reducedMotionMode === 'always'
@@ -630,6 +650,7 @@ export function ImmersiveMusicCanvas({
     isLyricsOnly,
     isVideoBg,
     isOccluded,
+    sourceType: currentTrack?.sourceType ?? null,
     mode: trackVisualSignature.mode,
     seedNorm: trackVisualSignature.seedNorm,
   });
@@ -645,6 +666,7 @@ export function ImmersiveMusicCanvas({
     isLyricsOnly,
     isVideoBg,
     isOccluded,
+    sourceType: currentTrack?.sourceType ?? null,
     mode: trackVisualSignature.mode,
     seedNorm: trackVisualSignature.seedNorm,
   };
@@ -714,6 +736,9 @@ export function ImmersiveMusicCanvas({
       let bass2d = 0;
       let mid2d = 0;
       let treble2d = 0;
+      let ambientWave2d = 0;
+      let ambientDepth2d = 0;
+      let ambientEdge2d = 0;
       let last = performance.now();
 
       const renderedPal = {
@@ -772,42 +797,44 @@ export function ImmersiveMusicCanvas({
           ? snap.currentTime + Math.max(0, (now - snap.lastUpdatedPerfMs) / 1000)
           : snap.currentTime;
 
-        const targetBass2d =
-          st.motionEnabled && bands.live
-            ? Math.max(0, Math.min(1, bands.bass * 0.86 + bands.transient * 0.2))
-            : 0;
-        const targetMid2d = st.motionEnabled && bands.live ? bands.mid : 0;
-        const targetTreble2d = st.motionEnabled && bands.live ? bands.treble : 0;
-        const targetEnergy2d = !st.motionEnabled
-          ? 0.08
-          : bands.live
-            ? 0.14 +
-              Math.max(
-                0,
-                Math.min(1, bands.overall * 0.56 + bands.bass * 0.28 + bands.mid * 0.16)
-              ) *
-                0.78
-            : playingNow
-              ? 0.36 +
-                Math.sin(interpolatedPosSec * 0.52 + st.seedNorm * TWO_PI) * 0.075 +
-                Math.cos(interpolatedPosSec * 0.23) * 0.045
-              : 0.08;
+        const targets2d = computeVisualShaderTargets({
+          sourceType: st.sourceType,
+          bands,
+          posSec: interpolatedPosSec,
+          seedNorm: st.seedNorm,
+          isPlaying: playingNow,
+          motionEnabled: st.motionEnabled,
+          isLyricsOnly: st.isLyricsOnly,
+        });
 
         bass2d +=
-          (targetBass2d - bass2d) *
-          expSmoothFactor(targetBass2d > bass2d ? 6.5 : 2.3, dt);
+          (targets2d.targetBass - bass2d) *
+          expSmoothFactor(targets2d.targetBass > bass2d ? 6.5 : 2.3, dt);
         mid2d +=
-          (targetMid2d - mid2d) *
-          expSmoothFactor(targetMid2d > mid2d ? 4.2 : 2.0, dt);
+          (targets2d.targetMid - mid2d) *
+          expSmoothFactor(targets2d.targetMid > mid2d ? 4.2 : 2.0, dt);
         treble2d +=
-          (targetTreble2d - treble2d) *
-          expSmoothFactor(targetTreble2d > treble2d ? 5.2 : 2.8, dt);
+          (targets2d.targetTreble - treble2d) *
+          expSmoothFactor(targets2d.targetTreble > treble2d ? 5.2 : 2.8, dt);
         energy2d +=
-          (targetEnergy2d - energy2d) *
-          expSmoothFactor(targetEnergy2d > energy2d ? 3.8 : 1.7, dt);
+          (targets2d.targetEnergy - energy2d) *
+          expSmoothFactor(targets2d.targetEnergy > energy2d ? 3.2 : 1.5, dt);
+        ambientWave2d +=
+          (targets2d.targetAmbientWave - ambientWave2d) *
+          expSmoothFactor(targets2d.targetAmbientWave > ambientWave2d ? 2.6 : 1.4, dt);
+        ambientDepth2d +=
+          (targets2d.targetAmbientDepth - ambientDepth2d) *
+          expSmoothFactor(targets2d.targetAmbientDepth > ambientDepth2d ? 2.4 : 1.4, dt);
+        ambientEdge2d +=
+          (targets2d.targetAmbientEdge - ambientEdge2d) *
+          expSmoothFactor(targets2d.targetAmbientEdge > ambientEdge2d ? 2.8 : 1.5, dt);
 
         if (st.motionEnabled) {
-          t += dt * st.speedNorm * 0.48 * (1 + energy2d * 0.38 + mid2d * 0.14);
+          t +=
+            dt *
+            st.speedNorm *
+            0.48 *
+            (1 + energy2d * 0.38 + mid2d * 0.14 + ambientWave2d * 0.22);
         }
 
         const palAlpha = expSmoothFactor(2.8, dt);
@@ -827,8 +854,10 @@ export function ImmersiveMusicCanvas({
         ctx.fillRect(0, 0, width, height);
 
         ctx.globalCompositeOperation = 'screen';
-        const energyScale = 1 + bass2d * 0.1 + energy2d * 0.09;
-        const midDrift = 1 + mid2d * 0.18 + energy2d * 0.08;
+        const energyScale =
+          1 + bass2d * 0.1 + energy2d * 0.09 + ambientDepth2d * 0.12;
+        const midDrift =
+          1 + mid2d * 0.18 + energy2d * 0.08 + ambientWave2d * 0.24;
         const blobs = [
           {
             x: width * (0.28 + Math.sin(t * 0.38) * 0.17 * midDrift),
@@ -846,12 +875,12 @@ export function ImmersiveMusicCanvas({
             x: width * (0.5 + Math.sin(t * 0.42 + 1.2) * 0.21 * midDrift),
             y: height * (0.48 + Math.cos(t * 0.34) * 0.18 * midDrift),
             c: a,
-            r: Math.max(width, height) * 0.44 * energyScale,
+            r: Math.max(width, height) * (0.44 + ambientEdge2d * 0.08) * energyScale,
           },
         ];
         const blobAlpha = Math.min(
           0.74,
-          (0.4 + energy2d * 0.22 + bass2d * 0.1) * st.intensity
+          (0.4 + energy2d * 0.22 + bass2d * 0.1 + ambientEdge2d * 0.11) * st.intensity
         );
         for (const b of blobs) {
           const g = ctx.createRadialGradient(b.x, b.y, 0, b.x, b.y, b.r);
@@ -964,6 +993,9 @@ export function ImmersiveMusicCanvas({
       bass: gl.getUniformLocation(prog, 'u_bass'),
       mid: gl.getUniformLocation(prog, 'u_mid'),
       treble: gl.getUniformLocation(prog, 'u_treble'),
+      ambientWave: gl.getUniformLocation(prog, 'u_ambientWave'),
+      ambientDepth: gl.getUniformLocation(prog, 'u_ambientDepth'),
+      ambientEdge: gl.getUniformLocation(prog, 'u_ambientEdge'),
       intensity: gl.getUniformLocation(prog, 'u_intensity'),
       glowScale: gl.getUniformLocation(prog, 'u_glowScale'),
       smoothness: gl.getUniformLocation(prog, 'u_smoothness'),
@@ -1030,6 +1062,9 @@ export function ImmersiveMusicCanvas({
     let smoothBass = 0;
     let smoothMid = 0;
     let smoothTreble = 0;
+    let smoothAmbientWave = 0;
+    let smoothAmbientDepth = 0;
+    let smoothAmbientEdge = 0;
     let smoothMode = Number(stateRef.current.mode);
     let smoothSeed = stateRef.current.seedNorm;
     let smoothLyrics = stateRef.current.isLyricsOnly ? 1 : 0;
@@ -1087,49 +1122,45 @@ export function ImmersiveMusicCanvas({
         ? snap.currentTime + Math.max(0, (now - snap.lastUpdatedPerfMs) / 1000)
         : snap.currentTime;
 
-      // Capability-aware subtle reactivity with smooth attack/release:
-      // 1) real-audio: genuine Web Audio AnalyserNode bands on local non-DRM audio/video
-      // 2) playback-sync: calm, honest ambient lift while Spotify DRM playback is active (no fake beats)
-      // 3) ambient: serene idle flow when paused, idle, or reduced-motion
-      const targetBass =
-        st.motionEnabled && bands.live
-          ? Math.max(0, Math.min(1, bands.bass * 0.86 + bands.transient * 0.2))
-          : 0;
-      const targetMid = st.motionEnabled && bands.live ? bands.mid : 0;
-      const targetTreble = st.motionEnabled && bands.live ? bands.treble : 0;
-      const targetEnergy = !st.motionEnabled
-        ? 0.08
-        : bands.live
-          ? 0.14 +
-            Math.max(
-              0,
-              Math.min(1, bands.overall * 0.56 + bands.bass * 0.28 + bands.mid * 0.16)
-            ) *
-              0.78
-          : snap.isPlaying
-            ? 0.36 +
-              Math.sin(interpolatedPosSec * 0.52 + st.seedNorm * TWO_PI) * 0.075 +
-              Math.cos(interpolatedPosSec * 0.23) * 0.045
-            : 0.08;
+      // Provider-aware reactivity with smooth attack/release:
+      // Mode A ('real-audio'): genuine Web Audio AnalyserNode bands on local non-DRM audio/video
+      // Mode B ('verified-rhythmic'): reserved only for verified provider rhythmic data
+      // Mode C ('ambient-fallback'): honest aesthetic wave, depth & glow modulation during Spotify/podcast playback
+      const targets = computeVisualShaderTargets({
+        sourceType: st.sourceType,
+        bands,
+        posSec: interpolatedPosSec,
+        seedNorm: st.seedNorm,
+        isPlaying: snap.isPlaying,
+        motionEnabled: st.motionEnabled,
+        isLyricsOnly: st.isLyricsOnly,
+      });
 
       // FPS-independent asymmetric attack/release smoothing across 30/60/90/120/144/240Hz
-      const bassAlpha = expSmoothFactor(targetBass > smoothBass ? 6.5 : 2.3, dt);
-      const midAlpha = expSmoothFactor(targetMid > smoothMid ? 4.2 : 2.0, dt);
-      const trebleAlpha = expSmoothFactor(targetTreble > smoothTreble ? 5.2 : 2.8, dt);
-      const energyAlpha = expSmoothFactor(targetEnergy > smoothEnergy ? 3.8 : 1.7, dt);
+      const bassAlpha = expSmoothFactor(targets.targetBass > smoothBass ? 6.5 : 2.3, dt);
+      const midAlpha = expSmoothFactor(targets.targetMid > smoothMid ? 4.2 : 2.0, dt);
+      const trebleAlpha = expSmoothFactor(targets.targetTreble > smoothTreble ? 5.2 : 2.8, dt);
+      const energyAlpha = expSmoothFactor(targets.targetEnergy > smoothEnergy ? 3.0 : 1.5, dt);
+      const ambWaveAlpha = expSmoothFactor(targets.targetAmbientWave > smoothAmbientWave ? 2.6 : 1.4, dt);
+      const ambDepthAlpha = expSmoothFactor(targets.targetAmbientDepth > smoothAmbientDepth ? 2.4 : 1.4, dt);
+      const ambEdgeAlpha = expSmoothFactor(targets.targetAmbientEdge > smoothAmbientEdge ? 2.8 : 1.5, dt);
       const paramAlpha = expSmoothFactor(1.6, dt);
       const toggleAlpha = expSmoothFactor(3.6, dt);
       const pointerAlpha = expSmoothFactor(2.4, dt);
       const palAlpha = expSmoothFactor(2.8, dt);
 
-      smoothBass += (targetBass - smoothBass) * bassAlpha;
-      smoothMid += (targetMid - smoothMid) * midAlpha;
-      smoothTreble += (targetTreble - smoothTreble) * trebleAlpha;
-      smoothEnergy += (targetEnergy - smoothEnergy) * energyAlpha;
+      smoothBass += (targets.targetBass - smoothBass) * bassAlpha;
+      smoothMid += (targets.targetMid - smoothMid) * midAlpha;
+      smoothTreble += (targets.targetTreble - smoothTreble) * trebleAlpha;
+      smoothEnergy += (targets.targetEnergy - smoothEnergy) * energyAlpha;
+      smoothAmbientWave += (targets.targetAmbientWave - smoothAmbientWave) * ambWaveAlpha;
+      smoothAmbientDepth += (targets.targetAmbientDepth - smoothAmbientDepth) * ambDepthAlpha;
+      smoothAmbientEdge += (targets.targetAmbientEdge - smoothAmbientEdge) * ambEdgeAlpha;
 
       if (st.motionEnabled) {
         // Noticeable yet graceful continuous flow; accelerates smoothly during active playback
-        const flowLift = 1 + smoothEnergy * 0.42 + smoothMid * 0.18;
+        const flowLift =
+          1 + smoothEnergy * 0.42 + smoothMid * 0.18 + smoothAmbientWave * 0.24;
         simTime += dt * st.speedNorm * 0.56 * flowLift;
       }
 
@@ -1204,6 +1235,9 @@ export function ImmersiveMusicCanvas({
       gl.uniform1f(uniforms.bass, smoothBass);
       gl.uniform1f(uniforms.mid, smoothMid);
       gl.uniform1f(uniforms.treble, smoothTreble);
+      gl.uniform1f(uniforms.ambientWave, smoothAmbientWave);
+      gl.uniform1f(uniforms.ambientDepth, smoothAmbientDepth);
+      gl.uniform1f(uniforms.ambientEdge, smoothAmbientEdge);
       gl.uniform1f(uniforms.intensity, st.intensity);
       gl.uniform1f(uniforms.glowScale, st.glowScale);
       gl.uniform1f(uniforms.smoothness, st.waveSmoothness);
@@ -1334,7 +1368,9 @@ export function ImmersiveMusicCanvas({
       <div
         data-testid="static-artwork-backdrop"
         className={`${
-          previewMode ? 'absolute inset-0' : 'fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh]'
+          previewMode || embedded
+            ? 'absolute inset-0'
+            : 'fixed inset-0 w-full h-full min-w-full min-h-full'
         } z-0 overflow-hidden bg-[#040509] pointer-events-none select-none`}
         aria-hidden="true"
       >
@@ -1361,7 +1397,9 @@ export function ImmersiveMusicCanvas({
     return (
       <div
         className={`${
-          previewMode ? 'absolute inset-0' : 'fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh]'
+          previewMode || embedded
+            ? 'absolute inset-0'
+            : 'fixed inset-0 w-full h-full min-w-full min-h-full'
         } z-0 bg-[#040509] pointer-events-none select-none`}
         aria-hidden="true"
       />
@@ -1377,17 +1415,25 @@ export function ImmersiveMusicCanvas({
 
   return (
     <div
-      data-testid={previewMode ? 'visualizer-preview-stage' : 'visualizer-stage'}
+      data-testid={
+        previewMode
+          ? 'visualizer-preview-stage'
+          : embedded
+            ? 'visualizer-embedded-stage'
+            : 'visualizer-stage'
+      }
       data-visualizer-presentation={visConfig.presentation}
       data-visualizer-suspended={isOccluded ? 'true' : 'false'}
       className={`${
-        previewMode ? 'absolute inset-0' : 'fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh]'
+        previewMode || embedded
+          ? 'absolute inset-0'
+          : 'fixed inset-0 w-full h-full min-w-full min-h-full'
       } z-0 overflow-hidden bg-[#040509] pointer-events-none select-none flex items-center justify-center`}
       style={
-        !previewMode && isCenteredMode
+        !previewMode && !embedded && isCenteredMode
           ? {
-              paddingTop: 'max(64px, 8vh)',
-              paddingBottom: 'clamp(132px, 17vh, 168px)',
+              paddingTop: 'max(64px, calc(env(safe-area-inset-top, 0px) + 56px), 8vh)',
+              paddingBottom: 'max(132px, calc(env(safe-area-inset-bottom, 0px) + 112px), 17vh)',
             }
           : undefined
       }

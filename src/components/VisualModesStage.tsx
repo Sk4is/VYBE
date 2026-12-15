@@ -4,6 +4,8 @@ import {
   EyeOff,
   Film,
   LogOut,
+  Maximize2,
+  Minimize2,
   Search,
   SlidersHorizontal,
   Sparkles,
@@ -30,6 +32,8 @@ export function VisualModesStage() {
     navigateTo,
     setHomeSurfaceMode,
     isUiHidden,
+    isFullscreenActive,
+    toggleImmersiveFullscreen,
     activeMoodAtmosphere,
     setActiveMoodAtmosphere,
     activeRoomId,
@@ -57,13 +61,14 @@ export function VisualModesStage() {
     : 'transition-[padding] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)]';
 
   const fullImmersiveSafePad =
-    'pt-[max(20px,env(safe-area-inset-top,0px))] pb-[max(20px,env(safe-area-inset-bottom,0px))]';
+    'pt-[max(20px,env(safe-area-inset-top,0px))] pb-[max(20px,env(safe-area-inset-bottom,0px))] pl-[max(14px,env(safe-area-inset-left,0px))] pr-[max(14px,env(safe-area-inset-right,0px))]';
 
   const isAdActive = adState.active;
 
   // Idle stage across visual modes
   if (!currentTrack && !isAdActive) {
     if (settings.visualMode === 'canvas-lyrics') {
+      const canShowCanvasFullscreenBtn = !isUiHidden && !isFullscreenActive;
       return (
         <div
           data-testid="canvas-lyrics-stage"
@@ -73,6 +78,23 @@ export function VisualModesStage() {
               : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))]'
           }`}
         >
+          {canShowCanvasFullscreenBtn && (
+            <button
+              type="button"
+              data-testid="canvas-lyrics-fullscreen-btn"
+              data-no-immersive="true"
+              onClick={() => void toggleImmersiveFullscreen()}
+              aria-label={t('nav.enterFullscreen')}
+              title={t('nav.enterFullscreen')}
+              className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[64px] ${
+                settings.canvasModeEnabled
+                  ? 'right-[max(60px,calc(env(safe-area-inset-right,0px)+58px))] sm:right-[70px]'
+                  : 'right-[max(12px,env(safe-area-inset-right,0px))] sm:right-6'
+              } z-[37] min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] rounded-2xl vybe-glass-subtle border border-white/15 flex items-center justify-center text-zinc-100 hover:bg-white/15 shadow-lg transition-colors`}
+            >
+              <Maximize2 className="w-4 h-4" />
+            </button>
+          )}
           <div className="shrink-0 mb-3 sm:mb-4 max-w-[min(100%,calc(100vw-136px))] sm:max-w-[calc(100vw-240px)] lg:max-w-none">
             <LargeClock />
           </div>
@@ -210,7 +232,7 @@ export function VisualModesStage() {
         {cinemaSubMode !== 'canvas' && (
           <div
             aria-hidden="true"
-            className="pointer-events-none fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh] z-[2] transition-opacity duration-500"
+            className="pointer-events-none fixed inset-0 w-full h-full min-w-full min-h-full z-[2] transition-opacity duration-500"
             style={{
               backgroundColor: `rgba(4, 5, 10, ${Math.min(0.85, Math.max(0.15, cinemaBgDim / 100))})`,
             }}
@@ -299,6 +321,26 @@ export function VisualModesStage() {
             }`}
           >
             <SlidersHorizontal className="w-3.5 h-3.5" />
+          </button>
+
+          <button
+            type="button"
+            data-testid="cinema-fullscreen-btn"
+            onClick={() => void toggleImmersiveFullscreen()}
+            aria-pressed={isFullscreenActive}
+            aria-label={
+              isFullscreenActive ? t('nav.exitFullscreen') : t('nav.enterFullscreen')
+            }
+            title={
+              isFullscreenActive ? t('nav.exitFullscreen') : t('nav.enterFullscreen')
+            }
+            className="min-h-[36px] min-w-[36px] px-2.5 py-1 rounded-xl vybe-glass-subtle border border-white/14 text-zinc-200 hover:text-white hover:bg-white/15 flex items-center justify-center transition-colors"
+          >
+            {isFullscreenActive ? (
+              <Minimize2 className="w-3.5 h-3.5 shrink-0" />
+            ) : (
+              <Maximize2 className="w-3.5 h-3.5 shrink-0" />
+            )}
           </button>
 
           <button
@@ -572,6 +614,23 @@ export function VisualModesStage() {
             : 'pt-[max(56px,calc(env(safe-area-inset-top,0px)+50px))] pb-[max(102px,calc(env(safe-area-inset-bottom,0px)+100px))] [@media(max-height:460px)]:pt-[46px] [@media(max-height:460px)]:pb-[94px] sm:pt-[max(58px,7.5vh)] sm:pb-[clamp(138px,18.5vh,176px)]'
         }`}
       >
+        {!isUiHidden && !isFullscreenActive && (
+          <button
+            type="button"
+            data-testid="canvas-lyrics-fullscreen-btn"
+            data-no-immersive="true"
+            onClick={() => void toggleImmersiveFullscreen()}
+            aria-label={t('nav.enterFullscreen')}
+            title={t('nav.enterFullscreen')}
+            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[64px] ${
+              settings.canvasModeEnabled
+                ? 'right-[max(60px,calc(env(safe-area-inset-right,0px)+58px))] sm:right-[70px]'
+                : 'right-[max(12px,env(safe-area-inset-right,0px))] sm:right-6'
+            } z-[37] min-w-[40px] min-h-[40px] sm:min-w-[36px] sm:min-h-[36px] rounded-2xl vybe-glass-subtle border border-white/15 flex items-center justify-center text-zinc-100 hover:bg-white/15 shadow-lg transition-colors`}
+          >
+            <Maximize2 className="w-4 h-4" />
+          </button>
+        )}
         <div className="w-full max-w-[min(100%,calc(100vw-136px))] sm:max-w-[calc(100vw-240px)] lg:max-w-none flex items-center justify-center shrink-0 [@media(max-height:460px)]:scale-[0.75] [@media(max-height:460px)]:-my-2">
           <LargeClock />
         </div>
@@ -588,37 +647,56 @@ export function VisualModesStage() {
 
   // MODE 3 — LYRICS ONLY (Hide Lyrics / Show Lyrics toggle + Centered Artwork fallback)
   const renderVisibilityToggle = (inlineMobile = false) => (
-    <button
-      type="button"
-      data-testid="lyrics-visibility-toggle"
-      onClick={() =>
-        updateSettings({ lyricsHiddenInLyricsMode: !lyricsHidden })
-      }
-      aria-pressed={lyricsHidden}
-      aria-hidden={isUiHidden}
-      tabIndex={isUiHidden ? -1 : 0}
-      aria-label={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
-      title={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+    <div
+      data-no-immersive="true"
       className={`${
         inlineMobile
           ? 'lg:absolute lg:top-[max(60px,7.5vh)] lg:right-[max(2rem,env(safe-area-inset-right,0px))]'
           : 'absolute top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(60px,7.5vh)] right-[max(0.75rem,env(safe-area-inset-right,0px))] sm:right-[max(2rem,env(safe-area-inset-right,0px))]'
-      } z-30 min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-[opacity,background-color] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] shadow-lg ${
+      } z-30 flex items-center gap-1.5 shrink-0 pointer-events-auto transition-[opacity] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
         isUiHidden ? 'opacity-0 pointer-events-none' : 'opacity-100 pointer-events-auto'
       }`}
     >
-      {lyricsHidden ? (
-        <>
-          <Eye className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-white shrink-0" />
-          <span>{t('lyrics.showOverlay')}</span>
-        </>
-      ) : (
-        <>
-          <EyeOff className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-zinc-300 shrink-0" />
-          <span className="hidden min-[400px]:inline">{t('lyrics.hideOverlay')}</span>
-        </>
+      {!isFullscreenActive && (
+        <button
+          type="button"
+          data-testid="lyrics-fullscreen-btn"
+          onClick={() => void toggleImmersiveFullscreen()}
+          aria-hidden={isUiHidden}
+          tabIndex={isUiHidden ? -1 : 0}
+          aria-label={t('nav.enterFullscreen')}
+          title={t('nav.enterFullscreen')}
+          className="min-[800px]:hidden min-w-[44px] min-h-[44px] flex items-center justify-center rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-zinc-100 shrink-0 shadow-lg transition-colors"
+        >
+          <Maximize2 className="w-4 h-4 shrink-0" />
+        </button>
       )}
-    </button>
+      <button
+        type="button"
+        data-testid="lyrics-visibility-toggle"
+        onClick={() =>
+          updateSettings({ lyricsHiddenInLyricsMode: !lyricsHidden })
+        }
+        aria-pressed={lyricsHidden}
+        aria-hidden={isUiHidden}
+        tabIndex={isUiHidden ? -1 : 0}
+        aria-label={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+        title={lyricsHidden ? t('lyrics.showOverlay') : t('lyrics.hideOverlay')}
+        className="min-w-[44px] min-h-[44px] lg:min-w-0 lg:min-h-0 flex items-center justify-center gap-1.5 px-2.5 lg:px-3 py-1.5 rounded-xl vybe-glass-subtle border border-white/15 hover:bg-white/15 text-xs font-medium text-zinc-100 whitespace-nowrap shrink-0 transition-colors shadow-lg"
+      >
+        {lyricsHidden ? (
+          <>
+            <Eye className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-white shrink-0" />
+            <span>{t('lyrics.showOverlay')}</span>
+          </>
+        ) : (
+          <>
+            <EyeOff className="w-4 h-4 lg:w-3.5 lg:h-3.5 text-zinc-300 shrink-0" />
+            <span className="hidden min-[400px]:inline">{t('lyrics.hideOverlay')}</span>
+          </>
+        )}
+      </button>
+    </div>
   );
 
   if (isHtml5VideoActive && currentTrack && !isAdActive) {

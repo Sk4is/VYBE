@@ -562,7 +562,7 @@ export function SpotifyCanvasBackground() {
 
       {wantsSpotifyCanvas && (
         <div
-          className={`fixed inset-0 min-w-full min-h-full w-[100dvw] h-[100dvh] z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${
+          className={`fixed inset-0 w-full h-full min-w-full min-h-full z-[1] pointer-events-none overflow-hidden transition-opacity duration-500 ${
             visible && showVideo ? 'opacity-100' : 'opacity-0'
           }`}
           aria-hidden="true"
@@ -673,7 +673,7 @@ export function SpotifyCanvasBackground() {
               </div>
 
               {/* Adaptive mobile readability scrim over full-bleed Canvas video */}
-              <div className="sm:hidden absolute inset-0 bg-gradient-to-b from-black/22 via-black/5 to-black/42 pointer-events-none" />
+              <div className="sm:hidden absolute inset-0 bg-gradient-to-b from-black/10 via-transparent to-black/38 pointer-events-none" />
             </>
           )}
 

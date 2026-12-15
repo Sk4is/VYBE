@@ -1,4 +1,4 @@
-import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Database, ExternalLink, Eye, Info, MonitorSpeaker, RefreshCw, X } from 'lucide-react';
+import { AlertTriangle, ArrowLeft, Check, CheckCircle2, Database, ExternalLink, Eye, Info, Minimize2, MonitorSpeaker, RefreshCw, X } from 'lucide-react';
 import { AnimatePresence, motion } from 'motion/react';
 import { useEffect, useRef } from 'react';
 import { AccountModal } from './components/AccountModal';
@@ -49,6 +49,7 @@ import { VyboCompanion } from './components/vybo/VyboCompanion';
 import { VybeProvider, useVybe } from './context/VybeContext';
 import { LAYOUT_PRESETS } from './data/layoutPresets';
 import { useTranslation } from './i18n/useTranslation';
+import { computeFullscreenChromeState } from './services/fullscreenService';
 import { LayoutModuleId } from './types/music';
 
 function ModularHomeStage() {
@@ -235,12 +236,14 @@ function VybeShell() {
     navigateTo,
     isUiHidden,
     isImmersivePlayerView,
+    isFullscreenActive,
     autoHideDelayMs,
     isEditingLayout,
     setIsEditingLayout,
     revealControls,
     hideControlsManually,
     toggleUiHidden,
+    exitImmersiveFullscreen,
     togglePlay,
     playbackError,
     clearPlaybackError,
@@ -298,6 +301,8 @@ function VybeShell() {
           cancelPreviewLayoutPreset();
         } else if (isEditingLayout) {
           setIsEditingLayout(false);
+        } else if (isFullscreenActive) {
+          void exitImmersiveFullscreen();
         } else if (isUiHidden) {
           revealControls();
         }
@@ -311,12 +316,14 @@ function VybeShell() {
   }, [
     togglePlay,
     isUiHidden,
+    isFullscreenActive,
     isEditingLayout,
     activeView,
     previewLayoutPreset,
     cancelPreviewLayoutPreset,
     setIsEditingLayout,
     revealControls,
+    exitImmersiveFullscreen,
     toggleUiHidden,
   ]);
 
@@ -358,10 +365,17 @@ function VybeShell() {
     }
   };
 
+  const { hideTopBar, hideDesktopSidePanels, showExitButton } =
+    computeFullscreenChromeState({
+      isFullscreenActive,
+      isUiHidden,
+    });
+
   const showDesktopOuterQueueLayer =
     !isMobileViewport &&
     !shouldOverlayQueuePanel &&
     !isModularHome &&
+    !hideDesktopSidePanels &&
     isCanvasLyrics &&
     activeView !== 'settings' &&
     isQueueOpen;
@@ -372,6 +386,7 @@ function VybeShell() {
     activeView !== 'settings';
   const showCompactQueueLauncher =
     showCompactQueueOverlay &&
+    !hideDesktopSidePanels &&
     !isCompactQueueOpen &&
     (isModularHome || isCanvasLyrics);
   const showMobileQueueDrawer =
@@ -429,7 +444,7 @@ function VybeShell() {
           hideControlsManually();
         }
       }}
-      className={`relative w-full h-[100dvh] max-md:fixed max-md:inset-0 max-md:h-auto max-md:min-h-[100dvh] overflow-hidden bg-[#040509] ${
+      className={`fixed inset-0 w-full h-full overflow-hidden bg-[#040509] ${
         settings.reducedMotion ? 'reduced-motion' : ''
       }`}
     >
@@ -487,10 +502,10 @@ function VybeShell() {
           )}
         </main>
 
-        {/* Top Navigation Bar (fixed top-0 z-30, fades smoothly on Auto-Hide) */}
+        {/* Top Navigation Bar (fixed top-0 z-30, fades smoothly on Auto-Hide or Immersive Fullscreen) */}
         <div
           className={`fixed top-0 inset-x-0 z-30 transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
-            isUiHidden
+            hideTopBar
               ? 'opacity-0 -translate-y-3 pointer-events-none'
               : 'opacity-100 translate-y-0 pointer-events-auto'
           }`}
@@ -767,6 +782,24 @@ function VybeShell() {
         </button>
       )}
 
+      {/* Discoverable Safe-Area Exit Button for User-Initiated Immersive Fullscreen */}
+      {showExitButton && !isMobileNowPlayingOpen && (
+        <button
+          type="button"
+          data-testid="exit-immersive-fullscreen-btn"
+          data-no-immersive="true"
+          onClick={() => void exitImmersiveFullscreen()}
+          aria-label={t('nav.exitFullscreen')}
+          title={t('nav.exitFullscreen')}
+          className={`fixed top-[max(12px,env(safe-area-inset-top,0px))] right-[max(12px,env(safe-area-inset-right,0px))] z-[42] min-w-[44px] min-h-[44px] flex items-center gap-1.5 px-3 py-2 rounded-xl vybe-glass-subtle border border-white/15 text-xs font-medium text-white shadow-lg transition-[opacity,background-color] duration-300 hover:bg-white/15 focus-visible:opacity-100 ${
+            isUiHidden ? 'opacity-40 hover:opacity-100' : 'opacity-100'
+          }`}
+        >
+          <Minimize2 className="w-4 h-4 shrink-0" />
+          <span className="hidden sm:inline">{t('nav.exitFullscreen')}</span>
+        </button>
+      )}
+
       {/* VYBO Intelligent Robotic Companion */}
       <ErrorBoundary sectionName="VYBO Companion" compact>
         <VyboCompanion />
@@ -800,7 +833,7 @@ function VybeRoot() {
 
   if (authLoading) {
     return (
-      <div className="w-full h-[100dvh] max-md:fixed max-md:inset-0 max-md:h-auto max-md:min-h-[100dvh] bg-[#08070D] flex items-center justify-center">
+      <div className="fixed inset-0 w-full h-full bg-[#040509] flex items-center justify-center pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
         <div className="flex flex-col items-center gap-3.5">
           <VybeLogo size="lg" withWordmark floating glow />
           <div className="w-28 h-[2px] rounded-full bg-white/10 overflow-hidden">

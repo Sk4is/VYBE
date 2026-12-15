@@ -22,6 +22,9 @@ export interface MediaPositionPayload {
 const SPOTIFY_CDN_IMAGE_RE =
   /^(https:\/\/i\.scdn\.co\/image\/ab67616d0000)(?:b273|1e02|4851)([a-f0-9]+)$/i;
 
+const SPOTIFY_GENERAL_CDN_RE =
+  /^https:\/\/(?:i\.scdn\.co|mosaic\.scdn\.co|image-cdn-[^.]+\.spotifycdn\.com|seeded-session-images\.scdn\.co)\//i;
+
 const GENERIC_SITE_ICON_RE =
   /(?:^|\/)(?:vybe-logo|vybe_dba3f1ca|favicon|pwa-(?:maskable-)?\d+x\d+|apple-touch-icon)(?:\.[a-z0-9]+)?(?:\?.*)?$/i;
 
@@ -141,13 +144,15 @@ function normalizeArtworkUrl(rawUrl: string, origin?: string): string | null {
  */
 export function buildMediaArtworkList(
   track: Track | null | undefined,
-  origin?: string
+  origin?: string,
+  fallbackArtwork?: string | null
 ): MediaArtworkEntry[] {
   if (!track) return [];
 
   const rawCandidates = [
     track.officialArtwork || '',
     track.artwork || '',
+    fallbackArtwork || '',
   ]
     .map((u) => normalizeArtworkUrl(u, origin))
     .filter((u): u is string => Boolean(u));
@@ -187,6 +192,14 @@ export function buildMediaArtworkList(
         sizes: '64x64',
         type: 'image/jpeg',
       });
+    } else if (SPOTIFY_GENERAL_CDN_RE.test(url)) {
+      const lower = url.toLowerCase();
+      const type = lower.endsWith('.png')
+        ? 'image/png'
+        : lower.endsWith('.webp')
+          ? 'image/webp'
+          : 'image/jpeg';
+      pushEntry({ src: url, type });
     } else {
       pushEntry({ src: url });
       if (
@@ -215,11 +228,23 @@ export type PlaybackSourceMode =
   | 'podcast-video'
   | 'podcast-youtube';
 
+export interface MediaSessionDisallows {
+  pausing?: boolean;
+  resuming?: boolean;
+  seeking?: boolean;
+  skippingNext?: boolean;
+  skippingPrev?: boolean;
+}
+
 export interface MediaSessionCapabilities {
   canSeek: boolean;
   effectiveDuration: number;
   supportsPlayPause: boolean;
   supportsPrevNext: boolean;
+  supportsPlay?: boolean;
+  supportsPause?: boolean;
+  supportsPrev?: boolean;
+  supportsNext?: boolean;
   seekBackwardSec: number;
   seekForwardSec: number;
 }
@@ -228,19 +253,58 @@ export interface MediaSessionCapabilities {
  * Resolves honest playback duration, seek support, and skip increments for the active provider.
  * In 30-second Spotify preview mode, avoids reporting the full 3+ minute catalog
  * duration before `<audio>` loadedmetadata resolves the real ~30s preview length.
+ * Preserves basic play/pause/skip controls while playable Spotify tracks are still attaching
+ * to SDK/Connect so Android Media Session handlers are never wiped to null mid-transition.
  */
 export function getMediaSessionCapabilities(params: {
   track: Track | null | undefined;
   playbackMode: PlaybackSourceMode;
   duration: number;
+  spotifyDisallows?: MediaSessionDisallows | null;
 }): MediaSessionCapabilities {
-  const { track, playbackMode, duration } = params;
-  if (!track || playbackMode === 'none') {
+  const { track, playbackMode, duration, spotifyDisallows } = params;
+  if (!track) {
     return {
       canSeek: false,
       effectiveDuration: 0,
       supportsPlayPause: false,
       supportsPrevNext: false,
+      supportsPlay: false,
+      supportsPause: false,
+      supportsPrev: false,
+      supportsNext: false,
+      seekBackwardSec: 10,
+      seekForwardSec: 10,
+    };
+  }
+
+  const catalogDur =
+    Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0;
+
+  if (playbackMode === 'none') {
+    if (track.sourceType === 'spotify' && track.isPlayable !== false) {
+      return {
+        canSeek: false,
+        effectiveDuration: catalogDur,
+        supportsPlayPause: true,
+        supportsPrevNext: true,
+        supportsPlay: true,
+        supportsPause: true,
+        supportsPrev: true,
+        supportsNext: true,
+        seekBackwardSec: 10,
+        seekForwardSec: 10,
+      };
+    }
+    return {
+      canSeek: false,
+      effectiveDuration: 0,
+      supportsPlayPause: false,
+      supportsPrevNext: false,
+      supportsPlay: false,
+      supportsPause: false,
+      supportsPrev: false,
+      supportsNext: false,
       seekBackwardSec: 10,
       seekForwardSec: 10,
     };
@@ -255,8 +319,6 @@ export function getMediaSessionCapabilities(params: {
   const seekForwardSec = isPodcast ? 30 : 10;
 
   const safeDur = Number.isFinite(duration) && duration > 0 ? duration : 0;
-  const catalogDur =
-    Number.isFinite(track.duration) && track.duration > 0 ? track.duration : 0;
 
   if (track.sourceType === 'spotify' && playbackMode === 'preview') {
     const previewDur = safeDur > 0 && safeDur <= 35 ? safeDur : 0;
@@ -265,6 +327,10 @@ export function getMediaSessionCapabilities(params: {
       effectiveDuration: previewDur,
       supportsPlayPause: true,
       supportsPrevNext: true,
+      supportsPlay: true,
+      supportsPause: true,
+      supportsPrev: true,
+      supportsNext: true,
       seekBackwardSec,
       seekForwardSec,
     };
@@ -276,17 +342,31 @@ export function getMediaSessionCapabilities(params: {
       effectiveDuration: catalogDur,
       supportsPlayPause: false,
       supportsPrevNext: true,
+      supportsPlay: false,
+      supportsPause: false,
+      supportsPrev: true,
+      supportsNext: true,
       seekBackwardSec,
       seekForwardSec,
     };
   }
 
   const effectiveDuration = safeDur > 0 ? safeDur : catalogDur;
+  const disallows = track.sourceType === 'spotify' ? spotifyDisallows : null;
+  const supportsPlay = !disallows?.resuming;
+  const supportsPause = !disallows?.pausing;
+  const supportsPrev = !disallows?.skippingPrev;
+  const supportsNext = !disallows?.skippingNext;
+
   return {
-    canSeek: effectiveDuration > 0,
+    canSeek: effectiveDuration > 0 && !disallows?.seeking,
     effectiveDuration,
-    supportsPlayPause: true,
-    supportsPrevNext: true,
+    supportsPlayPause: supportsPlay || supportsPause,
+    supportsPrevNext: supportsPrev || supportsNext,
+    supportsPlay,
+    supportsPause,
+    supportsPrev,
+    supportsNext,
     seekBackwardSec,
     seekForwardSec,
   };
@@ -298,7 +378,8 @@ export function getMediaSessionCapabilities(params: {
  */
 export function buildMediaMetadataPayload(
   track: Track | null | undefined,
-  origin?: string
+  origin?: string,
+  fallbackArtwork?: string | null
 ): MediaMetadataPayload | null {
   if (!track) return null;
   const rawTitle = (track.title || '').trim();
@@ -307,7 +388,7 @@ export function buildMediaMetadataPayload(
     track.sourceType === 'podcast'
       ? (track.podcastTitle || track.albumTitle || track.sourceLabel || '').trim()
       : (track.albumTitle || '').trim();
-  const artwork = buildMediaArtworkList(track, origin);
+  const artwork = buildMediaArtworkList(track, origin, fallbackArtwork);
 
   if (!rawTitle && !artist) return null;
 
@@ -371,7 +452,7 @@ export function computeMobileStatusBarThemeColor(options: {
   }
 
   if (!options.hasTrack) {
-    return '#0B0914';
+    return '#040509';
   }
 
   const deep = options.activePalette.deep ?? [10, 12, 18];

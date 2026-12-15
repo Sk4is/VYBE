@@ -18,8 +18,20 @@ import { fetchLyricsForTrack } from '../services/lyricsService';
 import {
   computeMobileStatusBarThemeColor,
   isMobileDeviceContext,
+  MediaSessionDisallows,
   PlaybackSourceMode,
 } from '../services/mediaSessionService';
+import {
+  exitNativeFullscreen,
+  getFullscreenElement,
+  requestImmersiveNativeFullscreen,
+  shouldAutoExitFullscreen,
+  supportsNativeFullscreen,
+} from '../services/fullscreenService';
+import {
+  createAudioTrackerState,
+  resetAudioTrackerState,
+} from '../services/audioReactivityController';
 import { useMobileMediaSession } from '../hooks/useMobileMediaSession';
 import {
   enqueueSpotifyPlaybackQueue,
@@ -1886,10 +1898,16 @@ interface VybeContextValue {
   // Interface Visibility & VYBO TopBar Launcher Bridge
   isUiHidden: boolean;
   isImmersivePlayerView: boolean;
+  isFullscreenActive: boolean;
+  isNativeFullscreen: boolean;
+  supportsImmersiveFullscreen: boolean;
   autoHideDelayMs: number;
   revealControls: () => void;
   hideControlsManually: () => void;
   toggleUiHidden: () => void;
+  enterImmersiveFullscreen: () => Promise<boolean>;
+  exitImmersiveFullscreen: () => Promise<void>;
+  toggleImmersiveFullscreen: () => Promise<void>;
   setMenuInteracting: (interacting: boolean) => void;
   vyboOpen: boolean;
   setVyboOpenState: (open: boolean) => void;
@@ -2543,6 +2561,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [autoHidden, setAutoHidden] = useState<boolean>(false);
   const [manualHidden, setManualHidden] = useState<boolean>(false);
   const [menuInteracting, setMenuInteracting] = useState<boolean>(false);
+  const [isNativeFullscreen, setIsNativeFullscreen] = useState<boolean>(() =>
+    typeof document !== 'undefined' ? getFullscreenElement(document) !== null : false
+  );
+  const [isTheaterFullscreen, setIsTheaterFullscreen] = useState<boolean>(false);
   const [isEditingLayout, setIsEditingLayoutState] = useState<boolean>(false);
   const [selectedLayoutModule, setSelectedLayoutModule] =
     useState<LayoutModuleId | null>(null);
@@ -2577,22 +2599,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const analyserRef = useRef<AnalyserNode | null>(null);
   const connectedVideoAnalyserRef = useRef<AnalyserNode | null>(null);
   const connectedVideoElWeakRef = useRef<HTMLVideoElement | null>(null);
+  const connectedMediaElementsRef = useRef<WeakSet<HTMLMediaElement>>(new WeakSet());
   const freqBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
   const timeBufferRef = useRef<Uint8Array<ArrayBuffer> | null>(null);
-  const audioTrackerRef = useRef({
-    peakBass: 0.18,
-    peakMid: 0.15,
-    peakTreble: 0.12,
-    peakRms: 0.14,
-    movingEnergy: 0.08,
-    transient: 0,
-    lastTrackId: '',
-    lastReadPerfMs: 0,
-    cachedSampleRate: 0,
-    cachedBinCount: 0,
-    spectrumBinRanges: [] as Array<[number, number]>,
-    spectrum: new Array(24).fill(0) as number[],
-  });
+  const audioTrackerRef = useRef(createAudioTrackerState());
   const [transientLocalTracks, setTransientLocalTracks] = useState<Track[]>([]);
   const [serverLocalTracks, setServerLocalTracks] = useState<Track[]>([]);
   const [localTracksLoading, setLocalTracksLoading] = useState<boolean>(false);
@@ -2681,16 +2691,59 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [spotifyActiveModeState, setSpotifyActiveModeState] = useState<
     'none' | 'sdk' | 'preview' | 'connect'
   >('none');
+  const [spotifyDisallows, setSpotifyDisallows] =
+    useState<MediaSessionDisallows | null>(null);
+  const spotifyDisallowsRef = useRef<MediaSessionDisallows | null>(null);
   const [mediaSessionSyncTick, setMediaSessionSyncTick] = useState<number>(0);
   const [podcastExternalBackend, setPodcastExternalBackend] = useState<
     'none' | 'youtube'
   >('none');
+  const syncSpotifyDisallows = useCallback(
+    (raw?: {
+      pausing?: boolean;
+      resuming?: boolean;
+      seeking?: boolean;
+      skippingNext?: boolean;
+      skippingPrev?: boolean;
+      skipping_next?: boolean;
+      skipping_prev?: boolean;
+    } | null) => {
+      const next: MediaSessionDisallows | null = raw
+        ? {
+            pausing: Boolean(raw.pausing),
+            resuming: Boolean(raw.resuming),
+            seeking: Boolean(raw.seeking),
+            skippingNext: Boolean(raw.skippingNext ?? raw.skipping_next),
+            skippingPrev: Boolean(raw.skippingPrev ?? raw.skipping_prev),
+          }
+        : null;
+      const prev = spotifyDisallowsRef.current;
+      const same =
+        (!prev && !next) ||
+        Boolean(
+          prev &&
+            next &&
+            Boolean(prev.pausing) === Boolean(next.pausing) &&
+            Boolean(prev.resuming) === Boolean(next.resuming) &&
+            Boolean(prev.seeking) === Boolean(next.seeking) &&
+            Boolean(prev.skippingNext) === Boolean(next.skippingNext) &&
+            Boolean(prev.skippingPrev) === Boolean(next.skippingPrev)
+        );
+      if (same) return;
+      spotifyDisallowsRef.current = next;
+      setSpotifyDisallows(next);
+    },
+    []
+  );
   const setSpotifyModeSynced = useCallback(
     (mode: 'none' | 'sdk' | 'preview' | 'connect') => {
       spotifyActiveModeRef.current = mode;
       setSpotifyActiveModeState((prev) => (prev === mode ? prev : mode));
+      if (mode === 'none' || mode === 'preview') {
+        syncSpotifyDisallows(null);
+      }
     },
-    []
+    [syncSpotifyDisallows]
   );
   const bumpMediaSessionSync = useCallback(() => {
     setMediaSessionSyncTick((n) => (n + 1) % 100000);
@@ -5634,7 +5687,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         ctx.resume().catch(() => {});
       }
 
-      if (audio && !analyserRef.current) {
+      if (
+        audio &&
+        !analyserRef.current &&
+        !connectedMediaElementsRef.current.has(audio)
+      ) {
+        connectedMediaElementsRef.current.add(audio);
         const source = ctx.createMediaElementSource(audio);
         const analyser = ctx.createAnalyser();
         analyser.fftSize = 1024;
@@ -5647,8 +5705,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       if (
         isLocalVideo &&
         videoEl &&
-        connectedVideoElWeakRef.current !== videoEl
+        connectedVideoElWeakRef.current !== videoEl &&
+        !connectedMediaElementsRef.current.has(videoEl)
       ) {
+        connectedMediaElementsRef.current.add(videoEl);
         const vSource = ctx.createMediaElementSource(videoEl);
         const vAnalyser = ctx.createAnalyser();
         vAnalyser.fftSize = 1024;
@@ -5717,8 +5777,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const activeTrack = currentTrackRef.current;
     if (!activeTrack || activeTrack.sourceType !== 'local') {
-      tr.lastReadPerfMs = 0;
-      tr.transient = 0;
+      if (tr.lastTrackId !== '') {
+        resetAudioTrackerState(tr, '');
+      } else {
+        tr.lastReadPerfMs = 0;
+        tr.transient = 0;
+      }
       return emptyBands;
     }
 
@@ -5754,13 +5818,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     tr.lastReadPerfMs = nowMs;
 
     if (tr.lastTrackId !== activeTrack.id) {
-      tr.lastTrackId = activeTrack.id;
-      tr.peakBass = 0.2;
-      tr.peakMid = 0.16;
-      tr.peakTreble = 0.13;
-      tr.peakRms = 0.16;
-      tr.movingEnergy = 0.08;
-      tr.transient = 0;
+      resetAudioTrackerState(tr, activeTrack.id);
+      tr.lastReadPerfMs = nowMs;
     }
 
     analyser.getByteFrequencyData(freqBuffer);
@@ -6559,6 +6618,32 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (!active || active.sourceType !== 'spotify') return;
         if (spotifyActiveModeRef.current !== 'sdk') return;
 
+        syncSpotifyDisallows(st.disallows);
+        if (st.track && `sp-trk-${st.track.id}` === active.id) {
+          const needsMetaEnrich =
+            (!active.artwork && Boolean(st.track.artwork)) ||
+            (!active.officialArtwork && Boolean(st.track.artwork)) ||
+            (!active.albumTitle && Boolean(st.track.albumTitle)) ||
+            (!active.albumId && Boolean(st.track.albumId)) ||
+            (active.duration <= 0 && st.track.durationSec > 0);
+          if (needsMetaEnrich) {
+            registerTracks(
+              [
+                {
+                  ...active,
+                  artwork: active.artwork || st.track.artwork,
+                  officialArtwork: active.officialArtwork || st.track.artwork || null,
+                  albumId: active.albumId || st.track.albumId,
+                  albumTitle: active.albumTitle || st.track.albumTitle,
+                  duration: active.duration > 0 ? active.duration : st.track.durationSec || 180,
+                },
+              ],
+              true
+            );
+            bumpMediaSessionSync();
+          }
+        }
+
         const prevRaw = spLastStateRef.current;
         const prev =
           prevRaw.trackId === active.id
@@ -6770,7 +6855,15 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     });
     spotifySdkRef.current = ctrl;
     return ctrl;
-  }, [adoptExternalSpotifyTrack, bumpMediaSessionSync, clearAdState, clearSdkNearEndTimer, setSpotifyModeSynced]);
+  }, [
+    adoptExternalSpotifyTrack,
+    bumpMediaSessionSync,
+    clearAdState,
+    clearSdkNearEndTimer,
+    registerTracks,
+    setSpotifyModeSynced,
+    syncSpotifyDisallows,
+  ]);
 
   useEffect(() => {
     if (spotifyStatus && !spotifyStatus.authenticated) {
@@ -7035,6 +7128,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             endedCycleKeyRef.current = null;
           }
 
+          syncSpotifyDisallows(st.disallows);
+          const needsConnectEnrich =
+            (!active.artwork && Boolean(st.track.artwork)) ||
+            (!active.officialArtwork && Boolean(st.track.artwork)) ||
+            (!active.albumTitle && Boolean(st.track.albumTitle)) ||
+            (!active.albumId && Boolean(st.track.albumId)) ||
+            (active.duration <= 0 && st.track.duration > 0);
+          if (needsConnectEnrich) {
+            registerTracks(
+              [
+                {
+                  ...active,
+                  artwork: active.artwork || st.track.artwork,
+                  officialArtwork: active.officialArtwork || st.track.officialArtwork || st.track.artwork || null,
+                  albumId: active.albumId || st.track.albumId,
+                  albumTitle: active.albumTitle || st.track.albumTitle,
+                  duration: active.duration > 0 ? active.duration : st.track.duration || 180,
+                },
+              ],
+              true
+            );
+          }
+
           spLastStateRef.current = {
             trackId: active.id,
             pos: nearEndPause ? Math.max(st.progressSec, prev.pos) : st.progressSec,
@@ -7053,11 +7169,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                 : prev.nearEndPausedAtMs,
             endedTrackId: st.isPlaying ? null : prev.endedTrackId,
           };
+          if (prev.wasPlaying !== st.isPlaying || needsConnectEnrich) {
+            bumpMediaSessionSync();
+          }
           setIsPlaying(st.isPlaying);
           setCurrentTime(st.progressSec);
           if (st.track.duration > 0) setDuration(st.track.duration);
         } else if (st.isPlaying) {
+          syncSpotifyDisallows(st.disallows);
           adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
+          bumpMediaSessionSync();
         }
       } finally {
         pollInFlight = false;
@@ -7083,6 +7204,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     adoptExternalSpotifyTrack,
     bumpMediaSessionSync,
     clearAdState,
+    registerTracks,
+    syncSpotifyDisallows,
   ]);
 
   // Cross-device Spotify Connect synchronization (syncs external playback across desktop/mobile without auto-starting duplicate SDK audio)
@@ -7186,10 +7309,12 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         if (!isOurBrowserSdkDevice && st.isPlaying) {
           setSpotifyModeSynced('connect');
         }
+        syncSpotifyDisallows(st.disallows);
         setIsPlaying(st.isPlaying);
         if (Math.abs(playbackTimeRef.current - st.progressSec) > 2.2) {
           setCurrentTime(st.progressSec);
         }
+        bumpMediaSessionSync();
       }
     };
 
@@ -13611,6 +13736,98 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     hideControlsManually,
   ]);
 
+  const scheduleViewportResizeDispatch = useCallback(() => {
+    if (typeof window === 'undefined') return;
+    window.requestAnimationFrame(() => {
+      window.dispatchEvent(new Event('resize'));
+    });
+  }, []);
+
+  useEffect(() => {
+    if (typeof document === 'undefined') return;
+    const syncFullscreen = () => {
+      const nativeActive = getFullscreenElement(document) !== null;
+      setIsNativeFullscreen(nativeActive);
+      if (!nativeActive) {
+        setIsTheaterFullscreen(false);
+      }
+      scheduleViewportResizeDispatch();
+    };
+
+    document.addEventListener('fullscreenchange', syncFullscreen);
+    document.addEventListener('webkitfullscreenchange', syncFullscreen);
+    return () => {
+      document.removeEventListener('fullscreenchange', syncFullscreen);
+      document.removeEventListener('webkitfullscreenchange', syncFullscreen);
+    };
+  }, [scheduleViewportResizeDispatch]);
+
+  const isFullscreenActive = isNativeFullscreen || isTheaterFullscreen;
+  const supportsImmersiveFullscreen = useMemo(() => {
+    if (typeof document === 'undefined') return false;
+    return supportsNativeFullscreen(document, document.documentElement);
+  }, []);
+
+  const enterImmersiveFullscreen = useCallback(async (): Promise<boolean> => {
+    if (!isImmersivePlayerView || isEditingLayout) return false;
+    revealControls();
+    if (typeof document !== 'undefined') {
+      const enteredNative = await requestImmersiveNativeFullscreen(
+        document.documentElement,
+        document
+      );
+      if (enteredNative) {
+        setIsNativeFullscreen(getFullscreenElement(document) !== null);
+        setIsTheaterFullscreen(false);
+        scheduleViewportResizeDispatch();
+        return true;
+      }
+    }
+    setIsTheaterFullscreen(true);
+    scheduleViewportResizeDispatch();
+    return true;
+  }, [
+    isImmersivePlayerView,
+    isEditingLayout,
+    revealControls,
+    scheduleViewportResizeDispatch,
+  ]);
+
+  const exitImmersiveFullscreen = useCallback(async (): Promise<void> => {
+    setIsTheaterFullscreen(false);
+    if (typeof document !== 'undefined' && getFullscreenElement(document)) {
+      await exitNativeFullscreen(document);
+      setIsNativeFullscreen(getFullscreenElement(document) !== null);
+    }
+    revealControls();
+    scheduleViewportResizeDispatch();
+  }, [revealControls, scheduleViewportResizeDispatch]);
+
+  const toggleImmersiveFullscreen = useCallback(async (): Promise<void> => {
+    if (isFullscreenActive) {
+      await exitImmersiveFullscreen();
+    } else {
+      await enterImmersiveFullscreen();
+    }
+  }, [isFullscreenActive, exitImmersiveFullscreen, enterImmersiveFullscreen]);
+
+  useEffect(() => {
+    if (
+      shouldAutoExitFullscreen({
+        isFullscreenActive,
+        isImmersivePlayerView,
+        isEditingLayout,
+      })
+    ) {
+      void exitImmersiveFullscreen();
+    }
+  }, [
+    isFullscreenActive,
+    isImmersivePlayerView,
+    isEditingLayout,
+    exitImmersiveFullscreen,
+  ]);
+
   const clearPlaybackError = useCallback(() => setPlaybackError(null), []);
 
   const openLocalTrackEditor = useCallback((track: Track | null) => {
@@ -15131,6 +15348,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     enabled: Boolean(user),
     isMobileViewport,
     currentTrack,
+    fallbackArtwork: currentAlbum?.artwork || null,
+    spotifyDisallows:
+      currentTrack?.sourceType === 'spotify' ? spotifyDisallows : null,
     adState,
     isPlaying,
     duration,
@@ -15155,8 +15375,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     if (!meta) return;
 
     if (!isMobileDeviceContext(isMobileViewport)) {
-      if (meta.content !== '#08070D') {
-        meta.content = '#08070D';
+      if (meta.content !== '#040509') {
+        meta.content = '#040509';
       }
       return;
     }
@@ -15562,10 +15782,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     toggleVideoWindowMinimized,
     isUiHidden,
     isImmersivePlayerView,
+    isFullscreenActive,
+    isNativeFullscreen,
+    supportsImmersiveFullscreen,
     autoHideDelayMs,
     revealControls,
     hideControlsManually,
     toggleUiHidden,
+    enterImmersiveFullscreen,
+    exitImmersiveFullscreen,
+    toggleImmersiveFullscreen,
     setMenuInteracting,
     vyboOpen,
     setVyboOpenState,
