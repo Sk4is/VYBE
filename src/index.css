@@ -463,8 +463,42 @@
 .reduced-motion .vybe-landing-aura-enter,
 .reduced-motion .vybe-landing-ambient-drift,
 .reduced-motion .vybe-landing-orbit-spin,
-.reduced-motion .vybe-landing-halo-breathe {
+.reduced-motion .vybe-landing-halo-breathe,
+.reduced-motion .vybe-showcase-ambient-drift {
   animation: none !important;
+}
+
+/* VYBE Album Rating Showcase Ambient Artwork Layer */
+@keyframes vybe-showcase-ambient-drift {
+  0%,
+  100% {
+    transform: scale(1.28) translate3d(-1.5%, -1%, 0);
+  }
+  50% {
+    transform: scale(1.34) translate3d(1.5%, 1.2%, 0);
+  }
+}
+
+.vybe-showcase-artwork-bg {
+  filter: blur(78px) saturate(1.48) brightness(0.84);
+  transform: scale(1.28);
+}
+
+.vybe-showcase-ambient-drift {
+  animation: vybe-showcase-ambient-drift 26s ease-in-out infinite;
+}
+
+@media (max-width: 767px) {
+  .vybe-showcase-artwork-bg {
+    filter: blur(48px) saturate(1.38) brightness(0.84);
+    transform: scale(1.22);
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .vybe-showcase-ambient-drift {
+    animation: none !important;
+  }
 }
 
 /* Slow organic background drift keyframes */

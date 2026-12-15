@@ -502,13 +502,17 @@ export function getShowcaseAlbumHighlights(tracks: ShowcaseTrackItem[]): {
   };
 }
 
-export const UNIFIED_SHOWCASE_DURATION_MS = 1950;
+export const UNIFIED_SHOWCASE_DURATION_MS = 2100;
 
 export interface UnifiedShowcaseSnapshot {
   elapsedMs: number;
   durationMs: number;
   progress: number;
+  backdropProgress: number;
+  compositionProgress: number;
+  compositionBlurPx: number;
   scoreProgress: number;
+  settleProgress: number;
   counterValue: string;
   animatedMarkerScore: number | null;
   trackReveals: number[];
@@ -516,9 +520,11 @@ export interface UnifiedShowcaseSnapshot {
 }
 
 /**
- * Evaluates a single cohesive, fast (~1.95s) album reveal animation.
- * Independent of track count: all tracks stagger cleanly in under 1.1s while
- * the circular score sweeps 0.00 -> exact album average.
+ * Evaluates a cohesive 4-stage (~2.1s) album reveal animation independent of track count:
+ *   Stage 1 (0–380ms): Ambient album-art background fades in with subtle cinematic zoom.
+ *   Stage 2 (110–620ms): Header, scale, and full tracklist reveal nearly together (blur -> sharp).
+ *   Stage 3 (220–1780ms): Overall rating counts 0.00 -> exact average while scale marker glides continuously.
+ *   Stage 4 (1780–2100ms): Final score settles with subtle glow while all tracks remain crisp.
  */
 export function evaluateUnifiedShowcaseReveal(
   album: ShowcaseAlbumInput,
@@ -531,28 +537,47 @@ export function evaluateUnifiedShowcaseReveal(
     : Math.max(0, Math.min(durationMs, rawElapsedMs));
   const progress = durationMs > 0 ? elapsedMs / durationMs : 1;
 
-  // Circular score sweeps across 0ms -> 1500ms (~77% of animation)
-  const scoreFrac = reducedMotion
+  // Stage 1: Ambient entrance (0ms -> 380ms)
+  const backdropProgress = reducedMotion
     ? 1
-    : easeOutQuart(Math.min(1, elapsedMs / 1500));
+    : easeOutCubic(Math.min(1, elapsedMs / 380));
+
+  // Stage 2: Main composition blur-to-sharp reveal (110ms -> 620ms)
+  const compositionProgress = reducedMotion
+    ? 1
+    : easeOutCubic(Math.max(0, Math.min(1, (elapsedMs - 110) / 510)));
+  // Blur clears early (~70% of Stage 2) so edges sharpen quickly while motion settles
+  const compositionBlurPx = reducedMotion
+    ? 0
+    : Math.max(0, (1 - Math.min(1, compositionProgress * 1.45)) * 10);
+
+  // Stage 3: Overall rating count-up & continuous marker sweep (220ms -> 1780ms)
+  const scoreProgress = reducedMotion
+    ? 1
+    : easeOutQuart(Math.max(0, Math.min(1, (elapsedMs - 220) / 1560)));
   const targetAvg = album.averageScore ?? 0;
   const currentAvg =
-    scoreFrac >= 0.999 ? targetAvg : Math.max(0, targetAvg * scoreFrac);
+    scoreProgress >= 0.999 ? targetAvg : Math.max(0, targetAvg * scoreProgress);
   const counterValue =
     album.averageScore === null
       ? '—'
-      : scoreFrac >= 0.999 && album.formattedAverage
+      : scoreProgress >= 0.999 && album.formattedAverage
         ? album.formattedAverage
         : currentAvg.toFixed(2);
 
   const animatedMarkerScore =
     album.averageScore === null ? null : currentAvg;
 
-  // Stagger all tracks smoothly across 180ms -> 1300ms regardless of track count
+  // Stage 4: Final glow settle (1780ms -> 2100ms)
+  const settleProgress = reducedMotion
+    ? 1
+    : easeOutCubic(Math.max(0, Math.min(1, (elapsedMs - 1780) / 320)));
+
+  // All tracks reveal together seamlessly across 150ms -> 780ms regardless of track count
   const totalTracks = album.tracks.length;
-  const staggerWindowStart = 180;
-  const staggerSpan = 880;
-  const itemFadeMs = 260;
+  const staggerWindowStart = 150;
+  const staggerSpan = 420;
+  const itemFadeMs = 240;
   const trackReveals = album.tracks.map((_, idx) => {
     if (reducedMotion) return 1;
     const itemOffset =
@@ -568,7 +593,11 @@ export function evaluateUnifiedShowcaseReveal(
     elapsedMs,
     durationMs,
     progress,
-    scoreProgress: scoreFrac,
+    backdropProgress,
+    compositionProgress,
+    compositionBlurPx,
+    scoreProgress,
+    settleProgress,
     counterValue,
     animatedMarkerScore,
     trackReveals,

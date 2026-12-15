@@ -4,6 +4,42 @@ import {
   RATING_COLOR_STOPS,
 } from '../../utils/ratingColors';
 
+export interface RatingScaleMarkerGeometry {
+  clampedScore: number;
+  gridPct: number;
+  gapOffsetPx: number;
+  cssLeft: string;
+}
+
+/**
+ * Computes the exact continuous horizontal position along an 11-column (0..10)
+ * rating grid with column gap `gapPx` inside the inner grid box.
+ * Ensures:
+ *   0.0  -> center of column 0
+ *   5.0  -> center of column 5
+ *   8.0  -> center of column 8
+ *   8.62 -> 62% of the span from center of 8 to center of 9
+ *   10.0 -> center of column 10
+ */
+export function computeRatingScaleMarkerPosition(
+  rawScore: number,
+  gapPx = 4
+): RatingScaleMarkerGeometry {
+  const clampedScore = Number.isFinite(rawScore)
+    ? Math.max(0, Math.min(10, rawScore))
+    : 0;
+  const gridPct = ((2 * clampedScore + 1) / 22) * 100;
+  const gapOffsetPx = ((clampedScore - 5) / 11) * gapPx;
+  const sign = gapOffsetPx >= 0 ? '+' : '-';
+  const cssLeft = `calc(${gridPct.toFixed(4)}% ${sign} ${Math.abs(gapOffsetPx).toFixed(3)}px)`;
+  return {
+    clampedScore,
+    gridPct,
+    gapOffsetPx,
+    cssLeft,
+  };
+}
+
 interface CircularAlbumScoreProps {
   /** Exact target numeric score (0.00 - 10.00) or null */
   score: number | null;
@@ -47,9 +83,9 @@ const SIZE_METRICS = {
     subClass: 'text-[11px]',
   },
   xl: {
-    box: 148,
-    stroke: 8.5,
-    numClass: 'text-4xl font-black',
+    box: 140,
+    stroke: 8,
+    numClass: 'text-[2.15rem] font-black',
     subClass: 'text-xs',
   },
 } as const;
@@ -121,8 +157,12 @@ export function CircularAlbumScore({
       ? Math.max(0, Math.min(1, externalProgress))
       : internalProgress;
 
-  const target = score !== null && Number.isFinite(score) ? Math.max(0, Math.min(10, score)) : 0;
-  const currentScore = progress >= 0.999 ? target : target * progress;
+  const target =
+    score !== null && Number.isFinite(score)
+      ? Math.max(0, Math.min(10, score))
+      : 0;
+  const settled = progress >= 0.999;
+  const currentScore = settled ? target : target * progress;
   const spec = useMemo(() => getRatingColorSpec(currentScore), [currentScore]);
   const finalSpec = useMemo(() => getRatingColorSpec(target), [target]);
 
@@ -130,25 +170,31 @@ export function CircularAlbumScore({
   const center = metrics.box / 2;
   const radius = center - metrics.stroke - 2;
   const circumference = 2 * Math.PI * radius;
-  const arcFill = score === null ? 0 : Math.max(0, Math.min(1, currentScore / 10));
+  const arcFill =
+    score === null ? 0 : Math.max(0, Math.min(1, currentScore / 10));
   const dashOffset = circumference * (1 - arcFill);
 
   const displayText =
     score === null
       ? '—'
-      : progress >= 0.999 && formattedScore
+      : settled && formattedScore
         ? formattedScore
         : currentScore.toFixed(2);
 
+  const glowIntensity =
+    size === 'xl' || size === 'lg' ? (settled ? 22 : 12) : 10;
+
   return (
     <div
-      className={`relative inline-flex items-center justify-center shrink-0 select-none ${className}`}
+      className={`relative inline-flex items-center justify-center shrink-0 select-none transition-[filter] duration-500 ${className}`}
       style={{
         width: metrics.box,
         height: metrics.box,
         filter:
           score !== null
-            ? `drop-shadow(0 0 ${size === 'xl' || size === 'lg' ? 18 : 10}px ${finalSpec.glowRgba})`
+            ? `drop-shadow(0 0 ${glowIntensity}px ${
+                settled ? spec.strongGlowRgba : spec.glowRgba
+              })`
             : undefined,
       }}
     >
@@ -162,15 +208,19 @@ export function CircularAlbumScore({
         <defs>
           <linearGradient id={`ring-${uid}`} x1="0%" y1="0%" x2="100%" y2="100%">
             <stop offset="0%" stopColor={spec.hex} stopOpacity="0.92" />
-            <stop offset="100%" stopColor={finalSpec.hex} stopOpacity="1" />
+            <stop
+              offset="100%"
+              stopColor={settled ? finalSpec.hex : spec.hex}
+              stopOpacity="1"
+            />
           </linearGradient>
         </defs>
         <circle
           cx={center}
           cy={center}
           r={radius}
-          fill="rgba(8, 10, 18, 0.72)"
-          stroke="rgba(255, 255, 255, 0.1)"
+          fill="rgba(10, 9, 17, 0.44)"
+          stroke="rgba(255, 255, 255, 0.12)"
           strokeWidth={metrics.stroke}
         />
         {score !== null && (
@@ -195,7 +245,7 @@ export function CircularAlbumScore({
             color: score !== null ? '#FFFFFF' : '#A1A1AA',
             textShadow:
               score !== null
-                ? `0 0 18px ${finalSpec.glowRgba}`
+                ? `0 0 18px ${settled ? finalSpec.strongGlowRgba : spec.glowRgba}`
                 : undefined,
           }}
         >
@@ -203,7 +253,7 @@ export function CircularAlbumScore({
         </span>
         {showOutOfTen && (
           <span
-            className={`font-mono-tabular text-zinc-400 mt-0.5 ${metrics.subClass}`}
+            className={`font-mono-tabular text-white/65 mt-0.5 ${metrics.subClass}`}
           >
             / 10
           </span>
@@ -215,7 +265,7 @@ export function CircularAlbumScore({
 
 interface RatingScaleBarProps {
   score: number | null;
-  /** Optional animated marker override (0..10) */
+  /** Optional continuous animated marker score (0..10) */
   animatedScore?: number | null;
   compact?: boolean;
   className?: string;
@@ -229,59 +279,71 @@ export function RatingScaleBar({
 }: RatingScaleBarProps) {
   const effectiveScore =
     animatedScore !== undefined ? animatedScore : score;
-  const activeInteger =
-    effectiveScore !== null && Number.isFinite(effectiveScore)
-      ? Math.max(0, Math.min(10, Math.round(effectiveScore)))
-      : null;
-  const activeSpec =
-    effectiveScore !== null ? getRatingColorSpec(effectiveScore) : null;
-  const markerPct =
-    effectiveScore !== null
-      ? Math.max(0, Math.min(100, (effectiveScore / 10) * 100))
-      : null;
+  const hasScore = effectiveScore !== null && Number.isFinite(effectiveScore);
+  const activeSpec = hasScore ? getRatingColorSpec(effectiveScore) : null;
+  const markerPos = hasScore
+    ? computeRatingScaleMarkerPosition(effectiveScore, 4)
+    : null;
 
   return (
-    <div className={`w-full space-y-1.5 ${className}`}>
-      <div className="relative">
-        <div
-          className={`grid grid-cols-11 gap-1 ${
-            compact ? 'p-1 rounded-xl' : 'p-1.5 rounded-2xl'
-          } bg-black/45 border border-white/10`}
-        >
-          {RATING_COLOR_STOPS.map((stop) => {
-            const spec = getRatingColorSpec(stop.score);
-            const isHighlighted = activeInteger === stop.score;
-            return (
-              <div
-                key={stop.score}
-                className={`relative flex items-center justify-center rounded-md font-mono-tabular font-bold transition-transform duration-200 ${
-                  compact ? 'h-5 text-[10px]' : 'h-7 text-xs'
-                } ${isHighlighted ? 'scale-110 z-10 ring-2 ring-white' : 'opacity-85'}`}
-                style={{
-                  backgroundColor: stop.hex,
-                  color: spec.solidTextHex,
-                  boxShadow: isHighlighted
-                    ? `0 0 14px ${spec.strongGlowRgba}`
-                    : undefined,
-                }}
-              >
-                {stop.score}
-              </div>
-            );
-          })}
-        </div>
+    <div className={`w-full ${className}`}>
+      <div
+        className={`${
+          compact ? 'p-1.5 rounded-2xl' : 'p-2 rounded-2xl'
+        } bg-[rgba(10,9,17,0.38)] backdrop-blur-md border border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]`}
+      >
+        <div className="relative">
+          <div className="grid grid-cols-11 gap-1">
+            {RATING_COLOR_STOPS.map((stop) => {
+              const spec = getRatingColorSpec(stop.score);
+              return (
+                <div
+                  key={stop.score}
+                  className={`relative flex items-center justify-center rounded-md font-mono-tabular font-bold ${
+                    compact ? 'h-6 text-[10px]' : 'h-7 text-xs'
+                  }`}
+                  style={{
+                    backgroundColor: stop.hex,
+                    color: spec.solidTextHex,
+                  }}
+                >
+                  {stop.score}
+                </div>
+              );
+            })}
+          </div>
 
-        {markerPct !== null && activeSpec && (
-          <div
-            aria-hidden="true"
-            className="pointer-events-none absolute -bottom-1.5 -translate-x-1/2 w-2.5 h-2.5 rotate-45 rounded-[2px] border border-white transition-[left] duration-150"
-            style={{
-              left: `calc(${4 + markerPct * 0.92}%)`,
-              backgroundColor: activeSpec.hex,
-              boxShadow: `0 0 10px ${activeSpec.strongGlowRgba}`,
-            }}
-          />
-        )}
+          {markerPos && activeSpec && (
+            <div
+              aria-hidden="true"
+              data-testid="rating-scale-marker"
+              data-marker-score={markerPos.clampedScore.toFixed(2)}
+              className="pointer-events-none absolute inset-y-0 -translate-x-1/2 flex flex-col items-center justify-center z-20"
+              style={{ left: markerPos.cssLeft }}
+            >
+              <span
+                className="w-2.5 h-2.5 -mt-1.5 rotate-45 rounded-[2px] border-[1.5px] border-white"
+                style={{
+                  backgroundColor: activeSpec.hex,
+                  boxShadow: `0 0 12px ${activeSpec.strongGlowRgba}`,
+                }}
+              />
+              <span
+                className="w-[2.5px] flex-1 my-0.5 rounded-full bg-white"
+                style={{
+                  boxShadow: `0 0 10px ${activeSpec.strongGlowRgba}, 0 0 3px rgba(0,0,0,0.9)`,
+                }}
+              />
+              <span
+                className="w-2.5 h-2.5 -mb-1.5 rotate-45 rounded-[2px] border-[1.5px] border-white"
+                style={{
+                  backgroundColor: activeSpec.hex,
+                  boxShadow: `0 0 12px ${activeSpec.strongGlowRgba}`,
+                }}
+              />
+            </div>
+          )}
+        </div>
       </div>
     </div>
   );

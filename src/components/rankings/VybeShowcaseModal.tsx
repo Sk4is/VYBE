@@ -145,7 +145,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
     });
   }, [album, fetchedTracks, songRatingsMap]);
 
-  // Fast (~1.95s) unified reveal rAF clock
+  // Fast (~2.1s) 4-stage unified reveal rAF clock
   useEffect(() => {
     if (!showcaseTarget || !showcaseAlbum) return;
     if (reducedMotion) {
@@ -309,28 +309,33 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
     : showcaseAlbum.tracks;
   const rightTracks = useTwoCol ? showcaseAlbum.tracks.slice(splitIdx) : [];
 
+  const backdropZoomScale = reducedMotion
+    ? 1
+    : 1.09 - snapshot.backdropProgress * 0.09;
+  const ambientBgSrc = showcaseAlbum.artwork || theme.blurredArtworkUrl;
+
   const renderShowcaseTrackRow = (tr: ShowcaseTrackItem, idx: number) => {
     const reveal = snapshot.trackReveals[idx] ?? 1;
     const rowStyle = reducedMotion
       ? undefined
       : {
           opacity: reveal,
-          transform: `translate3d(0, ${(1 - reveal) * 8}px, 0)`,
+          transform: `translate3d(0, ${(1 - reveal) * 7}px, 0)`,
         };
 
     return (
       <div
         key={`${tr.canonicalTrackKey}-${idx}`}
         style={rowStyle}
-        className="flex items-center justify-between gap-2 px-3 py-1.5 rounded-xl bg-white/[0.035] border border-white/[0.06]"
+        className="flex items-center justify-between gap-2.5 px-3 py-1.5 rounded-xl bg-[rgba(10,9,17,0.34)] hover:bg-[rgba(255,255,255,0.08)] border border-white/[0.08] hover:border-white/[0.18] transition-colors duration-200"
       >
-        <div className="flex items-center gap-2 min-w-0">
-          <span className="w-6 text-[11px] font-mono-tabular text-zinc-400 shrink-0">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <span className="w-5 text-[11px] font-mono-tabular text-white/55 shrink-0">
             {String(tr.trackNumber).padStart(2, '0')}
           </span>
           <span
             className={`text-xs sm:text-[13px] font-medium truncate ${
-              tr.rated ? 'text-white' : 'text-zinc-400'
+              tr.rated ? 'text-white/95' : 'text-white/45'
             }`}
           >
             {tr.title}
@@ -341,7 +346,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
           {tr.rated && tr.score !== null ? (
             <CompactScorePill score={tr.score} size="xs" />
           ) : (
-            <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-dashed border-white/15 text-[10px] font-medium text-zinc-400">
+            <span className="inline-flex items-center px-2 py-0.5 rounded-md border border-dashed border-white/15 text-[10px] font-medium text-white/50">
               {t('rankings.showcaseUnrated')}
             </span>
           )}
@@ -359,48 +364,68 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
       onClick={(e) => {
         if (e.target === e.currentTarget) void handleExit();
       }}
-      className="fixed inset-0 z-[220] overflow-y-auto vybe-scroll bg-[#05060b] text-white select-none flex flex-col"
+      className="fixed inset-0 z-[220] overflow-y-auto vybe-scroll bg-[#07060c] text-white select-none flex flex-col"
     >
-      {/* Dynamic Artwork Backdrop + Rating Color Aura */}
+      {/* Layered Album-Art Atmospheric Backdrop */}
       <div
         aria-hidden="true"
+        data-testid="showcase-ambient-backdrop"
         className="fixed inset-0 pointer-events-none overflow-hidden"
-        style={{ backgroundColor: theme.deepHex }}
+        style={{
+          backgroundColor: theme.deepHex,
+          opacity: snapshot.backdropProgress,
+        }}
       >
-        {theme.blurredArtworkUrl && (
-          <img
-            src={theme.blurredArtworkUrl}
-            alt=""
-            className="absolute inset-0 w-full h-full object-cover opacity-70 scale-110"
-          />
+        {/* Layer 1: Enlarged blurred actual album artwork preserving cover colors */}
+        {ambientBgSrc && (
+          <div
+            className="absolute inset-0"
+            style={{
+              transform: `scale(${backdropZoomScale.toFixed(4)})`,
+            }}
+          >
+            <img
+              src={ambientBgSrc}
+              alt=""
+              referrerPolicy="no-referrer"
+              className="w-full h-full object-cover opacity-90 vybe-showcase-artwork-bg vybe-showcase-ambient-drift"
+            />
+          </div>
         )}
-        <div
-          className="absolute -top-[16%] -left-[10%] w-[62vw] h-[62vw] max-w-[760px] max-h-[760px] rounded-full opacity-55"
-          style={{
-            background: `radial-gradient(circle, ${
-              albumColorSpec?.glowRgba || theme.glowRgba
-            } 0%, ${theme.softGlowRgba} 48%, transparent 72%)`,
-          }}
-        />
-        <div
-          className="absolute -bottom-[20%] -right-[8%] w-[56vw] h-[56vw] max-w-[700px] max-h-[700px] rounded-full opacity-45"
-          style={{
-            background: `radial-gradient(circle, ${theme.primaryHex}66 0%, transparent 72%)`,
-          }}
-        />
+
+        {/* Layer 2: Soft translucent contrast gradient keeping artwork hues clearly luminous */}
         <div
           className="absolute inset-0"
           style={{
             background:
-              'linear-gradient(180deg, rgba(5,6,11,0.58) 0%, rgba(5,6,11,0.78) 52%, rgba(4,5,9,0.94) 100%)',
+              'radial-gradient(circle at 30% 24%, rgba(8,7,14,0.16) 0%, rgba(8,7,14,0.42) 55%, rgba(6,5,11,0.68) 100%), linear-gradient(180deg, rgba(8,7,14,0.28) 0%, rgba(8,7,14,0.44) 55%, rgba(6,5,11,0.72) 100%)',
           }}
         />
+
+        {/* Layer 3: Album-derived & score-derived ambient light washes (ensures monochrome covers still glow softly) */}
+        <div
+          className="absolute -top-[14%] -left-[8%] w-[64vw] h-[64vw] max-w-[780px] max-h-[780px] rounded-full blur-[90px] opacity-60"
+          style={{
+            background: `radial-gradient(circle, ${theme.primaryHex}66 0%, ${theme.softGlowRgba} 46%, transparent 74%)`,
+          }}
+        />
+        <div
+          className="absolute -bottom-[18%] -right-[8%] w-[58vw] h-[58vw] max-w-[720px] max-h-[720px] rounded-full blur-[100px] opacity-55"
+          style={{
+            background: `radial-gradient(circle, ${
+              albumColorSpec?.glowRgba || theme.glowRgba
+            } 0%, ${theme.secondaryHex}44 50%, transparent 76%)`,
+          }}
+        />
+
+        {/* Layer 4: Subtle monochromatic film grain */}
+        <div className="vybe-landing-grain-layer absolute inset-0" />
       </div>
 
       {/* Top Controls Bar */}
       <header className="relative z-20 shrink-0 px-4 sm:px-8 pt-[max(0.85rem,env(safe-area-inset-top,0px))] pb-2 flex items-center justify-between gap-3">
         <div className="flex items-center gap-2.5 min-w-0">
-          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-zinc-200/90">
+          <span className="inline-flex items-center gap-1.5 text-[11px] font-semibold uppercase tracking-[0.18em] text-white/90 drop-shadow">
             <Sparkles
               className="w-3.5 h-3.5"
               style={{ color: albumColorSpec?.hex || theme.accentHex }}
@@ -408,7 +433,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
             <span>VYBE · {t('rankings.showcaseEyebrow')}</span>
           </span>
           {fetchingFullTracks && (
-            <span className="hidden sm:inline text-[11px] text-zinc-400 truncate">
+            <span className="hidden sm:inline text-[11px] text-white/65 truncate">
               · {t('rankings.showcaseFetchingTracks')}
             </span>
           )}
@@ -420,7 +445,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
             onClick={handleReplay}
             aria-label={t('rankings.showcaseReplay')}
             title={t('rankings.showcaseReplay')}
-            className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white transition-colors"
+            className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-xl bg-[rgba(12,10,20,0.42)] hover:bg-[rgba(255,255,255,0.14)] backdrop-blur-md border border-white/15 text-xs font-semibold text-white transition-colors"
           >
             <RotateCcw className="w-3.5 h-3.5" />
             <span className="hidden sm:inline">{t('rankings.showcaseReplay')}</span>
@@ -432,7 +457,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
               onClick={() => onShareAlbum(album, showcaseAlbum.tracks)}
               aria-label={t('rankings.showcaseShare')}
               title={t('rankings.showcaseShare')}
-              className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white transition-colors"
+              className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-xl bg-[rgba(12,10,20,0.42)] hover:bg-[rgba(255,255,255,0.14)] backdrop-blur-md border border-white/15 text-xs font-semibold text-white transition-colors"
             >
               <Share2 className="w-3.5 h-3.5" />
               <span className="hidden sm:inline">{t('rankings.shareBtn')}</span>
@@ -452,12 +477,12 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
                 ? t('rankings.showcaseSoundOn')
                 : t('rankings.showcaseSoundOff')
             }
-            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-zinc-200 transition-colors"
+            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl bg-[rgba(12,10,20,0.42)] hover:bg-[rgba(255,255,255,0.14)] backdrop-blur-md border border-white/15 text-white/90 transition-colors"
           >
             {soundEnabled ? (
               <Volume2 className="w-4 h-4" />
             ) : (
-              <VolumeX className="w-4 h-4 text-zinc-400" />
+              <VolumeX className="w-4 h-4 text-white/55" />
             )}
           </button>
 
@@ -475,7 +500,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
                   ? t('rankings.showcaseExitFullscreen')
                   : t('rankings.showcaseFullscreen')
               }
-              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-zinc-200 transition-colors"
+              className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl bg-[rgba(12,10,20,0.42)] hover:bg-[rgba(255,255,255,0.14)] backdrop-blur-md border border-white/15 text-white/90 transition-colors"
             >
               {isBrowserFullscreen ? (
                 <Minimize2 className="w-4 h-4" />
@@ -489,7 +514,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
             type="button"
             onClick={() => void handleExit()}
             aria-label={t('rankings.showcaseExit')}
-            className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-xl bg-white/[0.12] hover:bg-white/[0.22] border border-white/15 text-xs font-semibold text-white transition-colors"
+            className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-xl bg-[rgba(12,10,20,0.48)] hover:bg-[rgba(255,255,255,0.18)] backdrop-blur-md border border-white/18 text-xs font-semibold text-white transition-colors"
           >
             <X className="w-4 h-4" />
             <span className="hidden sm:inline">{t('common.close')}</span>
@@ -497,60 +522,82 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
         </div>
       </header>
 
-      {/* Main Unified Presentation Card */}
+      {/* Main Translucent Glass Editorial Presentation */}
       <main className="relative z-10 flex-1 flex items-center justify-center px-3 sm:px-8 py-4 pb-[max(1.5rem,env(safe-area-inset-bottom,0px))]">
         <div
-          className="w-full max-w-5xl rounded-3xl bg-black/50 backdrop-blur-2xl border border-white/15 p-5 sm:p-8 shadow-[0_28px_90px_rgba(0,0,0,0.65)] space-y-6"
+          data-testid="showcase-glass-panel"
+          className="w-full max-w-5xl rounded-[28px] bg-[rgba(12,10,20,0.34)] backdrop-blur-[24px] saturate-150 border border-white/[0.15] p-5 sm:p-8 space-y-6"
           style={{
+            opacity: reducedMotion ? 1 : snapshot.compositionProgress,
+            filter:
+              reducedMotion || snapshot.compositionBlurPx <= 0.1
+                ? 'none'
+                : `blur(${snapshot.compositionBlurPx.toFixed(2)}px)`,
+            transform: reducedMotion
+              ? 'none'
+              : `translate3d(0, ${(1 - snapshot.compositionProgress) * 14}px, 0)`,
             boxShadow:
-              albumColorSpec?.isElite
-                ? `0 28px 90px rgba(0,0,0,0.7), 0 0 60px ${albumColorSpec.glowRgba}`
-                : undefined,
+              albumColorSpec && snapshot.settleProgress > 0
+                ? `inset 0 1px 0 rgba(255,255,255,0.16), 0 32px 96px rgba(0,0,0,0.52), 0 0 ${Math.round(
+                    48 * snapshot.settleProgress
+                  )}px ${albumColorSpec.glowRgba}`
+                : 'inset 0 1px 0 rgba(255,255,255,0.16), 0 32px 96px rgba(0,0,0,0.52)',
           }}
         >
-          {/* Album Header + Circular Overall Score */}
+          {/* Editorial Header: Prominent Album Artwork + Metadata + Focal Score */}
           <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
-            <div className="flex flex-col sm:flex-row items-center sm:items-center gap-5 min-w-0 flex-1 text-center sm:text-left">
+            <div className="flex flex-col sm:flex-row items-center gap-5 sm:gap-6 min-w-0 flex-1 text-center sm:text-left">
               <div className="relative shrink-0">
                 <div
                   aria-hidden="true"
-                  className="absolute -inset-3 rounded-3xl blur-xl opacity-65"
+                  className="absolute -inset-4 rounded-3xl blur-2xl opacity-75"
                   style={{
-                    background: albumColorSpec?.glowRgba || theme.glowRgba,
+                    background: `radial-gradient(circle, ${
+                      theme.glowRgba
+                    } 0%, ${
+                      albumColorSpec?.glowRgba || 'transparent'
+                    } 68%, transparent 100%)`,
                   }}
                 />
-                <div className="relative w-32 h-32 sm:w-40 sm:h-40 rounded-2xl overflow-hidden border border-white/20 shadow-2xl bg-zinc-900">
+                <div className="relative w-36 h-36 sm:w-44 sm:h-44 lg:w-48 lg:h-48 rounded-2xl overflow-hidden border border-white/25 shadow-[0_24px_56px_rgba(0,0,0,0.55)] bg-[#110E19]">
                   {showcaseAlbum.artwork ? (
                     <img
                       src={showcaseAlbum.artwork}
                       alt={showcaseAlbum.title}
+                      referrerPolicy="no-referrer"
                       className="w-full h-full object-cover"
                     />
                   ) : (
-                    <div className="w-full h-full flex items-center justify-center text-zinc-500">
+                    <div className="w-full h-full flex items-center justify-center text-white/40">
                       <Disc3 className="w-12 h-12" />
                     </div>
                   )}
                 </div>
               </div>
 
-              <div className="min-w-0 space-y-1.5 flex-1">
-                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
-                  <span className="text-[11px] font-semibold uppercase tracking-[0.16em] text-zinc-300">
-                    {statusCopy}
-                  </span>
+              <div className="min-w-0 space-y-2 flex-1">
+                <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2 text-[11px] font-semibold uppercase tracking-[0.16em] text-white/75">
+                  <span>{statusCopy}</span>
                   {showcaseAlbum.editionLabel && (
-                    <span className="px-2 py-0.5 rounded-md bg-white/[0.08] border border-white/12 text-[10px] text-zinc-200">
-                      {showcaseAlbum.editionLabel}
-                    </span>
+                    <>
+                      <span aria-hidden="true" className="text-white/35">
+                        ·
+                      </span>
+                      <span className="text-white/90">
+                        {showcaseAlbum.editionLabel}
+                      </span>
+                    </>
                   )}
                 </div>
 
-                <h1 className="text-2xl sm:text-4xl font-bold tracking-tight text-white leading-[1.1] font-[family-name:var(--font-display)]">
+                <h1
+                  className="font-bold tracking-tight text-white leading-[1.06] text-balance font-[family-name:var(--font-display)]"
+                  style={{ fontSize: 'clamp(1.65rem, 3.3vw, 2.75rem)' }}
+                >
                   {showcaseAlbum.title}
                 </h1>
 
-                <p className="text-sm sm:text-lg text-zinc-300 font-medium">
+                <p className="text-sm sm:text-lg text-white/80 font-medium">
                   {showcaseAlbum.artistName}
                   {showcaseAlbum.releaseYear
                     ? ` · ${showcaseAlbum.releaseYear}`
@@ -560,22 +607,36 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
             </div>
 
             <div className="flex sm:flex-row md:flex-col items-center justify-center gap-3 shrink-0">
-              <CircularAlbumScore
-                score={showcaseAlbum.averageScore}
-                formattedScore={showcaseAlbum.formattedAverage}
-                size="xl"
-                externalProgress={snapshot.scoreProgress}
-                reducedMotion={reducedMotion}
-              />
+              <div
+                className="relative flex items-center justify-center"
+                style={{
+                  filter:
+                    albumColorSpec && snapshot.settleProgress > 0
+                      ? `drop-shadow(0 0 ${Math.round(
+                          18 * snapshot.settleProgress
+                        )}px ${albumColorSpec.glowRgba})`
+                      : undefined,
+                }}
+              >
+                <CircularAlbumScore
+                  score={showcaseAlbum.averageScore}
+                  formattedScore={showcaseAlbum.formattedAverage}
+                  size="xl"
+                  externalProgress={snapshot.scoreProgress}
+                  reducedMotion={reducedMotion}
+                />
+              </div>
+
               {catLabel && albumColorSpec && (
                 <span
-                  className="px-3.5 py-1 rounded-xl text-xs font-extrabold tracking-wide"
+                  className="px-3.5 py-1 rounded-xl text-xs font-extrabold tracking-wide transition-shadow duration-300"
                   style={{
                     backgroundColor: albumColorSpec.hex,
                     color: albumColorSpec.solidTextHex,
-                    boxShadow: albumColorSpec.isPerfect
-                      ? `0 0 16px ${albumColorSpec.strongGlowRgba}`
-                      : undefined,
+                    boxShadow:
+                      snapshot.settleProgress > 0.5
+                        ? `0 0 18px ${albumColorSpec.strongGlowRgba}`
+                        : `0 0 8px ${albumColorSpec.glowRgba}`,
                   }}
                 >
                   {catLabel}
@@ -584,8 +645,8 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
             </div>
           </div>
 
-          {/* Color-Coded 0–10 Scale Bar */}
-          <div className="space-y-1.5">
+          {/* Continuous Color-Coded 0–10 Scale Bar */}
+          <div>
             <RatingScaleBar
               score={showcaseAlbum.averageScore}
               animatedScore={snapshot.animatedMarkerScore}
@@ -593,9 +654,9 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
             />
           </div>
 
-          {/* Complete Canonical Tracklist Revealed Simultaneously */}
+          {/* Complete Canonical Tracklist Revealed Together */}
           <div className="space-y-2.5">
-            <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-zinc-400 font-semibold">
+            <div className="flex items-center justify-between text-[11px] uppercase tracking-[0.14em] text-white/65 font-semibold">
               <span>
                 {showcaseAlbum.tracks.length} {t('rankings.tabSongs')}
               </span>
@@ -617,7 +678,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
                 </div>
               </div>
             ) : (
-              <div className="space-y-1.5 max-h-[42vh] overflow-y-auto vybe-scroll pr-1">
+              <div className="space-y-1.5">
                 {showcaseAlbum.tracks.map((tr, idx) =>
                   renderShowcaseTrackRow(tr, idx)
                 )}
@@ -630,10 +691,10 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
             highlights.lowestTracks.length > 0) && (
             <div
               className="grid grid-cols-1 sm:grid-cols-2 gap-3 transition-opacity duration-300"
-              style={{ opacity: snapshot.isSettled ? 1 : 0.65 }}
+              style={{ opacity: snapshot.isSettled ? 1 : 0.72 }}
             >
               {highlights.bestTracks.length > 0 && (
-                <div className="rounded-2xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="rounded-2xl bg-[rgba(10,9,17,0.34)] border border-white/[0.1] px-3.5 py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
                     <p className="text-[11px] font-semibold text-emerald-300 flex items-center gap-1.5">
                       <Trophy className="w-3.5 h-3.5 shrink-0" />
@@ -653,13 +714,13 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
               )}
 
               {highlights.lowestTracks.length > 0 && (
-                <div className="rounded-2xl bg-white/[0.04] border border-white/10 px-3.5 py-2.5 flex items-center justify-between gap-3">
+                <div className="rounded-2xl bg-[rgba(10,9,17,0.34)] border border-white/[0.1] px-3.5 py-2.5 flex items-center justify-between gap-3">
                   <div className="min-w-0">
-                    <p className="text-[11px] font-semibold text-zinc-300 flex items-center gap-1.5">
-                      <Award className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
+                    <p className="text-[11px] font-semibold text-white/75 flex items-center gap-1.5">
+                      <Award className="w-3.5 h-3.5 text-white/55 shrink-0" />
                       <span>{t('rankings.showcaseLowestTrack')}</span>
                     </p>
-                    <p className="text-xs font-medium text-zinc-200 truncate mt-0.5">
+                    <p className="text-xs font-medium text-white/90 truncate mt-0.5">
                       {highlights.lowestTracks.map((l) => l.title).join(' · ')}
                     </p>
                   </div>
@@ -675,7 +736,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
           )}
 
           {/* Footer Actions */}
-          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-2 border-t border-white/10">
+          <div className="flex flex-wrap items-center justify-between gap-2.5 pt-3 border-t border-white/[0.12]">
             <div className="flex flex-wrap items-center gap-2">
               <button
                 type="button"
@@ -690,7 +751,7 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
                 <button
                   type="button"
                   onClick={() => onShareAlbum(album, showcaseAlbum.tracks)}
-                  className="min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl bg-white/[0.1] hover:bg-white/[0.18] border border-white/15 text-xs font-semibold text-white transition-colors"
+                  className="min-h-[40px] flex items-center gap-2 px-4 py-2 rounded-xl bg-[rgba(10,9,17,0.38)] hover:bg-[rgba(255,255,255,0.14)] border border-white/15 text-xs font-semibold text-white transition-colors"
                 >
                   <Share2 className="w-3.5 h-3.5" />
                   <span>{t('rankings.showcaseShare')}</span>
@@ -705,14 +766,14 @@ export function VybeShowcaseModal({ onShareAlbum }: VybeShowcaseModalProps) {
                   void handleExit();
                   navigateTo('rankings');
                 }}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] border border-white/15 text-xs font-semibold text-zinc-100 transition-colors"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-[rgba(10,9,17,0.38)] hover:bg-[rgba(255,255,255,0.14)] border border-white/15 text-xs font-semibold text-white/90 transition-colors"
               >
                 {t('rankings.showcaseViewRankings')}
               </button>
               <button
                 type="button"
                 onClick={() => void handleExit()}
-                className="min-h-[40px] px-4 py-2 rounded-xl bg-white/[0.05] hover:bg-white/[0.12] text-xs font-medium text-zinc-300 transition-colors"
+                className="min-h-[40px] px-4 py-2 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] text-xs font-medium text-white/80 transition-colors"
               >
                 {t('common.close')}
               </button>

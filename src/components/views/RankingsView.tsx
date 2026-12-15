@@ -966,7 +966,7 @@ export function RankingsView() {
                     </button>
                   </div>
                 ) : rankingPreferences.albumsLayout === 'grid' ? (
-                  <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-3 gap-4">
+                  <div className="grid grid-cols-1 md:grid-cols-2 xl:grid-cols-3 gap-4">
                     {displayedAlbums.map((alb, idx) => {
                       const cat = alb.category;
                       const catLabel = cat
@@ -997,7 +997,7 @@ export function RankingsView() {
                           }}
                           className="group cursor-pointer rounded-2xl vybe-glass-subtle border border-white/10 p-4 flex flex-col gap-3.5 hover:border-white/25 hover:bg-white/[0.06] transition-colors text-left"
                         >
-                          <div className="flex items-start gap-3.5">
+                          <div className="flex items-start gap-3.5 flex-1">
                             <div className="relative w-20 h-20 rounded-xl overflow-hidden bg-zinc-900 ring-1 ring-white/15 shrink-0">
                               <ArtworkImage
                                 src={alb.artwork}
@@ -1084,7 +1084,7 @@ export function RankingsView() {
                             </span>
                           </div>
 
-                          {/* Progress & Completion */}
+                          {/* Progress & Completion (separate from action bar) */}
                           <div className="space-y-1.5">
                             <div className="flex items-center justify-between text-[11px]">
                               <span className="font-mono-tabular text-zinc-300">
@@ -1108,44 +1108,44 @@ export function RankingsView() {
                             </div>
                           </div>
 
+                          {/* Unified Bottom Action Bar */}
                           <div
-                            className="flex flex-wrap items-center justify-between gap-2 pt-0.5"
+                            data-testid={`ranking-card-actions-${alb.canonicalAlbumKey}`}
+                            className="flex items-center gap-1.5 pt-2.5 border-t border-white/[0.08]"
                             onClick={(e) => e.stopPropagation()}
                           >
                             <button
                               type="button"
                               onClick={() => handleOpenAlbum(alb)}
-                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/14 text-[11px] font-semibold text-zinc-200 hover:text-white transition-colors"
+                              className="flex-[0.88] min-w-0 h-9 px-2.5 rounded-xl bg-white/[0.07] hover:bg-white/14 border border-white/[0.08] text-[11px] font-semibold text-zinc-200 hover:text-white inline-flex items-center justify-center whitespace-nowrap transition-colors"
                             >
-                              {t('rankings.openAlbumDetail')}
+                              <span className="truncate">{t('rankings.openAlbumDetail')}</span>
                             </button>
 
-                            <div className="flex items-center gap-1.5 ml-auto">
-                              <button
-                                type="button"
-                                data-testid={`play-showcase-${alb.canonicalAlbumKey}`}
-                                onClick={() => openShowcase(alb)}
-                                className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 text-[11px] font-bold flex items-center gap-1 transition-colors"
-                              >
-                                <Sparkles className="w-3 h-3" />
-                                <span>{t('rankings.playAnimation')}</span>
-                              </button>
+                            <button
+                              type="button"
+                              data-testid={`play-showcase-${alb.canonicalAlbumKey}`}
+                              onClick={() => openShowcase(alb)}
+                              className="flex-[1.12] min-w-0 h-9 px-2.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-[11px] font-bold inline-flex items-center justify-center gap-1 whitespace-nowrap transition-colors"
+                            >
+                              <Sparkles className="w-3 h-3 shrink-0" />
+                              <span className="truncate">{t('rankings.playAnimation')}</span>
+                            </button>
 
-                              <button
-                                type="button"
-                                onClick={() =>
-                                  openRankingsShare({
-                                    template: 'album',
-                                    album: alb,
-                                  })
-                                }
-                                aria-label={t('rankings.showcaseShare')}
-                                title={t('rankings.showcaseShare')}
-                                className="min-w-[34px] min-h-[34px] rounded-lg bg-white/[0.06] hover:bg-white/14 text-zinc-200 flex items-center justify-center transition-colors"
-                              >
-                                <Share2 className="w-3.5 h-3.5" />
-                              </button>
-                            </div>
+                            <button
+                              type="button"
+                              onClick={() =>
+                                openRankingsShare({
+                                  template: 'album',
+                                  album: alb,
+                                })
+                              }
+                              aria-label={t('rankings.showcaseShare')}
+                              title={t('rankings.showcaseShare')}
+                              className="w-9 h-9 shrink-0 rounded-xl bg-white/[0.07] hover:bg-white/14 border border-white/[0.08] text-zinc-200 hover:text-white inline-flex items-center justify-center transition-colors"
+                            >
+                              <Share2 className="w-3.5 h-3.5" />
+                            </button>
                           </div>
                         </div>
                       );

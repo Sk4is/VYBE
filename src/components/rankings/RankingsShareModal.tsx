@@ -281,13 +281,12 @@ function drawCanvasRatingScaleBar(
   height: number,
   score: number | null
 ) {
-  const activeInt =
-    score !== null && Number.isFinite(score)
-      ? Math.max(0, Math.min(10, Math.round(score)))
-      : null;
+  const hasScore = score !== null && Number.isFinite(score);
+  const clampedScore = hasScore ? Math.max(0, Math.min(10, score)) : 0;
+  const activeSpec = hasScore ? getRatingColorSpec(clampedScore) : null;
 
   ctx.save();
-  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+  ctx.fillStyle = 'rgba(10, 9, 17, 0.44)';
   drawRoundedRect(ctx, x, y, width, height, 14);
   ctx.fill();
 
@@ -301,19 +300,11 @@ function drawCanvasRatingScaleBar(
     const spec = getRatingColorSpec(stop.score);
     const sx = x + innerPad + i * (segW + gap);
     const sy = y + innerPad;
-    const isActive = activeInt === stop.score;
 
     ctx.save();
-    ctx.globalAlpha = isActive ? 1 : 0.85;
     ctx.fillStyle = stop.hex;
     drawRoundedRect(ctx, sx, sy, segW, segH, 7);
     ctx.fill();
-
-    if (isActive) {
-      ctx.strokeStyle = '#FFFFFF';
-      ctx.lineWidth = 2.5;
-      ctx.stroke();
-    }
 
     ctx.fillStyle = spec.solidTextHex;
     ctx.font = `800 ${Math.round(segH * 0.48)}px "Outfit", sans-serif`;
@@ -322,6 +313,18 @@ function drawCanvasRatingScaleBar(
     ctx.fillText(String(stop.score), sx + segW / 2, sy + segH / 2 + 1);
     ctx.restore();
   }
+
+  if (hasScore && activeSpec) {
+    const markerX =
+      x + innerPad + segW / 2 + clampedScore * (segW + gap);
+    ctx.save();
+    ctx.shadowColor = activeSpec.strongGlowRgba;
+    ctx.shadowBlur = 10;
+    ctx.fillStyle = '#FFFFFF';
+    ctx.fillRect(markerX - 1.5, y + 2, 3, height - 4);
+    ctx.restore();
+  }
+
   ctx.restore();
 }
 

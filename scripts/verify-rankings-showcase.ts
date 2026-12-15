@@ -33,6 +33,7 @@ import {
   UNIFIED_SHOWCASE_DURATION_MS,
 } from '../src/utils/rankingsExtendedLogic.ts';
 import { getRatingColorSpec } from '../src/utils/ratingColors.ts';
+import { computeRatingScaleMarkerPosition } from '../src/components/rankings/RatingVisuals.tsx';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-showcase-e2e-'));
 process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-showcase-test.db');
@@ -419,6 +420,78 @@ async function run() {
     assert.equal(unifiedReduced.isSettled, true);
     assert.equal(unifiedReduced.counterValue, orbitals.formattedAverage);
 
+    // ---------------------------------------------------------------------------
+    // 2B. CONTINUOUS 0–10 SCALE MARKER GEOMETRY & 4-STAGE SHOWCASE REVEAL
+    // ---------------------------------------------------------------------------
+    const testScores = [0.0, 0.1, 1.0, 4.5, 7.9, 8.0, 8.5, 8.62, 8.99, 9.0, 9.5, 10.0];
+    const gapPx = 4;
+    for (const gridWidth of [300, 540, 920]) {
+      const colWidth = (gridWidth - 10 * gapPx) / 11;
+      const evalPx = (score: number) => {
+        const g = computeRatingScaleMarkerPosition(score, gapPx);
+        return (g.gridPct / 100) * gridWidth + g.gapOffsetPx;
+      };
+      const tickCenter = (i: number) => i * (colWidth + gapPx) + colWidth / 2;
+
+      assert(
+        Math.abs(evalPx(0.0) - tickCenter(0)) < 1e-6,
+        `Score 0.0 must align to tick 0 center at width=${gridWidth}`
+      );
+      assert(
+        Math.abs(evalPx(5.0) - tickCenter(5)) < 1e-6,
+        `Score 5.0 must align to tick 5 center at width=${gridWidth}`
+      );
+      assert(
+        Math.abs(evalPx(8.0) - tickCenter(8)) < 1e-6,
+        `Score 8.0 must align to tick 8 center at width=${gridWidth}`
+      );
+      assert(
+        Math.abs(evalPx(9.0) - tickCenter(9)) < 1e-6,
+        `Score 9.0 must align to tick 9 center at width=${gridWidth}`
+      );
+      assert(
+        Math.abs(evalPx(10.0) - tickCenter(10)) < 1e-6,
+        `Score 10.0 must align to tick 10 center at width=${gridWidth}`
+      );
+
+      const expected862 = tickCenter(8) + 0.62 * (tickCenter(9) - tickCenter(8));
+      const actual862 = evalPx(8.62);
+      assert(
+        Math.abs(actual862 - expected862) < 1e-6,
+        `Score 8.62 must land 62% between tick 8 and tick 9 (got ${actual862} vs ${expected862})`
+      );
+
+      let prevPx = -Infinity;
+      for (const sc of testScores) {
+        const px = evalPx(sc);
+        assert(px > prevPx, `Marker position must increase monotonically at score=${sc}`);
+        assert(
+          px >= tickCenter(0) - 1e-6 && px <= tickCenter(10) + 1e-6,
+          `Marker position for ${sc} must remain within [tick 0 center, tick 10 center]`
+        );
+        prevPx = px;
+      }
+    }
+
+    // Verify 4-stage progression (backdrop -> blur-to-sharp composition -> score sweep -> settle)
+    const stageStart = evaluateUnifiedShowcaseReveal(showcaseOrbitals, 0, false);
+    const stage1 = evaluateUnifiedShowcaseReveal(showcaseOrbitals, 250, false);
+    const stage3 = evaluateUnifiedShowcaseReveal(showcaseOrbitals, 945, false);
+    const stage4 = evaluateUnifiedShowcaseReveal(
+      showcaseOrbitals,
+      UNIFIED_SHOWCASE_DURATION_MS,
+      false
+    );
+    assert.equal(stageStart.backdropProgress, 0);
+    assert(stage1.backdropProgress > 0 && stage1.backdropProgress <= 1);
+    assert(stage1.compositionBlurPx > 0);
+    assert(stage3.compositionProgress > stage1.compositionProgress);
+    assert(stage3.scoreProgress > 0 && stage3.scoreProgress < 1);
+    assert.equal(stage4.compositionBlurPx, 0);
+    assert.equal(stage4.settleProgress, 1);
+    assert.equal(unifiedReduced.compositionBlurPx, 0);
+    assert.equal(unifiedReduced.settleProgress, 1);
+
     assert.equal(getRatingColorSpec(0).hex, '#680018');
     assert.equal(getRatingColorSpec(6).hex, '#39B8D7');
     assert.equal(getRatingColorSpec(10).hex, '#ED3CA8');
@@ -634,6 +707,43 @@ async function run() {
     ]) {
       assert(fs.existsSync(path.resolve(process.cwd(), relPath)), `Missing ${relPath}`);
     }
+
+    // Verify V3 UI source invariants
+    const ratingVisualsSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/rankings/RatingVisuals.tsx'),
+      'utf8'
+    );
+    assert(
+      !ratingVisualsSrc.includes('Math.round'),
+      'RatingVisuals must never snap the scale marker with Math.round'
+    );
+    assert(
+      ratingVisualsSrc.includes('computeRatingScaleMarkerPosition'),
+      'RatingVisuals must position marker using computeRatingScaleMarkerPosition'
+    );
+
+    const showcaseModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/rankings/VybeShowcaseModal.tsx'),
+      'utf8'
+    );
+    assert(
+      showcaseModalSrc.includes('vybe-showcase-artwork-bg') &&
+        showcaseModalSrc.includes('vybe-landing-grain-layer') &&
+        showcaseModalSrc.includes('bg-[rgba(12,10,20,0.34)]') &&
+        showcaseModalSrc.includes('md:grid-cols-2'),
+      'VybeShowcaseModal must preserve ambient artwork blur backdrop, film grain, translucent glass card, and 2-col desktop tracklist'
+    );
+
+    const rankingsViewSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/views/RankingsView.tsx'),
+      'utf8'
+    );
+    assert(
+      rankingsViewSrc.includes('data-testid={`ranking-card-actions-${alb.canonicalAlbumKey}`}') &&
+        rankingsViewSrc.includes('grid-cols-1 md:grid-cols-2 xl:grid-cols-3') &&
+        !rankingsViewSrc.includes('flex-wrap items-center justify-between gap-2 pt-2.5'),
+      'RankingsView must place card actions in a single unified horizontal footer bar'
+    );
 
     console.log(
       `PASS: All VYBE Showcase & Rankings Phase 2 verification assertions succeeded (dbMode=${dbMode}).`
