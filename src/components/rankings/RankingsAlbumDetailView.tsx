@@ -1,5 +1,7 @@
 import {
+  AlertTriangle,
   ArrowLeft,
+  Check,
   ChevronDown,
   Disc3,
   Loader2,
@@ -148,6 +150,8 @@ export function RankingsAlbumDetailView({
     getRankingReview,
     saveRankingReview,
     deleteRankingReview,
+    rankingsSaveStatus,
+    retryLastRankingsMutation,
     settings,
   } = useVybe();
   const { isRowExpanded } = useQuickPreview();
@@ -164,6 +168,7 @@ export function RankingsAlbumDetailView({
   const [longNotes, setLongNotes] = useState('');
   const [reviewBusy, setReviewBusy] = useState(false);
   const [reviewNotice, setReviewNotice] = useState<string | null>(null);
+  const [reviewError, setReviewError] = useState<string | null>(null);
 
   const existingReview = useMemo(
     () => getRankingReview('album', album.canonicalAlbumKey),
@@ -175,6 +180,7 @@ export function RankingsAlbumDetailView({
     setFavoriteMoments(existingReview?.favoriteMoments || '');
     setLongNotes(existingReview?.longNotes || '');
     setReviewNotice(null);
+    setReviewError(null);
   }, [
     album.canonicalAlbumKey,
     existingReview?.shortReview,
@@ -505,6 +511,30 @@ export function RankingsAlbumDetailView({
         </button>
 
         <div className="flex flex-wrap items-center gap-2">
+          {rankingsSaveStatus === 'saving' && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/[0.06] border border-white/10 text-[11px] font-medium text-zinc-300">
+              <Loader2 className="w-3 h-3 animate-spin" />
+              <span>{t('rankings.statusSaving')}</span>
+            </span>
+          )}
+          {rankingsSaveStatus === 'saved' && (
+            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/12 border border-emerald-400/25 text-[11px] font-medium text-emerald-300">
+              <Check className="w-3 h-3" />
+              <span>{t('rankings.statusSaved')}</span>
+            </span>
+          )}
+          {rankingsSaveStatus === 'error' && (
+            <button
+              type="button"
+              onClick={() => void retryLastRankingsMutation()}
+              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-500/14 hover:bg-rose-500/22 border border-rose-400/30 text-[11px] font-medium text-rose-200 transition-colors"
+            >
+              <AlertTriangle className="w-3 h-3 text-rose-300" />
+              <span>
+                {t('rankings.statusSaveFailed')} — {t('common.retry')}
+              </span>
+            </button>
+          )}
           {playableTracks.length > 0 && (
             <button
               type="button"
@@ -822,6 +852,11 @@ export function RankingsAlbumDetailView({
                 aria-label={t('rankings.reviewLongNotesLabel')}
                 className="w-full px-3.5 py-2 rounded-xl bg-black/35 border border-white/12 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30 resize-none"
               />
+              {reviewError && (
+                <p className="text-xs text-rose-300 bg-rose-500/12 border border-rose-400/25 rounded-xl px-3 py-2">
+                  {reviewError}
+                </p>
+              )}
               <div className="flex flex-wrap items-center justify-between gap-2">
                 {existingReview ? (
                   <button
@@ -829,6 +864,7 @@ export function RankingsAlbumDetailView({
                     disabled={reviewBusy}
                     onClick={async () => {
                       setReviewBusy(true);
+                      setReviewError(null);
                       const res = await deleteRankingReview(
                         'album',
                         album.canonicalAlbumKey
@@ -839,6 +875,8 @@ export function RankingsAlbumDetailView({
                         setFavoriteMoments('');
                         setLongNotes('');
                         setReviewNotice(null);
+                      } else {
+                        setReviewError(res.error || t('rankings.deleteError'));
                       }
                     }}
                     className="min-h-[36px] flex items-center gap-1.5 px-3 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-400/25 text-xs font-medium text-rose-200 disabled:opacity-50"
@@ -863,6 +901,7 @@ export function RankingsAlbumDetailView({
                   onClick={async () => {
                     setReviewBusy(true);
                     setReviewNotice(null);
+                    setReviewError(null);
                     const res = await saveRankingReview({
                       entityType: 'album',
                       canonicalEntityKey: album.canonicalAlbumKey,
@@ -879,11 +918,13 @@ export function RankingsAlbumDetailView({
                     setReviewBusy(false);
                     if (res.ok) {
                       setReviewNotice(t('rankings.reviewSavedLabel'));
+                    } else {
+                      setReviewError(res.error || t('rankings.saveError'));
                     }
                   }}
                   className="min-h-[36px] ml-auto px-4 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold disabled:opacity-45"
                 >
-                  {t('rankings.reviewSave')}
+                  {reviewBusy ? t('rankings.statusSaving') : t('rankings.reviewSave')}
                 </button>
               </div>
             </div>

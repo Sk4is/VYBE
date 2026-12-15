@@ -610,3 +610,30 @@ export function attachPlaybackSyncWebSocketServer(
 
   return wss;
 }
+
+export function notifyUserRankingsChanged(
+  userId: string,
+  event: {
+    reason:
+      | 'song_saved'
+      | 'song_deleted'
+      | 'album_metadata'
+      | 'preferences'
+      | 'review_saved'
+      | 'review_deleted';
+    updatedAt: number;
+    canonicalTrackKey?: string | null;
+    canonicalAlbumKey?: string | null;
+  }
+): void {
+  if (!userId) return;
+  const hub = userPlaybackHubs.get(userId);
+  if (!hub || hub.clients.size === 0) return;
+  broadcastHub(hub, {
+    type: 'rankings:updated',
+    reason: event.reason,
+    updatedAt: event.updatedAt,
+    canonicalTrackKey: event.canonicalTrackKey ?? null,
+    canonicalAlbumKey: event.canonicalAlbumKey ?? null,
+  });
+}

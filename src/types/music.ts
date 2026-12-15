@@ -280,6 +280,7 @@ export interface Track {
   artists?: SpotifyArtistRef[];
   albumId: string;
   albumTitle: string;
+  albumTotalTracks?: number;
   releaseType?: string;
   releaseDate?: string;
   discNumber?: number;

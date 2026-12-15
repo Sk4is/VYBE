@@ -3,6 +3,7 @@ import {
   ArrowUpDown,
   Award,
   BarChart3,
+  Check,
   Clock,
   Disc3,
   History,
@@ -155,8 +156,12 @@ export function RankingsView() {
     songRatingsList,
     rankingPreferences,
     rankingsLoading,
+    rankingsHydrated,
     rankingsError,
+    rankingsSaveStatus,
     refreshRankings,
+    retryLastRankingsMutation,
+    clearRankingsSaveFeedback,
     updateRankingPreferences,
     deleteTrackRating,
     openRatingModal,
@@ -422,11 +427,42 @@ export function RankingsView() {
             {/* Header + Primary Tab Switcher */}
             <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-white/10 pb-5">
               <div className="space-y-1.5">
-                <div className="flex items-center gap-2.5">
+                <div className="flex flex-wrap items-center gap-2.5">
                   <Award className="w-6 h-6 vybe-adaptive-text shrink-0" />
                   <h1 className="font-display text-2xl sm:text-3xl font-semibold text-white tracking-tight">
                     {t('rankings.title')}
                   </h1>
+                  {rankingsSaveStatus === 'saving' && (
+                    <span
+                      data-testid="rankings-save-status"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-white/[0.06] border border-white/10 text-[11px] font-medium text-zinc-300"
+                    >
+                      <Loader2 className="w-3 h-3 animate-spin" />
+                      <span>{t('rankings.statusSaving')}</span>
+                    </span>
+                  )}
+                  {rankingsSaveStatus === 'saved' && (
+                    <span
+                      data-testid="rankings-save-status"
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-emerald-500/12 border border-emerald-400/25 text-[11px] font-medium text-emerald-300"
+                    >
+                      <Check className="w-3 h-3" />
+                      <span>{t('rankings.statusSaved')}</span>
+                    </span>
+                  )}
+                  {rankingsSaveStatus === 'error' && (
+                    <button
+                      type="button"
+                      data-testid="rankings-save-status"
+                      onClick={() => void retryLastRankingsMutation()}
+                      className="inline-flex items-center gap-1.5 px-2.5 py-0.5 rounded-lg bg-rose-500/14 hover:bg-rose-500/22 border border-rose-400/30 text-[11px] font-medium text-rose-200 transition-colors"
+                    >
+                      <AlertTriangle className="w-3 h-3 text-rose-300" />
+                      <span>
+                        {t('rankings.statusSaveFailed')} — {t('common.retry')}
+                      </span>
+                    </button>
+                  )}
                 </div>
                 <p className="text-xs sm:text-sm text-zinc-300 max-w-2xl">
                   {t('rankings.subtitle')}
@@ -593,20 +629,59 @@ export function RankingsView() {
                   <AlertTriangle className="w-4 h-4 text-rose-300 shrink-0" />
                   <span>{rankingsError}</span>
                 </span>
-                <button
-                  type="button"
-                  onClick={() => void refreshRankings()}
-                  className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-white font-medium shrink-0"
-                >
-                  {t('common.retry')}
-                </button>
+                <div className="flex items-center gap-2 shrink-0">
+                  <button
+                    type="button"
+                    onClick={() =>
+                      rankingsSaveStatus === 'error'
+                        ? void retryLastRankingsMutation()
+                        : void refreshRankings()
+                    }
+                    className="px-3 py-1.5 rounded-xl bg-white/12 hover:bg-white/20 text-white font-medium"
+                  >
+                    {t('common.retry')}
+                  </button>
+                  {rankingsSaveStatus === 'error' && (
+                    <button
+                      type="button"
+                      onClick={() => clearRankingsSaveFeedback()}
+                      aria-label={t('common.close')}
+                      className="p-1.5 rounded-xl bg-white/[0.06] hover:bg-white/15 text-zinc-300 hover:text-white"
+                    >
+                      <X className="w-3.5 h-3.5" />
+                    </button>
+                  )}
+                </div>
               </div>
             )}
 
-            {rankingsLoading && songRatingsList.length === 0 ? (
-              <div className="py-16 flex flex-col items-center gap-3 text-zinc-300">
+            {(rankingsLoading || (!rankingsHydrated && !rankingsError)) &&
+            songRatingsList.length === 0 ? (
+              <div
+                data-testid="rankings-loading-state"
+                className="py-16 flex flex-col items-center gap-3 text-zinc-300"
+              >
                 <Loader2 className="w-6 h-6 animate-spin" />
                 <p className="text-sm">{t('rankings.loading')}</p>
+              </div>
+            ) : !rankingsHydrated &&
+              rankingsError &&
+              songRatingsList.length === 0 ? (
+              <div
+                data-testid="rankings-hydration-error-state"
+                className="py-16 flex flex-col items-center text-center gap-3 text-zinc-300"
+              >
+                <AlertTriangle className="w-7 h-7 text-rose-300" />
+                <p className="text-sm font-semibold text-white">
+                  {t('rankings.loadErrorTitle')}
+                </p>
+                <button
+                  type="button"
+                  onClick={() => void refreshRankings()}
+                  className="min-h-[40px] px-4 py-2 rounded-xl bg-white/12 hover:bg-white/20 text-xs font-semibold text-white transition-colors"
+                >
+                  {t('common.retry')}
+                </button>
               </div>
             ) : selectedAlbum ? (
               <RankingsAlbumDetailView

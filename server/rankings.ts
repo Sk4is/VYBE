@@ -1,6 +1,6 @@
 import crypto from 'node:crypto';
 import { and, desc, eq } from 'drizzle-orm';
-import type { Express, Request, Response } from 'express';
+import express, { type Express, type Request, type Response } from 'express';
 import {
   computeAlbumRankings,
   createDefaultRankingsPreferences,
@@ -35,7 +35,13 @@ import {
   type DbTrackRatingHistoryRow,
   type DbTrackRatingRow,
 } from './db.ts';
+import { notifyUserRankingsChanged } from './playbackSync.ts';
 import { parseJsonSafe } from './userData.ts';
+
+function logRankingsDev(op: string, details: Record<string, string | number | boolean | null>): void {
+  if (process.env.NODE_ENV === 'production') return;
+  console.info(`[Rankings Dev] ${op}`, details);
+}
 
 function sanitizeArtworkUrl(raw: unknown): string {
   const s = String(raw ?? '').trim();
@@ -114,6 +120,9 @@ function sanitizeTrackSnapshot(
     artists: fallback.artists,
     albumId: fallback.albumId,
     albumTitle: fallback.albumTitle,
+    ...(typeof obj.albumTotalTracks === 'number' && obj.albumTotalTracks > 0
+      ? { albumTotalTracks: Math.min(500, Math.round(obj.albumTotalTracks)) }
+      : {}),
     ...(fallback.albumReleaseDate
       ? { releaseDate: fallback.albumReleaseDate }
       : {}),
@@ -300,6 +309,7 @@ export async function loadUserRankingsBundle(userId: string) {
     reviews,
     eligibleAlbums: computed.eligibleAlbums,
     allAlbums: computed.allAlbums,
+    serverSyncedAt: Date.now(),
   };
 }
 
@@ -307,12 +317,47 @@ export function registerRankingsRoutes(
   app: Express,
   assertAllowedPostOrigin: (req: Request) => boolean
 ) {
+  const rankingsJson = express.json({ limit: '512kb' });
+  const handleRankingsBodyError = (
+    err: unknown,
+    _req: Request,
+    res: Response,
+    next: express.NextFunction
+  ) => {
+    if (!err) {
+      next();
+      return;
+    }
+    const errObj = err as { type?: string; status?: number };
+    if (errObj.type === 'entity.too.large' || errObj.status === 413) {
+      res.status(413).json({
+        error: 'PAYLOAD_TOO_LARGE',
+        message: 'Rankings payload exceeds the maximum allowed request size.',
+      });
+      return;
+    }
+    if (errObj.type === 'entity.parse.failed' || errObj.status === 400) {
+      res.status(400).json({
+        error: 'INVALID_JSON',
+        message: 'Malformed JSON in rankings request.',
+      });
+      return;
+    }
+    next(err);
+  };
+
   // Fetch authenticated user's complete isolated rankings bundle
   app.get('/api/rankings', requireAuth, async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = getReqAuthUser(req)!;
     try {
       const bundle = await loadUserRankingsBundle(authUser.id);
+      logRankingsDev('GET /api/rankings', {
+        userId: authUser.id,
+        songRatingsCount: bundle.songRatings.length,
+        albumCatalogCount: bundle.albumCatalog.length,
+        eligibleAlbumsCount: bundle.eligibleAlbums.length,
+      });
       res.json(bundle);
     } catch (err) {
       console.error('[Rankings] Failed to load rankings:', formatSafeDbError(err));
@@ -324,30 +369,37 @@ export function registerRankingsRoutes(
   });
 
   // Save or update an individual song rating (0.0 to 10.0, step 0.1)
-  app.put('/api/rankings/songs', requireAuth, async (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
+  app.put(
+    '/api/rankings/songs',
+    rankingsJson,
+    handleRankingsBodyError,
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
+      }
 
-    const authUser = getReqAuthUser(req)!;
-    const body = (req.body || {}) as {
-      score?: unknown;
-      ratingTenths?: unknown;
-      track?: Record<string, unknown>;
-      albumMetadata?: {
-        albumId?: unknown;
-        spotifyAlbumId?: unknown;
-        title?: unknown;
-        artistId?: unknown;
-        artistName?: unknown;
-        artwork?: unknown;
-        releaseDate?: unknown;
-        totalTracks?: unknown;
-        trackKeys?: unknown;
+      const authUser = getReqAuthUser(req)!;
+      const body = (req.body || {}) as {
+        score?: unknown;
+        ratingTenths?: unknown;
+        expectedUpdatedAt?: unknown;
+        forceOverwrite?: unknown;
+        track?: Record<string, unknown>;
+        albumMetadata?: {
+          albumId?: unknown;
+          spotifyAlbumId?: unknown;
+          title?: unknown;
+          artistId?: unknown;
+          artistName?: unknown;
+          artwork?: unknown;
+          releaseDate?: unknown;
+          totalTracks?: unknown;
+          trackKeys?: unknown;
+        };
       };
-    };
 
     let validatedTenths: number | null = null;
     if (
@@ -503,298 +555,437 @@ export function registerRankingsRoutes(
       durationSec,
     });
 
-    try {
-      await ensureDatabaseReady();
-      const now = Date.now();
-      const newId = `rat_${crypto.randomUUID()}`;
-
-      // Check existing rating before mutation so history only logs confirmed changes
-      const existingRows = await db
-        .select({
-          ratingTenths: trackRatings.ratingTenths,
-        })
-        .from(trackRatings)
-        .where(
-          and(
-            eq(trackRatings.userId, authUser.id),
-            eq(trackRatings.canonicalTrackKey, identity.canonicalTrackKey)
-          )
-        )
-        .limit(1);
-      const prevTenths =
-        existingRows[0] && typeof existingRows[0].ratingTenths === 'number'
-          ? existingRows[0].ratingTenths
+      const expectedUpdatedAt =
+        typeof body.expectedUpdatedAt === 'number' &&
+        Number.isFinite(body.expectedUpdatedAt) &&
+        body.expectedUpdatedAt > 0
+          ? Math.trunc(body.expectedUpdatedAt)
           : null;
+      const forceOverwrite = body.forceOverwrite === true;
 
-      const [savedRow] = await db
-        .insert(trackRatings)
-        .values({
-          id: newId,
-          userId: authUser.id,
-          canonicalTrackKey: identity.canonicalTrackKey,
-          providerSource: identity.providerSource,
-          spotifyTrackId: identity.spotifyTrackId,
-          isrc: identity.isrc,
-          trackTitle,
-          artistId,
-          artistName,
-          artistsJson: JSON.stringify(artists),
-          canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
-          spotifyAlbumId: albumIdentity.spotifyAlbumId,
-          albumTitle,
-          albumArtwork,
-          albumReleaseDate,
-          albumTotalTracks,
-          discNumber,
-          trackNumber,
-          durationSec,
-          ratingTenths: validatedTenths,
-          trackSnapshotJson: JSON.stringify(snapshot),
-          createdAt: now,
-          updatedAt: now,
-        })
-        .onConflictDoUpdate({
-          target: [trackRatings.userId, trackRatings.canonicalTrackKey],
-          set: {
-            providerSource: identity.providerSource,
-            spotifyTrackId: identity.spotifyTrackId,
-            isrc: identity.isrc ?? undefined,
-            trackTitle,
-            artistId,
-            artistName,
-            artistsJson: JSON.stringify(artists),
-            canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
-            spotifyAlbumId: albumIdentity.spotifyAlbumId,
-            albumTitle,
-            albumArtwork,
-            albumReleaseDate,
-            ...(albumTotalTracks !== null ? { albumTotalTracks } : {}),
-            discNumber,
-            trackNumber,
-            durationSec,
-            ratingTenths: validatedTenths,
-            trackSnapshotJson: JSON.stringify(snapshot),
-            updatedAt: now,
-          },
-        })
-        .returning();
+      try {
+        await ensureDatabaseReady();
 
-      let historyEntry: TrackRatingHistoryEntry | null = null;
-      if (prevTenths === null || prevTenths !== validatedTenths) {
-        const histId = `rhist_${crypto.randomUUID()}`;
-        const actionType: 'create' | 'update' =
-          prevTenths === null ? 'create' : 'update';
-        const [histRow] = await db
-          .insert(trackRatingHistory)
-          .values({
-            id: histId,
-            userId: authUser.id,
-            canonicalTrackKey: identity.canonicalTrackKey,
-            canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
-            trackTitle,
-            artistName,
-            albumTitle,
-            albumArtwork,
-            previousTenths: prevTenths,
-            newTenths: validatedTenths,
-            actionType,
-            changedAt: now,
-          })
-          .returning();
-        if (histRow) historyEntry = mapHistoryRow(histRow);
-      }
-
-      let savedCatalogEntry: RankingAlbumCatalogEntry | null = null;
-      if (
-        albumIdentity.canonicalAlbumKey &&
-        albumTitle &&
-        (albumTotalTracks !== null ||
-          (Array.isArray(body.albumMetadata?.trackKeys) &&
-            body.albumMetadata!.trackKeys.length > 0))
-      ) {
-        const incomingKeys = Array.isArray(body.albumMetadata?.trackKeys)
-          ? deduplicateTrackKeys(
-              body.albumMetadata!.trackKeys
-                .map((k) => String(k ?? '').trim())
-                .filter(Boolean)
-            ).slice(0, 500)
-          : [];
-        const existingCatRows = await db
-          .select()
-          .from(rankingAlbumCatalog)
-          .where(
-            and(
-              eq(rankingAlbumCatalog.userId, authUser.id),
-              eq(
-                rankingAlbumCatalog.canonicalAlbumKey,
-                albumIdentity.canonicalAlbumKey
+        const txResult = await db.transaction(async (tx) => {
+          const existingRows = await tx
+            .select()
+            .from(trackRatings)
+            .where(
+              and(
+                eq(trackRatings.userId, authUser.id),
+                eq(trackRatings.canonicalTrackKey, identity.canonicalTrackKey)
               )
             )
-          )
-          .limit(1);
-        const existingCat = existingCatRows[0];
-        const existingKeys = existingCat
-          ? parseJsonSafe<string[]>(existingCat.trackKeysJson, [])
-          : [];
-        const mergedKeys = deduplicateTrackKeys([
-          ...existingKeys,
-          ...incomingKeys,
-        ]);
-        const effectiveTotal = Math.max(
-          albumTotalTracks ?? 0,
-          existingCat?.totalTracks ?? 0,
-          mergedKeys.length
-        );
-        const [catRow] = await db
-          .insert(rankingAlbumCatalog)
-          .values({
-            userId: authUser.id,
-            canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
-            spotifyAlbumId: albumIdentity.spotifyAlbumId,
-            title: albumTitle,
-            editionLabel: extractEditionLabel(albumTitle),
-            artistId:
-              String(body.albumMetadata?.artistId ?? artistId).trim().slice(0, 120),
-            artistName:
-              String(body.albumMetadata?.artistName ?? artistName).trim().slice(0, 220),
-            artwork: albumArtwork,
-            releaseDate: albumReleaseDate,
-            totalTracks: effectiveTotal,
-            trackKeysJson: JSON.stringify(mergedKeys),
-            updatedAt: now,
-          })
-          .onConflictDoUpdate({
-            target: [
-              rankingAlbumCatalog.userId,
-              rankingAlbumCatalog.canonicalAlbumKey,
-            ],
-            set: {
-              spotifyAlbumId:
-                albumIdentity.spotifyAlbumId ?? existingCat?.spotifyAlbumId ?? null,
-              title: albumTitle || existingCat?.title || 'Album',
-              editionLabel: extractEditionLabel(albumTitle || existingCat?.title || ''),
-              artistId:
-                String(body.albumMetadata?.artistId ?? artistId).trim() ||
-                existingCat?.artistId ||
-                '',
-              artistName:
-                String(body.albumMetadata?.artistName ?? artistName).trim() ||
-                existingCat?.artistName ||
-                'Artist',
-              artwork: albumArtwork || existingCat?.artwork || '',
-              releaseDate: albumReleaseDate || existingCat?.releaseDate || '',
-              totalTracks: effectiveTotal,
-              trackKeysJson: JSON.stringify(mergedKeys),
-              updatedAt: now,
-            },
-          })
-          .returning();
-        if (catRow) savedCatalogEntry = mapCatalogRow(catRow);
-      }
+            .limit(1);
+          const existingRow = existingRows[0];
 
-      const rating = mapTrackRatingRow(savedRow);
-      res.json({
-        ok: true,
-        rating,
-        albumCatalogEntry: savedCatalogEntry,
-        historyEntry,
-      });
-    } catch (err) {
-      console.error('[Rankings] Failed to save song rating:', formatSafeDbError(err));
-      res.status(500).json({
-        error: 'RANKING_SAVE_FAILED',
-        message: 'Could not save song rating.',
-      });
+          if (
+            !forceOverwrite &&
+            expectedUpdatedAt !== null &&
+            existingRow &&
+            Number(existingRow.updatedAt || 0) > expectedUpdatedAt
+          ) {
+            return {
+              conflict: true as const,
+              latestRating: mapTrackRatingRow(existingRow),
+              currentUpdatedAt: Number(existingRow.updatedAt || 0),
+            };
+          }
+
+          const now = Math.max(
+            Date.now(),
+            existingRow ? Number(existingRow.updatedAt || 0) + 1 : 0
+          );
+          const newId = `rat_${crypto.randomUUID()}`;
+          const prevTenths =
+            existingRow && typeof existingRow.ratingTenths === 'number'
+              ? existingRow.ratingTenths
+              : null;
+
+          const [savedRow] = await tx
+            .insert(trackRatings)
+            .values({
+              id: newId,
+              userId: authUser.id,
+              canonicalTrackKey: identity.canonicalTrackKey,
+              providerSource: identity.providerSource,
+              spotifyTrackId: identity.spotifyTrackId,
+              isrc: identity.isrc,
+              trackTitle,
+              artistId,
+              artistName,
+              artistsJson: JSON.stringify(artists),
+              canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
+              spotifyAlbumId: albumIdentity.spotifyAlbumId,
+              albumTitle,
+              albumArtwork,
+              albumReleaseDate,
+              albumTotalTracks,
+              discNumber,
+              trackNumber,
+              durationSec,
+              ratingTenths: validatedTenths,
+              trackSnapshotJson: JSON.stringify(snapshot),
+              createdAt: now,
+              updatedAt: now,
+            })
+            .onConflictDoUpdate({
+              target: [trackRatings.userId, trackRatings.canonicalTrackKey],
+              set: {
+                providerSource: identity.providerSource,
+                spotifyTrackId: identity.spotifyTrackId,
+                ...(identity.isrc ? { isrc: identity.isrc } : {}),
+                trackTitle,
+                artistId,
+                artistName,
+                artistsJson: JSON.stringify(artists),
+                canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
+                spotifyAlbumId: albumIdentity.spotifyAlbumId,
+                albumTitle,
+                albumArtwork,
+                albumReleaseDate,
+                ...(albumTotalTracks !== null ? { albumTotalTracks } : {}),
+                discNumber,
+                trackNumber,
+                durationSec,
+                ratingTenths: validatedTenths,
+                trackSnapshotJson: JSON.stringify(snapshot),
+                updatedAt: now,
+              },
+            })
+            .returning();
+
+          let historyEntry: TrackRatingHistoryEntry | null = null;
+          if (prevTenths === null || prevTenths !== validatedTenths) {
+            const histId = `rhist_${crypto.randomUUID()}`;
+            const actionType: 'create' | 'update' =
+              prevTenths === null ? 'create' : 'update';
+            const [histRow] = await tx
+              .insert(trackRatingHistory)
+              .values({
+                id: histId,
+                userId: authUser.id,
+                canonicalTrackKey: identity.canonicalTrackKey,
+                canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
+                trackTitle,
+                artistName,
+                albumTitle,
+                albumArtwork,
+                previousTenths: prevTenths,
+                newTenths: validatedTenths,
+                actionType,
+                changedAt: now,
+              })
+              .returning();
+            if (histRow) historyEntry = mapHistoryRow(histRow);
+          }
+
+          let savedCatalogEntry: RankingAlbumCatalogEntry | null = null;
+          if (
+            albumIdentity.canonicalAlbumKey &&
+            albumTitle &&
+            (albumTotalTracks !== null ||
+              (Array.isArray(body.albumMetadata?.trackKeys) &&
+                body.albumMetadata!.trackKeys.length > 0))
+          ) {
+            const incomingKeys = Array.isArray(body.albumMetadata?.trackKeys)
+              ? deduplicateTrackKeys(
+                  body.albumMetadata!.trackKeys
+                    .map((k) => String(k ?? '').trim())
+                    .filter(Boolean)
+                ).slice(0, 500)
+              : [];
+            const existingCatRows = await tx
+              .select()
+              .from(rankingAlbumCatalog)
+              .where(
+                and(
+                  eq(rankingAlbumCatalog.userId, authUser.id),
+                  eq(
+                    rankingAlbumCatalog.canonicalAlbumKey,
+                    albumIdentity.canonicalAlbumKey
+                  )
+                )
+              )
+              .limit(1);
+            const existingCat = existingCatRows[0];
+            const existingKeys = existingCat
+              ? parseJsonSafe<string[]>(existingCat.trackKeysJson, [])
+              : [];
+            const mergedKeys = deduplicateTrackKeys([
+              ...existingKeys,
+              ...incomingKeys,
+            ]);
+            const effectiveTotal = Math.max(
+              albumTotalTracks ?? 0,
+              existingCat?.totalTracks ?? 0,
+              mergedKeys.length
+            );
+            const [catRow] = await tx
+              .insert(rankingAlbumCatalog)
+              .values({
+                userId: authUser.id,
+                canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
+                spotifyAlbumId: albumIdentity.spotifyAlbumId,
+                title: albumTitle,
+                editionLabel: extractEditionLabel(albumTitle),
+                artistId: String(body.albumMetadata?.artistId ?? artistId)
+                  .trim()
+                  .slice(0, 120),
+                artistName: String(body.albumMetadata?.artistName ?? artistName)
+                  .trim()
+                  .slice(0, 220),
+                artwork: albumArtwork,
+                releaseDate: albumReleaseDate,
+                totalTracks: effectiveTotal,
+                trackKeysJson: JSON.stringify(mergedKeys),
+                updatedAt: now,
+              })
+              .onConflictDoUpdate({
+                target: [
+                  rankingAlbumCatalog.userId,
+                  rankingAlbumCatalog.canonicalAlbumKey,
+                ],
+                set: {
+                  spotifyAlbumId:
+                    albumIdentity.spotifyAlbumId ??
+                    existingCat?.spotifyAlbumId ??
+                    null,
+                  title: albumTitle || existingCat?.title || 'Album',
+                  editionLabel: extractEditionLabel(
+                    albumTitle || existingCat?.title || ''
+                  ),
+                  artistId:
+                    String(body.albumMetadata?.artistId ?? artistId).trim() ||
+                    existingCat?.artistId ||
+                    '',
+                  artistName:
+                    String(body.albumMetadata?.artistName ?? artistName).trim() ||
+                    existingCat?.artistName ||
+                    'Artist',
+                  artwork: albumArtwork || existingCat?.artwork || '',
+                  releaseDate:
+                    albumReleaseDate || existingCat?.releaseDate || '',
+                  totalTracks: effectiveTotal,
+                  trackKeysJson: JSON.stringify(mergedKeys),
+                  updatedAt: now,
+                },
+              })
+              .returning();
+            if (catRow) savedCatalogEntry = mapCatalogRow(catRow);
+          }
+
+          return {
+            conflict: false as const,
+            now,
+            rating: mapTrackRatingRow(savedRow),
+            albumCatalogEntry: savedCatalogEntry,
+            historyEntry,
+          };
+        });
+
+        if (txResult.conflict) {
+          logRankingsDev('PUT /api/rankings/songs conflict', {
+            userId: authUser.id,
+            canonicalTrackKey: identity.canonicalTrackKey,
+            expectedUpdatedAt,
+            currentUpdatedAt: txResult.currentUpdatedAt,
+          });
+          res.status(409).json({
+            error: 'RANKING_CONFLICT',
+            message: 'A newer rating for this song was saved from another session.',
+            latestRating: txResult.latestRating,
+            currentUpdatedAt: txResult.currentUpdatedAt,
+          });
+          return;
+        }
+
+        notifyUserRankingsChanged(authUser.id, {
+          reason: 'song_saved',
+          updatedAt: txResult.now,
+          canonicalTrackKey: txResult.rating.canonicalTrackKey,
+          canonicalAlbumKey: txResult.rating.canonicalAlbumKey,
+        });
+        logRankingsDev('PUT /api/rankings/songs ok', {
+          userId: authUser.id,
+          canonicalTrackKey: txResult.rating.canonicalTrackKey,
+          score: txResult.rating.score,
+          updatedAt: txResult.now,
+        });
+
+        res.json({
+          ok: true,
+          rating: txResult.rating,
+          albumCatalogEntry: txResult.albumCatalogEntry,
+          historyEntry: txResult.historyEntry,
+        });
+      } catch (err) {
+        console.error('[Rankings] Failed to save song rating:', formatSafeDbError(err));
+        res.status(500).json({
+          error: 'RANKING_SAVE_FAILED',
+          message: 'Could not save song rating.',
+        });
+      }
     }
-  });
+  );
 
   // Delete an individual song rating cleanly without removing other album songs
-  app.delete('/api/rankings/songs', requireAuth, async (req: Request, res: Response) => {
-    res.setHeader('Cache-Control', 'no-store');
-    if (!assertAllowedPostOrigin(req)) {
-      res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
-      return;
-    }
-
-    const authUser = getReqAuthUser(req)!;
-    const rawKey = String(
-      req.query.key ?? (req.body as { canonicalTrackKey?: unknown } | undefined)?.canonicalTrackKey ?? ''
-    )
-      .trim()
-      .slice(0, 260);
-    if (!rawKey) {
-      res.status(400).json({
-        error: 'MISSING_TRACK_KEY',
-        message: 'canonicalTrackKey is required.',
-      });
-      return;
-    }
-
-    try {
-      await ensureDatabaseReady();
-      const existingRows = await db
-        .select()
-        .from(trackRatings)
-        .where(
-          and(
-            eq(trackRatings.userId, authUser.id),
-            eq(trackRatings.canonicalTrackKey, rawKey)
-          )
-        )
-        .limit(1);
-      const existing = existingRows[0];
-
-      const deletedRows = await db
-        .delete(trackRatings)
-        .where(
-          and(
-            eq(trackRatings.userId, authUser.id),
-            eq(trackRatings.canonicalTrackKey, rawKey)
-          )
-        )
-        .returning({ canonicalTrackKey: trackRatings.canonicalTrackKey });
-
-      let historyEntry: TrackRatingHistoryEntry | null = null;
-      if (deletedRows.length > 0 && existing) {
-        const now = Date.now();
-        const [histRow] = await db
-          .insert(trackRatingHistory)
-          .values({
-            id: `rhist_${crypto.randomUUID()}`,
-            userId: authUser.id,
-            canonicalTrackKey: rawKey,
-            canonicalAlbumKey: existing.canonicalAlbumKey ?? null,
-            trackTitle: existing.trackTitle,
-            artistName: existing.artistName,
-            albumTitle: existing.albumTitle,
-            albumArtwork: existing.albumArtwork,
-            previousTenths: existing.ratingTenths,
-            newTenths: null,
-            actionType: 'delete',
-            changedAt: now,
-          })
-          .returning();
-        if (histRow) historyEntry = mapHistoryRow(histRow);
+  app.delete(
+    '/api/rankings/songs',
+    rankingsJson,
+    handleRankingsBodyError,
+    requireAuth,
+    async (req: Request, res: Response) => {
+      res.setHeader('Cache-Control', 'no-store');
+      if (!assertAllowedPostOrigin(req)) {
+        res.status(403).json({ error: 'FORBIDDEN_ORIGIN', message: 'Invalid origin.' });
+        return;
       }
 
-      res.json({
-        ok: true,
-        deleted: deletedRows.length > 0,
-        canonicalTrackKey: rawKey,
-        historyEntry,
-      });
-    } catch (err) {
-      console.error('[Rankings] Failed to delete song rating:', formatSafeDbError(err));
-      res.status(500).json({
-        error: 'RANKING_DELETE_FAILED',
-        message: 'Could not remove song rating.',
-      });
+      const authUser = getReqAuthUser(req)!;
+      const bodyObj = (req.body || {}) as {
+        canonicalTrackKey?: unknown;
+        expectedUpdatedAt?: unknown;
+        forceOverwrite?: unknown;
+      };
+      const rawKey = String(req.query.key ?? bodyObj.canonicalTrackKey ?? '')
+        .trim()
+        .slice(0, 260);
+      if (!rawKey) {
+        res.status(400).json({
+          error: 'MISSING_TRACK_KEY',
+          message: 'canonicalTrackKey is required.',
+        });
+        return;
+      }
+      const rawExpected =
+        req.query.expectedUpdatedAt !== undefined
+          ? Number(req.query.expectedUpdatedAt)
+          : typeof bodyObj.expectedUpdatedAt === 'number'
+            ? bodyObj.expectedUpdatedAt
+            : NaN;
+      const expectedUpdatedAt =
+        Number.isFinite(rawExpected) && rawExpected > 0
+          ? Math.trunc(rawExpected)
+          : null;
+      const forceOverwrite =
+        req.query.forceOverwrite === '1' || bodyObj.forceOverwrite === true;
+
+      try {
+        await ensureDatabaseReady();
+        const txRes = await db.transaction(async (tx) => {
+          const existingRows = await tx
+            .select()
+            .from(trackRatings)
+            .where(
+              and(
+                eq(trackRatings.userId, authUser.id),
+                eq(trackRatings.canonicalTrackKey, rawKey)
+              )
+            )
+            .limit(1);
+          const existing = existingRows[0];
+
+          if (
+            !forceOverwrite &&
+            expectedUpdatedAt !== null &&
+            existing &&
+            Number(existing.updatedAt || 0) > expectedUpdatedAt
+          ) {
+            return {
+              conflict: true as const,
+              latestRating: mapTrackRatingRow(existing),
+              currentUpdatedAt: Number(existing.updatedAt || 0),
+            };
+          }
+
+          const deletedRows = await tx
+            .delete(trackRatings)
+            .where(
+              and(
+                eq(trackRatings.userId, authUser.id),
+                eq(trackRatings.canonicalTrackKey, rawKey)
+              )
+            )
+            .returning({ canonicalTrackKey: trackRatings.canonicalTrackKey });
+
+          const now = Date.now();
+          let historyEntry: TrackRatingHistoryEntry | null = null;
+          if (deletedRows.length > 0 && existing) {
+            const [histRow] = await tx
+              .insert(trackRatingHistory)
+              .values({
+                id: `rhist_${crypto.randomUUID()}`,
+                userId: authUser.id,
+                canonicalTrackKey: rawKey,
+                canonicalAlbumKey: existing.canonicalAlbumKey ?? null,
+                trackTitle: existing.trackTitle,
+                artistName: existing.artistName,
+                albumTitle: existing.albumTitle,
+                albumArtwork: existing.albumArtwork,
+                previousTenths: existing.ratingTenths,
+                newTenths: null,
+                actionType: 'delete',
+                changedAt: now,
+              })
+              .returning();
+            if (histRow) historyEntry = mapHistoryRow(histRow);
+          }
+
+          return {
+            conflict: false as const,
+            deleted: deletedRows.length > 0,
+            canonicalAlbumKey: existing?.canonicalAlbumKey ?? null,
+            now,
+            historyEntry,
+          };
+        });
+
+        if (txRes.conflict) {
+          res.status(409).json({
+            error: 'RANKING_CONFLICT',
+            message: 'A newer rating for this song was saved from another session.',
+            latestRating: txRes.latestRating,
+            currentUpdatedAt: txRes.currentUpdatedAt,
+          });
+          return;
+        }
+
+        if (txRes.deleted) {
+          notifyUserRankingsChanged(authUser.id, {
+            reason: 'song_deleted',
+            updatedAt: txRes.now,
+            canonicalTrackKey: rawKey,
+            canonicalAlbumKey: txRes.canonicalAlbumKey,
+          });
+        }
+        logRankingsDev('DELETE /api/rankings/songs ok', {
+          userId: authUser.id,
+          canonicalTrackKey: rawKey,
+          deleted: txRes.deleted,
+        });
+
+        res.json({
+          ok: true,
+          deleted: txRes.deleted,
+          canonicalTrackKey: rawKey,
+          historyEntry: txRes.historyEntry,
+        });
+      } catch (err) {
+        console.error('[Rankings] Failed to delete song rating:', formatSafeDbError(err));
+        res.status(500).json({
+          error: 'RANKING_DELETE_FAILED',
+          message: 'Could not remove song rating.',
+        });
+      }
     }
-  });
+  );
 
   // Cache canonical album edition tracklist metadata (NEVER accepts manual album scores)
   app.put(
     '/api/rankings/album-metadata',
+    rankingsJson,
+    handleRankingsBodyError,
     requireAuth,
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
@@ -839,19 +1030,19 @@ export function registerRankingsRoutes(
         return;
       }
 
-      const trackKeys = Array.isArray(body.trackKeys)
+      const incomingTrackKeys = Array.isArray(body.trackKeys)
         ? deduplicateTrackKeys(
             body.trackKeys.map((k) => String(k ?? '').trim()).filter(Boolean)
           ).slice(0, 500)
         : [];
       const totalTracksRaw = Number(body.totalTracks ?? 0);
-      const totalTracks = Math.max(
-        trackKeys.length,
+      const requestedTotalTracks = Math.max(
+        incomingTrackKeys.length,
         Number.isFinite(totalTracksRaw) && totalTracksRaw > 0
           ? Math.min(500, Math.round(totalTracksRaw))
           : 0
       );
-      if (totalTracks <= 0) {
+      if (requestedTotalTracks <= 0) {
         res.status(400).json({
           error: 'MISSING_TOTAL_TRACKS',
           message: 'Canonical album totalTracks must be greater than zero.',
@@ -865,29 +1056,42 @@ export function registerRankingsRoutes(
 
       try {
         await ensureDatabaseReady();
-        const now = Date.now();
-        const [saved] = await db
-          .insert(rankingAlbumCatalog)
-          .values({
-            userId: authUser.id,
-            canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
-            spotifyAlbumId: albumIdentity.spotifyAlbumId,
-            title,
-            editionLabel,
-            artistId,
-            artistName: artistName || 'Artist',
-            artwork,
-            releaseDate,
-            totalTracks,
-            trackKeysJson: JSON.stringify(trackKeys),
-            updatedAt: now,
-          })
-          .onConflictDoUpdate({
-            target: [
-              rankingAlbumCatalog.userId,
-              rankingAlbumCatalog.canonicalAlbumKey,
-            ],
-            set: {
+        const { saved, now } = await db.transaction(async (tx) => {
+          const existingCatRows = await tx
+            .select()
+            .from(rankingAlbumCatalog)
+            .where(
+              and(
+                eq(rankingAlbumCatalog.userId, authUser.id),
+                eq(
+                  rankingAlbumCatalog.canonicalAlbumKey,
+                  albumIdentity.canonicalAlbumKey
+                )
+              )
+            )
+            .limit(1);
+          const existingCat = existingCatRows[0];
+          const existingKeys = existingCat
+            ? parseJsonSafe<string[]>(existingCat.trackKeysJson, [])
+            : [];
+          const mergedKeys = deduplicateTrackKeys([
+            ...existingKeys,
+            ...incomingTrackKeys,
+          ]).slice(0, 500);
+          const effectiveTotal = Math.max(
+            requestedTotalTracks,
+            existingCat?.totalTracks ?? 0,
+            mergedKeys.length
+          );
+          const txNow = Math.max(
+            Date.now(),
+            existingCat ? Number(existingCat.updatedAt || 0) + 1 : 0
+          );
+          const [row] = await tx
+            .insert(rankingAlbumCatalog)
+            .values({
+              userId: authUser.id,
+              canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
               spotifyAlbumId: albumIdentity.spotifyAlbumId,
               title,
               editionLabel,
@@ -895,14 +1099,47 @@ export function registerRankingsRoutes(
               artistName: artistName || 'Artist',
               artwork,
               releaseDate,
-              totalTracks,
-              trackKeysJson: JSON.stringify(trackKeys),
-              updatedAt: now,
-            },
-          })
-          .returning();
+              totalTracks: effectiveTotal,
+              trackKeysJson: JSON.stringify(mergedKeys),
+              updatedAt: txNow,
+            })
+            .onConflictDoUpdate({
+              target: [
+                rankingAlbumCatalog.userId,
+                rankingAlbumCatalog.canonicalAlbumKey,
+              ],
+              set: {
+                spotifyAlbumId:
+                  albumIdentity.spotifyAlbumId ??
+                  existingCat?.spotifyAlbumId ??
+                  null,
+                title: title || existingCat?.title || 'Album',
+                editionLabel: extractEditionLabel(title || existingCat?.title || ''),
+                artistId: artistId || existingCat?.artistId || '',
+                artistName: artistName || existingCat?.artistName || 'Artist',
+                artwork: artwork || existingCat?.artwork || '',
+                releaseDate: releaseDate || existingCat?.releaseDate || '',
+                totalTracks: effectiveTotal,
+                trackKeysJson: JSON.stringify(mergedKeys),
+                updatedAt: txNow,
+              },
+            })
+            .returning();
+          return { saved: row, now: txNow };
+        });
 
-        res.json({ ok: true, entry: mapCatalogRow(saved) });
+        const entry = mapCatalogRow(saved);
+        notifyUserRankingsChanged(authUser.id, {
+          reason: 'album_metadata',
+          updatedAt: now,
+          canonicalAlbumKey: entry.canonicalAlbumKey,
+        });
+        logRankingsDev('PUT /api/rankings/album-metadata ok', {
+          userId: authUser.id,
+          canonicalAlbumKey: entry.canonicalAlbumKey,
+          totalTracks: entry.totalTracks,
+        });
+        res.json({ ok: true, entry });
       } catch (err) {
         console.error('[Rankings] Failed to save album metadata:', formatSafeDbError(err));
         res.status(500).json({
@@ -916,6 +1153,8 @@ export function registerRankingsRoutes(
   // Persist user's independent Rankings tab, layout, filters, and sort preferences
   app.put(
     '/api/rankings/preferences',
+    rankingsJson,
+    handleRankingsBodyError,
     requireAuth,
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
@@ -926,60 +1165,72 @@ export function registerRankingsRoutes(
       const authUser = getReqAuthUser(req)!;
       try {
         await ensureDatabaseReady();
-        const existingRows = await db
-          .select()
-          .from(rankingPreferences)
-          .where(eq(rankingPreferences.userId, authUser.id))
-          .limit(1);
-        const current = mapPreferencesRow(existingRows[0]);
-        const body = (req.body || {}) as Partial<RankingsPreferencesState>;
-        const merged = sanitizeRankingsPreferences({
-          activeTab: body.activeTab ?? current.activeTab,
-          albumsLayout: body.albumsLayout ?? current.albumsLayout,
-          albums: body.albums
-            ? { ...current.albums, ...body.albums }
-            : current.albums,
-          songs: body.songs
-            ? { ...current.songs, ...body.songs }
-            : current.songs,
-          extended: body.extended
-            ? {
-                ...current.extended,
-                ...body.extended,
-                tierThresholds: body.extended.tierThresholds
-                  ? {
-                      ...current.extended.tierThresholds,
-                      ...body.extended.tierThresholds,
-                    }
-                  : current.extended.tierThresholds,
-              }
-            : current.extended,
-          updatedAt: Date.now(),
-        });
-
-        await db
-          .insert(rankingPreferences)
-          .values({
-            userId: authUser.id,
-            activeTab: merged.activeTab,
-            albumsLayout: merged.albumsLayout,
-            albumsPrefsJson: JSON.stringify(merged.albums),
-            songsPrefsJson: JSON.stringify(merged.songs),
-            extendedPrefsJson: JSON.stringify(merged.extended),
-            updatedAt: merged.updatedAt,
-          })
-          .onConflictDoUpdate({
-            target: rankingPreferences.userId,
-            set: {
-              activeTab: merged.activeTab,
-              albumsLayout: merged.albumsLayout,
-              albumsPrefsJson: JSON.stringify(merged.albums),
-              songsPrefsJson: JSON.stringify(merged.songs),
-              extendedPrefsJson: JSON.stringify(merged.extended),
-              updatedAt: merged.updatedAt,
-            },
+        const merged = await db.transaction(async (tx) => {
+          const existingRows = await tx
+            .select()
+            .from(rankingPreferences)
+            .where(eq(rankingPreferences.userId, authUser.id))
+            .limit(1);
+          const existing = existingRows[0];
+          const current = mapPreferencesRow(existing);
+          const body = (req.body || {}) as Partial<RankingsPreferencesState>;
+          const nextUpdatedAt = Math.max(
+            Date.now(),
+            existing ? Number(existing.updatedAt || 0) + 1 : 0
+          );
+          const nextMerged = sanitizeRankingsPreferences({
+            activeTab: body.activeTab ?? current.activeTab,
+            albumsLayout: body.albumsLayout ?? current.albumsLayout,
+            albums: body.albums
+              ? { ...current.albums, ...body.albums }
+              : current.albums,
+            songs: body.songs
+              ? { ...current.songs, ...body.songs }
+              : current.songs,
+            extended: body.extended
+              ? {
+                  ...current.extended,
+                  ...body.extended,
+                  tierThresholds: body.extended.tierThresholds
+                    ? {
+                        ...current.extended.tierThresholds,
+                        ...body.extended.tierThresholds,
+                      }
+                    : current.extended.tierThresholds,
+                }
+              : current.extended,
+            updatedAt: nextUpdatedAt,
           });
 
+          await tx
+            .insert(rankingPreferences)
+            .values({
+              userId: authUser.id,
+              activeTab: nextMerged.activeTab,
+              albumsLayout: nextMerged.albumsLayout,
+              albumsPrefsJson: JSON.stringify(nextMerged.albums),
+              songsPrefsJson: JSON.stringify(nextMerged.songs),
+              extendedPrefsJson: JSON.stringify(nextMerged.extended),
+              updatedAt: nextMerged.updatedAt,
+            })
+            .onConflictDoUpdate({
+              target: rankingPreferences.userId,
+              set: {
+                activeTab: nextMerged.activeTab,
+                albumsLayout: nextMerged.albumsLayout,
+                albumsPrefsJson: JSON.stringify(nextMerged.albums),
+                songsPrefsJson: JSON.stringify(nextMerged.songs),
+                extendedPrefsJson: JSON.stringify(nextMerged.extended),
+                updatedAt: nextMerged.updatedAt,
+              },
+            });
+          return nextMerged;
+        });
+
+        notifyUserRankingsChanged(authUser.id, {
+          reason: 'preferences',
+          updatedAt: merged.updatedAt,
+        });
         res.json({ ok: true, preferences: merged });
       } catch (err) {
         console.error('[Rankings] Failed to save preferences:', formatSafeDbError(err));
@@ -994,6 +1245,8 @@ export function registerRankingsRoutes(
   // Save or update personal song or album review notes (NEVER accepts numeric album scores)
   app.put(
     '/api/rankings/reviews',
+    rankingsJson,
+    handleRankingsBodyError,
     requireAuth,
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
@@ -1047,40 +1300,63 @@ export function registerRankingsRoutes(
 
       try {
         await ensureDatabaseReady();
-        const now = Date.now();
-        const [saved] = await db
-          .insert(rankingReviews)
-          .values({
-            userId: authUser.id,
-            entityType,
-            canonicalEntityKey,
-            title,
-            artistName,
-            artwork,
-            shortReview,
-            longNotes,
-            favoriteMoments,
-            createdAt: now,
-            updatedAt: now,
-          })
-          .onConflictDoUpdate({
-            target: [
-              rankingReviews.userId,
-              rankingReviews.entityType,
-              rankingReviews.canonicalEntityKey,
-            ],
-            set: {
-              title: title || undefined,
-              artistName: artistName || undefined,
-              artwork: artwork || undefined,
+        const { saved, now } = await db.transaction(async (tx) => {
+          const existingRows = await tx
+            .select({ updatedAt: rankingReviews.updatedAt })
+            .from(rankingReviews)
+            .where(
+              and(
+                eq(rankingReviews.userId, authUser.id),
+                eq(rankingReviews.entityType, entityType),
+                eq(rankingReviews.canonicalEntityKey, canonicalEntityKey)
+              )
+            )
+            .limit(1);
+          const txNow = Math.max(
+            Date.now(),
+            existingRows[0] ? Number(existingRows[0].updatedAt || 0) + 1 : 0
+          );
+          const [row] = await tx
+            .insert(rankingReviews)
+            .values({
+              userId: authUser.id,
+              entityType,
+              canonicalEntityKey,
+              title,
+              artistName,
+              artwork,
               shortReview,
               longNotes,
               favoriteMoments,
-              updatedAt: now,
-            },
-          })
-          .returning();
+              createdAt: txNow,
+              updatedAt: txNow,
+            })
+            .onConflictDoUpdate({
+              target: [
+                rankingReviews.userId,
+                rankingReviews.entityType,
+                rankingReviews.canonicalEntityKey,
+              ],
+              set: {
+                title: title || undefined,
+                artistName: artistName || undefined,
+                artwork: artwork || undefined,
+                shortReview,
+                longNotes,
+                favoriteMoments,
+                updatedAt: txNow,
+              },
+            })
+            .returning();
+          return { saved: row, now: txNow };
+        });
 
+        notifyUserRankingsChanged(authUser.id, {
+          reason: 'review_saved',
+          updatedAt: now,
+          canonicalTrackKey: entityType === 'song' ? canonicalEntityKey : null,
+          canonicalAlbumKey: entityType === 'album' ? canonicalEntityKey : null,
+        });
         res.json({ ok: true, review: mapReviewRow(saved) });
       } catch (err) {
         console.error('[Rankings] Failed to save review:', formatSafeDbError(err));
@@ -1095,6 +1371,8 @@ export function registerRankingsRoutes(
   // Delete personal song or album review
   app.delete(
     '/api/rankings/reviews',
+    rankingsJson,
+    handleRankingsBodyError,
     requireAuth,
     async (req: Request, res: Response) => {
       res.setHeader('Cache-Control', 'no-store');
@@ -1122,16 +1400,27 @@ export function registerRankingsRoutes(
 
       try {
         await ensureDatabaseReady();
-        const deleted = await db
-          .delete(rankingReviews)
-          .where(
-            and(
-              eq(rankingReviews.userId, authUser.id),
-              eq(rankingReviews.entityType, entityType),
-              eq(rankingReviews.canonicalEntityKey, canonicalEntityKey)
+        const deleted = await db.transaction(async (tx) => {
+          return tx
+            .delete(rankingReviews)
+            .where(
+              and(
+                eq(rankingReviews.userId, authUser.id),
+                eq(rankingReviews.entityType, entityType),
+                eq(rankingReviews.canonicalEntityKey, canonicalEntityKey)
+              )
             )
-          )
-          .returning({ canonicalEntityKey: rankingReviews.canonicalEntityKey });
+            .returning({ canonicalEntityKey: rankingReviews.canonicalEntityKey });
+        });
+
+        if (deleted.length > 0) {
+          notifyUserRankingsChanged(authUser.id, {
+            reason: 'review_deleted',
+            updatedAt: Date.now(),
+            canonicalTrackKey: entityType === 'song' ? canonicalEntityKey : null,
+            canonicalAlbumKey: entityType === 'album' ? canonicalEntityKey : null,
+          });
+        }
 
         res.json({
           ok: true,

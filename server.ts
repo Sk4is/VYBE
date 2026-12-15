@@ -15,6 +15,7 @@ import {
 import { desc, eq, sql } from 'drizzle-orm';
 import {
   db,
+  ensureDatabaseReady,
   getDatabaseStatusInfo,
   isPostgresConfigured,
   listeningEvents,
@@ -947,6 +948,9 @@ async function createServer() {
       '[VYBE DB] PostgreSQL is not configured in production; falling back to local SQLite (ephemeral until DATABASE_URL or Cloud SQL is provisioned).'
     );
   }
+  await ensureDatabaseReady().catch((err) => {
+    console.error('[VYBE DB] Startup schema initialization failed:', err instanceof Error ? err.message : err);
+  });
   const app = express();
   app.set('trust proxy', 1);
   app.disable('x-powered-by');
@@ -962,6 +966,7 @@ async function createServer() {
       req.path === '/api/user/playback-state' ||
       req.path === '/api/user/data/import' ||
       req.path === '/api/local-tracks' ||
+      req.path.startsWith('/api/rankings') ||
       req.path.startsWith('/api/podcasts') ||
       req.path === '/api/vybo/interpret' ||
       req.path === '/api/vybo/transcribe' ||
@@ -3101,6 +3106,9 @@ async function createServer() {
       featuredArtists,
       albumId: albumObj?.id ? `sp-alb-${albumObj.id}` : '',
       albumTitle: albumObj?.name || 'Spotify Release',
+      ...(typeof albumObj?.total_tracks === 'number' && albumObj.total_tracks > 0
+        ? { albumTotalTracks: albumObj.total_tracks }
+        : {}),
       releaseType: albumObj?.album_type || undefined,
       releaseDate: albumObj?.release_date || undefined,
       discNumber: t.disc_number || 1,

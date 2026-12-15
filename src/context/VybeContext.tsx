@@ -239,6 +239,7 @@ import {
   deleteRankingReviewApi,
   deleteSongRatingApi,
   fetchRankingsBundle,
+  RankingsApiError,
   saveRankingAlbumMetadataApi,
   saveRankingPreferencesApi,
   saveRankingReviewApi,
@@ -1733,7 +1734,9 @@ interface VybeContextValue {
   // Podcasts Library & Playback
   podcastLibrary: PodcastLibraryResponse;
   podcastLibraryLoading: boolean;
-  refreshPodcastLibrary: () => Promise<PodcastLibraryResponse | null>;
+  refreshPodcastLibrary: (
+    targetUserId?: string
+  ) => Promise<PodcastLibraryResponse | null>;
   followPodcastShow: (podcast: PodcastShowSummary) => Promise<boolean>;
   unfollowPodcastShow: (podcastId: string) => Promise<boolean>;
   isPodcastFollowed: (podcastId: string) => boolean;
@@ -1801,7 +1804,9 @@ interface VybeContextValue {
   };
   rankingPreferences: RankingsPreferencesState;
   rankingsLoading: boolean;
+  rankingsHydrated: boolean;
   rankingsSaving: boolean;
+  rankingsSaveStatus: 'idle' | 'saving' | 'saved' | 'error';
   rankingsError: string | null;
   ratingModalTarget: {
     track: Track;
@@ -1819,7 +1824,12 @@ interface VybeContextValue {
     onAfterSave?: (savedRating: TrackRatingRecord) => void;
     onAfterDelete?: () => void;
   } | null;
-  refreshRankings: () => Promise<RankingsBundleResponse | null>;
+  refreshRankings: (options?: {
+    userId?: string;
+    background?: boolean;
+  }) => Promise<RankingsBundleResponse | null>;
+  retryLastRankingsMutation: () => Promise<{ ok: boolean; error?: string }>;
+  clearRankingsSaveFeedback: () => void;
   getTrackRating: (
     trackOrKey: Track | string | null | undefined
   ) => TrackRatingRecord | null;
@@ -2675,7 +2685,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   } | null>(null);
   const lastSavedPodcastProgressAtRef = useRef<number>(0);
   const refreshPodcastLibraryRef = useRef<
-    (() => Promise<PodcastLibraryResponse | null>) | null
+    ((targetUserId?: string) => Promise<PodcastLibraryResponse | null>) | null
   >(null);
   const [songRatingsMap, setSongRatingsMap] = useState<
     Record<string, TrackRatingRecord>
@@ -2692,7 +2702,13 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const rankingPreferencesRef = useRef(rankingPreferences);
   rankingPreferencesRef.current = rankingPreferences;
   const [rankingsLoading, setRankingsLoading] = useState(false);
+  const [rankingsHydrated, setRankingsHydrated] = useState(false);
+  const rankingsHydratedRef = useRef(false);
+  rankingsHydratedRef.current = rankingsHydrated;
   const [rankingsSaving, setRankingsSaving] = useState(false);
+  const [rankingsSaveStatus, setRankingsSaveStatus] = useState<
+    'idle' | 'saving' | 'saved' | 'error'
+  >('idle');
   const [rankingsError, setRankingsError] = useState<string | null>(null);
   const [ratingModalTarget, setRatingModalTarget] = useState<{
     track: Track;
@@ -2711,10 +2727,23 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     onAfterDelete?: () => void;
   } | null>(null);
   const refreshRankingsRef = useRef<
-    (() => Promise<RankingsBundleResponse | null>) | null
+    ((options?: {
+      userId?: string;
+      background?: boolean;
+    }) => Promise<RankingsBundleResponse | null>) | null
   >(null);
   const rankingPrefsSaveTimerRef = useRef<number | null>(null);
   const syncedAlbumMetaSigRef = useRef<Record<string, string>>({});
+  const rankingsSaveStatusTimerRef = useRef<number | null>(null);
+  const rankingsWsDebounceTimerRef = useRef<number | null>(null);
+  const rankingsFetchSeqRef = useRef<number>(0);
+  const rankingsMutationEpochRef = useRef<number>(0);
+  const rankingsLastFetchedAtRef = useRef<number>(0);
+  const rankingsLastServerEventAtRef = useRef<number>(0);
+  const rankingsSaveQueueRef = useRef<Promise<unknown>>(Promise.resolve());
+  const lastFailedRankingsMutationRef = useRef<
+    (() => Promise<{ ok: boolean; error?: string }>) | null
+  >(null);
   const [ratingHistory, setRatingHistory] = useState<TrackRatingHistoryEntry[]>([]);
   const [rankingReviewsMap, setRankingReviewsMap] = useState<
     Record<string, RankingReviewRecord>
@@ -3826,7 +3855,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setRankingAlbumCatalogMap({});
     setRankingPreferences(createDefaultRankingsPreferences());
     setRankingsLoading(false);
+    setRankingsHydrated(false);
+    rankingsHydratedRef.current = false;
     setRankingsSaving(false);
+    setRankingsSaveStatus('idle');
     setRankingsError(null);
     setRatingModalTarget(null);
     setRatingHistory([]);
@@ -3834,6 +3866,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setShowcaseTarget(null);
     setRankingsSharePayload(null);
     syncedAlbumMetaSigRef.current = {};
+    rankingsFetchSeqRef.current += 1;
+    rankingsMutationEpochRef.current += 1;
+    rankingsLastFetchedAtRef.current = 0;
+    rankingsLastServerEventAtRef.current = 0;
+    lastFailedRankingsMutationRef.current = null;
+    if (rankingsSaveStatusTimerRef.current !== null) {
+      window.clearTimeout(rankingsSaveStatusTimerRef.current);
+      rankingsSaveStatusTimerRef.current = null;
+    }
+    if (rankingsWsDebounceTimerRef.current !== null) {
+      window.clearTimeout(rankingsWsDebounceTimerRef.current);
+      rankingsWsDebounceTimerRef.current = null;
+    }
     if (rankingPrefsSaveTimerRef.current !== null) {
       window.clearTimeout(rankingPrefsSaveTimerRef.current);
       rankingPrefsSaveTimerRef.current = null;
@@ -4232,6 +4277,11 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setAccountHydrationError(null);
       setAccountSaveStatus('idle');
       setAccountSaveError(null);
+      setRankingsHydrated(false);
+      rankingsHydratedRef.current = false;
+      setRankingsLoading(true);
+      setRankingsError(null);
+      setRankingsSaveStatus('idle');
       serverStateVersionRef.current = 0;
       restoredResumeSeekRef.current = null;
       persistedPlaybackPosRef.current = 0;
@@ -4746,11 +4796,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       setAccountHydrationStatus('READY');
       setAccountHydrationError(null);
       setAccountSaveStatus('saved');
+      userRef.current = nextUser;
       setUser(nextUser);
       setSpotifyClientCacheScope(nextUser.id, null);
-      void refreshPodcastLibraryRef.current?.();
-      void refreshRankingsRef.current?.();
-      await refreshSpotifyStatus();
+      const podcastPromise = refreshPodcastLibraryRef.current?.(nextUser.id);
+      const rankingsPromise = refreshRankingsRef.current?.({
+        userId: nextUser.id,
+        background: false,
+      });
+      await Promise.all([
+        refreshSpotifyStatus(),
+        podcastPromise,
+        rankingsPromise,
+      ]);
     },
     [
       createUnavailableFallbackTrack,
@@ -8873,19 +8931,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [currentTrack?.sourceType]);
 
   // Podcast Library & Episode Progress Persistence Helpers
-  const refreshPodcastLibrary = useCallback(async (): Promise<PodcastLibraryResponse | null> => {
-    if (!userRef.current) return null;
-    setPodcastLibraryLoading(true);
-    try {
-      const data = await fetchPodcastLibraryApi();
-      setPodcastLibrary(data);
-      return data;
-    } catch {
-      return null;
-    } finally {
-      setPodcastLibraryLoading(false);
-    }
-  }, []);
+  const refreshPodcastLibrary = useCallback(
+    async (targetUserId?: string): Promise<PodcastLibraryResponse | null> => {
+      const uid = targetUserId || userRef.current?.id;
+      if (!uid) return null;
+      setPodcastLibraryLoading(true);
+      try {
+        const data = await fetchPodcastLibraryApi();
+        if (userRef.current?.id === uid) {
+          setPodcastLibrary(data);
+        }
+        return data;
+      } catch {
+        return null;
+      } finally {
+        setPodcastLibraryLoading(false);
+      }
+    },
+    []
+  );
   refreshPodcastLibraryRef.current = refreshPodcastLibrary;
 
   // Personal Music Rankings Persistence & Computation
@@ -8899,57 +8963,129 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [songRatingsMap, rankingAlbumCatalogMap]
   );
 
-  const refreshRankings = useCallback(async (): Promise<RankingsBundleResponse | null> => {
-    const activeUser = userRef.current;
-    if (!activeUser) return null;
-    const reqUserId = activeUser.id;
-    setRankingsLoading(true);
+  const scheduleRankingsSavedClear = useCallback(() => {
+    if (rankingsSaveStatusTimerRef.current !== null) {
+      window.clearTimeout(rankingsSaveStatusTimerRef.current);
+    }
+    rankingsSaveStatusTimerRef.current = window.setTimeout(() => {
+      rankingsSaveStatusTimerRef.current = null;
+      setRankingsSaveStatus((prev) => (prev === 'saved' ? 'idle' : prev));
+    }, 2600);
+  }, []);
+
+  const clearRankingsSaveFeedback = useCallback(() => {
+    if (rankingsSaveStatusTimerRef.current !== null) {
+      window.clearTimeout(rankingsSaveStatusTimerRef.current);
+      rankingsSaveStatusTimerRef.current = null;
+    }
+    lastFailedRankingsMutationRef.current = null;
+    setRankingsSaveStatus('idle');
     setRankingsError(null);
-    try {
-      const bundle = await fetchRankingsBundle();
-      if (userRef.current?.id !== reqUserId) {
-        return null;
+  }, []);
+
+  const refreshRankings = useCallback(
+    async (options?: {
+      userId?: string;
+      background?: boolean;
+    }): Promise<RankingsBundleResponse | null> => {
+      const reqUserId = options?.userId || userRef.current?.id;
+      if (!reqUserId) return null;
+
+      const isBackground = Boolean(
+        options?.background && rankingsHydratedRef.current
+      );
+      const fetchSeq = ++rankingsFetchSeqRef.current;
+      const startMutationEpoch = rankingsMutationEpochRef.current;
+
+      if (!isBackground) {
+        setRankingsLoading(true);
       }
-      const nextRatings: Record<string, TrackRatingRecord> = {};
-      for (const r of bundle.songRatings) {
-        if (!r?.canonicalTrackKey) continue;
-        nextRatings[r.canonicalTrackKey] = r;
-        if (r.trackSnapshot && typeof r.trackSnapshot === 'object') {
-          const snap = r.trackSnapshot as unknown as Track;
-          if (snap.id) {
-            liveRegisteredTracksRef.current.set(snap.id, snap);
+      setRankingsError(null);
+
+      try {
+        const bundle = await fetchRankingsBundle();
+        if (userRef.current?.id !== reqUserId) {
+          return null;
+        }
+        if (fetchSeq !== rankingsFetchSeqRef.current) {
+          return null;
+        }
+        // If a local mutation started/finished while this GET was in flight,
+        // avoid clobbering newer optimistic/committed local state and re-sync cleanly.
+        if (startMutationEpoch !== rankingsMutationEpochRef.current) {
+          window.setTimeout(() => {
+            if (userRef.current?.id === reqUserId) {
+              void refreshRankingsRef.current?.({
+                userId: reqUserId,
+                background: true,
+              });
+            }
+          }, 180);
+          return bundle;
+        }
+
+        const nextRatings: Record<string, TrackRatingRecord> = {};
+        for (const r of bundle.songRatings) {
+          if (!r?.canonicalTrackKey) continue;
+          nextRatings[r.canonicalTrackKey] = r;
+          if (r.trackSnapshot && typeof r.trackSnapshot === 'object') {
+            const snap = r.trackSnapshot as unknown as Track;
+            if (snap.id) {
+              liveRegisteredTracksRef.current.set(snap.id, snap);
+            }
           }
         }
-      }
-      const nextCatalog: Record<string, RankingAlbumCatalogEntry> = {};
-      for (const entry of bundle.albumCatalog) {
-        if (!entry?.canonicalAlbumKey) continue;
-        nextCatalog[entry.canonicalAlbumKey] = entry;
-      }
-      const nextReviews: Record<string, RankingReviewRecord> = {};
-      for (const rev of bundle.reviews || []) {
-        if (!rev?.entityType || !rev?.canonicalEntityKey) continue;
-        nextReviews[`${rev.entityType}:${rev.canonicalEntityKey}`] = rev;
-      }
-      setSongRatingsMap(nextRatings);
-      setRankingAlbumCatalogMap(nextCatalog);
-      setRankingPreferences(sanitizeRankingsPreferences(bundle.preferences));
-      setRatingHistory(Array.isArray(bundle.ratingHistory) ? bundle.ratingHistory : []);
-      setRankingReviewsMap(nextReviews);
-      return bundle;
-    } catch (err) {
-      if (userRef.current?.id === reqUserId) {
-        setRankingsError(
-          err instanceof Error ? err.message : 'Unable to load rankings.'
+        const nextCatalog: Record<string, RankingAlbumCatalogEntry> = {};
+        for (const entry of bundle.albumCatalog) {
+          if (!entry?.canonicalAlbumKey) continue;
+          nextCatalog[entry.canonicalAlbumKey] = entry;
+        }
+        const nextReviews: Record<string, RankingReviewRecord> = {};
+        for (const rev of bundle.reviews || []) {
+          if (!rev?.entityType || !rev?.canonicalEntityKey) continue;
+          nextReviews[`${rev.entityType}:${rev.canonicalEntityKey}`] = rev;
+        }
+
+        setSongRatingsMap(nextRatings);
+        setRankingAlbumCatalogMap(nextCatalog);
+        setRankingPreferences(sanitizeRankingsPreferences(bundle.preferences));
+        setRatingHistory(
+          Array.isArray(bundle.ratingHistory) ? bundle.ratingHistory : []
         );
+        setRankingReviewsMap(nextReviews);
+        rankingsLastFetchedAtRef.current = Date.now();
+        if (typeof bundle.serverSyncedAt === 'number') {
+          rankingsLastServerEventAtRef.current = Math.max(
+            rankingsLastServerEventAtRef.current,
+            bundle.serverSyncedAt
+          );
+        }
+        rankingsHydratedRef.current = true;
+        setRankingsHydrated(true);
+        setRankingsError(null);
+        return bundle;
+      } catch (err) {
+        if (
+          userRef.current?.id === reqUserId &&
+          fetchSeq === rankingsFetchSeqRef.current
+        ) {
+          setRankingsError(
+            err instanceof Error ? err.message : 'Unable to load rankings.'
+          );
+        }
+        return null;
+      } finally {
+        if (
+          userRef.current?.id === reqUserId &&
+          fetchSeq === rankingsFetchSeqRef.current &&
+          !isBackground
+        ) {
+          setRankingsLoading(false);
+        }
       }
-      return null;
-    } finally {
-      if (userRef.current?.id === reqUserId) {
-        setRankingsLoading(false);
-      }
-    }
-  }, []);
+    },
+    []
+  );
   refreshRankingsRef.current = refreshRankings;
 
   const getTrackRating = useCallback(
@@ -8983,7 +9119,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     [computedAlbums]
   );
 
-  const saveTrackRating = useCallback(
+  const saveTrackRatingInternal = useCallback(
     async (
       track: Track,
       score: number,
@@ -8997,7 +9133,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         releaseDate?: string;
         totalTracks?: number;
         trackKeys?: string[];
-      }
+      },
+      options?: { forceOverwrite?: boolean }
     ): Promise<{ ok: boolean; rating?: TrackRatingRecord; error?: string }> => {
       const activeUser = userRef.current;
       if (!activeUser) {
@@ -9014,52 +9151,138 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         };
       }
 
-      setRankingsSaving(true);
-      setRankingsError(null);
-      const reqUserId = activeUser.id;
-      try {
-        const res = await saveSongRatingApi({
-          track,
-          score,
-          albumMetadata: albumContext,
-        });
+      const execute = async (): Promise<{
+        ok: boolean;
+        rating?: TrackRatingRecord;
+        error?: string;
+      }> => {
+        const reqUserId = activeUser.id;
         if (userRef.current?.id !== reqUserId) {
           return { ok: false, error: 'Session changed.' };
         }
-        setSongRatingsMap((prev) => ({
-          ...prev,
-          [res.rating.canonicalTrackKey]: res.rating,
-        }));
-        if (res.albumCatalogEntry) {
-          const catEntry = res.albumCatalogEntry;
-          setRankingAlbumCatalogMap((prev) => ({
+        const existingRecord = findTrackRatingInMap(
+          songRatingsMapRef.current,
+          track
+        );
+        rankingsMutationEpochRef.current += 1;
+        setRankingsSaving(true);
+        setRankingsSaveStatus('saving');
+        setRankingsError(null);
+
+        try {
+          const res = await saveSongRatingApi({
+            track,
+            score,
+            expectedUpdatedAt: existingRecord?.updatedAt ?? null,
+            forceOverwrite: options?.forceOverwrite,
+            albumMetadata: albumContext,
+          });
+          if (userRef.current?.id !== reqUserId) {
+            return { ok: false, error: 'Session changed.' };
+          }
+          setSongRatingsMap((prev) => ({
             ...prev,
-            [catEntry.canonicalAlbumKey]: catEntry,
+            [res.rating.canonicalTrackKey]: res.rating,
           }));
+          if (res.albumCatalogEntry) {
+            const catEntry = res.albumCatalogEntry;
+            setRankingAlbumCatalogMap((prev) => ({
+              ...prev,
+              [catEntry.canonicalAlbumKey]: catEntry,
+            }));
+          }
+          if (res.historyEntry) {
+            const hist = res.historyEntry;
+            setRatingHistory((prev) => [hist, ...prev].slice(0, 500));
+          }
+          liveRegisteredTracksRef.current.set(track.id, track);
+          rankingsLastFetchedAtRef.current = Date.now();
+          rankingsLastServerEventAtRef.current = Math.max(
+            rankingsLastServerEventAtRef.current,
+            res.rating.updatedAt
+          );
+          rankingsHydratedRef.current = true;
+          setRankingsHydrated(true);
+          lastFailedRankingsMutationRef.current = null;
+          setRankingsSaveStatus('saved');
+          scheduleRankingsSavedClear();
+          return { ok: true, rating: res.rating };
+        } catch (err) {
+          if (userRef.current?.id === reqUserId) {
+            if (err instanceof RankingsApiError && err.code === 'RANKING_CONFLICT') {
+              if (err.latestRating) {
+                const latest = err.latestRating;
+                setSongRatingsMap((prev) => ({
+                  ...prev,
+                  [latest.canonicalTrackKey]: latest,
+                }));
+              }
+              void refreshRankingsRef.current?.({
+                userId: reqUserId,
+                background: true,
+              });
+              lastFailedRankingsMutationRef.current = () =>
+                saveTrackRatingInternal(track, score, albumContext, {
+                  forceOverwrite: true,
+                });
+              const conflictMsg = translate(
+                languageRef.current,
+                'rankings.conflictNotice'
+              );
+              setRankingsSaveStatus('error');
+              setRankingsError(conflictMsg);
+              return { ok: false, error: conflictMsg };
+            }
+
+            const message =
+              err instanceof Error
+                ? err.message
+                : translate(languageRef.current, 'rankings.saveError');
+            lastFailedRankingsMutationRef.current = () =>
+              saveTrackRatingInternal(track, score, albumContext, options);
+            setRankingsSaveStatus('error');
+            setRankingsError(message);
+            return { ok: false, error: message };
+          }
+          return { ok: false, error: 'Session changed.' };
+        } finally {
+          setRankingsSaving(false);
         }
-        if (res.historyEntry) {
-          const hist = res.historyEntry;
-          setRatingHistory((prev) => [hist, ...prev].slice(0, 500));
-        }
-        liveRegisteredTracksRef.current.set(track.id, track);
-        return { ok: true, rating: res.rating };
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : translate(languageRef.current, 'rankings.saveError');
-        setRankingsError(message);
-        return { ok: false, error: message };
-      } finally {
-        setRankingsSaving(false);
-      }
+      };
+
+      const queued = rankingsSaveQueueRef.current.then(execute, execute);
+      rankingsSaveQueueRef.current = queued.then(
+        () => undefined,
+        () => undefined
+      );
+      return queued;
     },
-    []
+    [scheduleRankingsSavedClear]
   );
 
-  const deleteTrackRating = useCallback(
+  const saveTrackRating = useCallback(
+    (
+      track: Track,
+      score: number,
+      albumContext?: {
+        albumId?: string;
+        spotifyAlbumId?: string;
+        title?: string;
+        artistId?: string;
+        artistName?: string;
+        artwork?: string;
+        releaseDate?: string;
+        totalTracks?: number;
+        trackKeys?: string[];
+      }
+    ) => saveTrackRatingInternal(track, score, albumContext),
+    [saveTrackRatingInternal]
+  );
+
+  const deleteTrackRatingInternal = useCallback(
     async (
-      trackOrKey: Track | string
+      trackOrKey: Track | string,
+      options?: { forceOverwrite?: boolean }
     ): Promise<{ ok: boolean; error?: string }> => {
       const activeUser = userRef.current;
       if (!activeUser) {
@@ -9069,49 +9292,123 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           error: translate(languageRef.current, 'auth.errAuthRequired'),
         };
       }
-      const existing =
-        typeof trackOrKey === 'string'
-          ? songRatingsMapRef.current[trackOrKey] ??
-            findTrackRatingInMap(songRatingsMapRef.current, { id: trackOrKey })
-          : findTrackRatingInMap(songRatingsMapRef.current, trackOrKey);
-      const key =
-        existing?.canonicalTrackKey ||
-        (typeof trackOrKey === 'string'
-          ? trackOrKey
-          : resolveCanonicalTrackIdentity(trackOrKey).canonicalTrackKey);
 
-      setRankingsSaving(true);
-      setRankingsError(null);
-      const reqUserId = activeUser.id;
-      try {
-        const res = await deleteSongRatingApi(key);
+      const execute = async (): Promise<{ ok: boolean; error?: string }> => {
+        const reqUserId = activeUser.id;
         if (userRef.current?.id !== reqUserId) {
           return { ok: false, error: 'Session changed.' };
         }
-        setSongRatingsMap((prev) => {
-          if (!(key in prev)) return prev;
-          const next = { ...prev };
-          delete next[key];
-          return next;
-        });
-        if (res.historyEntry) {
-          const hist = res.historyEntry;
-          setRatingHistory((prev) => [hist, ...prev].slice(0, 500));
+        const existing =
+          typeof trackOrKey === 'string'
+            ? songRatingsMapRef.current[trackOrKey] ??
+              findTrackRatingInMap(songRatingsMapRef.current, { id: trackOrKey })
+            : findTrackRatingInMap(songRatingsMapRef.current, trackOrKey);
+        const key =
+          existing?.canonicalTrackKey ||
+          (typeof trackOrKey === 'string'
+            ? trackOrKey
+            : resolveCanonicalTrackIdentity(trackOrKey).canonicalTrackKey);
+
+        rankingsMutationEpochRef.current += 1;
+        setRankingsSaving(true);
+        setRankingsSaveStatus('saving');
+        setRankingsError(null);
+        try {
+          const res = await deleteSongRatingApi(key, {
+            expectedUpdatedAt: existing?.updatedAt ?? null,
+            forceOverwrite: options?.forceOverwrite,
+          });
+          if (userRef.current?.id !== reqUserId) {
+            return { ok: false, error: 'Session changed.' };
+          }
+          setSongRatingsMap((prev) => {
+            if (!(key in prev)) return prev;
+            const next = { ...prev };
+            delete next[key];
+            return next;
+          });
+          if (res.historyEntry) {
+            const hist = res.historyEntry;
+            setRatingHistory((prev) => [hist, ...prev].slice(0, 500));
+            rankingsLastServerEventAtRef.current = Math.max(
+              rankingsLastServerEventAtRef.current,
+              hist.changedAt
+            );
+          }
+          rankingsLastFetchedAtRef.current = Date.now();
+          lastFailedRankingsMutationRef.current = null;
+          setRankingsSaveStatus('saved');
+          scheduleRankingsSavedClear();
+          return { ok: true };
+        } catch (err) {
+          if (userRef.current?.id === reqUserId) {
+            if (err instanceof RankingsApiError && err.code === 'RANKING_CONFLICT') {
+              if (err.latestRating) {
+                const latest = err.latestRating;
+                setSongRatingsMap((prev) => ({
+                  ...prev,
+                  [latest.canonicalTrackKey]: latest,
+                }));
+              }
+              void refreshRankingsRef.current?.({
+                userId: reqUserId,
+                background: true,
+              });
+              lastFailedRankingsMutationRef.current = () =>
+                deleteTrackRatingInternal(trackOrKey, { forceOverwrite: true });
+              const conflictMsg = translate(
+                languageRef.current,
+                'rankings.conflictNotice'
+              );
+              setRankingsSaveStatus('error');
+              setRankingsError(conflictMsg);
+              return { ok: false, error: conflictMsg };
+            }
+
+            const message =
+              err instanceof Error
+                ? err.message
+                : translate(languageRef.current, 'rankings.deleteError');
+            lastFailedRankingsMutationRef.current = () =>
+              deleteTrackRatingInternal(trackOrKey, options);
+            setRankingsSaveStatus('error');
+            setRankingsError(message);
+            return { ok: false, error: message };
+          }
+          return { ok: false, error: 'Session changed.' };
+        } finally {
+          setRankingsSaving(false);
         }
-        return { ok: true };
-      } catch (err) {
-        const message =
-          err instanceof Error
-            ? err.message
-            : translate(languageRef.current, 'rankings.deleteError');
-        setRankingsError(message);
-        return { ok: false, error: message };
-      } finally {
-        setRankingsSaving(false);
-      }
+      };
+
+      const queued = rankingsSaveQueueRef.current.then(execute, execute);
+      rankingsSaveQueueRef.current = queued.then(
+        () => undefined,
+        () => undefined
+      );
+      return queued;
     },
-    []
+    [scheduleRankingsSavedClear]
   );
+
+  const deleteTrackRating = useCallback(
+    (trackOrKey: Track | string) => deleteTrackRatingInternal(trackOrKey),
+    [deleteTrackRatingInternal]
+  );
+
+  const retryLastRankingsMutation = useCallback(async (): Promise<{
+    ok: boolean;
+    error?: string;
+  }> => {
+    const fn = lastFailedRankingsMutationRef.current;
+    if (!fn) {
+      const refreshed = await refreshRankingsRef.current?.({
+        background: false,
+      });
+      return { ok: Boolean(refreshed) };
+    }
+    return fn();
+  }, []);
 
   const registerRankingAlbumMetadata = useCallback(
     async (album: {
@@ -9144,6 +9441,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       const reqUserId = activeUser.id;
       try {
+        rankingsMutationEpochRef.current += 1;
         const entry = await saveRankingAlbumMetadataApi({
           ...album,
           trackKeys: dedupedKeys,
@@ -9153,6 +9451,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           [entry.canonicalAlbumKey]: entry,
         }));
+        rankingsLastServerEventAtRef.current = Math.max(
+          rankingsLastServerEventAtRef.current,
+          entry.updatedAt
+        );
       } catch {
         // Non-blocking catalog metadata cache sync
         delete syncedAlbumMetaSigRef.current[resolved.canonicalAlbumKey];
@@ -9163,6 +9465,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const updateRankingPreferences = useCallback(
     async (patch: Partial<RankingsPreferencesState>) => {
+      rankingsMutationEpochRef.current += 1;
       const next = sanitizeRankingsPreferences({
         ...rankingPreferencesRef.current,
         ...patch,
@@ -9203,6 +9506,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           const saved = await saveRankingPreferencesApi(rankingPreferencesRef.current);
           if (userRef.current?.id === reqUserId) {
             setRankingPreferences(saved);
+            rankingsLastServerEventAtRef.current = Math.max(
+              rankingsLastServerEventAtRef.current,
+              saved.updatedAt
+            );
           }
         } catch {
           // Keep optimistic local preferences if transient save fails
@@ -9286,7 +9593,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           error: translate(languageRef.current, 'auth.errAuthRequired'),
         };
       }
+      rankingsMutationEpochRef.current += 1;
       setRankingsSaving(true);
+      setRankingsSaveStatus('saving');
       setRankingsError(null);
       const reqUserId = activeUser.id;
       try {
@@ -9298,19 +9607,29 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           ...prev,
           [`${review.entityType}:${review.canonicalEntityKey}`]: review,
         }));
+        rankingsLastServerEventAtRef.current = Math.max(
+          rankingsLastServerEventAtRef.current,
+          review.updatedAt
+        );
+        rankingsLastFetchedAtRef.current = Date.now();
+        lastFailedRankingsMutationRef.current = null;
+        setRankingsSaveStatus('saved');
+        scheduleRankingsSavedClear();
         return { ok: true, review };
       } catch (err) {
         const message =
           err instanceof Error
             ? err.message
             : translate(languageRef.current, 'rankings.saveError');
+        lastFailedRankingsMutationRef.current = () => saveRankingReview(params);
+        setRankingsSaveStatus('error');
         setRankingsError(message);
         return { ok: false, error: message };
       } finally {
         setRankingsSaving(false);
       }
     },
-    []
+    [scheduleRankingsSavedClear]
   );
 
   const deleteRankingReview = useCallback(
@@ -9326,7 +9645,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           error: translate(languageRef.current, 'auth.errAuthRequired'),
         };
       }
+      rankingsMutationEpochRef.current += 1;
       setRankingsSaving(true);
+      setRankingsSaveStatus('saving');
       setRankingsError(null);
       const reqUserId = activeUser.id;
       try {
@@ -9341,19 +9662,26 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           delete next[composite];
           return next;
         });
+        rankingsLastFetchedAtRef.current = Date.now();
+        lastFailedRankingsMutationRef.current = null;
+        setRankingsSaveStatus('saved');
+        scheduleRankingsSavedClear();
         return { ok: true };
       } catch (err) {
         const message =
           err instanceof Error
             ? err.message
             : translate(languageRef.current, 'rankings.deleteError');
+        lastFailedRankingsMutationRef.current = () =>
+          deleteRankingReview(entityType, canonicalEntityKey);
+        setRankingsSaveStatus('error');
         setRankingsError(message);
         return { ok: false, error: message };
       } finally {
         setRankingsSaving(false);
       }
     },
-    []
+    [scheduleRankingsSavedClear]
   );
 
   const openShowcase = useCallback(
@@ -9384,6 +9712,63 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const closeRankingsShare = useCallback(() => {
     setRankingsSharePayload(null);
   }, []);
+
+  // Refresh Rankings whenever user opens Rankings view (if not recently synced)
+  useEffect(() => {
+    if (
+      activeView !== 'rankings' ||
+      !user?.id ||
+      accountHydrationStatus !== 'READY'
+    ) {
+      return;
+    }
+    const elapsed = Date.now() - rankingsLastFetchedAtRef.current;
+    if (!rankingsHydratedRef.current || elapsed > 2500) {
+      void refreshRankings({
+        userId: user.id,
+        background: rankingsHydratedRef.current,
+      });
+    }
+  }, [activeView, user?.id, accountHydrationStatus, refreshRankings]);
+
+  // Cross-device / tab-switch sync: throttled refresh on focus, visibilitychange, and reconnect
+  useEffect(() => {
+    if (!user?.id || accountHydrationStatus !== 'READY') return;
+    const targetUid = user.id;
+
+    const triggerSync = (minIntervalMs = 5000) => {
+      if (
+        userRef.current?.id !== targetUid ||
+        accountHydrationStatusRef.current !== 'READY'
+      ) {
+        return;
+      }
+      if (Date.now() - rankingsLastFetchedAtRef.current < minIntervalMs) {
+        return;
+      }
+      void refreshRankingsRef.current?.({
+        userId: targetUid,
+        background: true,
+      });
+    };
+
+    const onFocus = () => triggerSync(5000);
+    const onVisibility = () => {
+      if (document.visibilityState === 'visible') {
+        triggerSync(5000);
+      }
+    };
+    const onOnline = () => triggerSync(1500);
+
+    window.addEventListener('focus', onFocus);
+    window.addEventListener('online', onOnline);
+    document.addEventListener('visibilitychange', onVisibility);
+    return () => {
+      window.removeEventListener('focus', onFocus);
+      window.removeEventListener('online', onOnline);
+      document.removeEventListener('visibilitychange', onVisibility);
+    };
+  }, [user?.id, accountHydrationStatus]);
 
   const persistCurrentPodcastProgress = useCallback(
     (
@@ -11114,6 +11499,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         try {
           const msg = JSON.parse(String(evt.data || '{}')) as {
             type?: string;
+            updatedAt?: number;
             ownerDeviceId?: string | null;
             ownerDeviceLabel?: string | null;
             ownerPlatform?: PlaybackDevicePlatform | null;
@@ -11126,6 +11512,24 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           };
 
           if (msg.type === 'pong') return;
+
+          if (msg.type === 'rankings:updated') {
+            const evTs = typeof msg.updatedAt === 'number' ? msg.updatedAt : 0;
+            if (evTs > 0 && evTs <= rankingsLastServerEventAtRef.current) {
+              return;
+            }
+            if (evTs > rankingsLastServerEventAtRef.current) {
+              rankingsLastServerEventAtRef.current = evTs;
+            }
+            if (rankingsWsDebounceTimerRef.current !== null) {
+              window.clearTimeout(rankingsWsDebounceTimerRef.current);
+            }
+            rankingsWsDebounceTimerRef.current = window.setTimeout(() => {
+              rankingsWsDebounceTimerRef.current = null;
+              void refreshRankingsRef.current?.({ background: true });
+            }, 180);
+            return;
+          }
 
           if (typeof msg.syncVersion === 'number') {
             wsSyncVersionRef.current = Math.max(
@@ -16604,10 +17008,14 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     computedAlbums,
     rankingPreferences,
     rankingsLoading,
+    rankingsHydrated,
     rankingsSaving,
+    rankingsSaveStatus,
     rankingsError,
     ratingModalTarget,
     refreshRankings,
+    retryLastRankingsMutation,
+    clearRankingsSaveFeedback,
     getTrackRating,
     getAlbumRatingSummary,
     saveTrackRating,

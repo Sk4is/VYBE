@@ -64,6 +64,7 @@ export function TrackRatingModal() {
   const [shortReview, setShortReview] = useState('');
   const [longNotes, setLongNotes] = useState('');
   const [localError, setLocalError] = useState<string | null>(null);
+  const [failedAction, setFailedAction] = useState<'save' | 'delete' | null>(null);
   const [busyAction, setBusyAction] = useState<'save' | 'delete' | null>(null);
 
   useEffect(() => {
@@ -75,6 +76,7 @@ export function TrackRatingModal() {
     setLongNotes(existingReview?.longNotes || '');
     setReviewOpen(Boolean(existingReview?.shortReview || existingReview?.longNotes));
     setLocalError(null);
+    setFailedAction(null);
     setBusyAction(null);
   }, [
     targetTrack?.id,
@@ -116,6 +118,7 @@ export function TrackRatingModal() {
     if (!targetTrack || busyAction) return;
     setBusyAction('save');
     setLocalError(null);
+    setFailedAction(null);
     const res = await saveTrackRating(
       targetTrack,
       currentScore,
@@ -123,6 +126,7 @@ export function TrackRatingModal() {
     );
     if (!res.ok) {
       setBusyAction(null);
+      setFailedAction('save');
       setLocalError(res.error || t('rankings.saveError'));
       return;
     }
@@ -131,7 +135,7 @@ export function TrackRatingModal() {
     const trimmedNotes = longNotes.trim();
     if (canonicalTrackKey) {
       if (trimmedShort || trimmedNotes) {
-        await saveRankingReview({
+        const revRes = await saveRankingReview({
           entityType: 'song',
           canonicalEntityKey: res.rating?.canonicalTrackKey || canonicalTrackKey,
           title: targetTrack.title,
@@ -140,8 +144,20 @@ export function TrackRatingModal() {
           shortReview: trimmedShort || trimmedNotes.slice(0, 120),
           longNotes: trimmedNotes,
         });
+        if (!revRes.ok) {
+          setBusyAction(null);
+          setFailedAction('save');
+          setLocalError(revRes.error || t('rankings.saveError'));
+          return;
+        }
       } else if (existingReview) {
-        await deleteRankingReview('song', canonicalTrackKey);
+        const delRevRes = await deleteRankingReview('song', canonicalTrackKey);
+        if (!delRevRes.ok) {
+          setBusyAction(null);
+          setFailedAction('save');
+          setLocalError(delRevRes.error || t('rankings.saveError'));
+          return;
+        }
       }
     }
 
@@ -157,9 +173,11 @@ export function TrackRatingModal() {
     if (!targetTrack || !existingRating || busyAction) return;
     setBusyAction('delete');
     setLocalError(null);
+    setFailedAction(null);
     const res = await deleteTrackRating(existingRating.canonicalTrackKey);
     setBusyAction(null);
     if (!res.ok) {
+      setFailedAction('delete');
       setLocalError(res.error || t('rankings.deleteError'));
       return;
     }
@@ -401,9 +419,22 @@ export function TrackRatingModal() {
             </div>
 
             {localError && (
-              <p className="text-xs text-rose-300 bg-rose-500/12 border border-rose-400/25 rounded-xl px-3 py-2">
-                {localError}
-              </p>
+              <div className="text-xs text-rose-200 bg-rose-500/12 border border-rose-400/25 rounded-xl px-3 py-2 flex items-center justify-between gap-2">
+                <span>{localError}</span>
+                {failedAction && (
+                  <button
+                    type="button"
+                    onClick={() =>
+                      failedAction === 'delete'
+                        ? void handleDelete()
+                        : void handleSave()
+                    }
+                    className="px-2.5 py-1 rounded-lg bg-white/12 hover:bg-white/20 text-white font-semibold shrink-0"
+                  >
+                    {t('common.retry')}
+                  </button>
+                )}
+              </div>
             )}
 
             {/* Action Buttons */}
@@ -452,7 +483,11 @@ export function TrackRatingModal() {
                   ) : (
                     <Star className="w-3.5 h-3.5 fill-current" />
                   )}
-                  <span>{t('rankings.saveRating')}</span>
+                  <span>
+                    {busyAction === 'save'
+                      ? t('rankings.statusSaving')
+                      : t('rankings.saveRating')}
+                  </span>
                 </button>
               </div>
             </div>
