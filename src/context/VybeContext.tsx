@@ -75,7 +75,11 @@ import {
 } from '../services/spotifyWebPlayback';
 import {
   clampQuickPreviewDurationSec,
+  evaluateMainPlaybackAutoRestore,
   normalizeQuickPreviewStartMode,
+  type MainPlaybackCurrentState,
+  type MainPlaybackProviderKind,
+  type MainPlaybackSnapshot,
 } from '../utils/quickPreviewLogic';
 import {
   appendManualQueue,
@@ -1921,21 +1925,12 @@ interface VybeContextValue {
   openRankingsShare: (payload: RankingsSharePayload) => void;
   closeRankingsShare: () => void;
   quickPreviewBridge: {
-    isSpotifyPremiumSdkAvailable: () => boolean;
     getMasterVolumeGain: () => number;
-    pauseMainForPreview: () => {
-      wasPlaying: boolean;
-      restore: () => void;
-    };
-    startSpotifySdkPreview: (
-      spotifyUri: string,
-      startSec: number,
-      onState: (st: SpotifyWebPlayerState) => void
+    setQuickPreviewActive: (active: boolean) => void;
+    pauseMainForPreview: () => Promise<MainPlaybackSnapshot>;
+    restoreMainFromPreview: (
+      snapshot: MainPlaybackSnapshot | null
     ) => Promise<boolean>;
-    pauseSpotifySdkPreview: () => Promise<void>;
-    resumeSpotifySdkPreview: () => Promise<void>;
-    seekSpotifySdkPreview: (sec: number) => Promise<void>;
-    releaseSpotifySdkPreview: (restoreMain: boolean) => Promise<void>;
   };
 
   // Navigation
@@ -2954,16 +2949,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [podcastExternalBackend, setPodcastExternalBackend] = useState<
     'none' | 'youtube'
   >('none');
-  const quickPreviewOwnsSdkRef = useRef<boolean>(false);
-  const quickPreviewSdkObserverRef = useRef<
-    ((st: SpotifyWebPlayerState) => void) | null
-  >(null);
-  const quickPreviewSdkMainSnapshotRef = useRef<{
-    wasPlaying: boolean;
-    activeMode: 'none' | 'sdk' | 'preview' | 'connect';
-    spotifyUri: string | null;
-    positionSec: number;
-  } | null>(null);
+  const quickPreviewActiveRef = useRef<boolean>(false);
+  const mainPlaybackEpochRef = useRef<number>(0);
+  const isPreviewControllingMainRef = useRef<boolean>(false);
+  const lastPreviewPausedAtRef = useRef<number>(0);
+  const bumpMainPlaybackEpoch = useCallback(() => {
+    mainPlaybackEpochRef.current += 1;
+  }, []);
+  const notifyManualMainPlaybackStarted = useCallback(() => {
+    mainPlaybackEpochRef.current += 1;
+    if (typeof window !== 'undefined') {
+      window.dispatchEvent(new CustomEvent('vybe:main-playback-started'));
+    }
+  }, []);
   const syncSpotifyDisallows = useCallback(
     (raw?: {
       pausing?: boolean;
@@ -3799,6 +3797,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const bootAuthPendingRetryRef = useRef<boolean>(false);
 
   const resetClientSessionState = useCallback((preserveLanguage = true) => {
+    mainPlaybackEpochRef.current += 1;
+    quickPreviewActiveRef.current = false;
     hydrationSeqRef.current += 1;
     hydratedUserIdRef.current = null;
     accountHydrationStatusRef.current = 'UNAUTHENTICATED';
@@ -6717,6 +6717,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         pendingSpotifyTargetRef.current = null;
       }
 
+      mainPlaybackEpochRef.current += 1;
       clearSdkNearEndTimer();
       registerTracks([incoming], true);
       loadedSpotifyTrackIdRef.current = incoming.id;
@@ -6816,10 +6817,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         }
       },
       onState: (st) => {
-        if (quickPreviewOwnsSdkRef.current) {
-          quickPreviewSdkObserverRef.current?.(st);
-          return;
-        }
         if (st.isAdPlaying || st.currentlyPlayingType === 'ad') {
           clearSdkNearEndTimer();
           const nextAd: SpotifyAdPlaybackState = {
@@ -7204,7 +7201,6 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     const timer = window.setInterval(() => {
       if (
-        quickPreviewOwnsSdkRef.current ||
         spotifyActiveModeRef.current !== 'sdk' ||
         isIssuingSpotifyPlayRef.current
       ) {
@@ -7489,8 +7485,16 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           if (prev.wasPlaying !== st.isPlaying || needsConnectEnrich) {
             bumpMediaSessionSync();
           }
-          setIsPlaying(st.isPlaying);
-          setCurrentTime(st.progressSec);
+          const suppressStaleResume =
+            st.isPlaying &&
+            !isPlayingRef.current &&
+            (quickPreviewActiveRef.current ||
+              userPausedRecently ||
+              Date.now() - lastPreviewPausedAtRef.current < 3500);
+          if (!suppressStaleResume) {
+            setIsPlaying(st.isPlaying);
+            setCurrentTime(st.progressSec);
+          }
           if (st.track.duration > 0) setDuration(st.track.duration);
         } else if (st.isPlaying) {
           syncSpotifyDisallows(st.disallows);
@@ -7623,13 +7627,18 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
       // Same track playing or paused externally while SDK is not running locally
       if (spotifyActiveModeRef.current === 'none') {
-        if (!isOurBrowserSdkDevice && st.isPlaying) {
+        const recentPreviewPause =
+          quickPreviewActiveRef.current ||
+          Date.now() - lastPreviewPausedAtRef.current < 3500;
+        if (!isOurBrowserSdkDevice && st.isPlaying && !recentPreviewPause) {
           setSpotifyModeSynced('connect');
         }
         syncSpotifyDisallows(st.disallows);
-        setIsPlaying(st.isPlaying);
-        if (Math.abs(playbackTimeRef.current - st.progressSec) > 2.2) {
-          setCurrentTime(st.progressSec);
+        if (!(st.isPlaying && !isPlayingRef.current && recentPreviewPause)) {
+          setIsPlaying(st.isPlaying);
+          if (Math.abs(playbackTimeRef.current - st.progressSec) > 2.2) {
+            setCurrentTime(st.progressSec);
+          }
         }
         bumpMediaSessionSync();
       }
@@ -7679,6 +7688,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         spotifyDevicesRef.current.find((d) => d.isActive && !d.isRestricted)?.id ??
         spotifyDevicesRef.current.find((d) => !d.isRestricted)?.id ??
         null;
+      notifyManualMainPlaybackStarted();
       clearSdkNearEndTimer();
       userPausedRef.current = null;
       pendingSpotifyTargetRef.current = {
@@ -8466,9 +8476,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
   const startResolvedTrack = useCallback(
     (target: Track) => {
-      if (typeof window !== 'undefined') {
-        window.dispatchEvent(new CustomEvent('vybe:main-playback-started'));
-      }
+      notifyManualMainPlaybackStarted();
       const active = currentTrackRef.current;
       if (active && active.id !== target.id) {
         if (active.sourceType === 'podcast') {
@@ -8604,6 +8612,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
 
+    bumpMainPlaybackEpoch();
     clearSdkNearEndTimer();
     const isTrackPlayable = (trackId: string) => {
       const tr =
@@ -10648,8 +10657,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return;
     }
     if (!currentTrack) return;
-    if (!isPlaying && typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('vybe:main-playback-started'));
+    if (!isPlaying) {
+      notifyManualMainPlaybackStarted();
+    } else {
+      bumpMainPlaybackEpoch();
     }
     setPlaybackError(null);
 
@@ -10919,8 +10930,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   ]);
 
   const resumePlayback = useCallback(() => {
-    if (typeof window !== 'undefined') {
-      window.dispatchEvent(new CustomEvent('vybe:main-playback-started'));
+    if (!isPreviewControllingMainRef.current) {
+      notifyManualMainPlaybackStarted();
     }
     if (adStateRef.current.active) {
       setPlaybackError(null);
@@ -11116,6 +11127,9 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   }, [ensureAudioAnalyser, markPlaybackOutcomeStarted, startSpotifyPlayback]);
 
   const pausePlayback = useCallback(() => {
+    if (!isPreviewControllingMainRef.current) {
+      bumpMainPlaybackEpoch();
+    }
     if (adStateRef.current.active) {
       if (!adStateRef.current.canPause) {
         return;
@@ -11918,6 +11932,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
       const target = trackObj ?? getTrackById(trackId);
       if (!target) return;
+      notifyManualMainPlaybackStarted();
       if (adStateRef.current.active && target.sourceType !== 'spotify') {
         clearAdState();
       }
@@ -12348,6 +12363,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     }
     const active = currentTrackRef.current;
     if (!active) return;
+    notifyManualMainPlaybackStarted();
     clearSdkNearEndTimer();
     if (playbackTimeRef.current > 3) {
       restoredResumeSeekRef.current = null;
@@ -12579,6 +12595,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     (seconds: number) => {
       if (adStateRef.current.active && !adStateRef.current.canSeek) return;
       if (!currentTrack) return;
+      bumpMainPlaybackEpoch();
       const maxSeekDur = duration > 0 ? duration : currentTrack.duration || 1;
       const clamped = Math.max(0, Math.min(seconds, maxSeekDur));
       const rounded = Number(clamped.toFixed(2));
@@ -16665,152 +16682,323 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     ]
   );
 
+  const getMainPlaybackCurrentState =
+    useCallback((): MainPlaybackCurrentState => {
+      const active = currentTrackRef.current;
+      const spMode = spotifyActiveModeRef.current;
+      let providerKind: MainPlaybackProviderKind = 'none';
+      let sessionIdentity = 'none';
+      let supportsResume = false;
+
+      if (active) {
+        if (active.sourceType === 'spotify') {
+          if (spMode === 'sdk') {
+            providerKind = 'spotify-sdk';
+            sessionIdentity = `sdk:${spotifySdkRef.current?.getDeviceId() || 'pending'}`;
+            supportsResume = Boolean(
+              spotifySdkRef.current && !spotifyDisallowsRef.current?.resuming
+            );
+          } else if (spMode === 'connect') {
+            providerKind = 'spotify-connect';
+            const devId =
+              selectedConnectDeviceIdRef.current ||
+              spotifyDevicesRef.current.find((d) => d.isActive)?.id ||
+              '';
+            sessionIdentity = `connect:${devId}`;
+            supportsResume = Boolean(
+              devId && !spotifyDisallowsRef.current?.resuming
+            );
+          } else if (spMode === 'preview') {
+            providerKind = 'spotify-preview';
+            sessionIdentity = `sp-preview:${active.id}`;
+            supportsResume = Boolean(previewAudioRef.current);
+          } else {
+            providerKind = 'none';
+            sessionIdentity = `spotify-idle:${active.id}`;
+            supportsResume = true;
+          }
+        } else if (active.sourceType === 'podcast') {
+          if (podcastMediaModeRef.current === 'video') {
+            if (podcastVideoElRef.current) {
+              providerKind = 'podcast-video';
+              sessionIdentity = `pod-video:${active.id}`;
+              supportsResume = true;
+            } else if (podcastExternalControllerRef.current) {
+              providerKind = 'podcast-external';
+              sessionIdentity = `pod-ext:${active.id}`;
+              supportsResume = true;
+            }
+          }
+          if (providerKind === 'none') {
+            providerKind = 'podcast-audio';
+            sessionIdentity = `pod-audio:${active.id}`;
+            supportsResume = Boolean(podcastAudioRef.current);
+          }
+        } else {
+          providerKind = 'local';
+          sessionIdentity = `local:${active.id}`;
+          supportsResume = Boolean(
+            active.videoUrl ? localVideoElRef.current : audioRef.current
+          );
+        }
+      }
+
+      if (adStateRef.current.active && !adStateRef.current.canPause) {
+        supportsResume = false;
+      }
+
+      return {
+        trackId: active?.id ?? null,
+        isPlaying: Boolean(isPlayingRef.current),
+        providerKind,
+        sessionIdentity,
+        epoch: mainPlaybackEpochRef.current,
+        supportsResume,
+      };
+    }, []);
+
   const quickPreviewBridge = useMemo(
     () => ({
-      isSpotifyPremiumSdkAvailable: () => {
-        const spAuth = spotifyStatusRef.current;
-        const isSpPremium = Boolean(
-          spAuth?.authenticated && normalizeSpotifyTier(spAuth) === 'premium'
-        );
-        const compat = spotifyCompatibilityRef.current;
-        const sdkStatus = spotifySdkRef.current?.getStatus();
-        return Boolean(
-          isSpPremium &&
-            compat.drmSupported &&
-            compat.sdkFailureCode !== 'EME_UNSUPPORTED' &&
-            sdkStatus !== 'unsupported' &&
-            spotifyActiveModeRef.current !== 'connect'
-        );
-      },
       getMasterVolumeGain: () =>
         toPerceptualGain(
           isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
         ),
-      pauseMainForPreview: () => {
-        const wasPlaying = Boolean(
-          isPlayingRef.current && currentTrackRef.current
-        );
-        const capturedTrackId = currentTrackRef.current?.id ?? null;
-        if (wasPlaying) {
-          pausePlayback();
-        }
-        return {
-          wasPlaying,
-          restore: () => {
-            if (
-              wasPlaying &&
-              capturedTrackId &&
-              currentTrackRef.current?.id === capturedTrackId &&
-              !isPlayingRef.current
-            ) {
-              resumePlayback();
-            }
-          },
-        };
+      setQuickPreviewActive: (active: boolean) => {
+        quickPreviewActiveRef.current = active;
       },
-      startSpotifySdkPreview: async (
-        spotifyUri: string,
-        startSec: number,
-        onState: (st: SpotifyWebPlayerState) => void
-      ): Promise<boolean> => {
-        const spAuth = spotifyStatusRef.current;
-        if (
-          !spAuth?.authenticated ||
-          normalizeSpotifyTier(spAuth) !== 'premium'
-        ) {
-          return false;
-        }
-        const compat = await refreshSpotifyCompatibility();
-        if (!compat.drmSupported || compat.sdkFailureCode === 'EME_UNSUPPORTED') {
-          return false;
-        }
+      pauseMainForPreview: async (): Promise<MainPlaybackSnapshot> => {
+        const current = getMainPlaybackCurrentState();
         const active = currentTrackRef.current;
-        quickPreviewSdkMainSnapshotRef.current = {
-          wasPlaying: Boolean(isPlayingRef.current && active),
-          activeMode: spotifyActiveModeRef.current,
-          spotifyUri:
-            active?.sourceType === 'spotify'
-              ? active.spotifyUri ||
-                (active.spotifyId ? `spotify:track:${active.spotifyId}` : null)
-              : null,
-          positionSec: Math.max(0, playbackTimeRef.current || 0),
-        };
-        if (isPlayingRef.current && spotifyActiveModeRef.current !== 'sdk') {
-          pausePlayback();
+        const capturedPos = Math.max(0, playbackTimeRef.current || 0);
+
+        if (!current.isPlaying || !current.trackId || !active) {
+          return {
+            trackId: current.trackId,
+            wasPlaying: false,
+            pausedForPreview: false,
+            pauseConfirmed: false,
+            positionSec: capturedPos,
+            providerKind: current.providerKind,
+            sessionIdentity: current.sessionIdentity,
+            capturedEpoch: current.epoch,
+            supportsResume: current.supportsResume,
+          };
         }
-        quickPreviewOwnsSdkRef.current = true;
-        quickPreviewSdkObserverRef.current = onState;
+
+        if (adStateRef.current.active && !adStateRef.current.canPause) {
+          return {
+            trackId: current.trackId,
+            wasPlaying: true,
+            pausedForPreview: false,
+            pauseConfirmed: false,
+            positionSec: capturedPos,
+            providerKind: current.providerKind,
+            sessionIdentity: current.sessionIdentity,
+            capturedEpoch: current.epoch,
+            supportsResume: false,
+          };
+        }
+
+        quickPreviewActiveRef.current = true;
+        lastPreviewPausedAtRef.current = Date.now();
+        isPreviewControllingMainRef.current = true;
+        let pauseConfirmed = false;
+
         try {
-          const sdk = ensureSpotifySdkController();
-          const gain = toPerceptualGain(
-            isMutedRef.current ? 0 : clampVolume01(volumeRef.current)
-          );
-          const ready = await sdk.init(gain);
-          if (!ready || !quickPreviewOwnsSdkRef.current) {
-            quickPreviewOwnsSdkRef.current = false;
-            quickPreviewSdkObserverRef.current = null;
-            return false;
-          }
-          const ok = await sdk.playUri(
-            spotifyUri,
-            Math.max(0, Math.round(startSec * 1000))
-          );
-          if (!ok) {
-            quickPreviewOwnsSdkRef.current = false;
-            quickPreviewSdkObserverRef.current = null;
-            return false;
-          }
-          return true;
-        } catch {
-          quickPreviewOwnsSdkRef.current = false;
-          quickPreviewSdkObserverRef.current = null;
-          return false;
-        }
-      },
-      pauseSpotifySdkPreview: async () => {
-        if (!quickPreviewOwnsSdkRef.current) return;
-        await spotifySdkRef.current?.pause();
-      },
-      resumeSpotifySdkPreview: async () => {
-        if (!quickPreviewOwnsSdkRef.current) return;
-        await spotifySdkRef.current?.resume();
-      },
-      seekSpotifySdkPreview: async (sec: number) => {
-        if (!quickPreviewOwnsSdkRef.current) return;
-        await spotifySdkRef.current?.seek(Math.max(0, sec));
-      },
-      releaseSpotifySdkPreview: async (restoreMain: boolean) => {
-        const snap = quickPreviewSdkMainSnapshotRef.current;
-        quickPreviewSdkMainSnapshotRef.current = null;
-        quickPreviewSdkObserverRef.current = null;
-        const wasOwned = quickPreviewOwnsSdkRef.current;
-        quickPreviewOwnsSdkRef.current = false;
-        if (!wasOwned) return;
-        const sdk = spotifySdkRef.current;
-        if (sdk) {
-          await sdk.pause();
-          if (restoreMain && snap) {
-            if (snap.activeMode === 'sdk' && snap.spotifyUri) {
-              await sdk.playUri(
-                snap.spotifyUri,
-                Math.max(0, Math.round(snap.positionSec * 1000))
-              );
-              if (!snap.wasPlaying) {
-                await sdk.pause();
-              }
-            } else if (snap.wasPlaying && snap.activeMode !== 'sdk') {
-              resumePlayback();
+          if (current.providerKind === 'local') {
+            const mediaEl = active.videoUrl
+              ? localVideoElRef.current
+              : audioRef.current;
+            shouldAutoPlayLocalRef.current = false;
+            if (mediaEl && !mediaEl.paused) {
+              mediaEl.pause();
+            }
+            setIsPlaying(false);
+            pauseConfirmed = Boolean(mediaEl ? mediaEl.paused : true);
+          } else if (
+            current.providerKind === 'podcast-audio' ||
+            current.providerKind === 'podcast-video' ||
+            current.providerKind === 'podcast-external'
+          ) {
+            shouldAutoPlayPodcastRef.current = false;
+            if (podcastAudioRef.current && !podcastAudioRef.current.paused) {
+              podcastAudioRef.current.pause();
+            }
+            if (podcastVideoElRef.current && !podcastVideoElRef.current.paused) {
+              podcastVideoElRef.current.pause();
+            }
+            podcastExternalControllerRef.current?.pause();
+            podcastExternalPlayingRef.current = false;
+            setIsPlaying(false);
+            pauseConfirmed = true;
+          } else if (current.providerKind === 'spotify-preview') {
+            userPausedRef.current = { trackId: active.id, atMs: Date.now() };
+            if (previewAudioRef.current && !previewAudioRef.current.paused) {
+              previewAudioRef.current.pause();
+            }
+            setIsPlaying(false);
+            pauseConfirmed = Boolean(
+              previewAudioRef.current ? previewAudioRef.current.paused : true
+            );
+          } else if (current.providerKind === 'spotify-sdk') {
+            userPausedRef.current = { trackId: active.id, atMs: Date.now() };
+            clearSdkNearEndTimer();
+            setIsPlaying(false);
+            await spotifySdkRef.current?.pause();
+            pauseConfirmed = true;
+          } else if (current.providerKind === 'spotify-connect') {
+            const targetDeviceId =
+              selectedConnectDeviceIdRef.current ||
+              spotifyDevicesRef.current.find((d) => d.isActive)?.id ||
+              null;
+            userPausedRef.current = { trackId: active.id, atMs: Date.now() };
+            spLastStateRef.current.wasPlaying = false;
+            setIsPlaying(false);
+            try {
+              await pauseSpotifyRemote(targetDeviceId);
+              pauseConfirmed = true;
+            } catch {
+              pauseConfirmed = false;
             }
           }
+        } finally {
+          isPreviewControllingMainRef.current = false;
+        }
+
+        return {
+          trackId: current.trackId,
+          wasPlaying: true,
+          pausedForPreview: true,
+          pauseConfirmed,
+          positionSec: capturedPos,
+          providerKind: current.providerKind,
+          sessionIdentity: current.sessionIdentity,
+          capturedEpoch: current.epoch,
+          supportsResume: current.supportsResume,
+        };
+      },
+      restoreMainFromPreview: async (
+        snapshot: MainPlaybackSnapshot | null
+      ): Promise<boolean> => {
+        quickPreviewActiveRef.current = false;
+        const current = getMainPlaybackCurrentState();
+        const decision = evaluateMainPlaybackAutoRestore(snapshot, current);
+        if (!decision.shouldResume || !snapshot) {
+          return false;
+        }
+
+        const active = currentTrackRef.current;
+        if (!active || active.id !== snapshot.trackId) {
+          return false;
+        }
+
+        isPreviewControllingMainRef.current = true;
+        try {
+          if (current.providerKind === 'local') {
+            const mediaEl = active.videoUrl
+              ? localVideoElRef.current
+              : audioRef.current;
+            if (!mediaEl) return false;
+            if (
+              decision.targetPositionSec > 0.25 &&
+              Math.abs((mediaEl.currentTime || 0) - decision.targetPositionSec) > 1.5
+            ) {
+              try {
+                mediaEl.currentTime = decision.targetPositionSec;
+              } catch {
+                // Ignore if metadata not ready
+              }
+            }
+            shouldAutoPlayLocalRef.current = true;
+            await mediaEl.play().catch(() => {});
+            setIsPlaying(!mediaEl.paused);
+            return !mediaEl.paused;
+          }
+
+          if (current.providerKind === 'podcast-external') {
+            if (!podcastExternalControllerRef.current) return false;
+            shouldAutoPlayPodcastRef.current = true;
+            podcastExternalControllerRef.current.play();
+            setIsPlaying(true);
+            return true;
+          }
+
+          if (
+            current.providerKind === 'podcast-video' ||
+            current.providerKind === 'podcast-audio'
+          ) {
+            const podMedia =
+              current.providerKind === 'podcast-video'
+                ? podcastVideoElRef.current
+                : podcastAudioRef.current;
+            if (!podMedia) return false;
+            if (
+              decision.targetPositionSec > 0.25 &&
+              Math.abs((podMedia.currentTime || 0) - decision.targetPositionSec) > 1.5
+            ) {
+              try {
+                podMedia.currentTime = decision.targetPositionSec;
+              } catch {
+                // Ignore
+              }
+            }
+            shouldAutoPlayPodcastRef.current = true;
+            podMedia.playbackRate = podcastPlaybackSpeedRef.current;
+            await podMedia.play().catch(() => {});
+            setIsPlaying(!podMedia.paused);
+            return !podMedia.paused;
+          }
+
+          if (current.providerKind === 'spotify-preview') {
+            const pAudio = previewAudioRef.current;
+            if (!pAudio) return false;
+            userPausedRef.current = null;
+            if (
+              decision.targetPositionSec > 0.25 &&
+              Math.abs((pAudio.currentTime || 0) - decision.targetPositionSec) > 1.5
+            ) {
+              try {
+                pAudio.currentTime = decision.targetPositionSec;
+              } catch {
+                // Ignore
+              }
+            }
+            await pAudio.play().catch(() => {});
+            setIsPlaying(!pAudio.paused);
+            return !pAudio.paused;
+          }
+
+          if (current.providerKind === 'spotify-sdk') {
+            userPausedRef.current = null;
+            await spotifySdkRef.current?.resume();
+            setIsPlaying(true);
+            return true;
+          }
+
+          if (current.providerKind === 'spotify-connect') {
+            const targetDeviceId =
+              selectedConnectDeviceIdRef.current ||
+              spotifyDevicesRef.current.find((d) => d.isActive)?.id ||
+              null;
+            userPausedRef.current = null;
+            spLastStateRef.current.wasPlaying = true;
+            spLastStateRef.current.lastPlayingWallMs = Date.now();
+            try {
+              await resumeSpotifyRemote(targetDeviceId);
+              setIsPlaying(true);
+              return true;
+            } catch {
+              return false;
+            }
+          }
+
+          return false;
+        } finally {
+          isPreviewControllingMainRef.current = false;
         }
       },
     }),
-    [
-      ensureSpotifySdkController,
-      pausePlayback,
-      refreshSpotifyCompatibility,
-      resumePlayback,
-    ]
+    [clearSdkNearEndTimer, getMainPlaybackCurrentState]
   );
 
   const value: VybeContextValue = {

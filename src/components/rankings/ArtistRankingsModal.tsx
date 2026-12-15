@@ -7,7 +7,7 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useMemo, useState } from 'react';
+import { useEffect, useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
@@ -92,8 +92,17 @@ export function ArtistRankingsModal({
     openShowcase,
     navigateTo,
   } = useVybe();
-  const { isRowExpanded } = useQuickPreview();
+  const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
+
+  useEffect(() => {
+    if (!target) {
+      cleanupScope('artist-modal::');
+    }
+    return () => {
+      cleanupScope('artist-modal::');
+    };
+  }, [target, cleanupScope]);
 
   const [sortField, setSortField] = useState<ArtistSubSortField>('rating');
 

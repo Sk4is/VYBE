@@ -177,7 +177,7 @@ export function RankingsView() {
     navigateTo,
     settings,
   } = useVybe();
-  const { isRowExpanded } = useQuickPreview();
+  const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
 
   const activeTab = rankingPreferences.activeTab;
@@ -186,6 +186,18 @@ export function RankingsView() {
 
   const [submode, setSubmode] = useState<RankingsSubmode>('rankings');
   const [selectedRankingAlbumKey, setSelectedRankingAlbumKey] = useState<string | null>(null);
+
+  useEffect(() => {
+    if (activeTab !== 'songs' || submode !== 'rankings' || selectedRankingAlbumKey) {
+      cleanupScope('rankings-songs::');
+    }
+  }, [activeTab, submode, selectedRankingAlbumKey, cleanupScope]);
+
+  useEffect(() => {
+    return () => {
+      cleanupScope('rankings-songs::');
+    };
+  }, [cleanupScope]);
   const [countdownModal, setCountdownModal] = useState<{
     open: boolean;
     limit: CountdownLimit;

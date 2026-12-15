@@ -4519,6 +4519,106 @@ async function createServer() {
       }
     }
 
+    // 3. Fallback to official public iTunes Search 30s audio preview when both Spotify previewUrl and YouTube match are unavailable
+    if (!previewUrl && !youtubeVideoId && resolvedTitle) {
+      const itunesKey = `itunes:music-preview:${resolvedArtist.toLowerCase()}::${resolvedTitle.toLowerCase()}::${durationSec}`;
+      try {
+        const matchedItunes = await cachedFetch(
+          itunesKey,
+          30 * 60_000,
+          async () => {
+            const q = [resolvedArtist, resolvedTitle]
+              .filter(Boolean)
+              .join(' ')
+              .slice(0, 140);
+            const iUrl = new URL('https://itunes.apple.com/search');
+            iUrl.searchParams.set('term', q);
+            iUrl.searchParams.set('media', 'music');
+            iUrl.searchParams.set('entity', 'song');
+            iUrl.searchParams.set('limit', '6');
+
+            const iResp = await fetch(iUrl.toString(), {
+              signal: AbortSignal.timeout(4000),
+            });
+            if (!iResp.ok) return null;
+            const iData = (await iResp.json()) as {
+              results?: Array<{
+                trackName?: string;
+                artistName?: string;
+                previewUrl?: string;
+                trackTimeMillis?: number;
+                trackViewUrl?: string;
+              }>;
+            };
+
+            const cleanToks = (s: string) =>
+              s
+                .toLowerCase()
+                .replace(/[^\p{L}\p{N}\s]/gu, ' ')
+                .split(/\s+/)
+                .filter((w) => w.length >= 2);
+            const targetTitleToks = cleanToks(resolvedTitle);
+            const targetArtistToks = cleanToks(resolvedArtist);
+
+            let best: {
+              previewUrl: string;
+              externalUrl: string | null;
+              durationSec: number;
+              score: number;
+            } | null = null;
+
+            for (const row of iData.results || []) {
+              const pUrl = String(row.previewUrl || '').trim();
+              if (!pUrl.startsWith('https://')) continue;
+              const rTitle = String(row.trackName || '').toLowerCase();
+              const rArtist = String(row.artistName || '').toLowerCase();
+              const rDurSec = Math.round((Number(row.trackTimeMillis || 0) || 0) / 1000);
+
+              let score = 0;
+              for (const tok of targetTitleToks) {
+                if (rTitle.includes(tok)) score += 3;
+              }
+              for (const tok of targetArtistToks) {
+                if (rArtist.includes(tok)) score += 2.5;
+              }
+              if (durationSec > 0 && rDurSec > 0) {
+                const diff = Math.abs(rDurSec - durationSec);
+                if (diff <= 6) score += 3;
+                else if (diff <= 18) score += 1.5;
+                else if (diff > 90) score -= 4;
+              }
+
+              if (score >= 3 && (!best || score > best.score)) {
+                best = {
+                  previewUrl: pUrl,
+                  externalUrl:
+                    typeof row.trackViewUrl === 'string' &&
+                    row.trackViewUrl.startsWith('https://')
+                      ? row.trackViewUrl
+                      : null,
+                  durationSec: rDurSec,
+                  score,
+                };
+              }
+            }
+            return best;
+          }
+        );
+
+        if (matchedItunes?.previewUrl) {
+          previewUrl = matchedItunes.previewUrl;
+          if (!externalUrl && matchedItunes.externalUrl) {
+            externalUrl = matchedItunes.externalUrl;
+          }
+          if (!durationSec && matchedItunes.durationSec > 0) {
+            durationSec = matchedItunes.durationSec;
+          }
+        }
+      } catch {
+        // Non-fatal: iTunes preview lookup degrades gracefully
+      }
+    }
+
     res.json({
       previewUrl,
       externalUrl,

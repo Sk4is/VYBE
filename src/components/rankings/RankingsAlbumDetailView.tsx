@@ -154,8 +154,15 @@ export function RankingsAlbumDetailView({
     retryLastRankingsMutation,
     settings,
   } = useVybe();
-  const { isRowExpanded } = useQuickPreview();
+  const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
+
+  useEffect(() => {
+    const scopePrefix = `rankings-album-detail:${album.canonicalAlbumKey}:`;
+    return () => {
+      cleanupScope(scopePrefix);
+    };
+  }, [album.canonicalAlbumKey, cleanupScope]);
 
   const [fetchedTracks, setFetchedTracks] = useState<Track[] | undefined>(
     undefined

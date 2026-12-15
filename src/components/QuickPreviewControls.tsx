@@ -4,6 +4,7 @@ import {
   Loader2,
   Pause,
   Play,
+  Square,
   X,
 } from 'lucide-react';
 import {
@@ -43,15 +44,17 @@ export function QuickPreviewButton({
   size = 'sm',
   className = '',
 }: QuickPreviewButtonProps) {
-  const { isRowActive, isRowPlaying, status, togglePreview } = useQuickPreview();
+  const { isRowActive, isRowPlaying, status, togglePreview, closePreview } =
+    useQuickPreview();
   const { t } = useTranslation();
 
   const active = isRowActive(previewKey);
   const playing = isRowPlaying(previewKey);
   const loading = active && status === 'loading';
+  const isActiveStoppable = active && status !== 'idle';
 
-  const label = playing
-    ? t('quickPreview.pause')
+  const label = isActiveStoppable
+    ? t('quickPreview.close')
     : t('quickPreview.play');
 
   const sizeClass =
@@ -69,7 +72,11 @@ export function QuickPreviewButton({
       title={label}
       onClick={(e: MouseEvent<HTMLButtonElement>) => {
         e.stopPropagation();
-        togglePreview(previewKey, track);
+        if (isActiveStoppable) {
+          closePreview(true);
+        } else {
+          togglePreview(previewKey, track);
+        }
       }}
       className={`${sizeClass} inline-flex items-center justify-center shrink-0 border transition-all duration-150 focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60 ${
         active && status !== 'idle' && status !== 'unavailable' && status !== 'error'
@@ -80,7 +87,7 @@ export function QuickPreviewButton({
       {loading ? (
         <Loader2 className="w-3.5 h-3.5 animate-spin" />
       ) : playing ? (
-        <Pause className="w-3.5 h-3.5 fill-current" />
+        <Square className="w-3 h-3 fill-current" />
       ) : (
         <Play className="w-3.5 h-3.5 fill-current ml-0.5" />
       )}
@@ -324,10 +331,8 @@ export function QuickPreviewPanel({
     switch (capability?.sourceKind) {
       case 'local-audio':
         return t('quickPreview.sourceLocal');
-      case 'spotify-sdk':
-        return t('quickPreview.sourceSpotifySdk');
       case 'spotify-preview':
-        return t('quickPreview.sourceSpotifySdk');
+        return t('quickPreview.sourceFixedClip');
       case 'youtube-embed':
         return t('quickPreview.sourceYoutube');
       default:

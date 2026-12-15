@@ -11,8 +11,11 @@ import {
   clampQuickPreviewDurationSec,
   computeQuickPreviewStart,
   DEFAULT_QUICK_PREVIEW_DURATION_SEC,
+  evaluateMainPlaybackAutoRestore,
   formatPreviewCountdownSec,
   normalizeQuickPreviewStartMode,
+  type MainPlaybackCurrentState,
+  type MainPlaybackSnapshot,
   type QuickPreviewCapability,
 } from '../src/utils/quickPreviewLogic.ts';
 
@@ -481,6 +484,111 @@ async function run() {
   const serverSrc = readWorkspaceFile('server.ts');
   assert.match(serverSrc, /\/api\/music\/preview-resolve/);
   assert.match(serverSrc, /AUTH_REQUIRED/);
+  assert.match(serverSrc, /itunes\.apple\.com\/search/);
+
+  // ---------------------------------------------------------------------------
+  // 21-28. Isolation & Pause/Resume State-Machine Verification (Tests A - J)
+  // ---------------------------------------------------------------------------
+  // Test A: Main playing Song A at 1:35 -> paused for Preview B -> Song A stays eligible to resume at 95s
+  const songASnap: MainPlaybackSnapshot = {
+    trackId: 'song-A',
+    wasPlaying: true,
+    pausedForPreview: true,
+    pauseConfirmed: true,
+    positionSec: 95,
+    providerKind: 'spotify-sdk',
+    sessionIdentity: 'sp:device-main',
+    capturedEpoch: 4,
+    supportsResume: true,
+  };
+  const songAPausedCurrent: MainPlaybackCurrentState = {
+    trackId: 'song-A',
+    isPlaying: false,
+    providerKind: 'spotify-sdk',
+    sessionIdentity: 'sp:device-main',
+    epoch: 4,
+    supportsResume: true,
+  };
+  const testAResult = evaluateMainPlaybackAutoRestore(songASnap, songAPausedCurrent);
+  assert.equal(testAResult.shouldResume, true);
+  assert.equal(testAResult.reason, 'eligible');
+  assert.equal(testAResult.targetPositionSec, 95);
+
+  // Test B: Main already paused before Preview B -> stays paused after stop
+  const testBSnap: MainPlaybackSnapshot = {
+    ...songASnap,
+    wasPlaying: false,
+    pausedForPreview: false,
+    pauseConfirmed: false,
+  };
+  const testBResult = evaluateMainPlaybackAutoRestore(testBSnap, songAPausedCurrent);
+  assert.equal(testBResult.shouldResume, false);
+  assert.equal(testBResult.reason, 'not-playing-before-preview');
+
+  // Test D: Manual Song D playback or user interaction bumps epoch -> cancels Song A auto-resume
+  const testDEpochBump = evaluateMainPlaybackAutoRestore(songASnap, {
+    ...songAPausedCurrent,
+    epoch: 5,
+  });
+  assert.equal(testDEpochBump.shouldResume, false);
+  assert.equal(testDEpochBump.reason, 'user-changed-state');
+
+  const testDTrackChanged = evaluateMainPlaybackAutoRestore(songASnap, {
+    ...songAPausedCurrent,
+    trackId: 'song-D',
+  });
+  assert.equal(testDTrackChanged.shouldResume, false);
+  assert.equal(testDTrackChanged.reason, 'track-changed');
+
+  // Session / provider mismatch (e.g., user changed device/account or ad unpausable)
+  const testSessionMismatch = evaluateMainPlaybackAutoRestore(songASnap, {
+    ...songAPausedCurrent,
+    sessionIdentity: 'sp:other-device',
+  });
+  assert.equal(testSessionMismatch.shouldResume, false);
+  assert.equal(testSessionMismatch.reason, 'session-mismatch');
+
+  const testUnconfirmed = evaluateMainPlaybackAutoRestore(
+    { ...songASnap, pauseConfirmed: false },
+    songAPausedCurrent
+  );
+  assert.equal(testUnconfirmed.shouldResume, false);
+  assert.equal(testUnconfirmed.reason, 'pause-unconfirmed');
+
+  // Structural guarantee: QuickPreviewContext NEVER hijacks Spotify Web Playback SDK
+  assert.doesNotMatch(
+    ctxSrc,
+    /startSpotifySdkPreview|releaseSpotifySdkPreview|isSpotifyPremiumSdkAvailable|spotifySdkRef/,
+    'QuickPreviewContext must never take over the shared Spotify SDK'
+  );
+  assert.match(ctxSrc, /mainSessionSnapshotRef/);
+  assert.match(ctxSrc, /cleanupScope/);
+  // Navigation effect restores main playback (closePreview(true)), logout does not (closePreview(false))
+  assert.match(ctxSrc, /closePreview\(true\)/);
+  assert.match(ctxSrc, /closePreview\(false\)/);
+
+  // Structural guarantee: VybeContext notifies main playback interruption & isolates Replay tracking
+  assert.match(vybeCtxSrc, /notifyManualMainPlaybackStarted/);
+  assert.match(vybeCtxSrc, /evaluateMainPlaybackAutoRestore/);
+  assert.match(vybeCtxSrc, /isPreviewControllingMainRef/);
+  assert.doesNotMatch(
+    vybeCtxSrc,
+    /quickPreviewOwnsSdkRef|startSpotifySdkPreview|releaseSpotifySdkPreview/,
+    'VybeContext must not expose shared SDK takeover to quick previews'
+  );
+
+  // Structural guarantee: scoped Rankings containers clean up active previews on close/unmount
+  for (const scopedRel of [
+    'src/components/views/RankingsView.tsx',
+    'src/components/rankings/RankingsAlbumDetailView.tsx',
+    'src/components/rankings/ArtistRankingsModal.tsx',
+  ]) {
+    assert.match(
+      readWorkspaceFile(scopedRel),
+      /cleanupScope/,
+      `${scopedRel} must clean up scoped previews on leave/close/unmount`
+    );
+  }
 
   console.log('✓ All Smart Quick Preview verification checks passed cleanly!');
 }
