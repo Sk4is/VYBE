@@ -3,8 +3,6 @@ import {
   ArrowUpDown,
   Award,
   BarChart3,
-  ChevronDown,
-  ChevronUp,
   Clock,
   Disc3,
   History,
@@ -52,6 +50,10 @@ import {
   type TrackRatingRecord,
 } from '../../utils/rankingsLogic';
 import type { CountdownLimit } from '../../utils/rankingsExtendedLogic';
+import {
+  getRatingColorSpec,
+  getRatingColorSpecFromTenths,
+} from '../../utils/ratingColors';
 import { ArtworkImage } from '../ArtworkImage';
 import {
   QuickPreviewButton,
@@ -59,12 +61,17 @@ import {
 } from '../QuickPreviewControls';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
+import { RankingsAlbumDetailView } from '../rankings/RankingsAlbumDetailView';
 import { RankingsCompareSection } from '../rankings/RankingsCompareSection';
 import { RankingsCountdownModal } from '../rankings/RankingsCountdownModal';
 import { RankingsHistorySection } from '../rankings/RankingsHistorySection';
 import { RankingsPendingAlbumsSection } from '../rankings/RankingsPendingAlbumsSection';
 import { RankingsStatsSection } from '../rankings/RankingsStatsSection';
 import { RankingsTierListSection } from '../rankings/RankingsTierListSection';
+import {
+  CircularAlbumScore,
+  CompactScorePill,
+} from '../rankings/RatingVisuals';
 
 type RankingsSubmode = 'rankings' | 'tierlist' | 'compare' | 'stats' | 'pending' | 'history';
 type SortOptionValue = `${AlbumSortField}:${SortDirection}`;
@@ -158,7 +165,6 @@ export function RankingsView() {
     ratingHistory,
     getRankingReview,
     getTrackById,
-    playTrack,
     playTrackList,
     currentTrack,
     isPlaying,
@@ -174,6 +180,7 @@ export function RankingsView() {
   const songsPrefs = rankingPreferences.songs;
 
   const [submode, setSubmode] = useState<RankingsSubmode>('rankings');
+  const [selectedRankingAlbumKey, setSelectedRankingAlbumKey] = useState<string | null>(null);
   const [countdownModal, setCountdownModal] = useState<{
     open: boolean;
     limit: CountdownLimit;
@@ -186,7 +193,6 @@ export function RankingsView() {
   } | null>(null);
   const [albumSearchDraft, setAlbumSearchDraft] = useState(albumsPrefs.searchQuery);
   const [songSearchDraft, setSongSearchDraft] = useState(songsPrefs.searchQuery);
-  const [expandedAlbumKeys, setExpandedAlbumKeys] = useState<Record<string, boolean>>({});
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);
   const [busyDeleteKey, setBusyDeleteKey] = useState<string | null>(null);
 
@@ -353,19 +359,24 @@ export function RankingsView() {
     });
   };
 
-  const toggleAlbumTracksExpanded = (canonicalAlbumKey: string) => {
-    setExpandedAlbumKeys((prev) => ({
-      ...prev,
-      [canonicalAlbumKey]: !prev[canonicalAlbumKey],
-    }));
-  };
+  const selectedAlbum = useMemo(
+    () =>
+      selectedRankingAlbumKey
+        ? (computedAlbums.byAlbumKey[selectedRankingAlbumKey] ?? null)
+        : null,
+    [selectedRankingAlbumKey, computedAlbums.byAlbumKey]
+  );
+
+  const selectedAlbumRank = useMemo(() => {
+    if (!selectedAlbum) return null;
+    const idx = displayedAlbums.findIndex(
+      (a) => a.canonicalAlbumKey === selectedAlbum.canonicalAlbumKey
+    );
+    return idx >= 0 ? idx + 1 : null;
+  }, [selectedAlbum, displayedAlbums]);
 
   const handleOpenAlbum = (alb: ComputedAlbumRanking) => {
-    if (alb.navigableAlbumId) {
-      navigateTo('album', { albumId: alb.navigableAlbumId });
-    } else {
-      toggleAlbumTracksExpanded(alb.canonicalAlbumKey);
-    }
+    setSelectedRankingAlbumKey(alb.canonicalAlbumKey);
   };
 
   const handleConfirmDeleteSong = async (canonicalTrackKey: string) => {
@@ -438,6 +449,7 @@ export function RankingsView() {
                   aria-selected={submode === 'rankings' && activeTab === 'albums'}
                   data-testid="rankings-tab-albums"
                   onClick={() => {
+                    setSelectedRankingAlbumKey(null);
                     setSubmode('rankings');
                     void updateRankingPreferences({ activeTab: 'albums' });
                   }}
@@ -466,6 +478,7 @@ export function RankingsView() {
                   aria-selected={submode === 'rankings' && activeTab === 'songs'}
                   data-testid="rankings-tab-songs"
                   onClick={() => {
+                    setSelectedRankingAlbumKey(null);
                     setSubmode('rankings');
                     void updateRankingPreferences({ activeTab: 'songs' });
                   }}
@@ -514,7 +527,10 @@ export function RankingsView() {
                     <button
                       key={item.id}
                       type="button"
-                      onClick={() => setSubmode(item.id)}
+                      onClick={() => {
+                        setSelectedRankingAlbumKey(null);
+                        setSubmode(item.id);
+                      }}
                       aria-pressed={active}
                       className={`min-h-[36px] px-3 py-1.5 rounded-xl border text-xs font-semibold inline-flex items-center gap-1.5 transition-colors ${
                         active
@@ -551,12 +567,14 @@ export function RankingsView() {
                   type="button"
                   onClick={() =>
                     openRankingsShare({
-                      template:
-                        submode === 'tierlist'
+                      template: selectedAlbum
+                        ? 'album'
+                        : submode === 'tierlist'
                           ? 'tier'
                           : submode === 'compare'
                             ? 'compare'
                             : 'top',
+                      album: selectedAlbum ?? undefined,
                       topTarget: activeTab,
                       topLimit: 5,
                     })
@@ -590,14 +608,23 @@ export function RankingsView() {
                 <Loader2 className="w-6 h-6 animate-spin" />
                 <p className="text-sm">{t('rankings.loading')}</p>
               </div>
+            ) : selectedAlbum ? (
+              <RankingsAlbumDetailView
+                album={selectedAlbum}
+                rankIndex={selectedAlbumRank}
+                onBack={() => setSelectedRankingAlbumKey(null)}
+                onInspectArtist={(art) => setArtistModalTarget(art)}
+              />
             ) : submode === 'tierlist' ? (
               <RankingsTierListSection
                 eligibleAlbums={computedAlbums.eligibleAlbums}
+                onSelectAlbum={handleOpenAlbum}
                 onShareTierList={() => openRankingsShare({ template: 'tier' })}
               />
             ) : submode === 'compare' ? (
               <RankingsCompareSection
                 eligibleAlbums={computedAlbums.eligibleAlbums}
+                onSelectAlbum={handleOpenAlbum}
                 onShareComparison={(left, right) =>
                   openRankingsShare({
                     template: 'compare',
@@ -610,10 +637,14 @@ export function RankingsView() {
               <RankingsStatsSection
                 songRatings={songRatingsList}
                 computedAlbums={computedAlbums}
+                onSelectAlbum={handleOpenAlbum}
                 onInspectArtist={(art) => setArtistModalTarget(art)}
               />
             ) : submode === 'pending' ? (
-              <RankingsPendingAlbumsSection allAlbums={computedAlbums.allAlbums} />
+              <RankingsPendingAlbumsSection
+                allAlbums={computedAlbums.allAlbums}
+                onSelectAlbum={handleOpenAlbum}
+              />
             ) : submode === 'history' ? (
               <RankingsHistorySection
                 history={ratingHistory}
@@ -866,9 +897,10 @@ export function RankingsView() {
                       const catLabel = cat
                         ? getRatingCategoryLabel(cat, language)
                         : '';
-                      const isExpanded = Boolean(
-                        expandedAlbumKeys[alb.canonicalAlbumKey]
-                      );
+                      const colorSpec =
+                        alb.averageScore !== null
+                          ? getRatingColorSpec(alb.averageScore)
+                          : null;
                       const pct = Math.round(alb.completionRatio * 100);
                       const statusLabel =
                         alb.status === 'completed'
@@ -879,14 +911,19 @@ export function RankingsView() {
                         <div
                           key={alb.canonicalAlbumKey}
                           data-testid={`ranking-album-card-${alb.canonicalAlbumKey}`}
-                          className="rounded-2xl vybe-glass-subtle border border-white/10 p-4 flex flex-col gap-3.5 hover:border-white/20 transition-colors"
+                          onClick={() => handleOpenAlbum(alb)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleOpenAlbum(alb);
+                            }
+                          }}
+                          className="group cursor-pointer rounded-2xl vybe-glass-subtle border border-white/10 p-4 flex flex-col gap-3.5 hover:border-white/25 hover:bg-white/[0.06] transition-colors text-left"
                         >
                           <div className="flex items-start gap-3.5">
-                            <button
-                              type="button"
-                              onClick={() => handleOpenAlbum(alb)}
-                              className="relative w-20 h-20 rounded-xl overflow-hidden bg-zinc-900 ring-1 ring-white/15 shrink-0 group"
-                            >
+                            <div className="relative w-20 h-20 rounded-xl overflow-hidden bg-zinc-900 ring-1 ring-white/15 shrink-0">
                               <ArtworkImage
                                 src={alb.artwork}
                                 alt={alb.title}
@@ -895,28 +932,25 @@ export function RankingsView() {
                               <span className="absolute top-1.5 left-1.5 px-1.5 py-0.5 rounded-md bg-black/75 text-[10px] font-mono-tabular font-semibold text-white">
                                 #{idx + 1}
                               </span>
-                            </button>
+                            </div>
 
                             <div className="min-w-0 flex-1 space-y-1">
-                              <button
-                                type="button"
-                                onClick={() => handleOpenAlbum(alb)}
-                                className="font-display text-sm sm:text-base font-semibold text-white hover:underline underline-offset-2 text-left line-clamp-2 leading-snug"
-                              >
+                              <p className="font-display text-sm sm:text-base font-semibold text-white group-hover:underline underline-offset-2 line-clamp-2 leading-snug">
                                 {alb.title}
-                              </button>
+                              </p>
 
                               <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400">
                                 <button
                                   type="button"
-                                  onClick={() =>
+                                  onClick={(e) => {
+                                    e.stopPropagation();
                                     setArtistModalTarget({
                                       artistId: alb.artistId || undefined,
                                       artistName: alb.artistName,
                                       canonicalArtistKey: alb.canonicalArtistKey,
                                       artworkHint: alb.artwork,
-                                    })
-                                  }
+                                    });
+                                  }}
                                   className="hover:text-white hover:underline underline-offset-2 truncate max-w-full text-left"
                                 >
                                   {alb.artistName}
@@ -939,31 +973,40 @@ export function RankingsView() {
                             </div>
                           </div>
 
-                          {/* Automatic Average Score + Status */}
+                          {/* Automatic Circular Score + Color-Coded Category */}
                           <div className="flex items-center justify-between gap-2 pt-2 border-t border-white/[0.08]">
-                            <div className="flex items-baseline gap-1.5">
-                              <span
-                                className="font-display font-mono-tabular text-2xl font-semibold tracking-tight"
-                                style={{ color: cat?.accentHex || '#ffffff' }}
-                              >
-                                {alb.formattedAverage}
-                              </span>
-                              <span className="text-xs font-mono-tabular text-zinc-500">
-                                / 10
-                              </span>
+                            <div className="flex items-center gap-3">
+                              <CircularAlbumScore
+                                score={alb.averageScore}
+                                formattedScore={alb.formattedAverage}
+                                size="sm"
+                                showOutOfTen={false}
+                              />
+                              {catLabel && colorSpec && (
+                                <span
+                                  className="inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold tracking-wide"
+                                  style={{
+                                    backgroundColor: colorSpec.hex,
+                                    color: colorSpec.solidTextHex,
+                                    boxShadow: colorSpec.isPerfect
+                                      ? `0 0 12px ${colorSpec.strongGlowRgba}`
+                                      : undefined,
+                                  }}
+                                >
+                                  {catLabel}
+                                </span>
+                              )}
                             </div>
 
-                            {cat && (
-                              <span
-                                className={`inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${cat.badgeBgClass} ${cat.badgeBorderClass} ${cat.badgeTextClass}`}
-                              >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full ${cat.dotClass}`}
-                                  aria-hidden="true"
-                                />
-                                <span>{catLabel}</span>
-                              </span>
-                            )}
+                            <span
+                              className={`text-[11px] font-medium ${
+                                alb.status === 'completed'
+                                  ? 'text-emerald-300'
+                                  : 'text-cyan-300'
+                              }`}
+                            >
+                              {statusLabel}
+                            </span>
                           </div>
 
                           {/* Progress & Completion */}
@@ -975,44 +1018,31 @@ export function RankingsView() {
                                   total: alb.totalTracks ?? alb.ratedTracksCount,
                                 })}
                               </span>
-                              <span
-                                className={`font-medium ${
-                                  alb.status === 'completed'
-                                    ? 'text-emerald-300'
-                                    : 'text-sky-300'
-                                }`}
-                              >
-                                {statusLabel}
+                              <span className="font-mono-tabular text-zinc-400">
+                                {pct}%
                               </span>
                             </div>
                             <div className="w-full h-1.5 rounded-full bg-white/10 overflow-hidden">
                               <div
-                                className={`h-full rounded-full transition-[width] duration-300 ${
-                                  cat?.barClass || 'bg-white'
-                                }`}
-                                style={{ width: `${pct}%` }}
+                                className="h-full rounded-full transition-[width] duration-300"
+                                style={{
+                                  width: `${pct}%`,
+                                  backgroundColor: colorSpec?.hex || '#ffffff',
+                                }}
                               />
                             </div>
                           </div>
 
-                          <div className="flex flex-wrap items-center justify-between gap-2 pt-0.5">
+                          <div
+                            className="flex flex-wrap items-center justify-between gap-2 pt-0.5"
+                            onClick={(e) => e.stopPropagation()}
+                          >
                             <button
                               type="button"
-                              onClick={() =>
-                                toggleAlbumTracksExpanded(alb.canonicalAlbumKey)
-                              }
-                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/12 text-[11px] font-medium text-zinc-300 hover:text-white flex items-center gap-1 transition-colors"
+                              onClick={() => handleOpenAlbum(alb)}
+                              className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/[0.06] hover:bg-white/14 text-[11px] font-semibold text-zinc-200 hover:text-white transition-colors"
                             >
-                              {isExpanded ? (
-                                <ChevronUp className="w-3.5 h-3.5" />
-                              ) : (
-                                <ChevronDown className="w-3.5 h-3.5" />
-                              )}
-                              <span>
-                                {isExpanded
-                                  ? t('rankings.hideAlbumTracks')
-                                  : t('rankings.viewAlbumTracks')}
-                              </span>
+                              {t('rankings.openAlbumDetail')}
                             </button>
 
                             <div className="flex items-center gap-1.5 ml-auto">
@@ -1040,74 +1070,8 @@ export function RankingsView() {
                               >
                                 <Share2 className="w-3.5 h-3.5" />
                               </button>
-
-                              {alb.navigableAlbumId && (
-                                <button
-                                  type="button"
-                                  onClick={() => handleOpenAlbum(alb)}
-                                  className="min-h-[34px] px-2.5 py-1 rounded-lg bg-white/[0.05] hover:bg-white/12 text-[11px] font-medium text-zinc-200 hover:text-white transition-colors"
-                                >
-                                  {t('songMenu.viewAlbum')}
-                                </button>
-                              )}
                             </div>
                           </div>
-
-                          {isExpanded && (
-                            <div className="pt-2 border-t border-white/[0.08] space-y-1 max-h-72 overflow-y-auto vybe-scroll">
-                              {alb.ratings.map((rec) => {
-                                const tr = ratingRecordToTrack(rec, getTrackById);
-                                const rCat = getRatingCategoryForTenths(
-                                  rec.ratingTenths
-                                );
-                                const previewKey = buildQuickPreviewKey(
-                                  tr,
-                                  `rankings-alb-grid:${alb.canonicalAlbumKey}`
-                                );
-                                const rowPreviewOpen = isRowExpanded(previewKey);
-                                return (
-                                  <div key={rec.canonicalTrackKey}>
-                                    <div
-                                      className={`flex items-center justify-between gap-2 px-2 py-1.5 rounded-lg transition-colors ${
-                                        rowPreviewOpen
-                                          ? 'bg-white/[0.1] ring-1 ring-white/15'
-                                          : 'hover:bg-white/[0.05]'
-                                      }`}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => playTrack(tr.id, undefined, tr)}
-                                        className="min-w-0 flex-1 text-left text-xs text-zinc-200 hover:text-white truncate"
-                                      >
-                                        <span className="font-mono-tabular text-zinc-500 mr-1.5">
-                                          {rec.trackNumber || '·'}.
-                                        </span>
-                                        {rec.trackTitle}
-                                      </button>
-                                      <div className="flex items-center gap-1.5 shrink-0">
-                                        <QuickPreviewButton
-                                          previewKey={previewKey}
-                                          track={tr}
-                                          size="xs"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => openRatingModal(tr)}
-                                          className={`px-2 py-0.5 rounded-md border text-[11px] font-mono-tabular font-semibold ${rCat.badgeBgClass} ${rCat.badgeBorderClass} ${rCat.badgeTextClass}`}
-                                        >
-                                          {formatSongScoreFromTenths(rec.ratingTenths)}
-                                        </button>
-                                      </div>
-                                    </div>
-                                    <QuickPreviewPanel
-                                      previewKey={previewKey}
-                                      track={tr}
-                                    />
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
                         </div>
                       );
                     })}
@@ -1120,42 +1084,47 @@ export function RankingsView() {
                       const catLabel = cat
                         ? getRatingCategoryLabel(cat, language)
                         : '';
-                      const isExpanded = Boolean(
-                        expandedAlbumKeys[alb.canonicalAlbumKey]
-                      );
+                      const colorSpec =
+                        alb.averageScore !== null
+                          ? getRatingColorSpec(alb.averageScore)
+                          : null;
                       const statusLabel =
                         alb.status === 'completed'
                           ? t('rankings.statusCompleted')
                           : t('rankings.statusProvisional');
 
                       return (
-                        <div key={alb.canonicalAlbumKey} className="p-3 sm:p-4 space-y-3">
+                        <div
+                          key={alb.canonicalAlbumKey}
+                          onClick={() => handleOpenAlbum(alb)}
+                          role="button"
+                          tabIndex={0}
+                          onKeyDown={(e) => {
+                            if (e.key === 'Enter' || e.key === ' ') {
+                              e.preventDefault();
+                              handleOpenAlbum(alb);
+                            }
+                          }}
+                          className="group cursor-pointer p-3 sm:p-4 hover:bg-white/[0.04] transition-colors"
+                        >
                           <div className="flex flex-wrap sm:flex-nowrap items-center justify-between gap-3">
                             <div className="flex items-center gap-3 min-w-0 flex-1">
                               <span className="w-7 text-center text-xs font-mono-tabular font-semibold text-zinc-400 shrink-0">
                                 #{idx + 1}
                               </span>
-                              <button
-                                type="button"
-                                onClick={() => handleOpenAlbum(alb)}
-                                className="w-12 h-12 rounded-xl overflow-hidden bg-zinc-900 ring-1 ring-white/15 shrink-0"
-                              >
+                              <div className="w-12 h-12 rounded-xl overflow-hidden bg-zinc-900 ring-1 ring-white/15 shrink-0">
                                 <ArtworkImage
                                   src={alb.artwork}
                                   alt={alb.title}
-                                  className="w-full h-full object-cover"
+                                  className="w-full h-full object-cover group-hover:scale-105 transition-transform duration-300"
                                 />
-                              </button>
+                              </div>
 
                               <div className="min-w-0 flex-1">
                                 <div className="flex flex-wrap items-center gap-1.5">
-                                  <button
-                                    type="button"
-                                    onClick={() => handleOpenAlbum(alb)}
-                                    className="font-display text-sm sm:text-base font-semibold text-white hover:underline underline-offset-2 truncate max-w-full text-left"
-                                  >
+                                  <span className="font-display text-sm sm:text-base font-semibold text-white group-hover:underline underline-offset-2 truncate max-w-full text-left">
                                     {alb.title}
-                                  </button>
+                                  </span>
                                   {alb.editionLabel && (
                                     <span className="px-1.5 py-0.5 rounded bg-white/[0.07] text-[10px] text-zinc-300">
                                       {alb.editionLabel}
@@ -1165,14 +1134,15 @@ export function RankingsView() {
                                 <div className="flex flex-wrap items-center gap-1.5 text-xs text-zinc-400 mt-0.5">
                                   <button
                                     type="button"
-                                    onClick={() =>
+                                    onClick={(e) => {
+                                      e.stopPropagation();
                                       setArtistModalTarget({
                                         artistId: alb.artistId || undefined,
                                         artistName: alb.artistName,
                                         canonicalArtistKey: alb.canonicalArtistKey,
                                         artworkHint: alb.artwork,
-                                      })
-                                    }
+                                      });
+                                    }}
                                     className="hover:text-white hover:underline underline-offset-2 truncate text-left"
                                   >
                                     {alb.artistName}
@@ -1198,7 +1168,7 @@ export function RankingsView() {
                                     className={
                                       alb.status === 'completed'
                                         ? 'text-emerald-300'
-                                        : 'text-sky-300'
+                                        : 'text-cyan-300'
                                     }
                                   >
                                     {statusLabel}
@@ -1207,29 +1177,27 @@ export function RankingsView() {
                               </div>
                             </div>
 
-                            <div className="flex items-center gap-2.5 shrink-0 ml-auto">
-                              {cat && (
+                            <div
+                              className="flex items-center gap-2.5 shrink-0 ml-auto"
+                              onClick={(e) => e.stopPropagation()}
+                            >
+                              {catLabel && colorSpec && (
                                 <span
-                                  className={`hidden sm:inline-flex items-center gap-1.5 px-2.5 py-1 rounded-lg border text-[11px] font-semibold ${cat.badgeBgClass} ${cat.badgeBorderClass} ${cat.badgeTextClass}`}
+                                  className="hidden sm:inline-flex items-center px-2.5 py-1 rounded-lg text-[11px] font-extrabold tracking-wide"
+                                  style={{
+                                    backgroundColor: colorSpec.hex,
+                                    color: colorSpec.solidTextHex,
+                                  }}
                                 >
-                                  <span
-                                    className={`w-1.5 h-1.5 rounded-full ${cat.dotClass}`}
-                                    aria-hidden="true"
-                                  />
-                                  <span>{catLabel}</span>
+                                  {catLabel}
                                 </span>
                               )}
-                              <div className="text-right min-w-[68px]">
-                                <span
-                                  className="font-display font-mono-tabular text-lg sm:text-xl font-semibold"
-                                  style={{ color: cat?.accentHex || '#ffffff' }}
-                                >
-                                  {alb.formattedAverage}
-                                </span>
-                                <span className="text-[11px] font-mono-tabular text-zinc-500 ml-1">
-                                  / 10
-                                </span>
-                              </div>
+                              <CircularAlbumScore
+                                score={alb.averageScore}
+                                formattedScore={alb.formattedAverage}
+                                size="xs"
+                                showOutOfTen={false}
+                              />
                               <button
                                 type="button"
                                 onClick={() => openShowcase(alb)}
@@ -1242,79 +1210,19 @@ export function RankingsView() {
                               <button
                                 type="button"
                                 onClick={() =>
-                                  toggleAlbumTracksExpanded(alb.canonicalAlbumKey)
+                                  openRankingsShare({
+                                    template: 'album',
+                                    album: alb,
+                                  })
                                 }
-                                aria-label={
-                                  isExpanded
-                                    ? t('rankings.hideAlbumTracks')
-                                    : t('rankings.viewAlbumTracks')
-                                }
-                                className="min-w-[38px] min-h-[38px] rounded-xl bg-white/[0.05] hover:bg-white/12 text-zinc-300 hover:text-white flex items-center justify-center"
+                                title={t('rankings.showcaseShare')}
+                                aria-label={t('rankings.showcaseShare')}
+                                className="min-w-[36px] min-h-[36px] rounded-xl bg-white/[0.06] hover:bg-white/14 text-zinc-200 flex items-center justify-center transition-colors"
                               >
-                                {isExpanded ? (
-                                  <ChevronUp className="w-4 h-4" />
-                                ) : (
-                                  <ChevronDown className="w-4 h-4" />
-                                )}
+                                <Share2 className="w-3.5 h-3.5" />
                               </button>
                             </div>
                           </div>
-
-                          {isExpanded && (
-                            <div className="pl-4 sm:pl-10 space-y-1">
-                              {alb.ratings.map((rec) => {
-                                const tr = ratingRecordToTrack(rec, getTrackById);
-                                const rCat = getRatingCategoryForTenths(
-                                  rec.ratingTenths
-                                );
-                                const previewKey = buildQuickPreviewKey(
-                                  tr,
-                                  `rankings-alb-list:${alb.canonicalAlbumKey}`
-                                );
-                                const rowPreviewOpen = isRowExpanded(previewKey);
-                                return (
-                                  <div key={rec.canonicalTrackKey}>
-                                    <div
-                                      className={`flex items-center justify-between gap-2 px-2.5 py-1.5 rounded-lg transition-colors ${
-                                        rowPreviewOpen
-                                          ? 'bg-white/[0.1] ring-1 ring-white/15'
-                                          : 'hover:bg-white/[0.05]'
-                                      }`}
-                                    >
-                                      <button
-                                        type="button"
-                                        onClick={() => playTrack(tr.id, undefined, tr)}
-                                        className="min-w-0 flex-1 text-left text-xs text-zinc-200 hover:text-white truncate"
-                                      >
-                                        <span className="font-mono-tabular text-zinc-500 mr-1.5">
-                                          {rec.trackNumber || '·'}.
-                                        </span>
-                                        {rec.trackTitle}
-                                      </button>
-                                      <div className="flex items-center gap-1.5 shrink-0">
-                                        <QuickPreviewButton
-                                          previewKey={previewKey}
-                                          track={tr}
-                                          size="xs"
-                                        />
-                                        <button
-                                          type="button"
-                                          onClick={() => openRatingModal(tr)}
-                                          className={`px-2 py-0.5 rounded-md border text-[11px] font-mono-tabular font-semibold ${rCat.badgeBgClass} ${rCat.badgeBorderClass} ${rCat.badgeTextClass}`}
-                                        >
-                                          {formatSongScoreFromTenths(rec.ratingTenths)}
-                                        </button>
-                                      </div>
-                                    </div>
-                                    <QuickPreviewPanel
-                                      previewKey={previewKey}
-                                      track={tr}
-                                    />
-                                  </div>
-                                );
-                              })}
-                            </div>
-                          )}
                         </div>
                       );
                     })}
@@ -1581,24 +1489,34 @@ export function RankingsView() {
                                   {rec.albumTitle && (
                                     <>
                                       <span aria-hidden="true">·</span>
-                                      {rec.spotifyAlbumId ? (
-                                        <button
-                                          type="button"
-                                          onClick={(e) => {
-                                            e.stopPropagation();
-                                            navigateTo('album', {
-                                              albumId: `sp-alb-${rec.spotifyAlbumId}`,
-                                            });
-                                          }}
-                                          className="hover:text-white hover:underline underline-offset-2 truncate max-w-[180px] text-left"
-                                        >
-                                          {rec.albumTitle}
-                                        </button>
-                                      ) : (
-                                        <span className="truncate max-w-[180px]">
-                                          {rec.albumTitle}
-                                        </span>
-                                      )}
+                                      {(() => {
+                                        const linkedAlbum =
+                                          (rec.canonicalAlbumKey
+                                            ? computedAlbums.byAlbumKey[rec.canonicalAlbumKey]
+                                            : undefined) ??
+                                          computedAlbums.allAlbums.find(
+                                            (a) =>
+                                              rec.spotifyAlbumId &&
+                                              a.spotifyAlbumId === rec.spotifyAlbumId
+                                          ) ??
+                                          null;
+                                        return linkedAlbum ? (
+                                          <button
+                                            type="button"
+                                            onClick={(e) => {
+                                              e.stopPropagation();
+                                              handleOpenAlbum(linkedAlbum);
+                                            }}
+                                            className="hover:text-white hover:underline underline-offset-2 truncate max-w-[180px] text-left"
+                                          >
+                                            {rec.albumTitle}
+                                          </button>
+                                        ) : (
+                                          <span className="truncate max-w-[180px]">
+                                            {rec.albumTitle}
+                                          </span>
+                                        );
+                                      })()}
                                     </>
                                   )}
                                   {ratedDateLabel && (
@@ -1619,21 +1537,29 @@ export function RankingsView() {
                                 track={track}
                               />
 
-                              <button
-                                type="button"
+                              <CompactScorePill
+                                score={rec.score}
+                                formattedScore={scoreText}
+                                size="md"
                                 onClick={() => openRatingModal(track)}
                                 title={`${scoreText} / 10 · ${catLabel}`}
-                                className={`min-h-[38px] sm:min-h-[34px] px-2.5 py-1 rounded-xl border inline-flex items-center gap-1.5 text-xs font-semibold transition-colors hover:brightness-110 ${cat.badgeBgClass} ${cat.badgeBorderClass} ${cat.badgeTextClass}`}
+                              />
+                              <span
+                                className="hidden md:inline-block text-[11px] font-semibold px-2 py-0.5 rounded-md border"
+                                style={{
+                                  backgroundColor: getRatingColorSpecFromTenths(
+                                    rec.ratingTenths
+                                  ).softBgRgba,
+                                  borderColor: getRatingColorSpecFromTenths(
+                                    rec.ratingTenths
+                                  ).borderRgba,
+                                  color: getRatingColorSpecFromTenths(
+                                    rec.ratingTenths
+                                  ).onDarkTextHex,
+                                }}
                               >
-                                <span
-                                  className={`w-1.5 h-1.5 rounded-full shrink-0 ${cat.dotClass}`}
-                                  aria-hidden="true"
-                                />
-                                <span className="font-mono-tabular">{scoreText}</span>
-                                <span className="hidden sm:inline text-[11px] opacity-90">
-                                  {catLabel}
-                                </span>
-                              </button>
+                                {catLabel}
+                              </span>
 
                               {confirming ? (
                                 <button
@@ -1713,6 +1639,10 @@ export function RankingsView() {
       <ArtistRankingsModal
         target={artistModalTarget}
         onClose={() => setArtistModalTarget(null)}
+        onSelectAlbum={(alb) => {
+          setArtistModalTarget(null);
+          handleOpenAlbum(alb);
+        }}
       />
     </motion.div>
   );

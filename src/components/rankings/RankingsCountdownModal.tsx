@@ -21,6 +21,8 @@ import {
   type CountdownLimit,
   type CountdownTargetType,
 } from '../../utils/rankingsExtendedLogic';
+import { getRatingColorSpec } from '../../utils/ratingColors';
+import { CircularAlbumScore } from './RatingVisuals';
 
 interface RankingsCountdownModalProps {
   open: boolean;
@@ -248,20 +250,35 @@ export function RankingsCountdownModal({
               )}
             </div>
 
-            <div className="flex items-center justify-center gap-3 pt-1">
-              <span
-                className="text-5xl font-extrabold font-mono-tabular"
-                style={{ color: current.category.accentHex }}
-              >
-                {current.scoreText}
-              </span>
-              <span
-                className={`text-xs font-semibold px-3 py-1 rounded-xl border ${current.category.badgeBgClass} ${current.category.badgeTextClass} ${current.category.badgeBorderClass}`}
-              >
-                {language === 'es'
-                  ? current.category.labelEs
-                  : current.category.labelEn}
-              </span>
+            <div className="flex items-center justify-center gap-4 pt-1">
+              <CircularAlbumScore
+                score={current.scoreValue}
+                formattedScore={current.scoreText}
+                size="lg"
+                animateOnMount
+                animationDurationMs={650}
+                replayKey={`${current.id}-${current.rank}`}
+                reducedMotion={Boolean(settings.reducedMotion)}
+              />
+              {(() => {
+                const spec = getRatingColorSpec(current.scoreValue);
+                return (
+                  <span
+                    className="text-xs font-extrabold px-3 py-1 rounded-xl tracking-wide"
+                    style={{
+                      backgroundColor: spec.hex,
+                      color: spec.solidTextHex,
+                      boxShadow: spec.isPerfect
+                        ? `0 0 14px ${spec.strongGlowRgba}`
+                        : undefined,
+                    }}
+                  >
+                    {language === 'es'
+                      ? current.category.labelEs
+                      : current.category.labelEn}
+                  </span>
+                );
+              })()}
             </div>
           </div>
         )}

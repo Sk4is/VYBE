@@ -13,6 +13,7 @@ import {
   resolveCanonicalTrackIdentity,
   type RatingCategoryId,
 } from '../utils/rankingsLogic';
+import { getRatingColorSpec } from '../utils/ratingColors';
 import { ArtworkImage } from './ArtworkImage';
 
 const CATEGORY_ORDER: RatingCategoryId[] = [
@@ -103,6 +104,7 @@ export function TrackRatingModal() {
   const currentScore = quantizeScore(draftScore);
   const category = getRatingCategoryForScore(currentScore);
   const categoryLabel = getRatingCategoryLabel(category, language);
+  const colorSpec = getRatingColorSpec(currentScore);
   const sliderPct = Math.max(0, Math.min(100, (currentScore / 10) * 100));
 
   const adjustBy = (delta: number) => {
@@ -244,7 +246,10 @@ export function TrackRatingModal() {
                 <div className="mt-1 flex items-baseline gap-1.5">
                   <span
                     className="font-display font-mono-tabular text-4xl font-semibold tracking-tight"
-                    style={{ color: category.accentHex }}
+                    style={{
+                      color: colorSpec.onDarkTextHex,
+                      textShadow: `0 0 18px ${colorSpec.glowRgba}`,
+                    }}
                   >
                     {formatSongScore(currentScore)}
                   </span>
@@ -255,13 +260,16 @@ export function TrackRatingModal() {
               </div>
 
               <div
-                className={`inline-flex items-center gap-2 px-3 py-1.5 rounded-xl border ${category.badgeBgClass} ${category.badgeBorderClass} ${category.badgeTextClass}`}
+                className="inline-flex items-center gap-2 px-3 py-1.5 rounded-xl font-bold text-xs shadow-sm"
+                style={{
+                  backgroundColor: colorSpec.hex,
+                  color: colorSpec.solidTextHex,
+                  boxShadow: colorSpec.isPerfect
+                    ? `0 0 16px ${colorSpec.strongGlowRgba}`
+                    : undefined,
+                }}
               >
-                <span
-                  className={`w-2 h-2 rounded-full ${category.dotClass}`}
-                  aria-hidden="true"
-                />
-                <span className="text-xs font-semibold">{categoryLabel}</span>
+                <span>{categoryLabel}</span>
               </div>
             </div>
 
@@ -292,8 +300,8 @@ export function TrackRatingModal() {
                     }}
                     className="w-full h-2.5 rounded-full appearance-none cursor-pointer focus:outline-none focus-visible:ring-2 focus-visible:ring-white/60"
                     style={{
-                      accentColor: category.accentHex,
-                      background: `linear-gradient(to right, ${category.accentHex} 0%, ${category.accentHex} ${sliderPct}%, rgba(255,255,255,0.14) ${sliderPct}%, rgba(255,255,255,0.14) 100%)`,
+                      accentColor: colorSpec.hex,
+                      background: `linear-gradient(to right, ${colorSpec.hex} 0%, ${colorSpec.hex} ${sliderPct}%, rgba(255,255,255,0.14) ${sliderPct}%, rgba(255,255,255,0.14) 100%)`,
                     }}
                   />
                 </div>
@@ -309,7 +317,7 @@ export function TrackRatingModal() {
                 </button>
               </div>
 
-              {/* Clean 5-category indicator strip (no technical threshold clutter) */}
+              {/* Clean 5-category indicator strip */}
               <div className="grid grid-cols-5 gap-1.5">
                 {CATEGORY_ORDER.map((catId) => {
                   const meta = RATING_CATEGORIES[catId];
@@ -319,9 +327,18 @@ export function TrackRatingModal() {
                       key={catId}
                       className={`px-1.5 py-1.5 rounded-lg text-center border transition-colors ${
                         isActive
-                          ? `${meta.badgeBgClass} ${meta.badgeBorderClass} ${meta.badgeTextClass}`
+                          ? 'text-white border-white/35'
                           : 'border-white/5 bg-white/[0.02] text-zinc-500'
                       }`}
+                      style={
+                        isActive
+                          ? {
+                              backgroundColor: colorSpec.softBgRgba,
+                              borderColor: colorSpec.borderRgba,
+                              color: colorSpec.onDarkTextHex,
+                            }
+                          : undefined
+                      }
                     >
                       <span className="block text-[10px] font-medium truncate">
                         {getRatingCategoryLabel(meta, language)}

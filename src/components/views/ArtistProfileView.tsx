@@ -1,6 +1,5 @@
 import {
   AlertTriangle,
-  Award,
   Check,
   Disc3,
   Heart,
@@ -15,7 +14,6 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
@@ -39,15 +37,8 @@ import {
   ShareColorOption,
 } from '../../utils/artworkPalette';
 import { formatCompactCount } from '../../utils/musicHubData';
-import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import { ArtworkImage } from '../ArtworkImage';
-import {
-  QuickPreviewButton,
-  QuickPreviewPanel,
-} from '../QuickPreviewControls';
-import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
-import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
 
 type DiscographyTab = 'album' | 'single' | 'compilation' | 'appears_on';
 
@@ -68,7 +59,6 @@ export function ArtistProfileView() {
     settings,
     activePalette,
   } = useVybe();
-  const { isRowExpanded } = useQuickPreview();
   const { t, locale, formatNumber } = useTranslation();
 
   const targetArtistId =
@@ -120,7 +110,6 @@ export function ArtistProfileView() {
     secondaryHex: string;
     accentHex: string;
   } | null>(null);
-  const [artistRankingsOpen, setArtistRankingsOpen] = useState(false);
   const searchInputRef = useRef<HTMLInputElement | null>(null);
 
   const formatFollowers = (count: number | null): string | null => {
@@ -480,11 +469,6 @@ export function ArtistProfileView() {
     const isActive = currentTrack?.id === track.id;
     const liked = isFavoriteTrack(track.id);
     const playable = track.isPlayable !== false;
-    const previewKey = buildQuickPreviewKey(
-      track,
-      `artist-profile:${selectedArtistId || 'artist'}:${idx}`
-    );
-    const rowPreviewOpen = isRowExpanded(previewKey);
 
     return (
       <div key={`${track.id}-${idx}`}>
@@ -497,11 +481,9 @@ export function ArtistProfileView() {
           className={`group flex items-center justify-between gap-2 sm:gap-4 px-2.5 sm:px-3 py-2.5 rounded-xl transition-colors touch-manipulation ${
             playable ? 'cursor-pointer' : 'opacity-50 cursor-not-allowed'
           } ${
-            rowPreviewOpen
-              ? 'bg-white/[0.1] ring-1 ring-white/15'
-              : isActive
-                ? 'bg-white/15'
-                : 'hover:bg-white/[0.06]'
+            isActive
+              ? 'bg-white/15'
+              : 'hover:bg-white/[0.06]'
           }`}
         >
           <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -540,8 +522,6 @@ export function ArtistProfileView() {
             className="flex items-center gap-1 shrink-0"
             onClick={(e) => e.stopPropagation()}
           >
-            <QuickPreviewButton previewKey={previewKey} track={track} />
-            <RatingBadge track={track} compact />
             <button
               type="button"
               onClick={() => toggleFavoriteTrack(track.id, track)}
@@ -575,7 +555,6 @@ export function ArtistProfileView() {
             </span>
           </div>
         </div>
-        <QuickPreviewPanel previewKey={previewKey} track={track} />
       </div>
     );
   };
@@ -826,33 +805,12 @@ export function ArtistProfileView() {
                       </>
                     )}
                   </button>
-
-                  <button
-                    type="button"
-                    onClick={() => setArtistRankingsOpen(true)}
-                    className="flex items-center gap-2 px-4 py-2.5 rounded-xl text-xs sm:text-sm font-medium vybe-glass-subtle text-zinc-200 hover:bg-white/15 transition-colors"
-                  >
-                    <Award className="w-4 h-4 vybe-adaptive-text" />
-                    <span>{t('rankings.artistViewRankings')}</span>
-                  </button>
                 </div>
 
                   {followNotice && (
                     <p className="mt-2 text-xs text-amber-200">{followNotice}</p>
                   )}
                 </div>
-                <ArtistRankingsModal
-                  target={
-                    artistRankingsOpen && profile
-                      ? {
-                          artistId: profile.id,
-                          artistName: profile.name,
-                          artworkHint: profile.artwork,
-                        }
-                      : null
-                  }
-                  onClose={() => setArtistRankingsOpen(false)}
-                />
               </div>
             </div>
 

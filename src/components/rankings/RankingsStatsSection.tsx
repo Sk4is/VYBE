@@ -12,10 +12,8 @@ import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import type { ComputedAlbumRanking, TrackRatingRecord } from '../../types/music';
 import { computeRankingsStatistics } from '../../utils/rankingsExtendedLogic';
-import {
-  getRatingCategoryForTenths,
-  RATING_CATEGORIES,
-} from '../../utils/rankingsLogic';
+import { RATING_CATEGORIES } from '../../utils/rankingsLogic';
+import { CompactScorePill } from './RatingVisuals';
 
 interface RankingsStatsSectionProps {
   songRatings: TrackRatingRecord[];
@@ -23,6 +21,7 @@ interface RankingsStatsSectionProps {
     allAlbums: ComputedAlbumRanking[];
     eligibleAlbums: ComputedAlbumRanking[];
   };
+  onSelectAlbum?: (album: ComputedAlbumRanking) => void;
   onInspectArtist: (artist: {
     artistId?: string;
     artistName: string;
@@ -33,9 +32,10 @@ interface RankingsStatsSectionProps {
 export function RankingsStatsSection({
   songRatings,
   computedAlbums,
+  onSelectAlbum,
   onInspectArtist,
 }: RankingsStatsSectionProps) {
-  const { navigateTo, openShowcase, settings } = useVybe();
+  const { openShowcase, settings } = useVybe();
   const { t, language } = useTranslation();
 
   const [barsReady, setBarsReady] = useState(settings.reducedMotion);
@@ -274,9 +274,7 @@ export function RankingsStatsSection({
                   <button
                     type="button"
                     onClick={() =>
-                      alb.navigableAlbumId
-                        ? navigateTo('album', { albumId: alb.navigableAlbumId })
-                        : openShowcase(alb)
+                      onSelectAlbum ? onSelectAlbum(alb) : openShowcase(alb)
                     }
                     className="flex items-center gap-2.5 min-w-0 text-left flex-1"
                   >
@@ -302,12 +300,13 @@ export function RankingsStatsSection({
                     </div>
                   </button>
                   <div className="flex items-center gap-1.5 shrink-0">
-                    <span
-                      className="text-xs font-extrabold font-mono-tabular"
-                      style={{ color: alb.category?.accentHex || '#fff' }}
-                    >
-                      {alb.formattedAverage}
-                    </span>
+                    {alb.averageScore !== null && (
+                      <CompactScorePill
+                        score={alb.averageScore}
+                        formattedScore={alb.formattedAverage ?? undefined}
+                        size="xs"
+                      />
+                    )}
                     <button
                       type="button"
                       onClick={() => openShowcase(alb)}
@@ -333,35 +332,27 @@ export function RankingsStatsSection({
             <p className="text-xs text-zinc-500">{t('rankings.emptySongsTitle')}</p>
           ) : (
             <div className="space-y-1.5">
-              {stats.highestSongs.slice(0, 5).map((song, idx) => {
-                const cat = getRatingCategoryForTenths(song.ratingTenths);
-                return (
-                  <div
-                    key={song.canonicalTrackKey}
-                    className="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-black/25 border border-white/8"
-                  >
-                    <div className="flex items-center gap-2.5 min-w-0">
-                      <span className="text-xs font-mono-tabular text-zinc-500 w-4">
-                        {idx + 1}
-                      </span>
-                      <div className="min-w-0">
-                        <p className="text-xs font-semibold text-white truncate">
-                          {song.trackTitle}
-                        </p>
-                        <p className="text-[11px] text-zinc-400 truncate">
-                          {song.artistName}
-                        </p>
-                      </div>
-                    </div>
-                    <span
-                      className="text-xs font-extrabold font-mono-tabular shrink-0"
-                      style={{ color: cat.accentHex }}
-                    >
-                      {song.score.toFixed(1)}
+              {stats.highestSongs.slice(0, 5).map((song, idx) => (
+                <div
+                  key={song.canonicalTrackKey}
+                  className="flex items-center justify-between gap-2.5 p-2 rounded-xl bg-black/25 border border-white/8"
+                >
+                  <div className="flex items-center gap-2.5 min-w-0">
+                    <span className="text-xs font-mono-tabular text-zinc-500 w-4">
+                      {idx + 1}
                     </span>
+                    <div className="min-w-0">
+                      <p className="text-xs font-semibold text-white truncate">
+                        {song.trackTitle}
+                      </p>
+                      <p className="text-[11px] text-zinc-400 truncate">
+                        {song.artistName}
+                      </p>
+                    </div>
                   </div>
-                );
-              })}
+                  <CompactScorePill score={song.score} size="xs" />
+                </div>
+              ))}
             </div>
           )}
         </div>

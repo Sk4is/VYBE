@@ -26,10 +26,13 @@ import {
   computeArtistRankings,
   computeRankingsStatistics,
   evaluateShowcaseTimeline,
+  evaluateUnifiedShowcaseReveal,
   getPendingAlbums,
   getShowcaseAlbumHighlights,
   remapElapsedMsForSpeedChange,
+  UNIFIED_SHOWCASE_DURATION_MS,
 } from '../src/utils/rankingsExtendedLogic.ts';
+import { getRatingColorSpec } from '../src/utils/ratingColors.ts';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-showcase-e2e-'));
 process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-showcase-test.db');
@@ -395,6 +398,32 @@ async function run() {
     assert.equal(finaleSnap.phase, 'finale');
     assert.equal(finaleSnap.revealedTrackCount, 4);
 
+    // Unified fast reveal (~1.95s) + 0-10 color spectrum
+    assert(UNIFIED_SHOWCASE_DURATION_MS <= 2200, 'Unified showcase stays fast (~1.95s)');
+    const unifiedMid = evaluateUnifiedShowcaseReveal(
+      showcaseOrbitals,
+      UNIFIED_SHOWCASE_DURATION_MS * 0.45,
+      false
+    );
+    assert.equal(unifiedMid.isSettled, false);
+    assert(unifiedMid.scoreProgress > 0 && unifiedMid.scoreProgress < 1);
+    const unifiedEnd = evaluateUnifiedShowcaseReveal(
+      showcaseOrbitals,
+      UNIFIED_SHOWCASE_DURATION_MS,
+      false
+    );
+    assert.equal(unifiedEnd.isSettled, true);
+    assert.equal(unifiedEnd.counterValue, orbitals.formattedAverage);
+    assert(unifiedEnd.trackReveals.every((v) => v === 1));
+    const unifiedReduced = evaluateUnifiedShowcaseReveal(showcaseOrbitals, 0, true);
+    assert.equal(unifiedReduced.isSettled, true);
+    assert.equal(unifiedReduced.counterValue, orbitals.formattedAverage);
+
+    assert.equal(getRatingColorSpec(0).hex, '#680018');
+    assert.equal(getRatingColorSpec(6).hex, '#39B8D7');
+    assert.equal(getRatingColorSpec(10).hex, '#ED3CA8');
+    assert.equal(getRatingColorSpec(10).isPerfect, true);
+
     // ---------------------------------------------------------------------------
     // 3. TIER LIST & THRESHOLD SANITIZATION
     // ---------------------------------------------------------------------------
@@ -585,12 +614,15 @@ async function run() {
     );
     assert.equal(countdownAlbums[countdownAlbums.length - 1].title, 'Starlight');
 
-    // Verify all Phase 2 UI/util files exist
+    // Verify all Phase 2 & Redesign UI/util files exist
     for (const relPath of [
       'src/utils/rankingsExtendedLogic.ts',
+      'src/utils/ratingColors.ts',
       'src/utils/showcasePalette.ts',
       'src/utils/showcaseAudio.ts',
       'src/components/rankings/VybeShowcaseModal.tsx',
+      'src/components/rankings/RankingsAlbumDetailView.tsx',
+      'src/components/rankings/RatingVisuals.tsx',
       'src/components/rankings/RankingsTierListSection.tsx',
       'src/components/rankings/RankingsCompareSection.tsx',
       'src/components/rankings/RankingsStatsSection.tsx',

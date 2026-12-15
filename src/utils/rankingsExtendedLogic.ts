@@ -502,6 +502,80 @@ export function getShowcaseAlbumHighlights(tracks: ShowcaseTrackItem[]): {
   };
 }
 
+export const UNIFIED_SHOWCASE_DURATION_MS = 1950;
+
+export interface UnifiedShowcaseSnapshot {
+  elapsedMs: number;
+  durationMs: number;
+  progress: number;
+  scoreProgress: number;
+  counterValue: string;
+  animatedMarkerScore: number | null;
+  trackReveals: number[];
+  isSettled: boolean;
+}
+
+/**
+ * Evaluates a single cohesive, fast (~1.95s) album reveal animation.
+ * Independent of track count: all tracks stagger cleanly in under 1.1s while
+ * the circular score sweeps 0.00 -> exact album average.
+ */
+export function evaluateUnifiedShowcaseReveal(
+  album: ShowcaseAlbumInput,
+  rawElapsedMs: number,
+  reducedMotion = false
+): UnifiedShowcaseSnapshot {
+  const durationMs = UNIFIED_SHOWCASE_DURATION_MS;
+  const elapsedMs = reducedMotion
+    ? durationMs
+    : Math.max(0, Math.min(durationMs, rawElapsedMs));
+  const progress = durationMs > 0 ? elapsedMs / durationMs : 1;
+
+  // Circular score sweeps across 0ms -> 1500ms (~77% of animation)
+  const scoreFrac = reducedMotion
+    ? 1
+    : easeOutQuart(Math.min(1, elapsedMs / 1500));
+  const targetAvg = album.averageScore ?? 0;
+  const currentAvg =
+    scoreFrac >= 0.999 ? targetAvg : Math.max(0, targetAvg * scoreFrac);
+  const counterValue =
+    album.averageScore === null
+      ? '—'
+      : scoreFrac >= 0.999 && album.formattedAverage
+        ? album.formattedAverage
+        : currentAvg.toFixed(2);
+
+  const animatedMarkerScore =
+    album.averageScore === null ? null : currentAvg;
+
+  // Stagger all tracks smoothly across 180ms -> 1300ms regardless of track count
+  const totalTracks = album.tracks.length;
+  const staggerWindowStart = 180;
+  const staggerSpan = 880;
+  const itemFadeMs = 260;
+  const trackReveals = album.tracks.map((_, idx) => {
+    if (reducedMotion) return 1;
+    const itemOffset =
+      totalTracks <= 1
+        ? 0
+        : (idx / Math.max(1, totalTracks - 1)) * staggerSpan;
+    const itemStart = staggerWindowStart + itemOffset;
+    const raw = (elapsedMs - itemStart) / itemFadeMs;
+    return easeOutCubic(Math.max(0, Math.min(1, raw)));
+  });
+
+  return {
+    elapsedMs,
+    durationMs,
+    progress,
+    scoreProgress: scoreFrac,
+    counterValue,
+    animatedMarkerScore,
+    trackReveals,
+    isSettled: reducedMotion || progress >= 0.995,
+  };
+}
+
 /* ========================================================================== */
 /* TIER LIST ENGINE                                                           */
 /* ========================================================================== */

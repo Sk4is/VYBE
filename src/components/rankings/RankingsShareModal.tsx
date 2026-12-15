@@ -27,6 +27,10 @@ import {
 } from '../../utils/rankingsExtendedLogic';
 import { DEFAULT_TIER_THRESHOLDS, tenthsToScore } from '../../utils/rankingsLogic';
 import {
+  getRatingColorSpec,
+  RATING_COLOR_STOPS,
+} from '../../utils/ratingColors';
+import {
   buildFallbackShowcaseTheme,
   loadImageForCanvas,
   resolveShowcasePaletteTheme,
@@ -208,8 +212,149 @@ function drawAtmosphere(
   ctx.fillRect(0, 0, w, h);
 
   // Scrim for guaranteed readable typography
-  ctx.fillStyle = 'rgba(5, 6, 12, 0.54)';
+  ctx.fillStyle = 'rgba(5, 6, 12, 0.58)';
   ctx.fillRect(0, 0, w, h);
+}
+
+function drawCanvasCircularScore(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  cy: number,
+  radius: number,
+  score: number | null,
+  formattedText: string,
+  progress = 1
+) {
+  const target = score !== null && Number.isFinite(score) ? Math.max(0, Math.min(10, score)) : 0;
+  const current = progress >= 0.999 ? target : target * progress;
+  const spec = getRatingColorSpec(target);
+
+  ctx.save();
+  // Dark core
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius, 0, Math.PI * 2);
+  ctx.fillStyle = 'rgba(8, 10, 18, 0.82)';
+  ctx.fill();
+
+  // Base track ring
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 6, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
+  ctx.lineWidth = 10;
+  ctx.stroke();
+
+  // Active score arc
+  if (score !== null && current > 0) {
+    const startAngle = -Math.PI / 2;
+    const endAngle = startAngle + (Math.PI * 2 * Math.min(10, current)) / 10;
+    ctx.beginPath();
+    ctx.arc(cx, cy, radius - 6, startAngle, endAngle);
+    ctx.strokeStyle = spec.hex;
+    ctx.lineWidth = 10;
+    ctx.lineCap = 'round';
+    ctx.stroke();
+  }
+
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillStyle = '#FFFFFF';
+  ctx.font = `800 ${Math.round(radius * 0.56)}px "Outfit", sans-serif`;
+  const valStr =
+    score === null
+      ? '—'
+      : progress >= 0.999
+        ? formattedText
+        : current.toFixed(2);
+  ctx.fillText(valStr, cx, cy - 6);
+
+  ctx.fillStyle = 'rgba(212, 212, 216, 0.72)';
+  ctx.font = `600 ${Math.round(radius * 0.22)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillText('/ 10', cx, cy + radius * 0.42);
+  ctx.restore();
+}
+
+function drawCanvasRatingScaleBar(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  width: number,
+  height: number,
+  score: number | null
+) {
+  const activeInt =
+    score !== null && Number.isFinite(score)
+      ? Math.max(0, Math.min(10, Math.round(score)))
+      : null;
+
+  ctx.save();
+  ctx.fillStyle = 'rgba(0, 0, 0, 0.42)';
+  drawRoundedRect(ctx, x, y, width, height, 14);
+  ctx.fill();
+
+  const innerPad = 6;
+  const gap = 5;
+  const segW = (width - innerPad * 2 - gap * 10) / 11;
+  const segH = height - innerPad * 2;
+
+  for (let i = 0; i < RATING_COLOR_STOPS.length; i += 1) {
+    const stop = RATING_COLOR_STOPS[i];
+    const spec = getRatingColorSpec(stop.score);
+    const sx = x + innerPad + i * (segW + gap);
+    const sy = y + innerPad;
+    const isActive = activeInt === stop.score;
+
+    ctx.save();
+    ctx.globalAlpha = isActive ? 1 : 0.85;
+    ctx.fillStyle = stop.hex;
+    drawRoundedRect(ctx, sx, sy, segW, segH, 7);
+    ctx.fill();
+
+    if (isActive) {
+      ctx.strokeStyle = '#FFFFFF';
+      ctx.lineWidth = 2.5;
+      ctx.stroke();
+    }
+
+    ctx.fillStyle = spec.solidTextHex;
+    ctx.font = `800 ${Math.round(segH * 0.48)}px "Outfit", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(String(stop.score), sx + segW / 2, sy + segH / 2 + 1);
+    ctx.restore();
+  }
+  ctx.restore();
+}
+
+function drawCanvasTrackPill(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  score: number | null
+) {
+  ctx.save();
+  if (score !== null && Number.isFinite(score)) {
+    const spec = getRatingColorSpec(score);
+    ctx.fillStyle = spec.hex;
+    drawRoundedRect(ctx, x, y, w, h, 8);
+    ctx.fill();
+    ctx.fillStyle = spec.solidTextHex;
+    ctx.font = `800 ${Math.round(h * 0.56)}px "Outfit", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText(score.toFixed(1), x + w / 2, y + h / 2 + 1);
+  } else {
+    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    drawRoundedRect(ctx, x, y, w, h, 8);
+    ctx.fill();
+    ctx.fillStyle = 'rgba(161,161,170,0.85)';
+    ctx.font = `600 ${Math.round(h * 0.5)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.textAlign = 'center';
+    ctx.textBaseline = 'middle';
+    ctx.fillText('—', x + w / 2, y + h / 2);
+  }
+  ctx.restore();
 }
 
 export function RankingsShareModal({
@@ -356,43 +501,52 @@ export function RankingsShareModal({
       if (template === 'album' && activeAlbum) {
         const img = await loadImageForCanvas(activeAlbum.artwork);
         const isWide = ratio === 'landscape';
-        const artSize = isWide ? 420 : ratio === 'portrait' ? 460 : 360;
-        const artX = pad;
-        const artY = isWide ? (h - artSize) / 2 + 12 : pad + 68;
-        drawArtworkTile(ctx, img, artX, artY, artSize, 28, activeAlbum.title);
+        const contentW = w - pad * 2;
+        const headerY = pad + 56;
+        const artSize = isWide ? 240 : ratio === 'portrait' ? 270 : 220;
+        drawArtworkTile(ctx, img, pad, headerY, artSize, 24, activeAlbum.title);
 
-        const textX = isWide ? artX + artSize + 64 : pad;
-        const textY = isWide ? artY : artY + artSize + 44;
-        const maxTextW = isWide ? w - textX - pad : w - pad * 2;
+        const ringRadius = isWide ? 82 : 76;
+        const ringCx = w - pad - ringRadius;
+        const ringCy = headerY + artSize / 2;
+        drawCanvasCircularScore(
+          ctx,
+          ringCx,
+          ringCy,
+          ringRadius,
+          activeAlbum.averageScore,
+          activeAlbum.formattedAverage ?? '—',
+          1
+        );
+
+        const textX = pad + artSize + 36;
+        const maxTitleW = ringCx - ringRadius - 28 - textX;
 
         ctx.fillStyle = '#ffffff';
-        ctx.font = `700 ${isWide ? 56 : 50}px "Outfit", sans-serif`;
-        const titleLines = wrapLines(ctx, activeAlbum.title, maxTextW, 2);
-        let curY = textY;
+        ctx.font = `700 ${isWide ? 46 : 40}px "Outfit", sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'top';
+        const titleLines = wrapLines(ctx, activeAlbum.title, maxTitleW, 2);
+        let curY = headerY + 10;
         for (const line of titleLines) {
           ctx.fillText(line, textX, curY);
-          curY += isWide ? 64 : 58;
+          curY += isWide ? 52 : 46;
         }
 
         ctx.fillStyle = 'rgba(228,228,231,0.9)';
-        ctx.font = '500 30px "Plus Jakarta Sans", sans-serif';
+        ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
         ctx.fillText(
           truncateLine(
             ctx,
             `${activeAlbum.artistName}${
               activeAlbum.releaseYear ? ` · ${activeAlbum.releaseYear}` : ''
             }`,
-            maxTextW
+            maxTitleW
           ),
           textX,
           curY + 6
         );
-        curY += 56;
-
-        // Average Score + Status
-        ctx.fillStyle = activeAlbum.category?.accentHex || '#38bdf8';
-        ctx.font = '800 104px "Outfit", sans-serif';
-        ctx.fillText(activeAlbum.formattedAverage ?? '—', textX, curY + 8);
+        curY += 46;
 
         const total =
           activeAlbum.totalTracks ?? activeAlbum.ratedTracksCount;
@@ -406,34 +560,106 @@ export function RankingsShareModal({
                 rated: activeAlbum.ratedTracksCount,
                 total,
               });
-        ctx.fillStyle = 'rgba(212,212,216,0.88)';
-        ctx.font = '600 24px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(truncateLine(ctx, statusStr, maxTextW), textX, curY + 124);
+        ctx.fillStyle = 'rgba(161,161,170,0.95)';
+        ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(truncateLine(ctx, statusStr, maxTitleW), textX, curY + 6);
 
-        // Top tracks mini-list below if vertical room exists
-        const trackStartY = curY + 178;
-        const topSorted = [...activeAlbum.ratings]
-          .sort((a, b) => b.ratingTenths - a.ratingTenths)
-          .slice(0, ratio === 'portrait' ? 5 : 3);
-        let ty = trackStartY;
-        for (const tr of topSorted) {
-          if (ty + 42 > h - pad) break;
-          ctx.fillStyle = 'rgba(255,255,255,0.08)';
-          drawRoundedRect(ctx, textX, ty, maxTextW, 44, 12);
+        // 0-10 Scale Bar below hero
+        const scaleY = headerY + artSize + 28;
+        drawCanvasRatingScaleBar(
+          ctx,
+          pad,
+          scaleY,
+          contentW,
+          48,
+          activeAlbum.averageScore
+        );
+
+        // Canonical tracklist (2 columns when landscape or card/portrait has >= 6 tracks)
+        const trackItems =
+          payload?.showcaseTracks && payload.showcaseTracks.length > 0
+            ? payload.showcaseTracks
+            : [...activeAlbum.ratings]
+                .sort((a, b) => a.trackNumber - b.trackNumber)
+                .map((r, i) => ({
+                  index: i,
+                  canonicalTrackKey: r.canonicalTrackKey,
+                  discNumber: r.discNumber,
+                  trackNumber: r.trackNumber || i + 1,
+                  title: r.trackTitle,
+                  artistName: r.artistName,
+                  durationSec: r.durationSec,
+                  rated: true,
+                  ratingTenths: r.ratingTenths,
+                  score: r.score,
+                  category: null,
+                }));
+
+        const listTopY = scaleY + 72;
+        const availH = h - pad - listTopY;
+        const useTwoCols = trackItems.length >= 6;
+        const rowH = ratio === 'portrait' ? 54 : 44;
+        const rowGap = 8;
+        const maxPerCol = Math.max(1, Math.floor((availH + rowGap) / (rowH + rowGap)));
+        const colGap = 24;
+        const colW = useTwoCols ? (contentW - colGap) / 2 : contentW;
+        const visibleTracks = trackItems.slice(
+          0,
+          useTwoCols ? maxPerCol * 2 : maxPerCol
+        );
+        const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+
+        const drawTrackItem = (
+          tr: (typeof visibleTracks)[number],
+          colX: number,
+          ry: number
+        ) => {
+          ctx.fillStyle = 'rgba(255,255,255,0.06)';
+          drawRoundedRect(ctx, colX, ry, colW, rowH, 11);
           ctx.fill();
-          ctx.fillStyle = '#ffffff';
-          ctx.font = '600 22px "Plus Jakarta Sans", sans-serif';
-          ctx.fillText(
-            truncateLine(ctx, tr.trackTitle, maxTextW - 110),
-            textX + 16,
-            ty + 11
+
+          const pillW = 62;
+          const pillH = rowH - 12;
+          drawCanvasTrackPill(
+            ctx,
+            colX + colW - pillW - 10,
+            ry + 6,
+            pillW,
+            pillH,
+            tr.rated && tr.score !== null ? tr.score : null
           );
-          ctx.textAlign = 'right';
-          ctx.fillStyle = activeAlbum.category?.accentHex || '#fff';
-          ctx.font = '800 24px "Outfit", sans-serif';
-          ctx.fillText(tr.score.toFixed(1), textX + maxTextW - 16, ty + 10);
+
+          ctx.fillStyle = 'rgba(161,161,170,0.85)';
+          ctx.font = '700 18px "Outfit", sans-serif';
           ctx.textAlign = 'left';
-          ty += 54;
+          ctx.textBaseline = 'middle';
+          ctx.fillText(
+            String(tr.trackNumber).padStart(2, '0'),
+            colX + 14,
+            ry + rowH / 2
+          );
+
+          ctx.fillStyle = tr.rated ? '#FFFFFF' : 'rgba(161,161,170,0.8)';
+          ctx.font = '600 19px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            truncateLine(ctx, tr.title, colW - pillW - 68),
+            colX + 48,
+            ry + rowH / 2
+          );
+        };
+
+        for (let i = 0; i < splitAt; i += 1) {
+          drawTrackItem(visibleTracks[i], pad, listTopY + i * (rowH + rowGap));
+        }
+        if (useTwoCols) {
+          const rightColX = pad + colW + colGap;
+          for (let j = splitAt; j < visibleTracks.length; j += 1) {
+            drawTrackItem(
+              visibleTracks[j],
+              rightColX,
+              listTopY + (j - splitAt) * (rowH + rowGap)
+            );
+          }
         }
       }
 
@@ -645,6 +871,7 @@ export function RankingsShareModal({
       ratio,
       template,
       activeAlbum,
+      payload?.showcaseTracks,
       topEntries,
       topLimit,
       topTarget,
@@ -753,15 +980,15 @@ export function RankingsShareModal({
 
       const tracks =
         payload?.showcaseTracks && payload.showcaseTracks.length > 0
-          ? payload.showcaseTracks.slice(0, 8)
+          ? payload.showcaseTracks.slice(0, 10)
           : [...activeAlbum.ratings]
               .sort((a, b) => a.trackNumber - b.trackNumber)
-              .slice(0, 8)
+              .slice(0, 10)
               .map((r, i) => ({
                 index: i,
                 canonicalTrackKey: r.canonicalTrackKey,
                 discNumber: r.discNumber,
-                trackNumber: r.trackNumber,
+                trackNumber: r.trackNumber || i + 1,
                 title: r.trackTitle,
                 artistName: r.artistName,
                 durationSec: r.durationSec,
@@ -771,7 +998,7 @@ export function RankingsShareModal({
                 category: null,
               }));
 
-      const totalFrames = 150; // ~5.0 seconds @ 30fps
+      const totalFrames = 90; // ~3.0 seconds cohesive reveal @ 30fps
       for (let f = 0; f <= totalFrames; f += 1) {
         if (webmAbortRef.current) break;
         const p = f / totalFrames;
@@ -779,67 +1006,82 @@ export function RankingsShareModal({
 
         drawAtmosphere(ctx, 720, 1280, theme);
         if (showBranding) {
-          ctx.fillStyle = 'rgba(255,255,255,0.85)';
-          ctx.font = '800 24px "Outfit", sans-serif';
+          ctx.fillStyle = 'rgba(255,255,255,0.88)';
+          ctx.font = '800 22px "Outfit", sans-serif';
           ctx.textAlign = 'center';
-          ctx.fillText('VYBE SHOWCASE', 360, 58);
+          ctx.fillText('VYBE', 360, 48);
         }
 
-        const artSize = 310;
+        const artSize = 230;
         drawArtworkTile(
           ctx,
           img,
-          (720 - artSize) / 2,
-          120,
+          64,
+          104,
           artSize,
-          24,
+          20,
           activeAlbum.title
         );
 
-        ctx.textAlign = 'center';
+        const countT = easeOutQuart(Math.min(1, p / 0.55));
+        drawCanvasCircularScore(
+          ctx,
+          566,
+          104 + artSize / 2,
+          76,
+          activeAlbum.averageScore,
+          activeAlbum.formattedAverage ?? '—',
+          countT
+        );
+
+        ctx.textAlign = 'left';
         ctx.fillStyle = '#ffffff';
-        ctx.font = '700 38px "Outfit", sans-serif';
-        ctx.fillText(truncateLine(ctx, activeAlbum.title, 620), 360, 464);
+        ctx.font = '700 34px "Outfit", sans-serif';
+        ctx.fillText(truncateLine(ctx, activeAlbum.title, 410), 64, 360);
 
         ctx.fillStyle = 'rgba(228,228,231,0.86)';
-        ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(truncateLine(ctx, activeAlbum.artistName, 600), 360, 514);
+        ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+        ctx.fillText(truncateLine(ctx, activeAlbum.artistName, 410), 64, 404);
 
-        const countT = easeOutQuart(Math.min(1, p / 0.35));
-        const animAvg =
+        const animScaleScore =
           activeAlbum.averageScore !== null
-            ? (activeAlbum.averageScore * countT).toFixed(2)
-            : '—';
-        ctx.fillStyle = activeAlbum.category?.accentHex || '#38bdf8';
-        ctx.font = '800 84px "Outfit", sans-serif';
-        ctx.fillText(animAvg, 360, 575);
+            ? activeAlbum.averageScore * countT
+            : null;
+        drawCanvasRatingScaleBar(ctx, 64, 456, 592, 42, animScaleScore);
 
-        // Reveal tracks sequentially across 25% -> 88%
-        const trackP = Math.max(0, Math.min(1, (p - 0.25) / 0.62));
-        const shown = Math.floor(trackP * tracks.length);
-        let y = 700;
-        ctx.textAlign = 'left';
-        for (let idx = 0; idx < shown; idx += 1) {
+        // Reveal all tracks smoothly across 10% -> 65%
+        let y = 528;
+        for (let idx = 0; idx < tracks.length; idx += 1) {
           const tr = tracks[idx];
-          ctx.fillStyle = 'rgba(255,255,255,0.08)';
-          drawRoundedRect(ctx, 64, y, 592, 54, 14);
+          const itemStart = 0.08 + (idx / Math.max(1, tracks.length)) * 0.42;
+          const alpha = Math.max(0, Math.min(1, (p - itemStart) / 0.16));
+          if (alpha <= 0.01) continue;
+
+          ctx.save();
+          ctx.globalAlpha = alpha;
+          ctx.fillStyle = 'rgba(255,255,255,0.07)';
+          drawRoundedRect(ctx, 64, y, 592, 54, 12);
           ctx.fill();
+
+          drawCanvasTrackPill(
+            ctx,
+            572,
+            y + 9,
+            68,
+            36,
+            tr.rated && tr.score !== null ? tr.score : null
+          );
+
           ctx.fillStyle = '#ffffff';
-          ctx.font = '600 21px "Plus Jakarta Sans", sans-serif';
-          ctx.fillText(
-            truncateLine(ctx, `${tr.trackNumber}. ${tr.title}`, 440),
-            84,
-            y + 15
-          );
-          ctx.textAlign = 'right';
-          ctx.fillStyle = activeAlbum.category?.accentHex || '#fff';
-          ctx.font = '800 22px "Outfit", sans-serif';
-          ctx.fillText(
-            tr.rated && tr.score !== null ? tr.score.toFixed(1) : '—',
-            636,
-            y + 14
-          );
+          ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
           ctx.textAlign = 'left';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(
+            truncateLine(ctx, `${tr.trackNumber}. ${tr.title}`, 470),
+            84,
+            y + 27
+          );
+          ctx.restore();
           y += 64;
         }
 

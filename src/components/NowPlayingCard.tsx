@@ -4,7 +4,6 @@ import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
 import { formatTime } from '../services/musicProvider';
 import { ArtworkImage } from './ArtworkImage';
-import { RatingBadge } from './RatingBadge';
 import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 export function NowPlayingCard() {
@@ -182,7 +181,6 @@ export function NowPlayingCard() {
 
         {!isAdActive && currentTrack && (
           <div className="flex items-center gap-1 shrink-0">
-            <RatingBadge track={currentTrack} showWhenUnrated compact />
             <button
               type="button"
               onClick={() => openShareTrack(currentTrack)}

@@ -66,7 +66,6 @@ import { ArtworkImage } from './ArtworkImage';
 import { ImmersiveMusicCanvas } from './ImmersiveMusicCanvas';
 import { LyricsEngine } from './LyricsEngine';
 import { MobileCanvasLyricsStage } from './MobileCanvasLyricsStage';
-import { RatingBadge } from './RatingBadge';
 import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 
 const PODCAST_SPEEDS = [0.75, 1, 1.25, 1.5, 1.75, 2] as const;
@@ -244,7 +243,6 @@ export function MobileNowPlaying() {
     availablePodcastVideoSources,
     isFullscreenActive,
     toggleImmersiveFullscreen,
-    getTrackRating,
     openRatingModal,
   } = useVybe();
   const { t, locale } = useTranslation();
@@ -1148,12 +1146,6 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                         </button>
                       ) : (
                         <div className="flex items-center gap-0.5 shrink-0">
-                          <RatingBadge
-                            track={currentTrack}
-                            showWhenUnrated
-                            compact
-                            className="min-h-[40px]"
-                          />
                           <button
                             type="button"
                             onClick={() =>
@@ -2328,14 +2320,7 @@ const MOBILE_NON_IMMERSIVE_SELECTOR =
                     className="col-span-2 min-h-[44px] px-3 rounded-xl bg-white/[0.06] border border-white/10 text-xs font-medium text-white flex items-center justify-center gap-2"
                   >
                     <Star className="w-4 h-4 vybe-adaptive-text shrink-0" />
-                    <span className="truncate">
-                      {(() => {
-                        const existing = getTrackRating(currentTrack);
-                        return existing
-                          ? `${t('rankings.editRating')} (${existing.score.toFixed(1)})`
-                          : t('rankings.rateSong');
-                      })()}
-                    </span>
+                    <span className="truncate">{t('rankings.rateSong')}</span>
                   </button>
 
                   <button

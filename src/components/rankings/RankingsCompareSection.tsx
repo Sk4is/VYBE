@@ -19,9 +19,12 @@ import {
   computeAlbumComparison,
   easeOutQuart,
 } from '../../utils/rankingsExtendedLogic';
+import { getRatingColorSpec } from '../../utils/ratingColors';
+import { CompactScorePill } from './RatingVisuals';
 
 interface RankingsCompareSectionProps {
   eligibleAlbums: ComputedAlbumRanking[];
+  onSelectAlbum?: (album: ComputedAlbumRanking) => void;
   onShareComparison?: (
     left: ComputedAlbumRanking,
     right: ComputedAlbumRanking
@@ -30,10 +33,11 @@ interface RankingsCompareSectionProps {
 
 export function RankingsCompareSection({
   eligibleAlbums,
+  onSelectAlbum,
   onShareComparison,
 }: RankingsCompareSectionProps) {
-  const { navigateTo, settings } = useVybe();
-  const { t, language } = useTranslation();
+  const { settings } = useVybe();
+  const { t } = useTranslation();
 
   const [leftKey, setLeftKey] = useState<string>(
     eligibleAlbums[0]?.canonicalAlbumKey ?? ''
@@ -154,10 +158,7 @@ export function RankingsCompareSection({
           <div className="flex items-center gap-3.5 min-w-0">
             <button
               type="button"
-              onClick={() =>
-                alb.navigableAlbumId &&
-                navigateTo('album', { albumId: alb.navigableAlbumId })
-              }
+              onClick={() => onSelectAlbum?.(alb)}
               className="w-20 h-20 rounded-xl overflow-hidden bg-zinc-900 border border-white/15 shrink-0"
             >
               {alb.artwork ? (
@@ -173,9 +174,13 @@ export function RankingsCompareSection({
               )}
             </button>
             <div className="min-w-0 space-y-1">
-              <p className="text-base font-bold text-white truncate">
+              <button
+                type="button"
+                onClick={() => onSelectAlbum?.(alb)}
+                className="text-base font-bold text-white hover:underline underline-offset-2 truncate block max-w-full text-left"
+              >
                 {alb.title}
-              </p>
+              </button>
               <p className="text-xs text-zinc-300 truncate">{alb.artistName}</p>
               <div className="flex flex-wrap items-center gap-2 text-[11px] text-zinc-400">
                 <span>{statusLabel}</span>
@@ -192,7 +197,12 @@ export function RankingsCompareSection({
           <div className="text-right shrink-0 space-y-1">
             <p
               className="text-3xl font-extrabold font-mono-tabular"
-              style={{ color: alb.category?.accentHex || '#fff' }}
+              style={{
+                color:
+                  alb.averageScore !== null
+                    ? getRatingColorSpec(alb.averageScore).onDarkTextHex
+                    : '#fff',
+              }}
             >
               {alb.formattedAverage}
             </p>
@@ -211,9 +221,7 @@ export function RankingsCompareSection({
             <div className="rounded-xl bg-black/25 p-2.5 space-y-1">
               <div className="flex items-center justify-between text-[11px] text-emerald-300 font-semibold">
                 <span>{t('rankings.compareBestTrack')}</span>
-                <span className="font-mono-tabular">
-                  {best[0].score.toFixed(1)}
-                </span>
+                <CompactScorePill score={best[0].score} size="xs" />
               </div>
               <p className="text-xs text-zinc-100 line-clamp-1">
                 {best.map((b) => b.trackTitle).join(', ')}
@@ -225,9 +233,7 @@ export function RankingsCompareSection({
             <div className="rounded-xl bg-black/25 p-2.5 space-y-1">
               <div className="flex items-center justify-between text-[11px] text-zinc-400 font-semibold">
                 <span>{t('rankings.compareLowestTrack')}</span>
-                <span className="font-mono-tabular">
-                  {lowest[0].score.toFixed(1)}
-                </span>
+                <CompactScorePill score={lowest[0].score} size="xs" />
               </div>
               <p className="text-xs text-zinc-300 line-clamp-1">
                 {lowest.map((l) => l.trackTitle).join(', ')}

@@ -16,21 +16,23 @@ import {
   TIER_LIST_META,
 } from '../../utils/rankingsExtendedLogic';
 import { DEFAULT_TIER_THRESHOLDS } from '../../utils/rankingsLogic';
+import { CompactScorePill } from './RatingVisuals';
 
 interface RankingsTierListSectionProps {
   eligibleAlbums: ComputedAlbumRanking[];
+  onSelectAlbum?: (album: ComputedAlbumRanking) => void;
   onShareTierList?: () => void;
 }
 
 export function RankingsTierListSection({
   eligibleAlbums,
+  onSelectAlbum,
   onShareTierList,
 }: RankingsTierListSectionProps) {
   const {
     rankingPreferences,
     updateRankingPreferences,
     openShowcase,
-    navigateTo,
     settings,
   } = useVybe();
   const { t } = useTranslation();
@@ -298,8 +300,8 @@ export function RankingsTierListSection({
                         <button
                           type="button"
                           onClick={() => {
-                            if (alb.navigableAlbumId) {
-                              navigateTo('album', { albumId: alb.navigableAlbumId });
+                            if (onSelectAlbum) {
+                              onSelectAlbum(alb);
                             } else {
                               openShowcase(alb);
                             }
@@ -330,15 +332,15 @@ export function RankingsTierListSection({
                         </button>
 
                         <div className="flex items-center justify-between gap-1.5 pt-0.5">
-                          <span
-                            className="text-xs font-extrabold font-mono-tabular"
-                            style={{
-                              color:
-                                alb.category?.accentHex || tierMeta.accentHex,
-                            }}
-                          >
-                            {alb.formattedAverage}
-                          </span>
+                          {alb.averageScore !== null ? (
+                            <CompactScorePill
+                              score={alb.averageScore}
+                              formattedScore={alb.formattedAverage ?? undefined}
+                              size="xs"
+                            />
+                          ) : (
+                            <span className="text-xs font-mono-tabular text-zinc-400">—</span>
+                          )}
                           <div className="flex items-center gap-1">
                             {alb.status === 'provisional' && (
                               <span

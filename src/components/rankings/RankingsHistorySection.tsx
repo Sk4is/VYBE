@@ -3,7 +3,8 @@ import { useMemo, useState } from 'react';
 import { useTranslation } from '../../i18n/useTranslation';
 import type { ComputedAlbumRanking, TrackRatingHistoryEntry } from '../../types/music';
 import { computeAlbumAverageEvolution } from '../../utils/rankingsExtendedLogic';
-import { getRatingCategoryForTenths, tenthsToScore } from '../../utils/rankingsLogic';
+import { tenthsToScore } from '../../utils/rankingsLogic';
+import { CompactScorePill } from './RatingVisuals';
 
 interface RankingsHistorySectionProps {
   history: TrackRatingHistoryEntry[];
@@ -239,17 +240,13 @@ export function RankingsHistorySection({
                   ? t('rankings.historyActionUpdate')
                   : t('rankings.historyActionDelete');
 
-            const newScore =
+            const newScoreNum =
               typeof item.newTenths === 'number'
-                ? tenthsToScore(item.newTenths).toFixed(1)
+                ? tenthsToScore(item.newTenths)
                 : null;
             const prevScore =
               typeof item.previousTenths === 'number'
                 ? tenthsToScore(item.previousTenths).toFixed(1)
-                : null;
-            const newCat =
-              typeof item.newTenths === 'number'
-                ? getRatingCategoryForTenths(item.newTenths)
                 : null;
 
             return (
@@ -287,19 +284,11 @@ export function RankingsHistorySection({
                     {prevScore !== null && (
                       <span className="text-zinc-400">{prevScore}</span>
                     )}
-                    {prevScore !== null && newScore !== null && (
+                    {prevScore !== null && newScoreNum !== null && (
                       <ArrowRight className="w-3.5 h-3.5 text-zinc-500" />
                     )}
-                    {newScore !== null ? (
-                      <span
-                        className={`px-2 py-0.5 rounded-lg border font-bold ${
-                          newCat
-                            ? `${newCat.badgeBgClass} ${newCat.badgeTextClass} ${newCat.badgeBorderClass}`
-                            : 'text-white border-white/20'
-                        }`}
-                      >
-                        {newScore}
-                      </span>
+                    {newScoreNum !== null ? (
+                      <CompactScorePill score={newScoreNum} size="xs" />
                     ) : (
                       <span className="text-rose-300 font-semibold text-[11px]">
                         {actionLabel}

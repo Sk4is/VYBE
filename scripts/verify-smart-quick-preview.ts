@@ -443,10 +443,8 @@ async function run() {
 
   for (const viewRel of [
     'src/components/views/RankingsView.tsx',
-    'src/components/views/AlbumDetailsView.tsx',
+    'src/components/rankings/RankingsAlbumDetailView.tsx',
     'src/components/rankings/ArtistRankingsModal.tsx',
-    'src/components/views/SearchView.tsx',
-    'src/components/views/ArtistProfileView.tsx',
   ]) {
     const src = readWorkspaceFile(viewRel);
     assert.match(
@@ -458,6 +456,21 @@ async function run() {
       src,
       /QuickPreviewPanel/,
       `${viewRel} should mount QuickPreviewPanel`
+    );
+  }
+
+  for (const nonRankingsRel of [
+    'src/components/views/AlbumDetailsView.tsx',
+    'src/components/views/SearchView.tsx',
+    'src/components/views/ArtistProfileView.tsx',
+    'src/components/views/PlaylistView.tsx',
+    'src/components/views/LibraryView.tsx',
+  ]) {
+    const src = readWorkspaceFile(nonRankingsRel);
+    assert.doesNotMatch(
+      src,
+      /QuickPreviewButton|QuickPreviewPanel/,
+      `${nonRankingsRel} must NOT expose Quick Preview outside Rankings`
     );
   }
 

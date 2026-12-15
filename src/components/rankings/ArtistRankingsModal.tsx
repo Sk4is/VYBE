@@ -12,17 +12,18 @@ import { createPortal } from 'react-dom';
 import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
-import type { Track, TrackRatingRecord } from '../../types/music';
+import type { ComputedAlbumRanking, Track, TrackRatingRecord } from '../../types/music';
 import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import {
   computeArtistRankings,
   type ArtistSubSortField,
 } from '../../utils/rankingsExtendedLogic';
-import { getRatingCategoryForTenths } from '../../utils/rankingsLogic';
+import { getRatingColorSpec } from '../../utils/ratingColors';
 import {
   QuickPreviewButton,
   QuickPreviewPanel,
 } from '../QuickPreviewControls';
+import { CompactScorePill } from './RatingVisuals';
 
 interface ArtistRankingsModalProps {
   target: {
@@ -32,6 +33,7 @@ interface ArtistRankingsModalProps {
     artworkHint?: string;
   } | null;
   onClose: () => void;
+  onSelectAlbum?: (album: ComputedAlbumRanking) => void;
 }
 
 function recordToTrack(
@@ -80,6 +82,7 @@ function recordToTrack(
 export function ArtistRankingsModal({
   target,
   onClose,
+  onSelectAlbum,
 }: ArtistRankingsModalProps) {
   const {
     songRatingsList,
@@ -160,11 +163,13 @@ export function ArtistRankingsModal({
           </div>
 
           <div className="flex items-center gap-2 shrink-0">
-            {summary.formattedAverageSongScore && (
+            {summary.formattedAverageSongScore && summary.averageSongScore !== null && (
               <div className="text-right mr-1">
                 <p
                   className="text-2xl sm:text-3xl font-extrabold font-mono-tabular"
-                  style={{ color: summary.category?.accentHex || '#fff' }}
+                  style={{
+                    color: getRatingColorSpec(summary.averageSongScore).onDarkTextHex,
+                  }}
                 >
                   {summary.formattedAverageSongScore}
                 </p>
@@ -262,7 +267,9 @@ export function ArtistRankingsModal({
                     <button
                       type="button"
                       onClick={() => {
-                        if (alb.navigableAlbumId) {
+                        if (onSelectAlbum) {
+                          onSelectAlbum(alb);
+                        } else if (alb.navigableAlbumId) {
                           onClose();
                           navigateTo('album', { albumId: alb.navigableAlbumId });
                         }
@@ -290,12 +297,13 @@ export function ArtistRankingsModal({
                     </button>
 
                     <div className="flex items-center gap-1.5 shrink-0">
-                      <span
-                        className="text-sm font-extrabold font-mono-tabular"
-                        style={{ color: alb.category?.accentHex || '#fff' }}
-                      >
-                        {alb.formattedAverage}
-                      </span>
+                      {alb.averageScore !== null && (
+                        <CompactScorePill
+                          score={alb.averageScore}
+                          formattedScore={alb.formattedAverage ?? undefined}
+                          size="sm"
+                        />
+                      )}
                       <button
                         type="button"
                         onClick={() => openShowcase(alb)}
@@ -322,7 +330,6 @@ export function ArtistRankingsModal({
             ) : (
               <div className="space-y-1.5">
                 {summary.songs.map((s) => {
-                  const cat = getRatingCategoryForTenths(s.ratingTenths);
                   const track = recordToTrack(s, getTrackById);
                   const previewKey = buildQuickPreviewKey(
                     track,
@@ -364,13 +371,12 @@ export function ArtistRankingsModal({
                             track={track}
                             size="xs"
                           />
-                          <button
-                            type="button"
+                          <CompactScorePill
+                            score={s.score}
+                            size="sm"
                             onClick={() => openRatingModal(track)}
-                            className={`min-w-[48px] px-2.5 py-1 rounded-lg border text-xs font-bold font-mono-tabular transition-colors ${cat.badgeBgClass} ${cat.badgeTextClass} ${cat.badgeBorderClass}`}
-                          >
-                            {s.score.toFixed(1)}
-                          </button>
+                            title={t('rankings.editRating')}
+                          />
                         </div>
                       </div>
                       <QuickPreviewPanel previewKey={previewKey} track={track} />

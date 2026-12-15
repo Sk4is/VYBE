@@ -77,7 +77,6 @@ import {
 } from '../utils/playbackBarLayout';
 import { AddToPlaylistButton } from './AddToPlaylistButton';
 import { ArtworkImage } from './ArtworkImage';
-import { RatingBadge } from './RatingBadge';
 import { SpotifyAdArtwork } from './SpotifyAdArtwork';
 import {
   useMenuCoordination,
@@ -755,7 +754,6 @@ export function PlaybackControlsCapsule({
     setPodcastMediaMode,
     podcastVideoResolving,
     availablePodcastVideoSources,
-    getTrackRating,
     openRatingModal,
   } = useVybe();
   const { t, language } = useTranslation();
@@ -1349,13 +1347,6 @@ export function PlaybackControlsCapsule({
                       </div>
                     )}
 
-                    {currentTrack.sourceType !== 'podcast' && (
-                      <RatingBadge
-                        track={currentTrack}
-                        showWhenUnrated={layoutPlan.showInlineAddToPlaylist}
-                        compact
-                      />
-                    )}
                   </>
                 )}
               </>
@@ -2285,14 +2276,7 @@ export function PlaybackControlsCapsule({
                       className="col-span-2 min-h-[44px] flex items-center justify-center gap-2 px-3 py-2 rounded-2xl bg-white/[0.06] hover:bg-white/12 border border-white/10 text-xs font-medium text-zinc-100 transition-colors"
                     >
                       <Star className="w-4 h-4 vybe-adaptive-text shrink-0" />
-                      <span>
-                        {(() => {
-                          const existing = getTrackRating(currentTrack);
-                          return existing
-                            ? `${t('rankings.editRating')} (${existing.score.toFixed(1)})`
-                            : t('rankings.rateSong');
-                        })()}
-                      </span>
+                      <span>{t('rankings.rateSong')}</span>
                     </button>
                   )}
 

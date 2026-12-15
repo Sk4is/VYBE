@@ -14,7 +14,6 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
@@ -35,13 +34,7 @@ import {
   SpotifySearchResponse,
   Track,
 } from '../../types/music';
-import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import { ArtworkImage } from '../ArtworkImage';
-import {
-  QuickPreviewButton,
-  QuickPreviewPanel,
-} from '../QuickPreviewControls';
-import { RatingBadge } from '../RatingBadge';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 
 export function SearchView() {
@@ -62,7 +55,6 @@ export function SearchView() {
     navigateTo,
     settings,
   } = useVybe();
-  const { isRowExpanded } = useQuickPreview();
   const { t } = useTranslation();
 
   const [filter, setFilter] = useState<SpotifySearchFilter>('all');
@@ -958,11 +950,6 @@ export function SearchView() {
                               const isActive = currentTrack?.id === track.id;
                               const liked = isFavoriteTrack(track.id);
                               const playable = track.isPlayable !== false;
-                              const previewKey = buildQuickPreviewKey(
-                                track,
-                                `search-all:${idx}`
-                              );
-                              const rowPreviewOpen = isRowExpanded(previewKey);
 
                               return (
                                 <div key={track.id}>
@@ -977,11 +964,9 @@ export function SearchView() {
                                         ? 'cursor-pointer'
                                         : 'opacity-50 cursor-not-allowed'
                                     } ${
-                                      rowPreviewOpen
-                                        ? 'bg-white/[0.11]'
-                                        : isActive
-                                          ? 'bg-white/15'
-                                          : 'hover:bg-white/[0.06]'
+                                      isActive
+                                        ? 'bg-white/15'
+                                        : 'hover:bg-white/[0.06]'
                                     }`}
                                   >
                                     <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1029,11 +1014,6 @@ export function SearchView() {
                                       className="flex items-center gap-1 shrink-0"
                                       onClick={(e) => e.stopPropagation()}
                                     >
-                                      <QuickPreviewButton
-                                        previewKey={previewKey}
-                                        track={track}
-                                      />
-                                      <RatingBadge track={track} compact />
                                       <button
                                         type="button"
                                         onClick={() =>
@@ -1066,14 +1046,6 @@ export function SearchView() {
                                       </span>
                                     </div>
                                   </div>
-                                  {rowPreviewOpen && (
-                                    <div className="px-3 sm:px-3.5 pb-3">
-                                      <QuickPreviewPanel
-                                        previewKey={previewKey}
-                                        track={track}
-                                      />
-                                    </div>
-                                  )}
                                 </div>
                               );
                             })}
@@ -1094,11 +1066,6 @@ export function SearchView() {
                         const isActive = currentTrack?.id === track.id;
                         const liked = isFavoriteTrack(track.id);
                         const playable = track.isPlayable !== false;
-                        const previewKey = buildQuickPreviewKey(
-                          track,
-                          `search-songs:${idx}`
-                        );
-                        const rowPreviewOpen = isRowExpanded(previewKey);
 
                         return (
                           <div key={`${track.id}-${idx}`}>
@@ -1113,11 +1080,9 @@ export function SearchView() {
                                   ? 'cursor-pointer'
                                   : 'opacity-50 cursor-not-allowed'
                               } ${
-                                rowPreviewOpen
-                                  ? 'bg-white/[0.11]'
-                                  : isActive
-                                    ? 'bg-white/15'
-                                    : 'hover:bg-white/[0.06]'
+                                isActive
+                                  ? 'bg-white/15'
+                                  : 'hover:bg-white/[0.06]'
                               }`}
                             >
                               <div className="flex items-center gap-3 min-w-0 flex-1">
@@ -1170,11 +1135,6 @@ export function SearchView() {
                                 className="flex items-center gap-1 shrink-0"
                                 onClick={(e) => e.stopPropagation()}
                               >
-                                <QuickPreviewButton
-                                  previewKey={previewKey}
-                                  track={track}
-                                />
-                                <RatingBadge track={track} compact />
                                 <button
                                   type="button"
                                   onClick={() =>
@@ -1207,14 +1167,6 @@ export function SearchView() {
                                 </span>
                               </div>
                             </div>
-                            {rowPreviewOpen && (
-                              <div className="px-3 sm:px-4 pb-3">
-                                <QuickPreviewPanel
-                                  previewKey={previewKey}
-                                  track={track}
-                                />
-                              </div>
-                            )}
                           </div>
                         );
                       })}

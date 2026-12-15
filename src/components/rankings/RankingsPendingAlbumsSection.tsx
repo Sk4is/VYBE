@@ -7,10 +7,12 @@ import { getPendingAlbums } from '../../utils/rankingsExtendedLogic';
 
 interface RankingsPendingAlbumsSectionProps {
   allAlbums: ComputedAlbumRanking[];
+  onSelectAlbum?: (album: ComputedAlbumRanking) => void;
 }
 
 export function RankingsPendingAlbumsSection({
   allAlbums,
+  onSelectAlbum,
 }: RankingsPendingAlbumsSectionProps) {
   const { navigateTo } = useVybe();
   const { t } = useTranslation();
@@ -104,12 +106,16 @@ export function RankingsPendingAlbumsSection({
                   </div>
                 </div>
 
-                {alb.navigableAlbumId && (
+                {(onSelectAlbum || alb.navigableAlbumId) && (
                   <button
                     type="button"
-                    onClick={() =>
-                    navigateTo('album', { albumId: alb.navigableAlbumId! })
-                  }
+                    onClick={() => {
+                      if (onSelectAlbum) {
+                        onSelectAlbum(alb);
+                      } else if (alb.navigableAlbumId) {
+                        navigateTo('album', { albumId: alb.navigableAlbumId });
+                      }
+                    }}
                     className="min-h-[38px] w-full flex items-center justify-center gap-1.5 px-3 py-1.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold transition-colors"
                   >
                     <span>{t('rankings.continueRating')}</span>
