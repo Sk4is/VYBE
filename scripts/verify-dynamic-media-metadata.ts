@@ -4,12 +4,15 @@ import path from 'node:path';
 import { Track } from '../src/types/music';
 import {
   DEFAULT_VYBE_PAGE_TITLE,
+  MEDIA_SESSION_ARTWORK_SIZES,
   buildMediaArtworkList,
   buildMediaMetadataPayload,
   buildNormalizedPlaybackMetadata,
   computeValidPositionState,
   formatDocumentTitle,
   getMediaSessionCapabilities,
+  mergeGeneratedArtworkEntries,
+  shouldPreferGeneratedArtworkFirst,
 } from '../src/services/mediaSessionService';
 
 function makeTrack(id: string, overrides: Partial<Track> = {}): Track {
@@ -289,6 +292,109 @@ function makeTrack(id: string, overrides: Partial<Track> = {}): Track {
     false,
     'VybeContext must not compete directly with useMobileMediaSession for document.title'
   );
+}
+
+// 8. Multi-resolution artwork support (96x96 .. 512x512), accurate dimensions, and zero logo fallback
+{
+  assert.deepEqual([...MEDIA_SESSION_ARTWORK_SIZES], [96, 128, 192, 256, 512]);
+
+  const generatedVariants = [512, 256, 192, 128, 96].map((size) => ({
+    src: `data:image/jpeg;base64,MOCK_${size}`,
+    sizes: `${size}x${size}`,
+    type: 'image/jpeg',
+  }));
+
+  // Spotify CDN keeps 640x640 direct entry first and appends generated 512..96 variants
+  const spotifyTrack = makeTrack('sp-art-test', {
+    title: 'Circles',
+    artistName: 'Post Malone',
+    albumTitle: "Hollywood's Bleeding",
+    artwork: 'https://i.scdn.co/image/ab67616d00001e029478c87599550dd73bfa7e02',
+  });
+  const spotifyBase = buildMediaArtworkList(spotifyTrack, 'https://vybe.app');
+  assert.equal(shouldPreferGeneratedArtworkFirst(spotifyBase, 'https://vybe.app'), false);
+  const spotifyMerged = mergeGeneratedArtworkEntries(
+    spotifyBase,
+    [...generatedVariants, { src: spotifyBase[0]!.src, sizes: '640x640', type: 'image/jpeg' }],
+    false
+  );
+  assert.equal(spotifyMerged[0]?.sizes, '640x640');
+  for (const s of MEDIA_SESSION_ARTWORK_SIZES) {
+    assert.ok(
+      spotifyMerged.some((e) => e.sizes === `${s}x${s}` && e.type === 'image/jpeg'),
+      `Missing ${s}x${s} variant in merged Spotify artwork`
+    );
+  }
+  assert.equal(
+    new Set(spotifyMerged.map((e) => e.src)).size,
+    spotifyMerged.length,
+    'Merged artwork entries must deduplicate by src'
+  );
+
+  // Authenticated private local artwork prefers self-contained generated variants first
+  const localTrack = makeTrack('local-art-test', {
+    sourceType: 'local',
+    title: 'Private Demo',
+    artistName: 'User',
+    artwork: '/api/local-tracks/local-art-test/artwork',
+  });
+  const localBase = buildMediaArtworkList(localTrack, 'https://vybe.app');
+  assert.equal(shouldPreferGeneratedArtworkFirst(localBase, 'https://vybe.app'), true);
+  const localMerged = mergeGeneratedArtworkEntries(localBase, generatedVariants, true);
+  assert.equal(localMerged[0]?.sizes, '512x512');
+  assert.equal(localMerged[0]?.type, 'image/jpeg');
+  assert.ok(localMerged[0]?.src.startsWith('data:image/jpeg'));
+
+  // Podcast thumbnail proxy fallback does NOT misdeclare sizes, and prefers generated variants first
+  const podcastTrack = makeTrack('pod-art-test', {
+    sourceType: 'podcast',
+    mediaKind: 'podcast',
+    title: 'Ep 1',
+    podcastTitle: 'Show',
+    artwork: 'https://feeds.podcast.example/cover-image',
+  });
+  const podBase = buildMediaArtworkList(podcastTrack, 'https://vybe.app');
+  const proxyEntry = podBase.find((e) => e.src.includes('/api/thumbnail?url='));
+  assert.ok(proxyEntry);
+  assert.equal(
+    proxyEntry.sizes,
+    undefined,
+    'Podcast /api/thumbnail proxy entry must not hardcode unverified 512x512 sizes'
+  );
+  assert.equal(shouldPreferGeneratedArtworkFirst(podBase, 'https://vybe.app'), true);
+
+  // Site logos, favicons, PWA icons, and missing artwork never enter MediaMetadata.artwork
+  for (const iconPath of [
+    '',
+    '/vybe-logo.png',
+    'https://vybe.app/favicon.ico',
+    '/pwa-512x512.png',
+    '/apple-touch-icon.png',
+  ]) {
+    const t = makeTrack('no-logo-art', {
+      title: 'Valid Song',
+      artistName: 'Valid Artist',
+      artwork: iconPath,
+    });
+    assert.deepEqual(
+      buildMediaArtworkList(t, 'https://vybe.app', iconPath),
+      [],
+      `Generic site icon or empty string (${iconPath}) must never become track artwork`
+    );
+  }
+
+  // Hook wires async variant resolution with stale-track cancellation and synchronous reset
+  const hookSrc = fs.readFileSync(
+    path.join(process.cwd(), 'src/hooks/useMobileMediaSession.ts'),
+    'utf8'
+  );
+  assert.ok(hookSrc.includes('generateSizedArtworkVariants'));
+  assert.ok(hookSrc.includes('mergeGeneratedArtworkEntries'));
+  assert.ok(hookSrc.includes('shouldPreferGeneratedArtworkFirst'));
+  assert.ok(hookSrc.includes('resolvedArtworkRef'));
+  assert.ok(hookSrc.includes('artworkRequestSeqRef'));
+  assert.ok(hookSrc.includes('new AbortController()'));
+  assert.ok(hookSrc.includes('controller.abort()'));
 }
 
 console.log('verify-dynamic-media-metadata: ALL CHECKS PASSED');

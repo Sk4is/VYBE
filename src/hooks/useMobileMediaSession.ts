@@ -4,9 +4,13 @@ import {
   computeValidPositionState,
   DEFAULT_VYBE_PAGE_TITLE,
   formatDocumentTitle,
+  generateSizedArtworkVariants,
   getMediaSessionCapabilities,
+  MediaArtworkEntry,
   MediaSessionDisallows,
+  mergeGeneratedArtworkEntries,
   PlaybackSourceMode,
+  shouldPreferGeneratedArtworkFirst,
 } from '../services/mediaSessionService';
 import { SpotifyAdPlaybackState, Track } from '../types/music';
 
@@ -115,6 +119,12 @@ export function useMobileMediaSession({
     rate: 1,
     trackId: '',
   });
+  const resolvedArtworkRef = useRef<{
+    trackId: string;
+    sourceKey: string;
+    entries: MediaArtworkEntry[];
+  } | null>(null);
+  const artworkRequestSeqRef = useRef<number>(0);
 
   const syncDocumentTitleNow = () => {
     if (typeof document === 'undefined') return;
@@ -142,6 +152,7 @@ export function useMobileMediaSession({
     const track = refs.current.currentTrack;
     const ad = refs.current.adState;
     if (!refs.current.active || (!track && !ad?.active)) {
+      resolvedArtworkRef.current = null;
       if (lastMetaSignatureRef.current !== '' || force) {
         lastMetaSignatureRef.current = '';
         try {
@@ -154,6 +165,7 @@ export function useMobileMediaSession({
     }
 
     if (ad?.active) {
+      resolvedArtworkRef.current = null;
       const adTitle = ad.label || 'Publicidad en reproducción';
       const adSignature = `ad::${ad.source}::${adTitle}`;
       if (!force && lastMetaSignatureRef.current === adSignature) {
@@ -179,6 +191,7 @@ export function useMobileMediaSession({
       refs.current.fallbackArtwork
     );
     if (!payload) {
+      resolvedArtworkRef.current = null;
       if (lastMetaSignatureRef.current !== '' || force) {
         lastMetaSignatureRef.current = '';
         try {
@@ -190,13 +203,31 @@ export function useMobileMediaSession({
       return;
     }
 
+    const trackId = track?.id || '';
+    const artworkSourceKey = payload.artwork.map((a) => a.src).join('|');
+    const cachedResolved = resolvedArtworkRef.current;
+    const hasFreshResolved = Boolean(
+      cachedResolved &&
+        cachedResolved.trackId === trackId &&
+        cachedResolved.sourceKey === artworkSourceKey &&
+        cachedResolved.entries.length > 0
+    );
+    if (cachedResolved && !hasFreshResolved) {
+      resolvedArtworkRef.current = null;
+    }
+    const effectiveArtwork = hasFreshResolved
+      ? cachedResolved!.entries
+      : payload.artwork;
+
     const signature = [
-      track?.id || '',
+      trackId,
       refs.current.playbackMode,
       payload.title,
       payload.artist,
       payload.album,
-      payload.artwork.map((a) => a.src).join('|'),
+      effectiveArtwork
+        .map((a) => `${a.src}:${a.sizes || ''}:${a.type || ''}`)
+        .join('|'),
     ].join('::');
 
     if (!force && lastMetaSignatureRef.current === signature) {
@@ -209,7 +240,7 @@ export function useMobileMediaSession({
         title: payload.title,
         artist: payload.artist,
         album: payload.album,
-        artwork: payload.artwork,
+        artwork: effectiveArtwork,
       });
     } catch {
       // Ignore invalid artwork/metadata edge errors
@@ -663,6 +694,102 @@ export function useMobileMediaSession({
     adState?.label,
     adState?.canPause,
     playbackMode,
+    mediaSyncTick,
+  ]);
+
+  // Resolve verified multi-resolution (96x96..512x512) artwork variants asynchronously so Windows SMTC
+  // and desktop browsers receive exact pixel dimensions and self-contained images without stale bleed.
+  useEffect(() => {
+    if (!active || adState?.active || !currentTrack) {
+      artworkRequestSeqRef.current += 1;
+      resolvedArtworkRef.current = null;
+      return;
+    }
+
+    const payload = buildMediaMetadataPayload(
+      currentTrack,
+      undefined,
+      fallbackArtwork
+    );
+    if (!payload || payload.artwork.length === 0) {
+      artworkRequestSeqRef.current += 1;
+      resolvedArtworkRef.current = null;
+      return;
+    }
+
+    const targetTrackId = currentTrack.id;
+    const sourceKey = payload.artwork.map((a) => a.src).join('|');
+    if (
+      resolvedArtworkRef.current &&
+      resolvedArtworkRef.current.trackId === targetTrackId &&
+      resolvedArtworkRef.current.sourceKey === sourceKey &&
+      resolvedArtworkRef.current.entries.length > 0
+    ) {
+      return;
+    }
+
+    const controller = new AbortController();
+    const mySeq = ++artworkRequestSeqRef.current;
+
+    void generateSizedArtworkVariants(payload.artwork, {
+      signal: controller.signal,
+    })
+      .then((variants) => {
+        if (controller.signal.aborted || artworkRequestSeqRef.current !== mySeq) {
+          return;
+        }
+        const latestTrack = refs.current.currentTrack;
+        if (
+          !refs.current.active ||
+          refs.current.adState?.active ||
+          !latestTrack ||
+          latestTrack.id !== targetTrackId
+        ) {
+          return;
+        }
+        const latestPayload = buildMediaMetadataPayload(
+          latestTrack,
+          undefined,
+          refs.current.fallbackArtwork
+        );
+        const latestSourceKey =
+          latestPayload?.artwork.map((a) => a.src).join('|') || '';
+        if (!latestPayload || latestSourceKey !== sourceKey) {
+          return;
+        }
+        if (variants.length > 0) {
+          const merged = mergeGeneratedArtworkEntries(
+            latestPayload.artwork,
+            variants,
+            shouldPreferGeneratedArtworkFirst(latestPayload.artwork)
+          );
+          resolvedArtworkRef.current = {
+            trackId: targetTrackId,
+            sourceKey,
+            entries: merged,
+          };
+          syncMetadataNow(true);
+        } else {
+          resolvedArtworkRef.current = null;
+        }
+      })
+      .catch(() => {
+        if (!controller.signal.aborted && artworkRequestSeqRef.current === mySeq) {
+          resolvedArtworkRef.current = null;
+        }
+      });
+
+    return () => {
+      controller.abort();
+    };
+    // eslint-disable-next-line react-hooks/exhaustive-deps
+  }, [
+    active,
+    currentTrack?.id,
+    currentTrack?.artwork,
+    currentTrack?.officialArtwork,
+    fallbackArtwork,
+    adState?.active,
     mediaSyncTick,
   ]);
 

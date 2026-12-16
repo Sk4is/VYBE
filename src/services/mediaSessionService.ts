@@ -325,13 +325,288 @@ function inferArtworkMimeType(url: string): string | undefined {
       ) {
         pushEntry({
           src: `${resolvedOrigin.replace(/\/$/, '')}/api/thumbnail?url=${encodeURIComponent(url)}`,
-          sizes: '512x512',
         });
       }
     }
   }
 
   return entries;
+}
+
+export const MEDIA_SESSION_ARTWORK_SIZES = [96, 128, 192, 256, 512] as const;
+
+/**
+ * Merges canvas-verified sized artwork variants (96x96 .. 512x512) with direct artwork URLs.
+ * Prefers self-contained data URLs first when the source requires cookies/CORS/proxy
+ * (such as private local Backblaze B2 artwork or third-party podcast hosts) so Chromium's
+ * background SMTC image fetcher never drops the thumbnail due to auth/CORS restrictions.
+ */
+export function mergeGeneratedArtworkEntries(
+  baseEntries: MediaArtworkEntry[],
+  generatedEntries: MediaArtworkEntry[],
+  preferGeneratedFirst = false
+): MediaArtworkEntry[] {
+  if (!generatedEntries || generatedEntries.length === 0) {
+    return baseEntries;
+  }
+
+  const ordered = preferGeneratedFirst
+    ? [...generatedEntries, ...baseEntries]
+    : [...baseEntries, ...generatedEntries];
+
+  const seen = new Set<string>();
+  const deduped: MediaArtworkEntry[] = [];
+  for (const item of ordered) {
+    if (!item?.src || seen.has(item.src)) continue;
+    seen.add(item.src);
+    deduped.push(item);
+  }
+  return deduped;
+}
+
+export function shouldPreferGeneratedArtworkFirst(
+  baseEntries: MediaArtworkEntry[],
+  origin?: string
+): boolean {
+  if (baseEntries.length === 0) return false;
+  const primary = baseEntries[0]?.src || '';
+  if (!primary) return false;
+  if (primary.startsWith('data:')) return false;
+  const resolvedOrigin =
+    origin ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://vybe.app');
+  if (
+    primary.startsWith(resolvedOrigin) ||
+    primary.includes('/api/local-tracks/') ||
+    primary.includes('/api/thumbnail')
+  ) {
+    return true;
+  }
+  return !SPOTIFY_GENERAL_CDN_RE.test(primary);
+}
+
+const artworkVariantCache = new Map<string, MediaArtworkEntry[]>();
+const ARTWORK_VARIANT_CACHE_MAX = 24;
+
+function rememberArtworkVariantCache(
+  key: string,
+  entries: MediaArtworkEntry[]
+): void {
+  if (artworkVariantCache.has(key)) {
+    artworkVariantCache.delete(key);
+  }
+  artworkVariantCache.set(key, entries);
+  while (artworkVariantCache.size > ARTWORK_VARIANT_CACHE_MAX) {
+    const oldest = artworkVariantCache.keys().next().value;
+    if (oldest) artworkVariantCache.delete(oldest);
+    else break;
+  }
+}
+
+async function decodeImageForArtworkCanvas(
+  candidateUrl: string,
+  origin: string,
+  signal?: AbortSignal
+): Promise<HTMLImageElement | null> {
+  if (typeof window === 'undefined' || typeof Image === 'undefined') {
+    return null;
+  }
+  if (signal?.aborted) return null;
+
+  const isData = candidateUrl.startsWith('data:');
+  const isSameOrigin = candidateUrl.startsWith(origin);
+
+  const loadHtmlImage = (src: string, useCors: boolean) =>
+    new Promise<HTMLImageElement | null>((resolve) => {
+      if (signal?.aborted) {
+        resolve(null);
+        return;
+      }
+      const img = new Image();
+      if (useCors) {
+        img.crossOrigin = 'anonymous';
+      }
+      let settled = false;
+      const cleanup = () => {
+        img.onload = null;
+        img.onerror = null;
+        signal?.removeEventListener('abort', onAbort);
+      };
+      const onAbort = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(null);
+      };
+      signal?.addEventListener('abort', onAbort, { once: true });
+      img.onload = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(img);
+      };
+      img.onerror = () => {
+        if (settled) return;
+        settled = true;
+        cleanup();
+        resolve(null);
+      };
+      img.src = src;
+    });
+
+  if (isData) {
+    return loadHtmlImage(candidateUrl, false);
+  }
+
+  // For same-origin URLs (like authenticated /api/local-tracks/:id/artwork or /api/thumbnail),
+  // fetch with credentials first so cookies always attach cleanly and canvas remains untainted.
+  if (isSameOrigin && typeof fetch === 'function' && typeof URL.createObjectURL === 'function') {
+    try {
+      const res = await fetch(candidateUrl, {
+        credentials: 'include',
+        signal,
+      });
+      if (res.ok && !signal?.aborted) {
+        const blob = await res.blob();
+        if (blob.size > 0 && blob.type.startsWith('image/')) {
+          const objUrl = URL.createObjectURL(blob);
+          try {
+            const img = await loadHtmlImage(objUrl, false);
+            return img;
+          } finally {
+            URL.revokeObjectURL(objUrl);
+          }
+        }
+      }
+    } catch {
+      if (signal?.aborted) return null;
+    }
+  }
+
+  const directImg = await loadHtmlImage(candidateUrl, true);
+  if (directImg) return directImg;
+  if (signal?.aborted) return null;
+
+  // Fallback for external HTTPS hosts lacking CORS headers: read through same-origin /api/thumbnail
+  if (candidateUrl.startsWith('https://') && !isSameOrigin) {
+    const proxyUrl = `${origin.replace(/\/$/, '')}/api/thumbnail?url=${encodeURIComponent(candidateUrl)}`;
+    return loadHtmlImage(proxyUrl, true);
+  }
+
+  return null;
+}
+
+/**
+ * Safely generates verified 96x96, 128x128, 192x192, 256x256 and 512x512 artwork variants
+ * from the active track's real album cover so Windows SMTC / Chromium always receive
+ * exact pixel dimensions and valid MIME types without ever falling back to site icons.
+ */
+export async function generateSizedArtworkVariants(
+  baseEntries: MediaArtworkEntry[],
+  options?: {
+    origin?: string;
+    signal?: AbortSignal;
+    sizes?: readonly number[];
+  }
+): Promise<MediaArtworkEntry[]> {
+  if (
+    typeof document === 'undefined' ||
+    !baseEntries ||
+    baseEntries.length === 0
+  ) {
+    return [];
+  }
+
+  const origin =
+    options?.origin ||
+    (typeof window !== 'undefined' && window.location?.origin
+      ? window.location.origin
+      : 'https://vybe.app');
+  const signal = options?.signal;
+  const sizes = options?.sizes ?? MEDIA_SESSION_ARTWORK_SIZES;
+
+  const cacheKey = baseEntries.map((e) => e.src).join('|');
+  const cached = artworkVariantCache.get(cacheKey);
+  if (cached) {
+    return cached;
+  }
+
+  const candidates = Array.from(
+    new Set(
+      baseEntries
+        .map((e) => e.src)
+        .filter((src) => Boolean(src) && !GENERIC_SITE_ICON_RE.test(src))
+    )
+  );
+
+  for (const candidateUrl of candidates) {
+    if (signal?.aborted) return [];
+    const img = await decodeImageForArtworkCanvas(candidateUrl, origin, signal);
+    if (!img || signal?.aborted) continue;
+
+    const nw = img.naturalWidth || img.width || 0;
+    const nh = img.naturalHeight || img.height || 0;
+    if (Math.min(nw, nh) < 32) {
+      // Reject tracking pixels or degenerate images
+      continue;
+    }
+
+    const squareSide = Math.min(nw, nh);
+    const sx = Math.max(0, Math.floor((nw - squareSide) / 2));
+    const sy = Math.max(0, Math.floor((nh - squareSide) / 2));
+
+    const generated: MediaArtworkEntry[] = [];
+    const orderedSizes = [...sizes].sort((a, b) => b - a);
+
+    for (const targetSize of orderedSizes) {
+      if (signal?.aborted) return [];
+      try {
+        const canvas = document.createElement('canvas');
+        canvas.width = targetSize;
+        canvas.height = targetSize;
+        const ctx = canvas.getContext('2d');
+        if (!ctx) continue;
+        ctx.imageSmoothingEnabled = true;
+        ctx.imageSmoothingQuality = 'high';
+        ctx.drawImage(
+          img,
+          sx,
+          sy,
+          squareSide,
+          squareSide,
+          0,
+          0,
+          targetSize,
+          targetSize
+        );
+
+        const dataUrl = canvas.toDataURL('image/jpeg', 0.9);
+        if (!dataUrl || !dataUrl.startsWith('data:image/')) {
+          continue;
+        }
+        const mimeMatch = dataUrl.match(/^data:(image\/[a-z0-9.+-]+)(?:;|,)/i);
+        const actualMime = mimeMatch?.[1]?.toLowerCase() || 'image/jpeg';
+        generated.push({
+          src: dataUrl,
+          sizes: `${targetSize}x${targetSize}`,
+          type: actualMime,
+        });
+      } catch {
+        // SecurityError (tainted canvas) or canvas failure: break out and try next candidate
+        generated.length = 0;
+        break;
+      }
+    }
+
+    if (generated.length > 0) {
+      rememberArtworkVariantCache(cacheKey, generated);
+      return generated;
+    }
+  }
+
+  return [];
 }
 
 export type PlaybackSourceMode =
