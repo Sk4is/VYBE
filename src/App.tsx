@@ -5,7 +5,7 @@ import { AccountModal } from './components/AccountModal';
 import { AetherStage } from './components/AetherStage';
 import { AlbumCarousel3D } from './components/AlbumCarousel3D';
 import { AuthModal } from './components/AuthModal';
-import { VybeLogo } from './components/VybeLogo';
+import { VybeStartupScreen } from './components/VybeStartupScreen';
 import { DraggablePanel } from './components/DraggablePanel';
 import { ErrorBoundary } from './components/ErrorBoundary';
 import { AuthorizedHtml5VideoBackground } from './components/FullscreenVideoStage';
@@ -889,6 +889,11 @@ function VybeRoot() {
   const {
     user,
     authLoading,
+    startupPhase,
+    startupError,
+    retryStartupBootstrap,
+    dismissStartupErrorToGuest,
+    settings,
     pendingLocalMigration,
     importLocalDataToAccount,
     dismissLocalMigration,
@@ -901,36 +906,20 @@ function VybeRoot() {
   } = useVybe();
   const { t } = useTranslation();
 
-  if (authLoading) {
-    return (
-      <div className="fixed inset-0 w-full h-full bg-[#040509] flex items-center justify-center pt-[env(safe-area-inset-top,0px)] pb-[env(safe-area-inset-bottom,0px)]">
-        <div className="flex flex-col items-center gap-3.5">
-          <VybeLogo size="lg" withWordmark floating glow />
-          <div className="w-28 h-[2px] rounded-full bg-white/10 overflow-hidden">
-            <div className="h-full w-1/2 bg-gradient-to-r from-white/40 via-white to-white/40 animate-pulse" />
-          </div>
-          <p className="text-xs text-zinc-400 tracking-wide">
-            {t('auth.restoringSession')}
-          </p>
-        </div>
-      </div>
-    );
-  }
-
-  if (!user) {
-    return (
-      <>
-        <LandingPage />
-        <OfflineConnectivityBanner />
-        <AuthModal />
-      </>
-    );
-  }
-
   return (
     <>
-      <VybeShell />
-      <AuthModal />
+      {!authLoading && !user && (
+        <>
+          <LandingPage />
+          <OfflineConnectivityBanner />
+          <AuthModal />
+        </>
+      )}
+
+      {!authLoading && user && (
+        <>
+          <VybeShell />
+          <AuthModal />
       <AccountModal />
       <LocalTrackEditorModal />
       <TrackRatingModal />
@@ -996,6 +985,17 @@ function VybeRoot() {
           </div>
         </div>
       )}
+        </>
+      )}
+
+      <VybeStartupScreen
+        visible={authLoading}
+        phase={startupPhase}
+        errorMessage={startupError}
+        reducedMotion={Boolean(settings.reducedMotion)}
+        onRetry={retryStartupBootstrap}
+        onDismissToGuest={dismissStartupErrorToGuest}
+      />
     </>
   );
 }

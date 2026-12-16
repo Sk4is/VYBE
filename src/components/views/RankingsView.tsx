@@ -71,6 +71,7 @@ import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
 import { RankingsAlbumDetailView } from '../rankings/RankingsAlbumDetailView';
 import { RankingsCompareSection } from '../rankings/RankingsCompareSection';
 import { RankingsCountdownModal } from '../rankings/RankingsCountdownModal';
+import { RankingsGlassSelect } from '../rankings/RankingsGlassSelect';
 import { RankingsHistorySection } from '../rankings/RankingsHistorySection';
 import { RankingsPendingAlbumsSection } from '../rankings/RankingsPendingAlbumsSection';
 import { RankingsStatsSection } from '../rankings/RankingsStatsSection';
@@ -275,6 +276,22 @@ export function RankingsView() {
       .map(([key, name]) => ({ key, name }))
       .sort((a, b) => a.name.localeCompare(b.name, undefined, { sensitivity: 'base' }));
   }, [songRatingsList]);
+
+  const albumArtistSelectOptions = useMemo(
+    () => [
+      { value: '', label: t('rankings.filterArtistAll') },
+      ...albumArtistOptions.map((a) => ({ value: a.key, label: a.name })),
+    ],
+    [albumArtistOptions, t]
+  );
+
+  const songArtistSelectOptions = useMemo(
+    () => [
+      { value: '', label: t('rankings.filterArtistAll') },
+      ...songArtistOptions.map((a) => ({ value: a.key, label: a.name })),
+    ],
+    [songArtistOptions, t]
+  );
 
   const effectiveAlbumsPrefs = useMemo(
     () => ({ ...albumsPrefs, searchQuery: albumSearchDraft }),
@@ -838,47 +855,44 @@ export function RankingsView() {
                     </div>
 
                     {/* Sort */}
-                    <div className="relative shrink-0">
-                      <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <select
-                        value={`${albumsPrefs.sortField}:${albumsPrefs.sortDirection}`}
-                        onChange={(e) => handleSortChange('albums', e.target.value)}
-                        aria-label={t('rankings.sortLabel')}
-                        className="w-full md:w-auto min-h-[42px] pl-9 pr-8 py-2 rounded-xl bg-zinc-900/90 border border-white/12 text-xs sm:text-sm text-white focus:outline-none focus:border-white/35"
-                      >
-                        {sortOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <RankingsGlassSelect
+                      testId="rankings-albums-sort-select"
+                      value={`${albumsPrefs.sortField}:${albumsPrefs.sortDirection}`}
+                      options={sortOptions}
+                      onChange={(nextVal) => handleSortChange('albums', nextVal)}
+                      ariaLabel={t('rankings.sortLabel')}
+                      icon={<ArrowUpDown className="w-3.5 h-3.5" />}
+                      closeLabel={t('common.close')}
+                      reducedMotion={Boolean(settings.reducedMotion)}
+                      triggerClassName="md:w-56"
+                      minMenuWidth={248}
+                    />
 
                     {/* Artist Filter */}
-                    <div className="relative shrink-0">
-                      <UserRound className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <select
-                        value={albumsPrefs.artistFilter ?? ''}
-                        onChange={(e) =>
-                          void updateRankingPreferences({
-                            albums: {
-                              ...albumsPrefs,
-                              searchQuery: albumSearchDraft,
-                              artistFilter: e.target.value || null,
-                            },
-                          })
-                        }
-                        aria-label={t('rankings.filterArtistAll')}
-                        className="w-full md:w-52 min-h-[42px] pl-9 pr-8 py-2 rounded-xl bg-zinc-900/90 border border-white/12 text-xs sm:text-sm text-white focus:outline-none focus:border-white/35"
-                      >
-                        <option value="">{t('rankings.filterArtistAll')}</option>
-                        {albumArtistOptions.map((a) => (
-                          <option key={a.key} value={a.key}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <RankingsGlassSelect
+                      testId="rankings-albums-artist-select"
+                      value={albumsPrefs.artistFilter ?? ''}
+                      options={albumArtistSelectOptions}
+                      onChange={(nextVal) =>
+                        void updateRankingPreferences({
+                          albums: {
+                            ...albumsPrefs,
+                            searchQuery: albumSearchDraft,
+                            artistFilter: nextVal || null,
+                          },
+                        })
+                      }
+                      ariaLabel={t('rankings.filterArtistAll')}
+                      icon={<UserRound className="w-3.5 h-3.5" />}
+                      searchable={albumArtistOptions.length >= 6}
+                      searchPlaceholder={t('rankings.filterArtistPlaceholder')}
+                      emptySearchLabel={t('rankings.filterArtistEmpty')}
+                      clearSearchLabel={t('rankings.clearFilterSearch')}
+                      closeLabel={t('common.close')}
+                      reducedMotion={Boolean(settings.reducedMotion)}
+                      triggerClassName="md:w-52"
+                      minMenuWidth={240}
+                    />
                   </div>
 
                   {/* Secondary Row: Completion filter, Grid/List toggle, Reset */}
@@ -1441,46 +1455,43 @@ export function RankingsView() {
                       )}
                     </div>
 
-                    <div className="relative shrink-0">
-                      <ArrowUpDown className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <select
-                        value={`${songsPrefs.sortField}:${songsPrefs.sortDirection}`}
-                        onChange={(e) => handleSortChange('songs', e.target.value)}
-                        aria-label={t('rankings.sortLabel')}
-                        className="w-full md:w-auto min-h-[42px] pl-9 pr-8 py-2 rounded-xl bg-zinc-900/90 border border-white/12 text-xs sm:text-sm text-white focus:outline-none focus:border-white/35"
-                      >
-                        {sortOptions.map((opt) => (
-                          <option key={opt.value} value={opt.value}>
-                            {opt.label}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <RankingsGlassSelect
+                      testId="rankings-songs-sort-select"
+                      value={`${songsPrefs.sortField}:${songsPrefs.sortDirection}`}
+                      options={sortOptions}
+                      onChange={(nextVal) => handleSortChange('songs', nextVal)}
+                      ariaLabel={t('rankings.sortLabel')}
+                      icon={<ArrowUpDown className="w-3.5 h-3.5" />}
+                      closeLabel={t('common.close')}
+                      reducedMotion={Boolean(settings.reducedMotion)}
+                      triggerClassName="md:w-56"
+                      minMenuWidth={248}
+                    />
 
-                    <div className="relative shrink-0">
-                      <UserRound className="w-3.5 h-3.5 text-zinc-400 absolute left-3 top-1/2 -translate-y-1/2 pointer-events-none" />
-                      <select
-                        value={songsPrefs.artistFilter ?? ''}
-                        onChange={(e) =>
-                          void updateRankingPreferences({
-                            songs: {
-                              ...songsPrefs,
-                              searchQuery: songSearchDraft,
-                              artistFilter: e.target.value || null,
-                            },
-                          })
-                        }
-                        aria-label={t('rankings.filterArtistAll')}
-                        className="w-full md:w-52 min-h-[42px] pl-9 pr-8 py-2 rounded-xl bg-zinc-900/90 border border-white/12 text-xs sm:text-sm text-white focus:outline-none focus:border-white/35"
-                      >
-                        <option value="">{t('rankings.filterArtistAll')}</option>
-                        {songArtistOptions.map((a) => (
-                          <option key={a.key} value={a.key}>
-                            {a.name}
-                          </option>
-                        ))}
-                      </select>
-                    </div>
+                    <RankingsGlassSelect
+                      testId="rankings-songs-artist-select"
+                      value={songsPrefs.artistFilter ?? ''}
+                      options={songArtistSelectOptions}
+                      onChange={(nextVal) =>
+                        void updateRankingPreferences({
+                          songs: {
+                            ...songsPrefs,
+                            searchQuery: songSearchDraft,
+                            artistFilter: nextVal || null,
+                          },
+                        })
+                      }
+                      ariaLabel={t('rankings.filterArtistAll')}
+                      icon={<UserRound className="w-3.5 h-3.5" />}
+                      searchable={songArtistOptions.length >= 6}
+                      searchPlaceholder={t('rankings.filterArtistPlaceholder')}
+                      emptySearchLabel={t('rankings.filterArtistEmpty')}
+                      clearSearchLabel={t('rankings.clearFilterSearch')}
+                      closeLabel={t('common.close')}
+                      reducedMotion={Boolean(settings.reducedMotion)}
+                      triggerClassName="md:w-52"
+                      minMenuWidth={240}
+                    />
                   </div>
 
                   {songsHaveCustomFilters && (

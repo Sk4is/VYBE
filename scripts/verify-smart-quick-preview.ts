@@ -18,6 +18,13 @@ import {
   type MainPlaybackSnapshot,
   type QuickPreviewCapability,
 } from '../src/utils/quickPreviewLogic.ts';
+import {
+  classifySpotifyLimitation,
+  findOwnedLocalTrackCandidate,
+  SECONDARY_PROVIDER_CAPABILITY_MATRIX,
+  toLegacyQuickPreviewCapability,
+} from '../src/utils/secondaryPlaybackAdapters.ts';
+import type { Track } from '../src/types/music.ts';
 
 const tempRoot = fs.mkdtempSync(path.join(os.tmpdir(), 'vybe-qp-verify-'));
 process.env.VYBE_DB_PATH = path.join(tempRoot, 'vybe-qp-test.db');
@@ -444,14 +451,23 @@ async function run() {
   assert.match(controlsSrc, /ArtworkImage/);
   assert.match(controlsSrc, /displayTrack\.title/);
   assert.match(controlsSrc, /displayTrack\.artistName/);
+  assert.match(controlsSrc, /quick-preview-play-matched-local/);
+  assert.match(controlsSrc, /touch-pan-y/);
+  assert.match(controlsSrc, /canSeek/);
   assert.doesNotMatch(
     controlsSrc,
     /QuickPreviewYoutubeEmbed|youtubeIframeLoader/,
     'QuickPreviewControls must not embed YouTube for Rankings previews'
   );
 
+  const adaptersSrc = readWorkspaceFile('src/utils/secondaryPlaybackAdapters.ts');
+  assert.match(adaptersSrc, /new Audio\(\)/);
+  assert.match(adaptersSrc, /SECONDARY_PROVIDER_CAPABILITY_MATRIX/);
+  assert.match(adaptersSrc, /dispose\(\)/);
+
   const ctxSrc = readWorkspaceFile('src/context/QuickPreviewContext.tsx');
-  assert.match(ctxSrc, /new Audio\(\)/);
+  assert.match(ctxSrc, /createSecondaryPlaybackAdapter/);
+  assert.match(ctxSrc, /playMatchedLocalTrack/);
   assert.match(ctxSrc, /requestSeqRef/);
   assert.match(ctxSrc, /vybe:main-playback-started/);
   assert.match(ctxSrc, /elapsedMsRef\.current\s*=\s*0/);
@@ -461,6 +477,11 @@ async function run() {
     ctxSrc,
     /youtubeVideoId|reportYoutube|registerYoutubeActions/,
     'QuickPreviewContext must not contain YouTube preview fallback state'
+  );
+  assert.doesNotMatch(
+    ctxSrc,
+    /\/api\/replay|setCurrentTrack|setQueue\b/,
+    'QuickPreviewContext must never touch Replay tracking, currentTrack, or main queue'
   );
 
   const vybeCtxSrc = readWorkspaceFile('src/context/VybeContext.tsx');
@@ -615,7 +636,95 @@ async function run() {
     );
   }
 
-  console.log('✓ All Smart Quick Preview verification checks passed cleanly!');
+  // ---------------------------------------------------------------------------
+  // 29-31. Secondary Playback Provider Capability Matrix & Explicit Owned MP3 Matching
+  // ---------------------------------------------------------------------------
+  const localCaps = SECONDARY_PROVIDER_CAPABILITY_MATRIX['local-audio'];
+  assert.equal(localCaps.supportsFullTrack, true);
+  assert.equal(localCaps.canCreateIndependentSession, true);
+  assert.equal(localCaps.supportsSeek, true);
+  assert.equal(localCaps.supportsFullSeek, true);
+  assert.equal(localCaps.supportsPauseMainWithoutReplace, true);
+  assert.equal(localCaps.supportsIndependentStop, true);
+
+  const spClipCaps = SECONDARY_PROVIDER_CAPABILITY_MATRIX['spotify-preview'];
+  assert.equal(spClipCaps.supportsFullTrack, false);
+  assert.equal(spClipCaps.canCreateIndependentSession, true);
+  assert.equal(spClipCaps.isFixedExcerpt, true);
+  assert.equal(spClipCaps.supportsSeek, true);
+  assert.equal(spClipCaps.supportsFullSeek, false);
+
+  for (const blockedProvider of [
+    'spotify-premium',
+    'spotify-free',
+    'youtube-music',
+    'apple-music',
+    'amazon-music',
+    'soundcloud',
+    'windows-external',
+  ] as const) {
+    const cap = SECONDARY_PROVIDER_CAPABILITY_MATRIX[blockedProvider];
+    assert.equal(
+      cap.canCreateIndependentSession,
+      false,
+      `${blockedProvider} must honestly report independent session unavailability`
+    );
+    assert.equal(cap.supportsFullTrack, false);
+  }
+
+  assert.equal(classifySpotifyLimitation('free'), 'spotify-free-tier');
+  assert.equal(classifySpotifyLimitation('premium'), 'spotify-single-session');
+
+  const legacyLocal = toLegacyQuickPreviewCapability(localCaps);
+  assert.equal(legacyLocal.sourceKind, 'local-audio');
+  assert.equal(legacyLocal.supportsFullSeek, true);
+
+  const catalogSpotifyTrack: Track = {
+    id: 'sp-track-99',
+    sourceType: 'spotify',
+    spotifyId: '99sp',
+    isrc: 'USRC17607839',
+    title: 'Midnight Echo (Remastered)',
+    artistId: 'art-1',
+    artistName: 'Echo Band',
+    albumId: 'alb-1',
+    albumTitle: 'Nightscapes',
+    trackNumber: 1,
+    duration: 215,
+    artwork: '',
+    genre: 'Electronic',
+    sourceLabel: 'Spotify',
+    lyrics: null,
+  };
+  const uploadedLocalMatch: Track = {
+    ...catalogSpotifyTrack,
+    id: 'local-100',
+    sourceType: 'local',
+    spotifyId: undefined,
+    sourceLabel: 'Local Library',
+    audioUrl: '/api/local-tracks/local-100/stream',
+    mediaAvailable: true,
+  };
+  const unmatchedLocal: Track = {
+    ...uploadedLocalMatch,
+    id: 'local-200',
+    isrc: 'OTHER999',
+    title: 'Completely Different Song',
+    artistName: 'Someone Else',
+  };
+
+  const foundCandidate = findOwnedLocalTrackCandidate(catalogSpotifyTrack, [
+    unmatchedLocal,
+    uploadedLocalMatch,
+  ]);
+  assert.equal(foundCandidate?.id, 'local-100');
+
+  const noCandidate = findOwnedLocalTrackCandidate(catalogSpotifyTrack, [
+    unmatchedLocal,
+  ]);
+  assert.equal(noCandidate, null);
+
+  console.log('✓ All Smart Quick Preview & Independent Secondary Player checks passed cleanly!');
 }
 
 run().catch((err) => {

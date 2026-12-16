@@ -115,6 +115,10 @@ import {
 } from '../utils/playlistSort';
 import { translate } from '../i18n/translations';
 import {
+  classifyAuthSessionResponse,
+  type StartupPhase,
+} from '../utils/startupLifecycle';
+import {
   createDefaultClockConfig,
   createDefaultPlaybackBarConfig,
   createDefaultVisualizerConfig,
@@ -2105,6 +2109,10 @@ interface VybeContextValue {
   // Multi-User Account, Session & Migration
   user: VybeUserProfile | null;
   authLoading: boolean;
+  startupPhase: StartupPhase;
+  startupError: string | null;
+  retryStartupBootstrap: () => void;
+  dismissStartupErrorToGuest: () => void;
   accountHydrationStatus: AccountHydrationStatus;
   accountHydrationError: string | null;
   retryAccountHydration: () => Promise<void>;
@@ -2182,6 +2190,19 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const userRef = useRef<VybeUserProfile | null>(null);
   userRef.current = user;
   const [authLoading, setAuthLoading] = useState<boolean>(true);
+  const [startupPhase, setStartupPhase] = useState<StartupPhase>('initializing');
+  const [startupError, setStartupError] = useState<string | null>(null);
+  const startupCompletedRef = useRef<boolean>(false);
+  const retryStartupRef = useRef<(() => void) | null>(null);
+  const retryStartupBootstrap = useCallback(() => {
+    retryStartupRef.current?.();
+  }, []);
+  const dismissStartupErrorToGuest = useCallback(() => {
+    startupCompletedRef.current = true;
+    setStartupError(null);
+    setStartupPhase('ready');
+    setAuthLoading(false);
+  }, []);
   const [accountHydrationStatus, setAccountHydrationStatus] =
     useState<AccountHydrationStatus>('AUTHENTICATING');
   const accountHydrationStatusRef =
@@ -4275,6 +4296,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       accountHydrationStatusRef.current = 'LOADING_ACCOUNT_DATA';
       setAccountHydrationStatus('LOADING_ACCOUNT_DATA');
       setAccountHydrationError(null);
+      if (!startupCompletedRef.current) {
+        setStartupError(null);
+        setStartupPhase('syncing_library');
+      }
       setAccountSaveStatus('idle');
       setAccountSaveError(null);
       setRankingsHydrated(false);
@@ -4799,15 +4824,25 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       userRef.current = nextUser;
       setUser(nextUser);
       setSpotifyClientCacheScope(nextUser.id, null);
+      if (!startupCompletedRef.current) {
+        setStartupPhase('preparing_experience');
+      }
+      const withBoundedWait = <T,>(promise: Promise<T> | undefined, ms = 12000) => {
+        if (!promise) return Promise.resolve(undefined);
+        return Promise.race([
+          promise.catch(() => undefined),
+          new Promise<undefined>((resolve) => window.setTimeout(() => resolve(undefined), ms)),
+        ]);
+      };
       const podcastPromise = refreshPodcastLibraryRef.current?.(nextUser.id);
       const rankingsPromise = refreshRankingsRef.current?.({
         userId: nextUser.id,
         background: false,
       });
       await Promise.all([
-        refreshSpotifyStatus(),
-        podcastPromise,
-        rankingsPromise,
+        withBoundedWait(refreshSpotifyStatus()),
+        withBoundedWait(podcastPromise),
+        withBoundedWait(rankingsPromise),
       ]);
     },
     [
@@ -4839,20 +4874,46 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     void refreshSpotifyCompatibilityRef.current();
 
     let retryTimer: number | null = null;
-    const scheduleTransientRetry = (attempt: number) => {
-      if (!active || attempt > 3 || hydratedUserIdRef.current) return;
+    const finishInitialBoot = () => {
+      if (!active || startupCompletedRef.current) return;
+      startupCompletedRef.current = true;
+      setStartupError(null);
+      setStartupPhase('ready');
+      setAuthLoading(false);
+    };
+
+    const scheduleTransientRetry = (isInitialBoot: boolean, attempt: number) => {
+      if (!active || hydratedUserIdRef.current) return;
+      if (attempt >= 3) {
+        if (isInitialBoot && !startupCompletedRef.current) {
+          setStartupPhase('error');
+          setStartupError(
+            translate(readPreferredLanguage(), 'auth.startupErrorBody')
+          );
+        }
+        return;
+      }
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       retryTimer = window.setTimeout(() => {
         if (active && bootAuthPendingRetryRef.current && !hydratedUserIdRef.current) {
-          void checkAuthSession(false, attempt + 1);
+          void checkAuthSession(isInitialBoot, attempt + 1);
         }
-      }, attempt === 1 ? 1500 : 3500);
+      }, attempt === 1 ? 900 : 1800);
     };
 
     const checkAuthSession = async (isInitialBoot: boolean, attempt = 1) => {
+      const attemptController = new AbortController();
+      const timeoutId = window.setTimeout(() => attemptController.abort(), 12000);
+      const onOuterAbort = () => attemptController.abort();
+      controller.signal.addEventListener('abort', onOuterAbort);
+
       try {
         let oauthRedirectOutcome: string | null = null;
-        if (isInitialBoot && typeof window !== 'undefined') {
+        if (isInitialBoot && attempt === 1 && typeof window !== 'undefined') {
+          if (!startupCompletedRef.current) {
+            setStartupError(null);
+            setStartupPhase('initializing');
+          }
           try {
             const url = new URL(window.location.href);
             oauthRedirectOutcome = url.searchParams.get('spotify_auth');
@@ -4896,7 +4957,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
                   },
                   credentials: 'include',
                   body: JSON.stringify({ claimCode: googleClaim }),
-                  signal: controller.signal,
+                  signal: attemptController.signal,
                 });
                 const completeBody = (await completeRes.json().catch(() => ({}))) as {
                   authenticated?: boolean;
@@ -4919,28 +4980,45 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
           }
         }
 
+        if (isInitialBoot && !startupCompletedRef.current) {
+          setStartupError(null);
+          setStartupPhase('restoring_session');
+        }
+
         const res = await fetch('/api/auth/me', {
           credentials: 'include',
           cache: 'no-store',
-          signal: controller.signal,
+          signal: attemptController.signal,
         });
         if (!active) return;
 
-        // Only treat an explicit 200 { authenticated: false } as logged-out;
-        // transient 5xx or gateway errors never log users out.
-        if (!res.ok) {
-          bootAuthPendingRetryRef.current = true;
-          scheduleTransientRetry(attempt);
-          return;
-        }
-
-        bootAuthPendingRetryRef.current = false;
-        const body = (await res.json()) as {
+        const body = (
+          res.ok
+            ? await res.json().catch(() => ({}))
+            : {}
+        ) as {
           authenticated?: boolean;
           user?: VybeUserProfile | null;
         };
 
-        if (body.authenticated && body.user) {
+        const classification = classifyAuthSessionResponse({
+          ok: res.ok,
+          status: res.status,
+          authenticated: body.authenticated,
+          hasUser: Boolean(body.user),
+        });
+
+        // Only treat explicit unauthenticated responses as logged-out;
+        // transient 5xx or gateway errors never log users out or flash LandingPage.
+        if (classification === 'transient-error') {
+          bootAuthPendingRetryRef.current = true;
+          scheduleTransientRetry(isInitialBoot, attempt);
+          return;
+        }
+
+        bootAuthPendingRetryRef.current = false;
+
+        if (classification === 'authenticated' && body.user) {
           if (hydratedUserIdRef.current !== body.user.id) {
             await hydrateUserAccountRef.current(body.user);
           } else {
@@ -4954,7 +5032,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
               )
             );
           }
-        } else if (body.authenticated === false) {
+          if (isInitialBoot) finishInitialBoot();
+        } else {
           if (hydratedUserIdRef.current !== null || userRef.current !== null) {
             resetClientSessionStateRef.current(true);
           } else {
@@ -4962,22 +5041,37 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             setAccountHydrationStatus('UNAUTHENTICATED');
           }
           setUser(null);
+          if (isInitialBoot) finishInitialBoot();
         }
       } catch {
-        // Offline or aborted — preserve current session state and retry automatically / when back online
+        if (!active || controller.signal.aborted) return;
+        // Offline or timed out — preserve current session state and retry automatically / offer recovery
         bootAuthPendingRetryRef.current = true;
-        scheduleTransientRetry(attempt);
+        scheduleTransientRetry(isInitialBoot, attempt);
       } finally {
-        if (active && isInitialBoot) setAuthLoading(false);
+        window.clearTimeout(timeoutId);
+        controller.signal.removeEventListener('abort', onOuterAbort);
       }
     };
 
-    void checkAuthSession(true);
+    retryStartupRef.current = () => {
+      if (!active || startupCompletedRef.current) return;
+      if (retryTimer !== null) {
+        window.clearTimeout(retryTimer);
+        retryTimer = null;
+      }
+      bootAuthPendingRetryRef.current = true;
+      setStartupError(null);
+      setStartupPhase('restoring_session');
+      void checkAuthSession(true, 1);
+    };
+
+    void checkAuthSession(true, 1);
 
     const onReconnectCheck = () => {
       if (document.visibilityState === 'visible') {
         if (bootAuthPendingRetryRef.current) {
-          void checkAuthSession(false);
+          void checkAuthSession(!startupCompletedRef.current, 1);
         } else if (
           userRef.current &&
           accountHydrationStatusRef.current === 'ERROR'
@@ -4988,7 +5082,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     };
     const onOnline = () => {
       if (bootAuthPendingRetryRef.current) {
-        void checkAuthSession(false);
+        void checkAuthSession(!startupCompletedRef.current, 1);
       } else if (
         userRef.current &&
         accountHydrationStatusRef.current === 'ERROR'
@@ -5005,7 +5099,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     // Gentle keep-alive sliding cookie check while app remains open
     const keepAliveTimer = window.setInterval(() => {
       if (document.visibilityState === 'visible' && hydratedUserIdRef.current) {
-        void checkAuthSession(false);
+        void checkAuthSession(false, 1);
       }
     }, 15 * 60 * 1000);
 
@@ -5014,6 +5108,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
 
     return () => {
       active = false;
+      retryStartupRef.current = null;
       if (retryTimer !== null) window.clearTimeout(retryTimer);
       controller.abort();
       window.clearInterval(keepAliveTimer);
@@ -17340,6 +17435,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     getVyboLauncherRect,
     user,
     authLoading,
+    startupPhase,
+    startupError,
+    retryStartupBootstrap,
+    dismissStartupErrorToGuest,
     accountHydrationStatus,
     accountHydrationError,
     retryAccountHydration,

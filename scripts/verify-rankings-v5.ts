@@ -235,4 +235,151 @@ function makeItem(
   assert.equal(summary.maxFrameIntervalMs, 34);
 }
 
+// 6. Exported Card Typography, Track Row Alignment, Badge Sizing & 14-Track Multi-Ratio Layout
+import fs from 'node:fs';
+import path from 'node:path';
+import {
+  buildTrackBadgeFont,
+  buildTrackNumFont,
+  buildTrackTitleFont,
+  computeTracklistGridLayout,
+  computeTrackRowLayout,
+  type ShareLayoutRatio,
+} from '../src/utils/shareTrackRowLayout';
+
+{
+  // Build a realistic >=14-track album dataset with 2-digit numbers, long titles, and scores including 7.5, 8.2, 9.4, 10.0
+  const fourteenTrackScores = [
+    9.4, 8.2, 7.5, 10.0, 8.7, 9.1, 6.8,
+    7.9, 8.5, 9.6, 7.2, 8.0, 9.0, 10.0,
+  ];
+  const longTitle = 'Welcome to the Rodeo — Extended Deluxe Edition (Live From Arena)';
+
+  const containerConfigs: Record<
+    ShareLayoutRatio,
+    { containerW: number; availH: number; expectedTwoCols: boolean }
+  > = {
+    compact: { containerW: 1080 - 104 - 44, availH: 4000, expectedTwoCols: true },
+    square: { containerW: 1080 - 104 - 44, availH: 390, expectedTwoCols: true },
+    portrait: { containerW: 1080 - 128 - 48, availH: 752, expectedTwoCols: true },
+    landscape: { containerW: 1920 - 136 - 580 - 32 - 56, availH: 722, expectedTwoCols: true },
+  };
+
+  for (const ratio of ['compact', 'square', 'portrait', 'landscape'] as ShareLayoutRatio[]) {
+    const cfg = containerConfigs[ratio];
+    const grid = computeTracklistGridLayout({
+      ratio,
+      trackCount: fourteenTrackScores.length,
+      containerW: cfg.containerW,
+      availH: cfg.availH,
+      scale: 1,
+    });
+
+    assert.equal(
+      grid.useTwoCols,
+      cfg.expectedTwoCols,
+      `${ratio}: 14 tracks should lay out cleanly in two columns`
+    );
+    assert.ok(grid.maxPerCol >= 7, `${ratio}: all 14 tracks (7 per col) must fit without clipping`);
+    assert.ok(grid.rowH >= 44 && grid.rowH <= 64, `${ratio}: comfortable row height (${grid.rowH})`);
+    assert.ok(grid.rowGap >= 8 && grid.rowGap <= 16, `${ratio}: clear gap between rows (${grid.rowGap})`);
+
+    // Verify all rows in a column share identical numColX, titleX, badgeX, badgeW, badgeH
+    const col0X = 52;
+    const rowsInCol0 = [];
+    for (let i = 0; i < 7; i += 1) {
+      const m = computeTrackRowLayout({
+        colX: col0X,
+        rowY: 400 + grid.verticalOffsetY + i * (grid.rowH + grid.rowGap),
+        colW: grid.colW,
+        rowH: grid.rowH,
+        scale: 1,
+      });
+      rowsInCol0.push(m);
+    }
+
+    const firstRow = rowsInCol0[0];
+    assert.ok(
+      firstRow.numToTitleGap >= 10 && firstRow.numToTitleGap <= 14,
+      `${ratio}: numToTitleGap must be 10–14px (got ${firstRow.numToTitleGap})`
+    );
+    assert.ok(
+      firstRow.titleToBadgeGap >= 12 && firstRow.titleToBadgeGap <= 16,
+      `${ratio}: titleToBadgeGap must be 12–16px (got ${firstRow.titleToBadgeGap})`
+    );
+    assert.ok(firstRow.numColW >= 28, `${ratio}: fixed-width num column >= 28px`);
+    assert.ok(firstRow.badgeW >= 62, `${ratio}: rating badge width >= 62px to fit 10.0 comfortably`);
+    assert.ok(firstRow.badgeH >= 26, `${ratio}: rating badge height >= 26px`);
+    assert.equal(
+      firstRow.badgeX + firstRow.badgeW,
+      col0X + grid.colW - firstRow.padX,
+      `${ratio}: rating badge must align cleanly to the inner right edge`
+    );
+    assert.ok(
+      firstRow.titleMaxW >= 220,
+      `${ratio}: adequate space for song title before truncation (${firstRow.titleMaxW}px, sample="${longTitle.slice(0, 20)}")`
+    );
+
+    for (const r of rowsInCol0) {
+      assert.equal(r.numColX, firstRow.numColX, `${ratio}: aligned track number column`);
+      assert.equal(r.titleX, firstRow.titleX, `${ratio}: aligned song title start X`);
+      assert.equal(r.badgeX, firstRow.badgeX, `${ratio}: aligned rating badge X`);
+      assert.equal(r.badgeW, firstRow.badgeW, `${ratio}: uniform rating badge width`);
+      assert.equal(r.badgeH, firstRow.badgeH, `${ratio}: uniform rating badge height`);
+      assert.equal(
+        r.titleX + r.titleMaxW + r.titleToBadgeGap,
+        r.badgeX,
+        `${ratio}: title truncation boundary never collides with badge`
+      );
+    }
+  }
+
+  // Verify 720p video renderer scale matches proportional separation with zero collisions
+  const videoRow = computeTrackRowLayout({
+    colX: 48,
+    rowY: 320,
+    colW: 300,
+    rowH: 32,
+    scale: 720 / 1080,
+  });
+  assert.ok(videoRow.numToTitleGap >= 8);
+  assert.ok(videoRow.titleToBadgeGap >= 9);
+  assert.ok(videoRow.titleMaxW > 120);
+  assert.ok(buildTrackNumFont(videoRow.numFontSize).includes('Outfit'));
+  assert.ok(buildTrackTitleFont(videoRow.titleFontSize).includes('Plus Jakarta Sans'));
+  assert.ok(buildTrackBadgeFont(videoRow.badgeFontSize).includes('Outfit'));
+
+  // Verify RankingsShareModal awaits document.fonts.ready and uses identical canvas output for preview & download
+  const shareModalSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/components/rankings/RankingsShareModal.tsx'),
+    'utf8'
+  );
+  assert.ok(
+    shareModalSource.includes('document.fonts?.ready'),
+    'RankingsShareModal must wait for web fonts before measuring & drawing Canvas track rows'
+  );
+  assert.ok(
+    shareModalSource.includes('computeTrackRowLayout') &&
+      shareModalSource.includes('computeTracklistGridLayout') &&
+      shareModalSource.includes('measureRowWidthsForTracklist'),
+    'RankingsShareModal must compute track rows via unified shareTrackRowLayout helpers'
+  );
+  assert.ok(
+    shareModalSource.includes('src={previewUrl}') &&
+      shareModalSource.includes('link.href = previewUrl'),
+    'Preview <img> and PNG download must use the exact same rendered Canvas PNG data URL'
+  );
+
+  const videoRendererSource = fs.readFileSync(
+    path.resolve(process.cwd(), 'src/utils/rankingsVideoRenderer.ts'),
+    'utf8'
+  );
+  assert.ok(
+    videoRendererSource.includes('computeTrackRowLayout') &&
+      videoRendererSource.includes('computeTracklistGridLayout'),
+    'rankingsVideoRenderer must share the same track row typography & grid alignment layout'
+  );
+}
+
 console.log('verify-rankings-v5: ALL ASSERTIONS PASSED');
+

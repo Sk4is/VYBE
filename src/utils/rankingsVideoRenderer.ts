@@ -11,6 +11,13 @@ import {
   type ShowcasePaletteTheme,
 } from './showcasePalette';
 import { computeRatingScaleMarkerPosition } from '../components/rankings/RatingVisuals';
+import {
+  buildTrackBadgeFont,
+  buildTrackNumFont,
+  buildTrackTitleFont,
+  computeTracklistGridLayout,
+  computeTrackRowLayout,
+} from './shareTrackRowLayout';
 
 export type VideoRatioMode = 'compact' | 'square' | 'portrait' | 'landscape';
 
@@ -283,16 +290,18 @@ function drawTrackPillFast(
   y: number,
   w: number,
   h: number,
-  score: number | null
+  score: number | null,
+  fontSizeOverride?: number
 ): void {
   ctx.save();
+  const fontSize = fontSizeOverride ?? Math.max(10, Math.round(h * 0.50));
   if (score !== null && Number.isFinite(score)) {
     const spec = getRatingColorSpec(score);
     ctx.fillStyle = spec.hex;
     drawRoundedRectPath(ctx, x, y, w, h, 7);
     ctx.fill();
     ctx.fillStyle = spec.solidTextHex;
-    ctx.font = `800 ${Math.max(11, Math.round(h * 0.54))}px "Outfit", sans-serif`;
+    ctx.font = buildTrackBadgeFont(fontSize);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText(score.toFixed(1), x + w / 2, y + h / 2 + 0.5);
@@ -301,7 +310,7 @@ function drawTrackPillFast(
     drawRoundedRectPath(ctx, x, y, w, h, 7);
     ctx.fill();
     ctx.fillStyle = 'rgba(228,228,231,0.72)';
-    ctx.font = `600 ${Math.max(11, Math.round(h * 0.48))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `600 ${Math.max(10, Math.round(h * 0.46))}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('—', x + w / 2, y + h / 2);
@@ -349,13 +358,17 @@ export function computeAlbumVideoDimensions(
   if (ratio === 'portrait') return { w: 720, h: 1280 };
   if (ratio === 'landscape') return { w: 1280, h: 720 };
 
-  // Compact ratio: exact even dimensions tailored to content with zero bloated empty margins
+  // Compact ratio: exact even dimensions tailored to content with crisp row breathing room
   const capped = Math.min(28, trackCount);
-  const useTwoCols = capped >= 6;
-  const rowsPerCol = useTwoCols ? Math.ceil(capped / 2) : Math.max(1, capped);
-  const rowH = capped > 20 ? 28 : 32;
-  const rowGap = 5;
-  const listH = 44 + rowsPerCol * rowH + Math.max(0, rowsPerCol - 1) * rowGap + 14;
+  const grid = computeTracklistGridLayout({
+    ratio: 'compact',
+    trackCount: capped,
+    containerW: 720 - 64 - 32,
+    availH: 2000,
+    scale: 720 / 1080,
+  });
+  const rowsPerCol = grid.useTwoCols ? Math.ceil(capped / 2) : Math.max(1, capped);
+  const listH = 44 + rowsPerCol * grid.rowH + Math.max(0, rowsPerCol - 1) * grid.rowGap + 14;
   const hlH = hasHighlights ? 62 : 0;
   const rawH = Math.max(540, Math.min(1160, 32 + 34 + 174 + 14 + 40 + 14 + listH + hlH + 34 + 28));
   return { w: 720, h: rawH % 2 === 0 ? rawH : rawH + 1 };
@@ -473,12 +486,44 @@ export function renderAlbumVideoFrame(
   }
   ctx.restore();
 
+  const videoScale = 720 / 1080;
+
+  const measureCompactRowWidths = (items: ShowcaseTrackItem[], rowH: number) => {
+    const probe = computeTrackRowLayout({
+      colX: 0,
+      rowY: 0,
+      colW: 320,
+      rowH,
+      scale: videoScale,
+    });
+    ctx.save();
+    ctx.font = buildTrackNumFont(probe.numFontSize);
+    let maxNumW = Math.max(
+      ctx.measureText('00').width,
+      ctx.measureText('88').width
+    );
+    for (const item of items) {
+      maxNumW = Math.max(
+        maxNumW,
+        ctx.measureText(String(item.trackNumber).padStart(2, '0')).width
+      );
+    }
+    ctx.font = buildTrackBadgeFont(probe.badgeFontSize);
+    const maxScoreW = Math.max(
+      ctx.measureText('10.0').width,
+      ctx.measureText('8.8').width
+    );
+    ctx.restore();
+    return { measuredNumWidth: maxNumW, measuredMaxScoreWidth: maxScoreW };
+  };
+
   const drawCompactTrackRow = (
     tr: ShowcaseTrackItem,
     rx: number,
     ry: number,
     rw: number,
-    rh: number
+    rh: number,
+    measured?: { measuredNumWidth: number; measuredMaxScoreWidth: number }
   ) => {
     ctx.save();
     ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
@@ -488,29 +533,39 @@ export function renderAlbumVideoFrame(
     ctx.lineWidth = 1;
     ctx.stroke();
 
-    const pillW = Math.max(38, Math.min(46, Math.round(rh * 1.35)));
-    const pillH = Math.max(18, rh - 9);
+    const m = computeTrackRowLayout({
+      colX: rx,
+      rowY: ry,
+      colW: rw,
+      rowH: rh,
+      scale: videoScale,
+      measuredNumWidth: measured?.measuredNumWidth,
+      measuredMaxScoreWidth: measured?.measuredMaxScoreWidth,
+    });
+
     drawTrackPillFast(
       ctx,
-      rx + rw - pillW - 7,
-      ry + (rh - pillH) / 2,
-      pillW,
-      pillH,
-      tr.rated && tr.score !== null ? tr.score : null
+      m.badgeX,
+      m.badgeY,
+      m.badgeW,
+      m.badgeH,
+      tr.rated && tr.score !== null ? tr.score : null,
+      m.badgeFontSize
     );
 
-    ctx.fillStyle = 'rgba(228, 228, 231, 0.62)';
-    ctx.font = `700 ${Math.max(11, Math.round(rh * 0.38))}px "Outfit", sans-serif`;
+    const rowCenterY = ry + rh / 2;
+    ctx.fillStyle = 'rgba(228, 228, 231, 0.66)';
+    ctx.font = buildTrackNumFont(m.numFontSize);
     ctx.textAlign = 'left';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(tr.trackNumber).padStart(2, '0'), rx + 9, ry + rh / 2);
+    ctx.fillText(String(tr.trackNumber).padStart(2, '0'), m.numColX, rowCenterY + 0.5);
 
     ctx.fillStyle = tr.rated ? '#FFFFFF' : 'rgba(212, 212, 216, 0.62)';
-    ctx.font = `600 ${Math.max(11, Math.round(rh * 0.40))}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = buildTrackTitleFont(m.titleFontSize);
     ctx.fillText(
-      truncateCanvasLine(ctx, tr.title, rw - pillW - 46),
-      rx + 33,
-      ry + rh / 2
+      truncateCanvasLine(ctx, tr.title, m.titleMaxW),
+      m.titleX,
+      rowCenterY
     );
     ctx.restore();
   };
@@ -654,21 +709,41 @@ export function renderAlbumVideoFrame(
 
     const listTopY = topY + 42;
     const listAvailH = panelH - 42 - (hasHighlights ? 72 : 16);
-    const useTwoCols = tracks.length >= 6;
-    const tColGap = 12;
-    const tColW = useTwoCols ? (rightW - 40 - tColGap) / 2 : rightW - 40;
-    const rowGap = 6;
-    const rowH = 34;
-    const maxPerCol = Math.max(1, Math.floor((listAvailH + rowGap) / (rowH + rowGap)));
-    const visibleTracks = tracks.slice(0, useTwoCols ? maxPerCol * 2 : maxPerCol);
-    const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+    const grid = computeTracklistGridLayout({
+      ratio: 'landscape',
+      trackCount: tracks.length,
+      containerW: rightW - 40,
+      availH: listAvailH,
+      scale: videoScale,
+    });
+    const visibleTracks = tracks.slice(
+      0,
+      grid.useTwoCols ? grid.maxPerCol * 2 : grid.maxPerCol
+    );
+    const splitAt = grid.useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+    const measuredWidths = measureCompactRowWidths(visibleTracks, grid.rowH);
+    const startRowY = listTopY + grid.verticalOffsetY;
 
     for (let i = 0; i < splitAt; i += 1) {
-      drawCompactTrackRow(visibleTracks[i], rightX + 20, listTopY + i * (rowH + rowGap), tColW, rowH);
+      drawCompactTrackRow(
+        visibleTracks[i],
+        rightX + 20,
+        startRowY + i * (grid.rowH + grid.rowGap),
+        grid.colW,
+        grid.rowH,
+        measuredWidths
+      );
     }
-    if (useTwoCols) {
+    if (grid.useTwoCols) {
       for (let j = splitAt; j < visibleTracks.length; j += 1) {
-        drawCompactTrackRow(visibleTracks[j], rightX + 20 + tColW + tColGap, listTopY + (j - splitAt) * (rowH + rowGap), tColW, rowH);
+        drawCompactTrackRow(
+          visibleTracks[j],
+          rightX + 20 + grid.colW + grid.colGap,
+          startRowY + (j - splitAt) * (grid.rowH + grid.rowGap),
+          grid.colW,
+          grid.rowH,
+          measuredWidths
+        );
       }
     }
 
@@ -781,28 +856,43 @@ export function renderAlbumVideoFrame(
     ctx.textAlign = 'left';
 
     const capped = tracks.slice(0, 24);
-    const useTwoCols = capped.length >= 10;
     const innerTop = listBoxY + 38;
     const innerH = listBoxH - 52;
-    const rowsPerCol = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
-    const rowGap = 6;
-    const idealRowH =
-      rowsPerCol > 0
-        ? Math.floor((innerH - Math.max(0, rowsPerCol - 1) * rowGap) / rowsPerCol)
-        : 36;
-    const rowH = Math.max(28, Math.min(46, idealRowH));
-    const tColGap = 12;
-    const tColW = useTwoCols ? (contentW - 32 - tColGap) / 2 : contentW - 32;
-    const maxPerCol = Math.max(1, Math.floor((innerH + rowGap) / (rowH + rowGap)));
-    const visibleTracks = capped.slice(0, useTwoCols ? maxPerCol * 2 : maxPerCol);
-    const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+    const grid = computeTracklistGridLayout({
+      ratio: 'portrait',
+      trackCount: capped.length,
+      containerW: contentW - 32,
+      availH: innerH,
+      scale: videoScale,
+    });
+    const visibleTracks = capped.slice(
+      0,
+      grid.useTwoCols ? grid.maxPerCol * 2 : grid.maxPerCol
+    );
+    const splitAt = grid.useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+    const measuredWidths = measureCompactRowWidths(visibleTracks, grid.rowH);
+    const startRowY = innerTop + grid.verticalOffsetY;
 
     for (let i = 0; i < splitAt; i += 1) {
-      drawCompactTrackRow(visibleTracks[i], pad + 16, innerTop + i * (rowH + rowGap), tColW, rowH);
+      drawCompactTrackRow(
+        visibleTracks[i],
+        pad + 16,
+        startRowY + i * (grid.rowH + grid.rowGap),
+        grid.colW,
+        grid.rowH,
+        measuredWidths
+      );
     }
-    if (useTwoCols) {
+    if (grid.useTwoCols) {
       for (let j = splitAt; j < visibleTracks.length; j += 1) {
-        drawCompactTrackRow(visibleTracks[j], pad + 16 + tColW + tColGap, innerTop + (j - splitAt) * (rowH + rowGap), tColW, rowH);
+        drawCompactTrackRow(
+          visibleTracks[j],
+          pad + 16 + grid.colW + grid.colGap,
+          startRowY + (j - splitAt) * (grid.rowH + grid.rowGap),
+          grid.colW,
+          grid.rowH,
+          measuredWidths
+        );
       }
     }
     ctx.restore();
@@ -925,34 +1015,43 @@ export function renderAlbumVideoFrame(
   ctx.textAlign = 'left';
 
   const capped = tracks.slice(0, 28);
-  const useTwoCols = capped.length >= 6;
   const innerTop = listBoxY + 36;
   const innerAvailH = listBoxH - 48;
-  const rowGap = 5;
-  const tColGap = 12;
-  const tColW = useTwoCols ? (contentW - 32 - tColGap) / 2 : contentW - 32;
-
-  let rowH = capped.length > 20 ? 28 : 32;
-  if (ratio === 'square') {
-    const rowsNeeded = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
-    if (rowsNeeded > 0) {
-      const fitted = Math.floor(
-        (innerAvailH - Math.max(0, rowsNeeded - 1) * rowGap) / rowsNeeded
-      );
-      rowH = Math.max(25, Math.min(38, fitted));
-    }
-  }
-
-  const maxPerCol = Math.max(1, Math.floor((innerAvailH + rowGap) / (rowH + rowGap)));
-  const visibleTracks = capped.slice(0, useTwoCols ? maxPerCol * 2 : maxPerCol);
-  const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+  const grid = computeTracklistGridLayout({
+    ratio: ratio === 'square' ? 'square' : 'compact',
+    trackCount: capped.length,
+    containerW: contentW - 32,
+    availH: innerAvailH,
+    scale: videoScale,
+  });
+  const visibleTracks = capped.slice(
+    0,
+    grid.useTwoCols ? grid.maxPerCol * 2 : grid.maxPerCol
+  );
+  const splitAt = grid.useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+  const measuredWidths = measureCompactRowWidths(visibleTracks, grid.rowH);
+  const startRowY = innerTop + grid.verticalOffsetY;
 
   for (let i = 0; i < splitAt; i += 1) {
-    drawCompactTrackRow(visibleTracks[i], pad + 16, innerTop + i * (rowH + rowGap), tColW, rowH);
+    drawCompactTrackRow(
+      visibleTracks[i],
+      pad + 16,
+      startRowY + i * (grid.rowH + grid.rowGap),
+      grid.colW,
+      grid.rowH,
+      measuredWidths
+    );
   }
-  if (useTwoCols) {
+  if (grid.useTwoCols) {
     for (let j = splitAt; j < visibleTracks.length; j += 1) {
-      drawCompactTrackRow(visibleTracks[j], pad + 16 + tColW + tColGap, innerTop + (j - splitAt) * (rowH + rowGap), tColW, rowH);
+      drawCompactTrackRow(
+        visibleTracks[j],
+        pad + 16 + grid.colW + grid.colGap,
+        startRowY + (j - splitAt) * (grid.rowH + grid.rowGap),
+        grid.colW,
+        grid.rowH,
+        measuredWidths
+      );
     }
   }
 

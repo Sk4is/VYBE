@@ -6,6 +6,8 @@ interface VybeLogoProps {
   size?: VybeLogoSize;
   withWordmark?: boolean;
   wordmarkClassName?: string;
+  logoEntranceClassName?: string;
+  wordmarkEntranceClassName?: string;
   floating?: boolean;
   glow?: boolean;
   className?: string;
@@ -33,6 +35,8 @@ export function VybeLogo({
   size = 'sm',
   withWordmark = false,
   wordmarkClassName = '',
+  logoEntranceClassName = '',
+  wordmarkEntranceClassName = '',
   floating = false,
   glow = true,
   className = '',
@@ -69,13 +73,13 @@ export function VybeLogo({
             glow
               ? 'drop-shadow-[0_0_16px_rgba(var(--vybe-glow),0.48)]'
               : ''
-          } ${imgClassName}`}
+          } ${logoEntranceClassName} ${imgClassName}`}
         />
       ) : (
         <svg
           viewBox="0 0 64 64"
           aria-label={alt}
-          className={`${SIZE_CLASSES[size]} shrink-0 bg-transparent`}
+          className={`${SIZE_CLASSES[size]} shrink-0 bg-transparent ${logoEntranceClassName}`}
         >
           <defs>
             <linearGradient id="vybeFallbackGrad" x1="0" y1="0" x2="1" y2="1">
@@ -109,7 +113,7 @@ export function VybeLogo({
         <span
           className={`font-display font-semibold ${
             hasCustomWordmarkColor ? '' : 'text-[#F8F7FF]'
-          } leading-none whitespace-nowrap ${WORDMARK_CLASSES[size]} ${wordmarkClassName}`}
+          } leading-none whitespace-nowrap ${WORDMARK_CLASSES[size]} ${wordmarkEntranceClassName} ${wordmarkClassName}`}
         >
           VYBE
         </span>

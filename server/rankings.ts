@@ -1050,6 +1050,7 @@ export function registerRankingsRoutes(
         return;
       }
 
+      const canonicalAlbumKey: string = albumIdentity.canonicalAlbumKey;
       const artwork = sanitizeArtworkUrl(body.artwork);
       const releaseDate = String(body.releaseDate ?? '').trim().slice(0, 32);
       const editionLabel = extractEditionLabel(title);
@@ -1065,7 +1066,7 @@ export function registerRankingsRoutes(
                 eq(rankingAlbumCatalog.userId, authUser.id),
                 eq(
                   rankingAlbumCatalog.canonicalAlbumKey,
-                  albumIdentity.canonicalAlbumKey
+                  canonicalAlbumKey
                 )
               )
             )
@@ -1091,7 +1092,7 @@ export function registerRankingsRoutes(
             .insert(rankingAlbumCatalog)
             .values({
               userId: authUser.id,
-              canonicalAlbumKey: albumIdentity.canonicalAlbumKey,
+              canonicalAlbumKey,
               spotifyAlbumId: albumIdentity.spotifyAlbumId,
               title,
               editionLabel,

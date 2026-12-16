@@ -59,6 +59,13 @@ import {
   createCachedVideoBackdropCanvas,
   renderAlbumVideoFrame,
 } from '../../utils/rankingsVideoRenderer';
+import {
+  buildTrackBadgeFont,
+  buildTrackNumFont,
+  buildTrackTitleFont,
+  computeTracklistGridLayout,
+  computeTrackRowLayout,
+} from '../../utils/shareTrackRowLayout';
 import { computeRatingScaleMarkerPosition } from './RatingVisuals';
 
 export type ShareTemplateKind = 'album' | 'top' | 'tier' | 'compare';
@@ -413,25 +420,28 @@ function drawCanvasTrackPill(
   y: number,
   w: number,
   h: number,
-  score: number | null
+  score: number | null,
+  fontSizeOverride?: number
 ) {
   ctx.save();
+  const pillFontSize =
+    fontSizeOverride ?? Math.max(11, Math.round(h * 0.50));
   if (score !== null && Number.isFinite(score)) {
     const spec = getRatingColorSpec(score);
     ctx.fillStyle = spec.hex;
     drawRoundedRect(ctx, x, y, w, h, 8);
     ctx.fill();
     ctx.fillStyle = spec.solidTextHex;
-    ctx.font = `800 ${Math.round(h * 0.56)}px "Outfit", sans-serif`;
+    ctx.font = buildTrackBadgeFont(pillFontSize);
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(score.toFixed(1), x + w / 2, y + h / 2 + 1);
+    ctx.fillText(score.toFixed(1), x + w / 2, y + h / 2 + 0.5);
   } else {
     ctx.fillStyle = 'rgba(255,255,255,0.10)';
     drawRoundedRect(ctx, x, y, w, h, 8);
     ctx.fill();
     ctx.fillStyle = 'rgba(228,228,231,0.75)';
-    ctx.font = `600 ${Math.round(h * 0.48)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.font = `600 ${Math.max(11, Math.round(h * 0.46))}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('—', x + w / 2, y + h / 2);
@@ -732,6 +742,11 @@ export function RankingsShareModal({
 
   const renderStaticCanvas = useCallback(
     async (canvas: HTMLCanvasElement) => {
+      // Ensure web fonts (Outfit & Plus Jakarta Sans) are ready before measuring text & rendering
+      if (typeof document !== 'undefined' && document.fonts?.ready) {
+        await document.fonts.ready.catch(() => undefined);
+      }
+
       const leadArtwork =
         template === 'album'
           ? activeAlbum?.artwork
@@ -765,35 +780,42 @@ export function RankingsShareModal({
       } else {
         w = 1080;
         if (template === 'album' && activeAlbum) {
-          const pad = 52;
+          const padTop = 52;
+          const padBottom = 42;
           const headerTagH = 38;
           const heroH = 248;
           const scaleH = 52;
           const capped = albumTrackItems.slice(0, 36);
-          const useTwoCols = capped.length >= 6;
-          const rowsPerCol = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
-          const rowH = capped.length > 22 ? 38 : 44;
-          const rowGap = capped.length > 22 ? 6 : 8;
-          const listHeaderH = 30;
+          const grid = computeTracklistGridLayout({
+            ratio: 'compact',
+            trackCount: capped.length,
+            containerW: w - 104 - 44,
+            availH: 4000,
+            scale: 1,
+          });
+          const rowsPerCol = grid.useTwoCols
+            ? Math.ceil(capped.length / 2)
+            : capped.length;
+          const listHeaderH = 32;
           const listPadY = 20;
           const overflowLineH = albumTrackItems.length > 36 ? 26 : 0;
           const listBoxH =
             rowsPerCol > 0
               ? listPadY * 2 +
                 listHeaderH +
-                rowsPerCol * rowH +
-                Math.max(0, rowsPerCol - 1) * rowGap +
+                rowsPerCol * grid.rowH +
+                Math.max(0, rowsPerCol - 1) * grid.rowGap +
                 overflowLineH
               : 0;
           const hasHighlights =
             albumHighlights.bestTracks.length > 0 ||
             albumHighlights.lowestTracks.length > 0;
-          const highlightsH = hasHighlights ? 78 + 18 : 0;
-          const footerH = 34;
+          const highlightsH = hasHighlights ? 78 + 16 : 0;
+          const footerAreaH = 28;
 
           h = Math.max(
             620,
-            pad +
+            padTop +
               headerTagH +
               heroH +
               20 +
@@ -801,9 +823,9 @@ export function RankingsShareModal({
               20 +
               listBoxH +
               highlightsH +
-              18 +
-              footerH +
-              pad
+              14 +
+              footerAreaH +
+              padBottom
           );
         } else if (template === 'top') {
           const rowsCount = Math.max(1, Math.min(topEntries.length, 10));
@@ -860,13 +882,45 @@ export function RankingsShareModal({
       }
       ctx.textAlign = 'left';
 
+      const measureRowWidthsForTracklist = (
+        items: ShowcaseTrackItem[],
+        rowH: number
+      ) => {
+        const probe = computeTrackRowLayout({
+          colX: 0,
+          rowY: 0,
+          colW: 400,
+          rowH,
+          scale: 1,
+        });
+        ctx.save();
+        ctx.font = buildTrackNumFont(probe.numFontSize);
+        let maxNumW = Math.max(
+          ctx.measureText('00').width,
+          ctx.measureText('88').width
+        );
+        for (const item of items) {
+          const label = String(item.trackNumber).padStart(2, '0');
+          maxNumW = Math.max(maxNumW, ctx.measureText(label).width);
+        }
+        ctx.font = buildTrackBadgeFont(probe.badgeFontSize);
+        const maxScoreW = Math.max(
+          ctx.measureText('10.0').width,
+          ctx.measureText('8.8').width
+        );
+        ctx.restore();
+        return { measuredNumWidth: maxNumW, measuredMaxScoreWidth: maxScoreW };
+      };
+
       const drawTrackRowItem = (
         tr: ShowcaseTrackItem,
         colX: number,
         ry: number,
         colW: number,
-        rowH: number
+        rowH: number,
+        measured?: { measuredNumWidth: number; measuredMaxScoreWidth: number }
       ) => {
+        ctx.save();
         ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
         drawRoundedRect(ctx, colX, ry, colW, rowH, 10);
         ctx.fill();
@@ -874,34 +928,45 @@ export function RankingsShareModal({
         ctx.lineWidth = 1;
         ctx.stroke();
 
-        const pillW = Math.max(54, Math.min(64, Math.round(rowH * 1.4)));
-        const pillH = Math.max(24, rowH - 12);
+        const m = computeTrackRowLayout({
+          colX,
+          rowY: ry,
+          colW,
+          rowH,
+          scale: 1,
+          measuredNumWidth: measured?.measuredNumWidth,
+          measuredMaxScoreWidth: measured?.measuredMaxScoreWidth,
+        });
+
         drawCanvasTrackPill(
           ctx,
-          colX + colW - pillW - 9,
-          ry + (rowH - pillH) / 2,
-          pillW,
-          pillH,
-          tr.rated && tr.score !== null ? tr.score : null
+          m.badgeX,
+          m.badgeY,
+          m.badgeW,
+          m.badgeH,
+          tr.rated && tr.score !== null ? tr.score : null,
+          m.badgeFontSize
         );
 
-        ctx.fillStyle = 'rgba(228, 228, 231, 0.65)';
-        ctx.font = `700 ${Math.max(14, Math.round(rowH * 0.37))}px "Outfit", sans-serif`;
+        const rowCenterY = ry + rowH / 2;
+        ctx.fillStyle = 'rgba(228, 228, 231, 0.68)';
+        ctx.font = buildTrackNumFont(m.numFontSize);
         ctx.textAlign = 'left';
         ctx.textBaseline = 'middle';
         ctx.fillText(
           String(tr.trackNumber).padStart(2, '0'),
-          colX + 12,
-          ry + rowH / 2
+          m.numColX,
+          rowCenterY + 0.5
         );
 
         ctx.fillStyle = tr.rated ? '#FFFFFF' : 'rgba(212, 212, 216, 0.68)';
-        ctx.font = `600 ${Math.max(15, Math.round(rowH * 0.39))}px "Plus Jakarta Sans", sans-serif`;
+        ctx.font = buildTrackTitleFont(m.titleFontSize);
         ctx.fillText(
-          truncateLine(ctx, tr.title, colW - pillW - 62),
-          colX + 44,
-          ry + rowH / 2
+          truncateLine(ctx, tr.title, m.titleMaxW),
+          m.titleX,
+          rowCenterY
         );
+        ctx.restore();
       };
 
       const drawHighlightsStrip = (
@@ -936,7 +1001,7 @@ export function RankingsShareModal({
             'rgba(255, 255, 255, 0.16)'
           );
           const first = tracksList[0];
-          const pillW = 64;
+          const pillW = 68;
           const pillH = 34;
           drawCanvasTrackPill(
             ctx,
@@ -944,7 +1009,8 @@ export function RankingsShareModal({
             by + (boxH - pillH) / 2,
             pillW,
             pillH,
-            first?.score ?? null
+            first?.score ?? null,
+            17
           );
 
           ctx.textAlign = 'left';
@@ -956,7 +1022,7 @@ export function RankingsShareModal({
           ctx.fillStyle = '#FFFFFF';
           ctx.font = '600 20px "Outfit", sans-serif';
           const names = tracksList.map((b) => b.title).join(' · ');
-          ctx.fillText(truncateLine(ctx, names, bw - pillW - 42), bx + 16, by + 38);
+          ctx.fillText(truncateLine(ctx, names, bw - pillW - 46), bx + 16, by + 38);
         };
 
         if (twoCols) {
@@ -1107,27 +1173,43 @@ export function RankingsShareModal({
           ctx.textAlign = 'left';
 
           const listTopY = topY + 60;
-          const listAvailH = panelH - 60 - 24 - 92;
-          const useTwoCols = albumTrackItems.length >= 6;
-          const tColGap = 18;
-          const tColW = useTwoCols ? (rightW - 56 - tColGap) / 2 : rightW - 56;
-          const rowGap = 8;
-          const rowH = 44;
-          const maxPerCol = Math.max(1, Math.floor((listAvailH + rowGap) / (rowH + rowGap)));
-          const visibleTracks = albumTrackItems.slice(0, useTwoCols ? maxPerCol * 2 : maxPerCol);
-          const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+          const listAvailH = panelH - 60 - 22 - 96;
+          const grid = computeTracklistGridLayout({
+            ratio: 'landscape',
+            trackCount: albumTrackItems.length,
+            containerW: rightW - 56,
+            availH: listAvailH,
+            scale: 1,
+          });
+          const visibleTracks = albumTrackItems.slice(
+            0,
+            grid.useTwoCols ? grid.maxPerCol * 2 : grid.maxPerCol
+          );
+          const splitAt = grid.useTwoCols
+            ? Math.ceil(visibleTracks.length / 2)
+            : visibleTracks.length;
+          const measuredWidths = measureRowWidthsForTracklist(visibleTracks, grid.rowH);
+          const startRowY = listTopY + grid.verticalOffsetY;
 
           for (let i = 0; i < splitAt; i += 1) {
-            drawTrackRowItem(visibleTracks[i], rightX + 28, listTopY + i * (rowH + rowGap), tColW, rowH);
+            drawTrackRowItem(
+              visibleTracks[i],
+              rightX + 28,
+              startRowY + i * (grid.rowH + grid.rowGap),
+              grid.colW,
+              grid.rowH,
+              measuredWidths
+            );
           }
-          if (useTwoCols) {
+          if (grid.useTwoCols) {
             for (let j = splitAt; j < visibleTracks.length; j += 1) {
               drawTrackRowItem(
                 visibleTracks[j],
-                rightX + 28 + tColW + tColGap,
-                listTopY + (j - splitAt) * (rowH + rowGap),
-                tColW,
-                rowH
+                rightX + 28 + grid.colW + grid.colGap,
+                startRowY + (j - splitAt) * (grid.rowH + grid.rowGap),
+                grid.colW,
+                grid.rowH,
+                measuredWidths
               );
             }
           }
@@ -1242,33 +1324,44 @@ export function RankingsShareModal({
           ctx.textAlign = 'left';
 
           const capped = albumTrackItems.slice(0, 26);
-          const useTwoCols = capped.length >= 10;
           const innerListTop = listTopBoxY + 56;
           const innerListH = listBoxH - 76;
-          const rowsPerCol = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
-          const rowGap = 10;
-          const idealRowH =
-            rowsPerCol > 0
-              ? Math.floor((innerListH - Math.max(0, rowsPerCol - 1) * rowGap) / rowsPerCol)
-              : 54;
-          const rowH = Math.max(44, Math.min(72, idealRowH));
-          const tColGap = 18;
-          const tColW = useTwoCols ? (contentW - 48 - tColGap) / 2 : contentW - 48;
-          const maxRowsThatFit = Math.max(1, Math.floor((innerListH + rowGap) / (rowH + rowGap)));
-          const visibleTracks = capped.slice(0, useTwoCols ? maxRowsThatFit * 2 : maxRowsThatFit);
-          const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+          const grid = computeTracklistGridLayout({
+            ratio: 'portrait',
+            trackCount: capped.length,
+            containerW: contentW - 48,
+            availH: innerListH,
+            scale: 1,
+          });
+          const visibleTracks = capped.slice(
+            0,
+            grid.useTwoCols ? grid.maxPerCol * 2 : grid.maxPerCol
+          );
+          const splitAt = grid.useTwoCols
+            ? Math.ceil(visibleTracks.length / 2)
+            : visibleTracks.length;
+          const measuredWidths = measureRowWidthsForTracklist(visibleTracks, grid.rowH);
+          const startRowY = innerListTop + grid.verticalOffsetY;
 
           for (let i = 0; i < splitAt; i += 1) {
-            drawTrackRowItem(visibleTracks[i], pad + 24, innerListTop + i * (rowH + rowGap), tColW, rowH);
+            drawTrackRowItem(
+              visibleTracks[i],
+              pad + 24,
+              startRowY + i * (grid.rowH + grid.rowGap),
+              grid.colW,
+              grid.rowH,
+              measuredWidths
+            );
           }
-          if (useTwoCols) {
+          if (grid.useTwoCols) {
             for (let j = splitAt; j < visibleTracks.length; j += 1) {
               drawTrackRowItem(
                 visibleTracks[j],
-                pad + 24 + tColW + tColGap,
-                innerListTop + (j - splitAt) * (rowH + rowGap),
-                tColW,
-                rowH
+                pad + 24 + grid.colW + grid.colGap,
+                startRowY + (j - splitAt) * (grid.rowH + grid.rowGap),
+                grid.colW,
+                grid.rowH,
+                measuredWidths
               );
             }
           }
@@ -1358,7 +1451,15 @@ export function RankingsShareModal({
             albumHighlights.bestTracks.length > 0 ||
             albumHighlights.lowestTracks.length > 0;
           const listTopBoxY = scaleY + scaleH + 20;
-          const bottomReserved = pad + 34 + (hasHighlights ? 96 : 0) + 18;
+          const compactBottomPad = ratio === 'compact' ? 42 : pad;
+          const compactFooterH = ratio === 'compact' ? 28 : 34;
+          const compactHlGap = ratio === 'compact' ? 16 : 18;
+          const compactFooterGap = ratio === 'compact' ? 14 : 18;
+          const bottomReserved =
+            compactBottomPad +
+            compactFooterH +
+            compactFooterGap +
+            (hasHighlights ? 78 + compactHlGap : 0);
           const listBoxH = Math.max(160, h - bottomReserved - listTopBoxY);
 
           drawGlassPanel(ctx, pad, listTopBoxY, contentW, listBoxH, 24);
@@ -1381,39 +1482,44 @@ export function RankingsShareModal({
           ctx.textAlign = 'left';
 
           const capped = albumTrackItems.slice(0, 36);
-          const useTwoCols = capped.length >= 6;
-          const innerTop = listTopBoxY + 50;
-          const innerAvailH = listBoxH - 68;
-          const rowGap = capped.length > 22 ? 6 : 8;
-          const tColGap = 16;
-          const tColW = useTwoCols ? (contentW - 44 - tColGap) / 2 : contentW - 44;
-
-          let rowH = capped.length > 22 ? 38 : 44;
-          if (ratio === 'square') {
-            const rowsNeeded = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
-            if (rowsNeeded > 0) {
-              const fitted = Math.floor(
-                (innerAvailH - Math.max(0, rowsNeeded - 1) * rowGap) / rowsNeeded
-              );
-              rowH = Math.max(36, Math.min(56, fitted));
-            }
-          }
-
-          const maxPerCol = Math.max(1, Math.floor((innerAvailH + rowGap) / (rowH + rowGap)));
-          const visibleTracks = capped.slice(0, useTwoCols ? maxPerCol * 2 : maxPerCol);
-          const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+          const innerTop = listTopBoxY + 52;
+          const innerAvailH = listBoxH - 72;
+          const grid = computeTracklistGridLayout({
+            ratio: ratio === 'square' ? 'square' : 'compact',
+            trackCount: capped.length,
+            containerW: contentW - 44,
+            availH: innerAvailH,
+            scale: 1,
+          });
+          const visibleTracks = capped.slice(
+            0,
+            grid.useTwoCols ? grid.maxPerCol * 2 : grid.maxPerCol
+          );
+          const splitAt = grid.useTwoCols
+            ? Math.ceil(visibleTracks.length / 2)
+            : visibleTracks.length;
+          const measuredWidths = measureRowWidthsForTracklist(visibleTracks, grid.rowH);
+          const startRowY = innerTop + grid.verticalOffsetY;
 
           for (let i = 0; i < splitAt; i += 1) {
-            drawTrackRowItem(visibleTracks[i], pad + 22, innerTop + i * (rowH + rowGap), tColW, rowH);
+            drawTrackRowItem(
+              visibleTracks[i],
+              pad + 22,
+              startRowY + i * (grid.rowH + grid.rowGap),
+              grid.colW,
+              grid.rowH,
+              measuredWidths
+            );
           }
-          if (useTwoCols) {
+          if (grid.useTwoCols) {
             for (let j = splitAt; j < visibleTracks.length; j += 1) {
               drawTrackRowItem(
                 visibleTracks[j],
-                pad + 22 + tColW + tColGap,
-                innerTop + (j - splitAt) * (rowH + rowGap),
-                tColW,
-                rowH
+                pad + 22 + grid.colW + grid.colGap,
+                startRowY + (j - splitAt) * (grid.rowH + grid.rowGap),
+                grid.colW,
+                grid.rowH,
+                measuredWidths
               );
             }
           }
@@ -1431,7 +1537,12 @@ export function RankingsShareModal({
           }
 
           if (hasHighlights) {
-            drawHighlightsStrip(listTopBoxY + listBoxH + 18, pad, contentW, 78);
+            drawHighlightsStrip(
+              listTopBoxY + listBoxH + compactHlGap,
+              pad,
+              contentW,
+              78
+            );
           }
 
           ctx.textAlign = 'center';
@@ -1440,7 +1551,7 @@ export function RankingsShareModal({
           ctx.fillText(
             showBranding ? 'VYBE · Personal Music Rankings' : 'Personal Music Rankings',
             w / 2,
-            h - pad - 14
+            h - compactBottomPad - 14
           );
           ctx.textAlign = 'left';
         }

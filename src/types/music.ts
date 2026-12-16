@@ -313,6 +313,7 @@ export interface Track {
   episodeDescription?: string;
   releaseYear?: number | null;
   notes?: string;
+  localTrackId?: string;
   sha256?: string;
   hasCustomArtwork?: boolean;
   artworkUpdatedAt?: number;

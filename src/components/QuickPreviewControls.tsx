@@ -1,5 +1,6 @@
 import {
   AlertCircle,
+  Disc3,
   ExternalLink,
   Loader2,
   Pause,
@@ -10,10 +11,12 @@ import {
 import {
   useEffect,
   useMemo,
+  useRef,
   useState,
   type ChangeEvent,
   type KeyboardEvent,
   type MouseEvent,
+  type PointerEvent,
 } from 'react';
 import { useQuickPreview } from '../context/QuickPreviewContext';
 import { useVybe } from '../context/VybeContext';
@@ -105,14 +108,19 @@ export function QuickPreviewPanel({
   const {
     isRowExpanded,
     activeTrack,
+    matchedLocalTrack,
+    playingSourceTrack,
     status,
     capability,
+    limitationCode,
+    isBuffering,
     startReason,
     positionSec,
     windowDurationMs,
     remainingMs,
     errorMessage,
     togglePreview,
+    playMatchedLocalTrack,
     closePreview,
     seekPreview,
     setSeekingVisual,
@@ -121,7 +129,7 @@ export function QuickPreviewPanel({
   const { t } = useTranslation();
 
   const expanded = isRowExpanded(previewKey);
-  const displayTrack = (expanded && activeTrack) || track;
+  const displayTrack = (expanded && (playingSourceTrack || activeTrack)) || track;
 
   const [accentColor, setAccentColor] = useState<string>(() =>
     rgbToHex(activePalette.accent || activePalette.primary)
@@ -129,6 +137,15 @@ export function QuickPreviewPanel({
   const [secondaryColor, setSecondaryColor] = useState<string>(() =>
     rgbToHex(activePalette.primary)
   );
+
+  // Touch-scroll safety state so vertical swiping on mobile does not accidentally trigger seeks
+  const touchGestureRef = useRef<{
+    pointerType: string;
+    startX: number;
+    startY: number;
+    confirmedHorizontal: boolean;
+    cancelledByScroll: boolean;
+  } | null>(null);
 
   // Resolve artwork-adaptive subtle accent lazily when this row expands
   useEffect(() => {
@@ -179,11 +196,35 @@ export function QuickPreviewPanel({
     }
   }, [capability?.sourceKind, t]);
 
+  const honestUnavailableMessage = useMemo(() => {
+    if (status === 'error' && errorMessage) return errorMessage;
+    if (limitationCode === 'spotify-free-tier') {
+      return t('quickPreview.unavailableReasonSpotifyFree');
+    }
+    if (
+      limitationCode === 'spotify-single-session' ||
+      limitationCode === 'spotify-no-preview-clip' ||
+      displayTrack.sourceType === 'spotify' ||
+      Boolean(displayTrack.spotifyId)
+    ) {
+      return t('quickPreview.unavailableReasonSpotify');
+    }
+    return t('quickPreview.unavailableReasonExternal');
+  }, [
+    displayTrack.sourceType,
+    displayTrack.spotifyId,
+    errorMessage,
+    limitationCode,
+    status,
+    t,
+  ]);
+
   if (!expanded) return null;
 
   const isPlaying = status === 'playing';
   const isLoading = status === 'loading';
   const isUnavailable = status === 'unavailable' || status === 'error';
+  const canSeek = Boolean(capability?.supportsSeekInClip) && !isLoading && !isUnavailable;
 
   const seekMaxSec = capability?.supportsFullSeek
     ? Math.max(1, Math.floor(capability.trackDurationSec || displayTrack.duration || 0))
@@ -192,18 +233,67 @@ export function QuickPreviewPanel({
   const clampedPos = Math.max(0, Math.min(seekMaxSec, positionSec));
   const progressRatio = seekMaxSec > 0 ? Math.min(1, clampedPos / seekMaxSec) : 0;
 
+  const handleSliderPointerDown = (e: PointerEvent<HTMLInputElement>) => {
+    if (!canSeek) return;
+    if (e.pointerType === 'touch') {
+      touchGestureRef.current = {
+        pointerType: 'touch',
+        startX: e.clientX,
+        startY: e.clientY,
+        confirmedHorizontal: false,
+        cancelledByScroll: false,
+      };
+    } else {
+      touchGestureRef.current = {
+        pointerType: e.pointerType || 'mouse',
+        startX: e.clientX,
+        startY: e.clientY,
+        confirmedHorizontal: true,
+        cancelledByScroll: false,
+      };
+      setSeekingVisual(true, clampedPos);
+    }
+  };
+
+  const handleSliderPointerMove = (e: PointerEvent<HTMLInputElement>) => {
+    const g = touchGestureRef.current;
+    if (!g || g.pointerType !== 'touch' || g.cancelledByScroll) return;
+    const dx = Math.abs(e.clientX - g.startX);
+    const dy = Math.abs(e.clientY - g.startY);
+    if (!g.confirmedHorizontal) {
+      if (dy > 8 && dy > dx) {
+        g.cancelledByScroll = true;
+        setSeekingVisual(false);
+        return;
+      }
+      if (dx >= 6 && dx >= dy) {
+        g.confirmedHorizontal = true;
+        setSeekingVisual(true, clampedPos);
+      }
+    }
+  };
+
   const handleSliderChange = (e: ChangeEvent<HTMLInputElement>) => {
+    if (!canSeek) return;
+    if (touchGestureRef.current?.cancelledByScroll) return;
     const val = Number(e.target.value);
     if (!Number.isFinite(val)) return;
     setSeekingVisual(true, val);
   };
 
   const commitSlider = (val: number) => {
+    const g = touchGestureRef.current;
+    touchGestureRef.current = null;
+    if (!canSeek || g?.cancelledByScroll) {
+      setSeekingVisual(false);
+      return;
+    }
     if (!Number.isFinite(val)) return;
     seekPreview(val);
   };
 
   const handleSliderKeyUp = (e: KeyboardEvent<HTMLInputElement>) => {
+    if (!canSeek) return;
     if (
       e.key === 'ArrowLeft' ||
       e.key === 'ArrowRight' ||
@@ -212,18 +302,23 @@ export function QuickPreviewPanel({
       e.key === 'PageUp' ||
       e.key === 'PageDown'
     ) {
-      commitSlider(Number(e.currentTarget.value));
+      seekPreview(Number(e.currentTarget.value));
     }
   };
 
   const badgeText = isLoading
     ? t('quickPreview.loading')
     : isUnavailable
-      ? errorMessage ||
-        (status === 'error'
-          ? t('quickPreview.error')
-          : t('quickPreview.unavailable'))
-      : [sourceLabel, reasonLabel].filter(Boolean).join(' · ');
+      ? status === 'error'
+        ? t('quickPreview.error')
+        : t('quickPreview.unavailable')
+      : isBuffering
+        ? [sourceLabel, t('quickPreview.buffering')].filter(Boolean).join(' · ')
+        : [sourceLabel, reasonLabel].filter(Boolean).join(' · ');
+
+  const canOfferOwnedMp3 =
+    Boolean(matchedLocalTrack?.audioUrl) &&
+    (isUnavailable || Boolean(capability?.isFixedExcerpt));
 
   return (
     <div
@@ -235,11 +330,11 @@ export function QuickPreviewPanel({
         borderColor: `${accentColor}45`,
         boxShadow: `0 10px 28px -12px ${accentColor}55`,
       }}
-      className={`mt-1.5 rounded-2xl border px-3 py-2.5 backdrop-blur-md transition-all duration-200 ${className}`}
+      className={`mt-2 w-full max-w-full overflow-hidden rounded-2xl border px-3 py-2.5 backdrop-blur-md transition-all duration-200 ${className}`}
     >
-      <div className="flex items-start gap-3">
-        {/* Preview Track Artwork */}
-        <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-zinc-900 border border-white/15 shrink-0 shadow-md">
+      <div className="flex items-start gap-2.5 sm:gap-3 min-w-0">
+        {/* Track Artwork */}
+        <div className="relative w-10 h-10 sm:w-11 sm:h-11 rounded-xl overflow-hidden bg-zinc-900 border border-white/15 shrink-0 shadow-md">
           <ArtworkImage
             src={displayTrack.artwork}
             alt={displayTrack.albumTitle || displayTrack.title}
@@ -248,9 +343,9 @@ export function QuickPreviewPanel({
         </div>
 
         <div className="min-w-0 flex-1 space-y-1.5">
-          {/* Top Metadata, Source Pill & Controls Row */}
-          <div className="flex items-start justify-between gap-2">
-            <div className="min-w-0 space-y-0.5">
+          {/* Top Metadata, Source Pill & Playback Controls */}
+          <div className="flex items-start justify-between gap-2 min-w-0">
+            <div className="min-w-0 flex-1 space-y-0.5">
               <div className="flex items-center gap-2 min-w-0">
                 {!isUnavailable && (
                   <span
@@ -337,31 +432,42 @@ export function QuickPreviewPanel({
             </div>
           </div>
 
-          {/* Interactive Seek / Progress Bar (Source-Capability Aware) or Honest Unavailable UI */}
+          {/* Seekable Progress Bar (only rendered interactive when real seek is supported) or Honest Explanation */}
           {isUnavailable ? (
-            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-zinc-300">
-              <span className="inline-flex items-center gap-1.5 min-w-0">
-                <AlertCircle className="w-3.5 h-3.5 text-amber-300/90 shrink-0" />
-                <span className="truncate">
-                  {displayTrack.sourceType === 'spotify' || displayTrack.spotifyId
-                    ? t('quickPreview.unavailableReasonSpotify')
-                    : t('quickPreview.unavailable')}
-                </span>
-              </span>
-              {displayTrack.externalUrl && (
-                <a
-                  href={displayTrack.externalUrl}
-                  target="_blank"
-                  rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-zinc-100 hover:text-white underline underline-offset-2 shrink-0"
-                >
-                  <span>Spotify</span>
-                  <ExternalLink className="w-3 h-3" />
-                </a>
-              )}
+            <div className="space-y-2 pt-0.5">
+              <div className="flex items-start gap-1.5 text-[11px] text-zinc-300 leading-relaxed">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-300/90 shrink-0 mt-0.5" />
+                <p className="min-w-0 break-words">{honestUnavailableMessage}</p>
+              </div>
+
+              <div className="flex flex-wrap items-center gap-2">
+                {canOfferOwnedMp3 && matchedLocalTrack && (
+                  <button
+                    type="button"
+                    data-testid="quick-preview-play-matched-local"
+                    onClick={() => playMatchedLocalTrack()}
+                    className="min-h-[32px] px-2.5 py-1 rounded-lg bg-white text-zinc-950 hover:bg-zinc-200 text-[11px] font-semibold inline-flex items-center gap-1.5 transition-colors"
+                  >
+                    <Disc3 className="w-3.5 h-3.5 shrink-0" />
+                    <span>{t('quickPreview.playMatchedLocalBtn')}</span>
+                  </button>
+                )}
+
+                {displayTrack.externalUrl && (
+                  <a
+                    href={displayTrack.externalUrl}
+                    target="_blank"
+                    rel="noopener noreferrer"
+                    className="min-h-[30px] px-2.5 py-1 rounded-lg bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 inline-flex items-center gap-1 text-[11px] font-medium text-zinc-100 hover:text-white transition-colors"
+                  >
+                    <span>{t('quickPreview.openInSpotify')}</span>
+                    <ExternalLink className="w-3 h-3" />
+                  </a>
+                )}
+              </div>
             </div>
           ) : (
-            <div className="space-y-1">
+            <div className="space-y-1.5">
               <div className="flex items-center gap-2">
                 <span
                   data-testid="quick-preview-position"
@@ -370,8 +476,8 @@ export function QuickPreviewPanel({
                   {formatTime(Math.floor(clampedPos))}
                 </span>
 
-                <div className="relative flex-1 flex items-center h-5">
-                  <div className="w-full h-1.5 rounded-full bg-white/12 overflow-hidden pointer-events-none">
+                <div className="relative flex-1 flex items-center h-6 touch-pan-y">
+                  <div className="w-full h-1.5 rounded-full bg-white/14 overflow-hidden pointer-events-none">
                     <div
                       style={{
                         width: `${Math.round(progressRatio * 1000) / 10}%`,
@@ -380,23 +486,28 @@ export function QuickPreviewPanel({
                       className="h-full rounded-full transition-[width] duration-75"
                     />
                   </div>
-                  <input
-                    type="range"
-                    data-testid="quick-preview-seek"
-                    aria-label={t('quickPreview.seekAria')}
-                    min={0}
-                    max={seekMaxSec}
-                    step={1}
-                    disabled={isLoading || !capability?.supportsSeekInClip}
-                    value={Math.round(clampedPos)}
-                    onPointerDown={() => setSeekingVisual(true, clampedPos)}
-                    onTouchStart={() => setSeekingVisual(true, clampedPos)}
-                    onChange={handleSliderChange}
-                    onPointerUp={(e) => commitSlider(Number(e.currentTarget.value))}
-                    onTouchEnd={(e) => commitSlider(Number(e.currentTarget.value))}
-                    onKeyUp={handleSliderKeyUp}
-                    className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-default"
-                  />
+                  {canSeek && (
+                    <input
+                      type="range"
+                      data-testid="quick-preview-seek"
+                      aria-label={t('quickPreview.seekAria')}
+                      min={0}
+                      max={seekMaxSec}
+                      step={1}
+                      disabled={isLoading || !capability?.supportsSeekInClip}
+                      value={Math.round(clampedPos)}
+                      onPointerDown={handleSliderPointerDown}
+                      onPointerMove={handleSliderPointerMove}
+                      onChange={handleSliderChange}
+                      onPointerUp={(e) => commitSlider(Number(e.currentTarget.value))}
+                      onPointerCancel={() => {
+                        touchGestureRef.current = null;
+                        setSeekingVisual(false);
+                      }}
+                      onKeyUp={handleSliderKeyUp}
+                      className="absolute inset-0 w-full h-full opacity-0 cursor-pointer disabled:cursor-default touch-pan-y"
+                    />
+                  )}
                 </div>
 
                 <span
@@ -408,9 +519,22 @@ export function QuickPreviewPanel({
               </div>
 
               {capability?.isFixedExcerpt && (
-                <p className="text-[10px] text-zinc-400 leading-tight">
-                  {t('quickPreview.sourceFixedNote')}
-                </p>
+                <div className="flex flex-wrap items-center justify-between gap-2">
+                  <p className="text-[10px] text-zinc-400 leading-snug break-words flex-1 min-w-0">
+                    {t('quickPreview.sourceFixedNote')}
+                  </p>
+                  {canOfferOwnedMp3 && matchedLocalTrack && (
+                    <button
+                      type="button"
+                      data-testid="quick-preview-play-matched-local"
+                      onClick={() => playMatchedLocalTrack()}
+                      className="min-h-[26px] px-2 py-0.5 rounded-md bg-white/[0.12] hover:bg-white/[0.22] border border-white/15 text-[10px] font-semibold text-white inline-flex items-center gap-1 shrink-0 transition-colors"
+                    >
+                      <Disc3 className="w-3 h-3 shrink-0" />
+                      <span>{t('quickPreview.playMatchedLocalBtn')}</span>
+                    </button>
+                  )}
+                </div>
               )}
             </div>
           )}
