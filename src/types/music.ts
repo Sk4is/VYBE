@@ -1092,8 +1092,6 @@ export interface VybeSettings {
   vyboMicMuted?: boolean;
   vyboSilenceTimeoutMs?: number;
   podcastPlaybackSpeed?: number;
-  quickPreviewDurationSec?: number;
-  quickPreviewStartMode?: 'highlight_or_midpoint' | 'start';
   [key: string]: unknown;
 }
 

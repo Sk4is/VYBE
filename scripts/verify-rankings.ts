@@ -628,8 +628,189 @@ async function run() {
       assert(fs.existsSync(path.resolve(process.cwd(), relPath)), `Missing ${relPath}`);
     }
 
+    // -------------------------------------------------------------------------
+    // TEST 21: Single-track releases excluded from album rankings (Spotify & Local)
+    // -------------------------------------------------------------------------
+    const singleTrackAlbumId = '4444444444444444444444';
+    const singleTrack = makeSpotifyTrack({
+      spotifyId: 'sng4000000000000000001',
+      title: 'Solo Hit Single',
+      artistId: 'sp-art-solo',
+      artistName: 'Solo Star',
+      albumSpotifyId: singleTrackAlbumId,
+      albumTitle: 'Solo Hit (Single)',
+      releaseDate: '2025-03-10',
+      totalTracks: 1,
+      trackNumber: 1,
+      isrc: 'USSOL2500001',
+    });
+
+    const headersA2 = {
+      'Content-Type': 'application/json',
+      Origin: baseUrl,
+      Cookie: newCookieA,
+    };
+
+    const singleSaveRes = await fetch(`${baseUrl}/api/rankings/songs`, {
+      method: 'PUT',
+      headers: headersA2,
+      body: JSON.stringify({ track: singleTrack, score: 9.8 }),
+    });
+    assert.equal(singleSaveRes.status, 200);
+
+    // Edit the individual song rating to confirm song ratings from 1-track releases stay fully editable
+    const singleUpdateRes = await fetch(`${baseUrl}/api/rankings/songs`, {
+      method: 'PUT',
+      headers: headersA2,
+      body: JSON.stringify({ track: singleTrack, score: 9.9 }),
+    });
+    assert.equal(singleUpdateRes.status, 200);
+
+    bundleA = (await (
+      await fetch(`${baseUrl}/api/rankings`, { headers: { Cookie: newCookieA } })
+    ).json()) as any;
+    computedA = computeAlbumRankings(bundleA.songRatings, bundleA.albumCatalog);
+
+    const singleSongEntry = bundleA.songRatings.find(
+      (r: TrackRatingRecord) => r.spotifyTrackId === 'sng4000000000000000001'
+    );
+    assert(singleSongEntry, 'Song rating from 1-track release must remain saved');
+    assert.equal(singleSongEntry.score, 9.9, 'Song rating from 1-track release must remain editable');
+
+    const singleAlbEntry = computedA.byAlbumKey[`sp-alb-${singleTrackAlbumId}`];
+    assert(singleAlbEntry, 'Album summary lookup still resolves');
+    assert.equal(singleAlbEntry.totalTracks, 1);
+    assert.equal(singleAlbEntry.status, 'single_track_excluded');
+    assert.equal(singleAlbEntry.isEligibleForRankings, false);
+    assert(
+      !computedA.eligibleAlbums.some((a) => a.canonicalAlbumKey === `sp-alb-${singleTrackAlbumId}`),
+      '1-track release must NEVER appear in eligible album rankings'
+    );
+
+    // Duplicate provider entry / alternative ID with same ISRC must NOT turn a 1-track release into 2 tracks
+    const duplicateIsrcComputed = computeAlbumRankings(
+      [
+        singleSongEntry,
+        {
+          ...singleSongEntry,
+          id: 'dup-row',
+          canonicalTrackKey: 'sp-trk-altdup9999999999999',
+          spotifyTrackId: 'altdup9999999999999',
+          albumTotalTracks: 1,
+        },
+      ],
+      [
+        {
+          canonicalAlbumKey: `sp-alb-${singleTrackAlbumId}`,
+          spotifyAlbumId: singleTrackAlbumId,
+          title: 'Solo Hit (Single)',
+          editionLabel: '',
+          artistId: 'sp-art-solo',
+          artistName: 'Solo Star',
+          artwork: '',
+          releaseDate: '2025-03-10',
+          totalTracks: 1,
+          trackKeys: ['sp-trk-sng4000000000000000001', 'spotify:track:sng4000000000000000001', 'sp-trk-altdup9999999999999'],
+          updatedAt: Date.now(),
+        },
+      ]
+    );
+    const dupSingleAlb = duplicateIsrcComputed.byAlbumKey[`sp-alb-${singleTrackAlbumId}`];
+    assert.equal(dupSingleAlb.ratedTracksCount, 1);
+    assert.equal(dupSingleAlb.status, 'single_track_excluded');
+    assert.equal(dupSingleAlb.isEligibleForRankings, false);
+
+    // Incomplete metadata response returning 1 trackKey without totalTracks must NOT be misclassified as single_track_excluded
+    const incompleteMetaComputed = computeAlbumRankings(
+      [
+        {
+          ...singleSongEntry,
+          id: 'inc-row',
+          canonicalTrackKey: 'sp-trk-inc100000000000001',
+          spotifyTrackId: 'inc100000000000001',
+          canonicalAlbumKey: 'sp-alb-incomplete9999999999',
+          spotifyAlbumId: 'incomplete9999999999',
+          albumTitle: 'Incomplete Album Response',
+          albumTotalTracks: null,
+          isrc: 'USINC2500001',
+        },
+      ],
+      [
+        {
+          canonicalAlbumKey: 'sp-alb-incomplete9999999999',
+          spotifyAlbumId: 'incomplete9999999999',
+          title: 'Incomplete Album Response',
+          editionLabel: '',
+          artistId: 'sp-art-solo',
+          artistName: 'Solo Star',
+          artwork: '',
+          releaseDate: '2025-03-10',
+          totalTracks: 0,
+          trackKeys: ['sp-trk-inc100000000000001'],
+          updatedAt: Date.now(),
+        },
+      ]
+    );
+    const incompleteAlb = incompleteMetaComputed.byAlbumKey['sp-alb-incomplete9999999999'];
+    assert.equal(incompleteAlb.totalTracks, null);
+    assert.equal(incompleteAlb.status, 'pending_metadata');
+    assert.equal(incompleteAlb.isEligibleForRankings, false);
+
+    // Server album-metadata endpoint rejects 1-trackKey payload lacking explicit totalTracks
+    const badMetaRes = await fetch(`${baseUrl}/api/rankings/album-metadata`, {
+      method: 'PUT',
+      headers: { 'Content-Type': 'application/json', Origin: baseUrl, Cookie: newCookieA },
+      body: JSON.stringify({
+        albumId: 'sp-alb-incomplete9999999999',
+        spotifyAlbumId: 'incomplete9999999999',
+        title: 'Incomplete Album Response',
+        artistName: 'Solo Star',
+        trackKeys: ['sp-trk-inc100000000000001'],
+      }),
+    });
+    assert.equal(badMetaRes.status, 400);
+
+    // Multi-track 2-song EP (Amber Nights) must still qualify normally
+    assert(
+      computedA.eligibleAlbums.some((a) => a.title === 'Amber Nights'),
+      '2-track release must remain eligible for album rankings'
+    );
+
+    // -------------------------------------------------------------------------
+    // TEST 22: Rankings song-preview feature completely removed; Share & main player intact
+    // -------------------------------------------------------------------------
+    for (const removedRel of [
+      'src/components/QuickPreviewControls.tsx',
+      'src/context/QuickPreviewContext.tsx',
+      'src/utils/secondaryPlaybackAdapters.ts',
+      'src/utils/quickPreviewLogic.ts',
+    ]) {
+      assert(!fs.existsSync(path.resolve(process.cwd(), removedRel)), `${removedRel} must be removed`);
+    }
+
+    for (const rel of [
+      'src/App.tsx',
+      'src/components/views/RankingsView.tsx',
+      'src/components/rankings/RankingsAlbumDetailView.tsx',
+      'src/components/rankings/ArtistRankingsModal.tsx',
+      'src/components/views/SettingsView.tsx',
+      'server.ts',
+    ]) {
+      const content = fs.readFileSync(path.resolve(process.cwd(), rel), 'utf8');
+      assert(
+        !/QuickPreviewButton|QuickPreviewPanel|QuickPreviewProvider|useQuickPreview|\/api\/music\/preview-resolve/.test(content),
+        `${rel} must not reference Rankings quick-preview UI or endpoints`
+      );
+    }
+
+    const shareModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/rankings/RankingsShareModal.tsx'),
+      'utf8'
+    );
+    assert(shareModalSrc.includes('quickPreviewBridge'), 'Share modal audio isolation bridge must stay intact');
+
     console.log(
-      `PASS: All 20 Rankings verification assertions succeeded (dbMode=${dbMode}).`
+      `PASS: All 22 Rankings verification assertions succeeded (dbMode=${dbMode}).`
     );
   } finally {
     await new Promise<void>((resolve) => server.close(() => resolve()));

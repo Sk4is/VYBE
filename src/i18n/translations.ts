@@ -2450,6 +2450,8 @@ export const EN_TRANSLATIONS = {
   'rankings.statusProvisional': 'Provisional',
   'rankings.statusBelowThreshold': 'In progress',
   'rankings.statusPendingMeta': 'Pending tracklist',
+  'rankings.statusSingleTrackExcluded': 'Single track',
+  'rankings.singleTrackExcludedNotice': 'This release contains only one song and does not participate in album rankings.',
   'rankings.autoScoreRule': 'Calculated strictly from individual song ratings',
   'rankings.tracksRatedProgress': '{rated}/{total} tracks rated',
   'rankings.needMoreForRanking': 'Rate {count} more tracks to enter Album Rankings',
@@ -2643,46 +2645,6 @@ export const EN_TRANSLATIONS = {
   'rankings.shareBrandingToggle': 'Include VYBE branding',
   'rankings.shareBtn': 'Share',
   'rankings.shareCopied': 'Copied',
-
-  // Independent Secondary Song Player (Rankings)
-  'quickPreview.play': 'Listen independently',
-  'quickPreview.pause': 'Pause playback',
-  'quickPreview.resume': 'Resume playback',
-  'quickPreview.close': 'Stop & close player',
-  'quickPreview.loading': 'Loading track...',
-  'quickPreview.buffering': 'Buffering...',
-  'quickPreview.unavailable': 'Independent playback unavailable',
-  'quickPreview.unavailableReasonSpotify':
-    'Independent full-track playback unavailable: Spotify allows only one active stream per session (playing here would replace your main song), and Spotify provides no 30s preview clip for this track.',
-  'quickPreview.unavailableReasonSpotifyFree':
-    'Independent full-track playback unavailable: Spotify Free does not authorize full on-demand streaming via the API, and no 30s preview clip is available for this track.',
-  'quickPreview.unavailableReasonExternal':
-    'Independent full-track playback is not available for this provider in VYBE.',
-  'quickPreview.openInSpotify': 'Open in Spotify',
-  'quickPreview.playMatchedLocalBtn': 'Play my uploaded MP3 (Full track)',
-  'quickPreview.playMatchedLocalHint': 'Authorized full-track MP3 matched in your library',
-  'quickPreview.error': 'Unable to play this track right now',
-  'quickPreview.seekAria': 'Seek track position',
-  'quickPreview.remaining': '{sec}s left',
-  'quickPreview.windowLabel': '{sec}s preview',
-  'quickPreview.durationFull': 'Full track',
-  'quickPreview.sourceHighlight': 'Highlight',
-  'quickPreview.sourceMidpoint': 'Midpoint',
-  'quickPreview.sourceStart': 'From 0:00',
-  'quickPreview.sourceFullTrack': 'Full track · 0:00',
-  'quickPreview.sourceFixedClip': 'Spotify · 30s clip',
-  'quickPreview.sourceFixedNote':
-    'Official 30s Spotify clip (Spotify shares one active session across SDK/Connect, so playing a full Spotify track here would replace your main song)',
-  'quickPreview.sourceYoutube': 'YouTube preview',
-  'quickPreview.sourceSpotifySdk': 'Spotify · 30s clip',
-  'quickPreview.sourceLocal': 'Uploaded MP3',
-  'quickPreview.settingsTitle': 'Rankings Independent Player',
-  'quickPreview.settingsDesc':
-    'Listen to tracks directly inside Rankings using your uploaded full-track MP3s or official Spotify 30s clips without replacing or altering your main player.',
-  'quickPreview.settingsDurationLabel': 'Playback length (when supported)',
-  'quickPreview.settingsStartModeLabel': 'Default start position',
-  'quickPreview.settingsStartMidpoint': 'Official highlight or song midpoint',
-  'quickPreview.settingsStartBeginning': 'Start of track (0:00)',
 } as const;
 
 export type TranslationKey = keyof typeof EN_TRANSLATIONS;
@@ -5147,6 +5109,8 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'rankings.statusProvisional': 'Provisional',
   'rankings.statusBelowThreshold': 'En progreso',
   'rankings.statusPendingMeta': 'Falta listado de pistas',
+  'rankings.statusSingleTrackExcluded': 'Canción única',
+  'rankings.singleTrackExcludedNotice': 'Este lanzamiento contiene una sola canción y no participa en el ranking de álbumes.',
   'rankings.autoScoreRule': 'Calculado exclusivamente a partir de las canciones puntuadas',
   'rankings.tracksRatedProgress': '{rated}/{total} canciones puntuadas',
   'rankings.needMoreForRanking': 'Puntúa {count} canciones más para entrar al ranking de álbumes',
@@ -5340,46 +5304,6 @@ export const ES_TRANSLATIONS: Record<TranslationKey, string> = {
   'rankings.shareBrandingToggle': 'Incluir marca VYBE',
   'rankings.shareBtn': 'Compartir',
   'rankings.shareCopied': 'Copiado',
-
-  // Reproductor Independiente en Rankings
-  'quickPreview.play': 'Escuchar aquí',
-  'quickPreview.pause': 'Pausar reproducción',
-  'quickPreview.resume': 'Reanudar reproducción',
-  'quickPreview.close': 'Detener y cerrar reproductor',
-  'quickPreview.loading': 'Cargando canción...',
-  'quickPreview.buffering': 'Cargando audio...',
-  'quickPreview.unavailable': 'Reproducción independiente no disponible',
-  'quickPreview.unavailableReasonSpotify':
-    'Reproducción independiente completa no disponible: Spotify solo permite una sesión activa a la vez (reproducir aquí reemplazaría tu canción principal) y tampoco ofrece clip de 30 s para este tema.',
-  'quickPreview.unavailableReasonSpotifyFree':
-    'Reproducción independiente completa no disponible: Spotify Free no autoriza streaming completo bajo demanda por API y esta canción no tiene clip de 30 s.',
-  'quickPreview.unavailableReasonExternal':
-    'La reproducción independiente completa no está disponible para este proveedor en VYBE.',
-  'quickPreview.openInSpotify': 'Abrir en Spotify',
-  'quickPreview.playMatchedLocalBtn': 'Reproducir mi MP3 subido (Completa)',
-  'quickPreview.playMatchedLocalHint': 'MP3 completo autorizado encontrado en tu biblioteca',
-  'quickPreview.error': 'No se pudo reproducir esta canción ahora mismo',
-  'quickPreview.seekAria': 'Mover posición de la canción',
-  'quickPreview.remaining': '{sec} s rest.',
-  'quickPreview.windowLabel': 'Extracto {sec} s',
-  'quickPreview.durationFull': 'Completa',
-  'quickPreview.sourceHighlight': 'Momento destacado',
-  'quickPreview.sourceMidpoint': 'Punto medio',
-  'quickPreview.sourceStart': 'Desde 0:00',
-  'quickPreview.sourceFullTrack': 'Completa · 0:00',
-  'quickPreview.sourceFixedClip': 'Spotify · Clip de 30 s',
-  'quickPreview.sourceFixedNote':
-    'Fragmento oficial de 30 s de Spotify (Spotify comparte una única sesión entre SDK y Connect; reproducir el tema completo aquí reemplazaría tu canción principal)',
-  'quickPreview.sourceYoutube': 'Vista previa YouTube',
-  'quickPreview.sourceSpotifySdk': 'Spotify · Clip de 30 s',
-  'quickPreview.sourceLocal': 'MP3 subido',
-  'quickPreview.settingsTitle': 'Reproductor independiente en Rankings',
-  'quickPreview.settingsDesc':
-    'Escucha canciones dentro de Rankings con tus MP3 subidos completos o clips oficiales de 30 s de Spotify sin reemplazar tu reproductor principal.',
-  'quickPreview.settingsDurationLabel': 'Duración máxima (si aplica)',
-  'quickPreview.settingsStartModeLabel': 'Posición inicial predeterminada',
-  'quickPreview.settingsStartMidpoint': 'Momento destacado o punto medio',
-  'quickPreview.settingsStartBeginning': 'Inicio de la canción (0:00)',
 } as const;
 
 export const TRANSLATIONS: Record<AppLanguage, Record<TranslationKey, string>> = {

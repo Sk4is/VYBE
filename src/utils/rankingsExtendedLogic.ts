@@ -1002,7 +1002,10 @@ export function computeRankingsStatistics(
     });
 
   const allWithTotals = computedAlbums.allAlbums.filter(
-    (a) => typeof a.totalTracks === 'number' && a.totalTracks > 0
+    (a) =>
+      a.status !== 'single_track_excluded' &&
+      typeof a.totalTracks === 'number' &&
+      a.totalTracks > 0
   );
   const sumRatedKnown = allWithTotals.reduce(
     (acc, a) => acc + a.ratedTracksCount,

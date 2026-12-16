@@ -15,13 +15,11 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useState } from 'react';
-import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
 import { fetchSpotifyAlbum } from '../../services/spotifyProvider';
 import type { ComputedAlbumRanking, Track, TrackRatingRecord } from '../../types/music';
-import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import {
   buildShowcaseAlbumFromSources,
   type ShowcaseTrackItem,
@@ -32,10 +30,6 @@ import {
 } from '../../utils/rankingsLogic';
 import { getRatingColorSpec } from '../../utils/ratingColors';
 import { ArtworkImage } from '../ArtworkImage';
-import {
-  QuickPreviewButton,
-  QuickPreviewPanel,
-} from '../QuickPreviewControls';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 import {
   CircularAlbumScore,
@@ -154,15 +148,7 @@ export function RankingsAlbumDetailView({
     retryLastRankingsMutation,
     settings,
   } = useVybe();
-  const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
-
-  useEffect(() => {
-    const scopePrefix = `rankings-album-detail:${album.canonicalAlbumKey}:`;
-    return () => {
-      cleanupScope(scopePrefix);
-    };
-  }, [album.canonicalAlbumKey, cleanupScope]);
 
   const [fetchedTracks, setFetchedTracks] = useState<Track[] | undefined>(
     undefined
@@ -327,7 +313,11 @@ export function RankingsAlbumDetailView({
       ? t('rankings.statusCompleted')
       : album.status === 'provisional'
         ? t('rankings.statusProvisional')
-        : t('rankings.statusBelowThreshold');
+        : album.status === 'single_track_excluded'
+          ? t('rankings.statusSingleTrackExcluded')
+          : album.status === 'pending_metadata'
+            ? t('rankings.statusPendingMeta')
+            : t('rankings.statusBelowThreshold');
 
   const isMultiDisc = useMemo(() => {
     const discs = new Set(showcaseAlbum.tracks.map((tr) => tr.discNumber || 1));
@@ -386,11 +376,6 @@ export function RankingsAlbumDetailView({
     const isActive =
       currentTrack?.id === track.id ||
       (Boolean(track.spotifyId) && currentTrack?.spotifyId === track.spotifyId);
-    const previewKey = buildQuickPreviewKey(
-      track,
-      `rankings-album-detail:${album.canonicalAlbumKey}:${flatIdx}`
-    );
-    const rowPreviewOpen = isRowExpanded(previewKey);
 
     return (
       <div
@@ -407,11 +392,7 @@ export function RankingsAlbumDetailView({
             }
           }}
           className={`group flex items-center justify-between gap-2.5 px-2.5 sm:px-3 py-2 rounded-xl cursor-pointer transition-colors ${
-            rowPreviewOpen
-              ? 'bg-white/[0.11]'
-              : isActive
-                ? 'bg-white/[0.13]'
-                : 'hover:bg-white/[0.06]'
+            isActive ? 'bg-white/[0.13]' : 'hover:bg-white/[0.06]'
           }`}
         >
           <div className="flex items-center gap-2.5 min-w-0 flex-1">
@@ -449,12 +430,6 @@ export function RankingsAlbumDetailView({
             className="flex items-center gap-1.5 shrink-0"
             onClick={(e) => e.stopPropagation()}
           >
-            <QuickPreviewButton
-              previewKey={previewKey}
-              track={track}
-              size="xs"
-            />
-
             {item.rated && item.score !== null ? (
               <CompactScorePill
                 score={item.score}
@@ -487,12 +462,6 @@ export function RankingsAlbumDetailView({
             />
           </div>
         </div>
-
-        {rowPreviewOpen && (
-          <div className="px-2.5 pb-2.5">
-            <QuickPreviewPanel previewKey={previewKey} track={track} />
-          </div>
-        )}
       </div>
     );
   };
@@ -628,7 +597,9 @@ export function RankingsAlbumDetailView({
                       ? 'bg-emerald-500/14 border-emerald-400/35 text-emerald-300'
                       : album.status === 'provisional'
                         ? 'bg-cyan-500/14 border-cyan-400/35 text-cyan-200'
-                        : 'bg-amber-500/14 border-amber-400/35 text-amber-200'
+                        : album.status === 'single_track_excluded'
+                          ? 'bg-white/[0.08] border-white/15 text-zinc-300'
+                          : 'bg-amber-500/14 border-amber-400/35 text-amber-200'
                   }`}
                 >
                   {statusLabel}
@@ -699,6 +670,14 @@ export function RankingsAlbumDetailView({
                       })}
                     </p>
                   )}
+                {album.status === 'single_track_excluded' && (
+                  <p
+                    data-testid="rankings-single-track-excluded-notice"
+                    className="text-[11px] text-zinc-400"
+                  >
+                    {t('rankings.singleTrackExcludedNotice')}
+                  </p>
+                )}
               </div>
             </div>
           </div>

@@ -28,12 +28,10 @@ import {
 } from 'lucide-react';
 import { motion } from 'motion/react';
 import { useEffect, useMemo, useRef, useState } from 'react';
-import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import { formatTime } from '../../services/musicProvider';
 import type { Track } from '../../types/music';
-import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import {
   buildCanonicalArtistKey,
   DEFAULT_ALBUMS_RANKING_PREFS,
@@ -61,10 +59,6 @@ import {
   type ShowcasePaletteTheme,
 } from '../../utils/showcasePalette';
 import { ArtworkImage } from '../ArtworkImage';
-import {
-  QuickPreviewButton,
-  QuickPreviewPanel,
-} from '../QuickPreviewControls';
 import { SongRowContextMenu } from '../SongRowContextMenu';
 import { AlbumArtAtmosphere } from '../rankings/AlbumArtAtmosphere';
 import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
@@ -187,7 +181,6 @@ export function RankingsView() {
     requestedRankingsTarget,
     setRequestedRankingsTarget,
   } = useVybe();
-  const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
   const rankingsScrollRef = useRef<HTMLDivElement | null>(null);
 
@@ -197,18 +190,6 @@ export function RankingsView() {
 
   const [submode, setSubmode] = useState<RankingsSubmode>('rankings');
   const [selectedRankingAlbumKey, setSelectedRankingAlbumKey] = useState<string | null>(null);
-
-  useEffect(() => {
-    if (activeTab !== 'songs' || submode !== 'rankings' || selectedRankingAlbumKey) {
-      cleanupScope('rankings-songs::');
-    }
-  }, [activeTab, submode, selectedRankingAlbumKey, cleanupScope]);
-
-  useEffect(() => {
-    return () => {
-      cleanupScope('rankings-songs::');
-    };
-  }, [cleanupScope]);
   const [countdownModal, setCountdownModal] = useState<{
     open: boolean;
     limit: CountdownLimit;
@@ -1611,11 +1592,6 @@ export function RankingsView() {
                         rec.updatedAt,
                         language
                       );
-                      const previewKey = buildQuickPreviewKey(
-                        track,
-                        'rankings-songs'
-                      );
-                      const rowPreviewOpen = isRowExpanded(previewKey);
 
                       return (
                         <div key={rec.canonicalTrackKey}>
@@ -1627,11 +1603,9 @@ export function RankingsView() {
                                 : playTrackList(displayedSongTracks, idx)
                             }
                             className={`group flex items-center justify-between gap-2 sm:gap-3 px-3 sm:px-4 py-2.5 cursor-pointer transition-colors ${
-                              rowPreviewOpen
-                                ? 'bg-white/[0.11]'
-                                : isActive
-                                  ? 'bg-white/14'
-                                  : 'hover:bg-white/[0.06]'
+                              isActive
+                                ? 'bg-white/14'
+                                : 'hover:bg-white/[0.06]'
                             }`}
                           >
                             <div className="flex items-center gap-2.5 sm:gap-3 min-w-0 flex-1">
@@ -1742,11 +1716,6 @@ export function RankingsView() {
                               className="flex items-center gap-1.5 shrink-0"
                               onClick={(e) => e.stopPropagation()}
                             >
-                              <QuickPreviewButton
-                                previewKey={previewKey}
-                                track={track}
-                              />
-
                               <CompactScorePill
                                 score={rec.score}
                                 formattedScore={scoreText}
@@ -1812,15 +1781,6 @@ export function RankingsView() {
                               </span>
                             </div>
                           </div>
-
-                          {rowPreviewOpen && (
-                            <div className="px-3 sm:px-4 pb-3">
-                              <QuickPreviewPanel
-                                previewKey={previewKey}
-                                track={track}
-                              />
-                            </div>
-                          )}
                         </div>
                       );
                     })}

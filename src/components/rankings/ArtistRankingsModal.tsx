@@ -7,22 +7,16 @@ import {
   User,
   X,
 } from 'lucide-react';
-import { useEffect, useMemo, useState } from 'react';
+import { useMemo, useState } from 'react';
 import { createPortal } from 'react-dom';
-import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
 import type { ComputedAlbumRanking, Track, TrackRatingRecord } from '../../types/music';
-import { buildQuickPreviewKey } from '../../utils/quickPreviewLogic';
 import {
   computeArtistRankings,
   type ArtistSubSortField,
 } from '../../utils/rankingsExtendedLogic';
 import { getRatingColorSpec } from '../../utils/ratingColors';
-import {
-  QuickPreviewButton,
-  QuickPreviewPanel,
-} from '../QuickPreviewControls';
 import { CompactScorePill } from './RatingVisuals';
 
 interface ArtistRankingsModalProps {
@@ -92,17 +86,7 @@ export function ArtistRankingsModal({
     openShowcase,
     navigateTo,
   } = useVybe();
-  const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
-
-  useEffect(() => {
-    if (!target) {
-      cleanupScope('artist-modal::');
-    }
-    return () => {
-      cleanupScope('artist-modal::');
-    };
-  }, [target, cleanupScope]);
 
   const [sortField, setSortField] = useState<ArtistSubSortField>('rating');
 
@@ -340,55 +324,39 @@ export function ArtistRankingsModal({
               <div className="space-y-1.5">
                 {summary.songs.map((s) => {
                   const track = recordToTrack(s, getTrackById);
-                  const previewKey = buildQuickPreviewKey(
-                    track,
-                    'artist-modal'
-                  );
-                  const rowPreviewOpen = isRowExpanded(previewKey);
                   return (
-                    <div key={s.canonicalTrackKey}>
-                      <div
-                        className={`flex items-center justify-between gap-3 px-3 py-2 rounded-xl border transition-colors ${
-                          rowPreviewOpen
-                            ? 'bg-white/[0.09] border-white/20'
-                            : 'bg-white/[0.03] border-white/8'
-                        }`}
-                      >
-                        <div className="flex items-center gap-2.5 min-w-0">
-                          <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
-                            {s.albumArtwork && (
-                              <img
-                                src={s.albumArtwork}
-                                alt={s.albumTitle}
-                                className="w-full h-full object-cover"
-                              />
-                            )}
-                          </div>
-                          <div className="min-w-0">
-                            <p className="text-xs sm:text-sm font-semibold text-white truncate">
-                              {s.trackTitle}
-                            </p>
-                            <p className="text-[11px] text-zinc-400 truncate">
-                              {s.albumTitle}
-                            </p>
-                          </div>
+                    <div
+                      key={s.canonicalTrackKey}
+                      className="flex items-center justify-between gap-3 px-3 py-2 rounded-xl border bg-white/[0.03] border-white/8 transition-colors"
+                    >
+                      <div className="flex items-center gap-2.5 min-w-0">
+                        <div className="w-9 h-9 rounded-lg overflow-hidden bg-zinc-900 shrink-0">
+                          {s.albumArtwork && (
+                            <img
+                              src={s.albumArtwork}
+                              alt={s.albumTitle}
+                              className="w-full h-full object-cover"
+                            />
+                          )}
                         </div>
-
-                        <div className="flex items-center gap-1.5 shrink-0">
-                          <QuickPreviewButton
-                            previewKey={previewKey}
-                            track={track}
-                            size="xs"
-                          />
-                          <CompactScorePill
-                            score={s.score}
-                            size="sm"
-                            onClick={() => openRatingModal(track)}
-                            title={t('rankings.editRating')}
-                          />
+                        <div className="min-w-0">
+                          <p className="text-xs sm:text-sm font-semibold text-white truncate">
+                            {s.trackTitle}
+                          </p>
+                          <p className="text-[11px] text-zinc-400 truncate">
+                            {s.albumTitle}
+                          </p>
                         </div>
                       </div>
-                      <QuickPreviewPanel previewKey={previewKey} track={track} />
+
+                      <div className="flex items-center gap-1.5 shrink-0">
+                        <CompactScorePill
+                          score={s.score}
+                          size="sm"
+                          onClick={() => openRatingModal(track)}
+                          title={t('rankings.editRating')}
+                        />
+                      </div>
                     </div>
                   );
                 })}

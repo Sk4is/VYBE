@@ -74,13 +74,11 @@ import {
   SpotifyWebPlayerState,
 } from '../services/spotifyWebPlayback';
 import {
-  clampQuickPreviewDurationSec,
   evaluateMainPlaybackAutoRestore,
-  normalizeQuickPreviewStartMode,
   type MainPlaybackCurrentState,
   type MainPlaybackProviderKind,
   type MainPlaybackSnapshot,
-} from '../utils/quickPreviewLogic';
+} from '../utils/playbackIsolation';
 import {
   appendManualQueue,
   computeDualQueueNextStep,
@@ -460,8 +458,6 @@ const DEFAULT_SETTINGS: VybeSettings = {
   vyboMicMuted: false,
   vyboSilenceTimeoutMs: 1500,
   podcastPlaybackSpeed: 1,
-  quickPreviewDurationSec: 0,
-  quickPreviewStartMode: 'start',
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(
@@ -1246,12 +1242,6 @@ export function normalizeVybeSettings(
               Math.max(0.75, Math.min(2, parsed.podcastPlaybackSpeed)).toFixed(2)
             )
           : 1,
-      quickPreviewDurationSec: clampQuickPreviewDurationSec(
-        parsed.quickPreviewDurationSec
-      ),
-      quickPreviewStartMode: normalizeQuickPreviewStartMode(
-        parsed.quickPreviewStartMode
-      ),
     };
   } catch {
     return { ...DEFAULT_SETTINGS, language: readPreferredLanguage() };

@@ -50,7 +50,6 @@ import { SearchView } from './components/views/SearchView';
 import { SettingsView } from './components/views/SettingsView';
 import { SpotifyHomeView } from './components/views/SpotifyHomeView';
 import { VyboCompanion } from './components/vybo/VyboCompanion';
-import { QuickPreviewProvider } from './context/QuickPreviewContext';
 import { VybeProvider, useVybe } from './context/VybeContext';
 import { LAYOUT_PRESETS } from './data/layoutPresets';
 import { useTranslation } from './i18n/useTranslation';
@@ -1003,9 +1002,7 @@ function VybeRoot() {
 export default function App() {
   return (
     <VybeProvider>
-      <QuickPreviewProvider>
-        <VybeRoot />
-      </QuickPreviewProvider>
+      <VybeRoot />
     </VybeProvider>
   );
 }

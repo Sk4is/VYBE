@@ -1304,21 +1304,6 @@ input[type='range'].vybe-slider:hover::-webkit-slider-thumb {
   animation: none !important;
 }
 
-@keyframes vybe-qp-bar {
-  0% {
-    transform: scaleY(0.38);
-  }
-  100% {
-    transform: scaleY(1);
-  }
-}
-
-@media (prefers-reduced-motion: reduce) {
-  [data-testid='quick-preview-panel'] span[aria-hidden='true'] > span {
-    animation: none !important;
-  }
-}
-
 /* ============================================================================
    Rankings Violet Glassmorphism Dropdowns & Cinematic Startup Screen
    ============================================================================ */

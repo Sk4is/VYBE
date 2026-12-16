@@ -40,7 +40,7 @@ import {
   loadImageForCanvas,
   resolveShowcasePaletteTheme,
 } from '../../utils/showcasePalette';
-import type { MainPlaybackSnapshot } from '../../utils/quickPreviewLogic';
+import type { MainPlaybackSnapshot } from '../../utils/playbackIsolation';
 import {
   computeAudioExcerptWindow,
   computeSafeNormalizationGain,

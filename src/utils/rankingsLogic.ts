@@ -16,7 +16,8 @@ export type AlbumRankingStatus =
   | 'completed'
   | 'provisional'
   | 'below_threshold'
-  | 'pending_metadata';
+  | 'pending_metadata'
+  | 'single_track_excluded';
 
 export type RankingsTabId = 'albums' | 'songs';
 export type RankingsLayoutMode = 'grid' | 'list';
@@ -735,25 +736,35 @@ export function computeAlbumRankings(
     const catalog = catalogMap.get(albumKey) ?? null;
     const directAlbumRatings = ratingsGroupedByAlbum.get(albumKey) ?? [];
 
-    // Deduplicate matched ratings per unique canonical track in this edition
+    // Deduplicate matched ratings per unique canonical track (and ISRC) in this edition
     const uniqueMatchedRatingsMap = new Map<string, TrackRatingRecord>();
+    const matchedIsrcs = new Set<string>();
+
+    const registerMatchedRating = (rec: TrackRatingRecord) => {
+      if (uniqueMatchedRatingsMap.has(rec.canonicalTrackKey)) return;
+      const normIsrc = normalizeIsrc(rec.isrc);
+      if (normIsrc && matchedIsrcs.has(normIsrc)) return;
+      uniqueMatchedRatingsMap.set(rec.canonicalTrackKey, rec);
+      if (normIsrc) matchedIsrcs.add(normIsrc);
+    };
 
     if (catalog && catalog.trackKeys.length > 0) {
-      for (const slotKey of catalog.trackKeys) {
+      for (const rawSlotKey of catalog.trackKeys) {
+        const slotKey = rawSlotKey.startsWith('spotify:track:')
+          ? `sp-trk-${rawSlotKey.slice('spotify:track:'.length).trim()}`
+          : rawSlotKey;
         const direct = ratingsByTrackKey.get(slotKey);
         if (direct) {
-          uniqueMatchedRatingsMap.set(direct.canonicalTrackKey, direct);
+          registerMatchedRating(direct);
         }
       }
       // Also include any direct ratings tagged with this canonicalAlbumKey that weren't in trackKeys yet
       for (const r of directAlbumRatings) {
-        if (!uniqueMatchedRatingsMap.has(r.canonicalTrackKey)) {
-          uniqueMatchedRatingsMap.set(r.canonicalTrackKey, r);
-        }
+        registerMatchedRating(r);
       }
     } else {
       for (const r of directAlbumRatings) {
-        uniqueMatchedRatingsMap.set(r.canonicalTrackKey, r);
+        registerMatchedRating(r);
       }
     }
 
@@ -763,8 +774,26 @@ export function computeAlbumRankings(
       continue;
     }
 
+    // Count distinct catalog slots after collapsing duplicate provider keys & duplicate ISRCs
+    let catalogDistinctCount = 0;
+    if (catalog && catalog.trackKeys.length > 0) {
+      const seenCatalogSlots = new Set<string>();
+      const seenCatalogIsrcs = new Set<string>();
+      for (const rawSlotKey of catalog.trackKeys) {
+        const slotKey = rawSlotKey.startsWith('spotify:track:')
+          ? `sp-trk-${rawSlotKey.slice('spotify:track:'.length).trim()}`
+          : rawSlotKey;
+        if (!slotKey || seenCatalogSlots.has(slotKey)) continue;
+        const matchedRating = ratingsByTrackKey.get(slotKey);
+        const slotIsrc = matchedRating ? normalizeIsrc(matchedRating.isrc) : null;
+        if (slotIsrc && seenCatalogIsrcs.has(slotIsrc)) continue;
+        seenCatalogSlots.add(slotKey);
+        if (slotIsrc) seenCatalogIsrcs.add(slotIsrc);
+        catalogDistinctCount += 1;
+      }
+    }
+
     const sample = uniqueRatings[0];
-    const catalogTrackCount = catalog?.trackKeys.length ?? 0;
     const catalogTotal =
       catalog && Number.isFinite(catalog.totalTracks) && catalog.totalTracks > 0
         ? Math.round(catalog.totalTracks)
@@ -779,11 +808,16 @@ export function computeAlbumRankings(
       return Math.max(max, val);
     }, 0);
 
-    const rawTotalTracks = Math.max(
-      catalogTotal,
-      catalogTrackCount,
-      ratingClaimedTotal
-    );
+    const distinctKnownCount = Math.max(uniqueRatings.length, catalogDistinctCount);
+    const verifiedReportedTotal = Math.max(catalogTotal, ratingClaimedTotal);
+    // Do not mistake an incomplete metadata snippet returning 1 track for a confirmed 1-track release.
+    // Classify as 1-track only when verified metadata reports totalTracks === 1 (and distinct known tracks <= 1).
+    const rawTotalTracks =
+      verifiedReportedTotal > 0
+        ? Math.max(verifiedReportedTotal, distinctKnownCount)
+        : distinctKnownCount >= 2
+          ? distinctKnownCount
+          : 0;
 
     const totalTracks = rawTotalTracks > 0 ? rawTotalTracks : null;
     const ratedTracksCount = uniqueRatings.length;
@@ -813,7 +847,14 @@ export function computeAlbumRankings(
     let remainingToEligibility = 0;
     let completionRatio = 0;
 
-    if (totalTracks !== null && totalTracks > 0) {
+    if (totalTracks === 1 && distinctKnownCount <= 1) {
+      // Single-track releases never qualify for Album Rankings regardless of provider release type
+      status = 'single_track_excluded';
+      isEligibleForRankings = false;
+      minimumRatedTracks = null;
+      remainingToEligibility = 0;
+      completionRatio = 1;
+    } else if (totalTracks !== null && totalTracks >= 2) {
       // Guard against stale metadata where totalTracks < ratedTracksCount
       const effectiveTotal = Math.max(totalTracks, ratedTracksCount);
       minimumRatedTracks = computeMinimumRatedTracks(effectiveTotal);

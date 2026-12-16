@@ -716,11 +716,16 @@ export function registerRankingsRoutes(
               ...existingKeys,
               ...incomingKeys,
             ]);
-            const effectiveTotal = Math.max(
+            const reportedTotal = Math.max(
               albumTotalTracks ?? 0,
-              existingCat?.totalTracks ?? 0,
-              mergedKeys.length
+              existingCat?.totalTracks ?? 0
             );
+            const effectiveTotal =
+              reportedTotal > 0
+                ? Math.max(reportedTotal, mergedKeys.length)
+                : mergedKeys.length >= 2
+                  ? mergedKeys.length
+                  : 0;
             const [catRow] = await tx
               .insert(rankingAlbumCatalog)
               .values({
@@ -1036,12 +1041,16 @@ export function registerRankingsRoutes(
           ).slice(0, 500)
         : [];
       const totalTracksRaw = Number(body.totalTracks ?? 0);
-      const requestedTotalTracks = Math.max(
-        incomingTrackKeys.length,
+      const explicitTotalTracks =
         Number.isFinite(totalTracksRaw) && totalTracksRaw > 0
           ? Math.min(500, Math.round(totalTracksRaw))
-          : 0
-      );
+          : 0;
+      const requestedTotalTracks =
+        explicitTotalTracks > 0
+          ? Math.max(explicitTotalTracks, incomingTrackKeys.length)
+          : incomingTrackKeys.length >= 2
+            ? incomingTrackKeys.length
+            : 0;
       if (requestedTotalTracks <= 0) {
         res.status(400).json({
           error: 'MISSING_TOTAL_TRACKS',
