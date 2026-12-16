@@ -6,20 +6,26 @@ import {
 
 export interface RatingScaleMarkerGeometry {
   clampedScore: number;
+  activeCategory: number;
+  rawFraction: number;
+  inBlockFraction: number;
   gridPct: number;
   gapOffsetPx: number;
   cssLeft: string;
 }
 
+const SCALE_BLOCK_INSET = 0.06;
+
 /**
- * Computes the exact continuous horizontal position along an 11-column (0..10)
+ * Computes the continuous horizontal position along an 11-column (0..10)
  * rating grid with column gap `gapPx` inside the inner grid box.
- * Ensures:
- *   0.0  -> center of column 0
- *   5.0  -> center of column 5
- *   8.0  -> center of column 8
- *   8.62 -> 62% of the span from center of 8 to center of 9
- *   10.0 -> center of column 10
+ * Active category is strictly `Math.floor(score)` clamped to 0..10 (never rounded):
+ *   7.5  -> category 7, ~50% through block 7
+ *   8.0  -> category 8, inset inside left edge of block 8
+ *   8.62 -> category 8, ~61% through block 8 (never touching block 9)
+ *   8.99 -> category 8, inset inside right edge of block 8
+ *   9.0  -> category 9, inset inside left edge of block 9
+ *   10.0 -> category 10, centered in block 10
  */
 export function computeRatingScaleMarkerPosition(
   rawScore: number,
@@ -28,12 +34,25 @@ export function computeRatingScaleMarkerPosition(
   const clampedScore = Number.isFinite(rawScore)
     ? Math.max(0, Math.min(10, rawScore))
     : 0;
-  const gridPct = ((2 * clampedScore + 1) / 22) * 100;
-  const gapOffsetPx = ((clampedScore - 5) / 11) * gapPx;
+  const activeCategory =
+    clampedScore >= 10 ? 10 : Math.max(0, Math.floor(clampedScore));
+  const rawFraction =
+    activeCategory === 10
+      ? 0.5
+      : Math.max(0, Math.min(1, clampedScore - activeCategory));
+  const inBlockFraction =
+    SCALE_BLOCK_INSET + rawFraction * (1 - 2 * SCALE_BLOCK_INSET);
+
+  const gridPct = ((activeCategory + inBlockFraction) / 11) * 100;
+  const gapOffsetPx = ((activeCategory - 10 * inBlockFraction) / 11) * gapPx;
   const sign = gapOffsetPx >= 0 ? '+' : '-';
   const cssLeft = `calc(${gridPct.toFixed(4)}% ${sign} ${Math.abs(gapOffsetPx).toFixed(3)}px)`;
+
   return {
     clampedScore,
+    activeCategory,
+    rawFraction,
+    inBlockFraction,
     gridPct,
     gapOffsetPx,
     cssLeft,
@@ -54,6 +73,8 @@ interface CircularAlbumScoreProps {
   /** Optional external override progress (0..1) when driven by timeline */
   externalProgress?: number;
   showOutOfTen?: boolean;
+  /** Scale cleanly from 96px on mobile to full desktop size using a single DOM instance */
+  responsiveMobileCompact?: boolean;
   className?: string;
 }
 
@@ -63,30 +84,45 @@ const SIZE_METRICS = {
     stroke: 3.5,
     numClass: 'text-sm font-bold',
     subClass: 'text-[8px]',
+    mobileCompactBoxClass: 'w-12 h-12',
+    mobileCompactNumClass: 'text-sm font-bold',
+    mobileCompactSubClass: 'text-[8px]',
   },
   sm: {
     box: 64,
     stroke: 4.5,
     numClass: 'text-lg font-bold',
     subClass: 'text-[9px]',
+    mobileCompactBoxClass: 'w-16 h-16',
+    mobileCompactNumClass: 'text-lg font-bold',
+    mobileCompactSubClass: 'text-[9px]',
   },
   md: {
     box: 92,
     stroke: 6,
     numClass: 'text-2xl font-extrabold',
     subClass: 'text-[10px]',
+    mobileCompactBoxClass: 'w-[92px] h-[92px]',
+    mobileCompactNumClass: 'text-2xl font-extrabold',
+    mobileCompactSubClass: 'text-[10px]',
   },
   lg: {
     box: 120,
     stroke: 7.5,
     numClass: 'text-3xl font-extrabold',
     subClass: 'text-[11px]',
+    mobileCompactBoxClass: 'w-[96px] h-[96px] sm:w-[120px] sm:h-[120px]',
+    mobileCompactNumClass: 'text-2xl sm:text-3xl font-extrabold',
+    mobileCompactSubClass: 'text-[10px] sm:text-[11px]',
   },
   xl: {
     box: 140,
     stroke: 8,
     numClass: 'text-[2.15rem] font-black',
     subClass: 'text-xs',
+    mobileCompactBoxClass: 'w-[96px] h-[96px] sm:w-[140px] sm:h-[140px]',
+    mobileCompactNumClass: 'text-2xl sm:text-[2.15rem] font-black',
+    mobileCompactSubClass: 'text-[10px] sm:text-xs',
   },
 } as const;
 
@@ -105,6 +141,7 @@ export function CircularAlbumScore({
   reducedMotion = false,
   externalProgress,
   showOutOfTen = true,
+  responsiveMobileCompact = false,
   className = '',
 }: CircularAlbumScoreProps) {
   const uid = useId();
@@ -184,12 +221,22 @@ export function CircularAlbumScore({
   const glowIntensity =
     size === 'xl' || size === 'lg' ? (settled ? 22 : 12) : 10;
 
+  const useResponsiveClasses = responsiveMobileCompact && (size === 'lg' || size === 'xl');
+  const numSizeClass = useResponsiveClasses
+    ? metrics.mobileCompactNumClass
+    : metrics.numClass;
+  const subSizeClass = useResponsiveClasses
+    ? metrics.mobileCompactSubClass
+    : metrics.subClass;
+
   return (
     <div
-      className={`relative inline-flex items-center justify-center shrink-0 select-none transition-[filter] duration-500 ${className}`}
+      data-testid="circular-album-score"
+      className={`relative inline-flex items-center justify-center shrink-0 select-none transition-[filter] duration-500 ${
+        useResponsiveClasses ? metrics.mobileCompactBoxClass : ''
+      } ${className}`}
       style={{
-        width: metrics.box,
-        height: metrics.box,
+        ...(useResponsiveClasses ? {} : { width: metrics.box, height: metrics.box }),
         filter:
           score !== null
             ? `drop-shadow(0 0 ${glowIntensity}px ${
@@ -199,10 +246,10 @@ export function CircularAlbumScore({
       }}
     >
       <svg
-        width={metrics.box}
-        height={metrics.box}
+        width={useResponsiveClasses ? undefined : metrics.box}
+        height={useResponsiveClasses ? undefined : metrics.box}
         viewBox={`0 0 ${metrics.box} ${metrics.box}`}
-        className="-rotate-90"
+        className={`${useResponsiveClasses ? 'w-full h-full ' : ''}-rotate-90`}
         aria-hidden="true"
       >
         <defs>
@@ -240,7 +287,7 @@ export function CircularAlbumScore({
 
       <div className="absolute inset-0 flex flex-col items-center justify-center leading-none">
         <span
-          className={`font-display font-mono-tabular tracking-tight text-white ${metrics.numClass}`}
+          className={`font-display font-mono-tabular tracking-tight text-white ${numSizeClass}`}
           style={{
             color: score !== null ? '#FFFFFF' : '#A1A1AA',
             textShadow:
@@ -253,7 +300,7 @@ export function CircularAlbumScore({
         </span>
         {showOutOfTen && (
           <span
-            className={`font-mono-tabular text-white/65 mt-0.5 ${metrics.subClass}`}
+            className={`font-mono-tabular text-white/65 mt-0.5 ${subSizeClass}`}
           >
             / 10
           </span>
@@ -284,27 +331,44 @@ export function RatingScaleBar({
   const markerPos = hasScore
     ? computeRatingScaleMarkerPosition(effectiveScore, 4)
     : null;
+  const activeCategory = markerPos ? markerPos.activeCategory : null;
 
   return (
-    <div className={`w-full ${className}`}>
+    <div
+      className={`w-full ${className}`}
+      data-testid="rating-scale-bar"
+      data-active-category={activeCategory !== null ? String(activeCategory) : ''}
+    >
       <div
         className={`${
-          compact ? 'p-1.5 rounded-2xl' : 'p-2 rounded-2xl'
-        } bg-[rgba(10,9,17,0.38)] backdrop-blur-md border border-white/[0.12] shadow-[inset_0_1px_0_rgba(255,255,255,0.08)]`}
+          compact ? 'p-1 sm:p-1.5 rounded-xl sm:rounded-2xl' : 'p-1.5 sm:p-2 rounded-2xl'
+        } bg-white/[0.06] backdrop-blur-md border border-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.1)]`}
       >
         <div className="relative">
-          <div className="grid grid-cols-11 gap-1">
+          <div className="grid grid-cols-11 gap-[2px] sm:gap-1">
             {RATING_COLOR_STOPS.map((stop) => {
               const spec = getRatingColorSpec(stop.score);
+              const isCategoryActive = activeCategory === stop.score;
               return (
                 <div
                   key={stop.score}
-                  className={`relative flex items-center justify-center rounded-md font-mono-tabular font-bold ${
-                    compact ? 'h-6 text-[10px]' : 'h-7 text-xs'
+                  data-scale-category={stop.score}
+                  data-active={isCategoryActive ? 'true' : 'false'}
+                  className={`relative flex items-center justify-center rounded-[5px] sm:rounded-md font-mono-tabular font-bold transition-[transform,opacity,box-shadow] duration-200 ${
+                    compact ? 'h-5 sm:h-6 text-[9px] sm:text-[10px]' : 'h-6 sm:h-7 text-[10px] sm:text-xs'
+                  } ${
+                    isCategoryActive
+                      ? 'z-10 scale-[1.06] ring-[1.5px] sm:ring-2 ring-white/95 opacity-100'
+                      : hasScore
+                        ? 'opacity-75'
+                        : 'opacity-95'
                   }`}
                   style={{
                     backgroundColor: stop.hex,
                     color: spec.solidTextHex,
+                    boxShadow: isCategoryActive
+                      ? `0 0 14px ${spec.strongGlowRgba}`
+                      : undefined,
                   }}
                 >
                   {stop.score}
@@ -318,6 +382,7 @@ export function RatingScaleBar({
               aria-hidden="true"
               data-testid="rating-scale-marker"
               data-marker-score={markerPos.clampedScore.toFixed(2)}
+              data-marker-category={String(markerPos.activeCategory)}
               className="pointer-events-none absolute inset-y-0 -translate-x-1/2 flex flex-col items-center justify-center z-20"
               style={{ left: markerPos.cssLeft }}
             >

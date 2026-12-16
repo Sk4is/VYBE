@@ -10,7 +10,6 @@ import {
 import {
   useEffect,
   useMemo,
-  useRef,
   useState,
   type ChangeEvent,
   type KeyboardEvent,
@@ -26,10 +25,7 @@ import {
   rgbToHex,
 } from '../utils/artworkPalette';
 import { formatPreviewCountdownSec } from '../utils/quickPreviewLogic';
-import {
-  loadYouTubeIframeApi,
-  type YouTubePlayerInstance,
-} from '../utils/youtubeIframeLoader';
+import { ArtworkImage } from './ArtworkImage';
 
 interface QuickPreviewButtonProps {
   previewKey: string;
@@ -95,162 +91,6 @@ export function QuickPreviewButton({
   );
 }
 
-function QuickPreviewYoutubeEmbed({
-  videoId,
-  startSec,
-  volumeGain,
-}: {
-  videoId: string;
-  startSec: number;
-  volumeGain: number;
-}) {
-  const {
-    reportYoutubeReady,
-    reportYoutubeState,
-    reportYoutubeError,
-    registerYoutubeActions,
-  } = useQuickPreview();
-  const hostRef = useRef<HTMLDivElement | null>(null);
-  const playerRef = useRef<YouTubePlayerInstance | null>(null);
-
-  useEffect(() => {
-    const el = playerRef.current;
-    if (!el) return;
-    try {
-      if (volumeGain <= 0) {
-        el.mute?.();
-      } else {
-        el.unMute?.();
-        el.setVolume?.(Math.round(volumeGain * 100));
-      }
-    } catch {
-      // Ignore YT volume errors before ready
-    }
-  }, [volumeGain]);
-
-  useEffect(() => {
-    let cancelled = false;
-    let pollTimer: number | null = null;
-    const mount = hostRef.current;
-    if (!mount) return;
-    mount.innerHTML = '';
-
-    void loadYouTubeIframeApi().then((YT) => {
-      if (cancelled || !YT || !mount) return;
-      const target = document.createElement('div');
-      mount.appendChild(target);
-
-      const player = new YT.Player(target, {
-        width: '100%',
-        height: '100%',
-        videoId,
-        playerVars: {
-          autoplay: 1,
-          controls: 0,
-          disablekb: 1,
-          fs: 0,
-          modestbranding: 1,
-          playsinline: 1,
-          rel: 0,
-          start: Math.max(0, Math.floor(startSec)),
-          origin:
-            typeof window !== 'undefined' ? window.location.origin : undefined,
-        },
-        events: {
-          onReady: (ev) => {
-            if (cancelled) return;
-            const p = ev.target;
-            playerRef.current = p;
-            try {
-              if (volumeGain <= 0) {
-                p.mute?.();
-              } else {
-                p.unMute?.();
-                p.setVolume?.(Math.round(volumeGain * 100));
-              }
-              if (startSec > 0) {
-                p.seekTo(startSec, true);
-              }
-              p.playVideo();
-            } catch {
-              // Ignore
-            }
-            const dur = p.getDuration?.() ?? 0;
-            reportYoutubeReady(dur);
-
-            registerYoutubeActions({
-              play: () => p.playVideo(),
-              pause: () => p.pauseVideo(),
-              seekTo: (sec: number) => p.seekTo(Math.max(0, sec), true),
-            });
-
-            pollTimer = window.setInterval(() => {
-              if (cancelled) return;
-              const st = p.getPlayerState?.();
-              const cur = p.getCurrentTime?.() ?? 0;
-              const d = p.getDuration?.() ?? 0;
-              const playing = st === (YT.PlayerState?.PLAYING ?? 1);
-              const buffering = st === (YT.PlayerState?.BUFFERING ?? 3);
-              reportYoutubeState(playing, buffering, cur, d);
-            }, 250);
-          },
-          onStateChange: (ev) => {
-            if (cancelled) return;
-            const p = ev.target;
-            const cur = p.getCurrentTime?.() ?? 0;
-            const d = p.getDuration?.() ?? 0;
-            const playing = ev.data === (YT.PlayerState?.PLAYING ?? 1);
-            const buffering = ev.data === (YT.PlayerState?.BUFFERING ?? 3);
-            reportYoutubeState(playing, buffering, cur, d);
-          },
-          onError: () => {
-            if (cancelled) return;
-            reportYoutubeError();
-          },
-        },
-      });
-
-      playerRef.current = player;
-    });
-
-    return () => {
-      cancelled = true;
-      if (pollTimer !== null) {
-        window.clearInterval(pollTimer);
-      }
-      registerYoutubeActions(null);
-      if (playerRef.current) {
-        try {
-          playerRef.current.pauseVideo?.();
-          playerRef.current.destroy?.();
-        } catch {
-          // Ignore
-        }
-        playerRef.current = null;
-      }
-      if (mount) {
-        mount.innerHTML = '';
-      }
-    };
-  }, [
-    videoId,
-    startSec,
-    reportYoutubeReady,
-    reportYoutubeState,
-    reportYoutubeError,
-    registerYoutubeActions,
-    volumeGain,
-  ]);
-
-  return (
-    <div
-      ref={hostRef}
-      data-testid="quick-preview-youtube-embed"
-      className="w-24 h-14 sm:w-28 sm:h-16 rounded-xl overflow-hidden shrink-0 border border-white/15 bg-black shadow-inner"
-    />
-  );
-}
-
 interface QuickPreviewPanelProps {
   previewKey: string;
   track: Track;
@@ -264,23 +104,24 @@ export function QuickPreviewPanel({
 }: QuickPreviewPanelProps) {
   const {
     isRowExpanded,
+    activeTrack,
     status,
     capability,
     startReason,
     positionSec,
+    windowDurationMs,
     remainingMs,
     errorMessage,
-    youtubeVideoId,
-    youtubeStartSec,
     togglePreview,
     closePreview,
     seekPreview,
     setSeekingVisual,
   } = useQuickPreview();
-  const { activePalette, settings, quickPreviewBridge } = useVybe();
+  const { activePalette, settings } = useVybe();
   const { t } = useTranslation();
 
   const expanded = isRowExpanded(previewKey);
+  const displayTrack = (expanded && activeTrack) || track;
 
   const [accentColor, setAccentColor] = useState<string>(() =>
     rgbToHex(activePalette.accent || activePalette.primary)
@@ -294,10 +135,10 @@ export function QuickPreviewPanel({
     if (!expanded) return;
     setAccentColor(rgbToHex(activePalette.accent || activePalette.primary));
     setSecondaryColor(rgbToHex(activePalette.primary));
-    if (!track.artwork) return;
+    if (!displayTrack.artwork) return;
 
     let cancelled = false;
-    void extractArtworkShareSuggestions(track.artwork, activePalette).then(
+    void extractArtworkShareSuggestions(displayTrack.artwork, activePalette).then(
       (options) => {
         if (cancelled || !options.length) return;
         const picked =
@@ -309,7 +150,7 @@ export function QuickPreviewPanel({
     return () => {
       cancelled = true;
     };
-  }, [expanded, track.artwork, activePalette]);
+  }, [expanded, displayTrack.artwork, activePalette]);
 
   const reasonLabel = useMemo(() => {
     switch (startReason) {
@@ -317,8 +158,8 @@ export function QuickPreviewPanel({
         return t('quickPreview.sourceHighlight');
       case 'midpoint':
         return t('quickPreview.sourceMidpoint');
-      case 'fixed-preview':
-        return t('quickPreview.sourceFixedClip');
+      case 'full-track-start':
+        return t('quickPreview.sourceFullTrack');
       case 'short-track-start':
       case 'user-start':
         return t('quickPreview.sourceStart');
@@ -333,8 +174,6 @@ export function QuickPreviewPanel({
         return t('quickPreview.sourceLocal');
       case 'spotify-preview':
         return t('quickPreview.sourceFixedClip');
-      case 'youtube-embed':
-        return t('quickPreview.sourceYoutube');
       default:
         return '';
     }
@@ -347,7 +186,7 @@ export function QuickPreviewPanel({
   const isUnavailable = status === 'unavailable' || status === 'error';
 
   const seekMaxSec = capability?.supportsFullSeek
-    ? Math.max(1, Math.floor(capability.trackDurationSec || track.duration || 0))
+    ? Math.max(1, Math.floor(capability.trackDurationSec || displayTrack.duration || 0))
     : Math.max(1, Math.floor(capability?.clipDurationSec || 30));
 
   const clampedPos = Math.max(0, Math.min(seekMaxSec, positionSec));
@@ -377,69 +216,76 @@ export function QuickPreviewPanel({
     }
   };
 
+  const badgeText = isLoading
+    ? t('quickPreview.loading')
+    : isUnavailable
+      ? errorMessage ||
+        (status === 'error'
+          ? t('quickPreview.error')
+          : t('quickPreview.unavailable'))
+      : [sourceLabel, reasonLabel].filter(Boolean).join(' · ');
+
   return (
     <div
       data-testid="quick-preview-panel"
       data-preview-key={previewKey}
       onClick={(e) => e.stopPropagation()}
       style={{
-        background: `linear-gradient(125deg, ${secondaryColor}26 0%, rgba(16,18,28,0.88) 55%, ${accentColor}1c 100%)`,
+        background: `linear-gradient(125deg, ${secondaryColor}2a 0%, rgba(16,18,28,0.88) 55%, ${accentColor}1e 100%)`,
         borderColor: `${accentColor}45`,
         boxShadow: `0 10px 28px -12px ${accentColor}55`,
       }}
       className={`mt-1.5 rounded-2xl border px-3 py-2.5 backdrop-blur-md transition-all duration-200 ${className}`}
     >
-      <div className="flex items-center gap-2.5 sm:gap-3">
-        {capability?.sourceKind === 'youtube-embed' && youtubeVideoId && (
-          <QuickPreviewYoutubeEmbed
-            videoId={youtubeVideoId}
-            startSec={youtubeStartSec}
-            volumeGain={quickPreviewBridge.getMasterVolumeGain()}
+      <div className="flex items-start gap-3">
+        {/* Preview Track Artwork */}
+        <div className="relative w-11 h-11 rounded-xl overflow-hidden bg-zinc-900 border border-white/15 shrink-0 shadow-md">
+          <ArtworkImage
+            src={displayTrack.artwork}
+            alt={displayTrack.albumTitle || displayTrack.title}
+            className="w-full h-full object-cover"
           />
-        )}
+        </div>
 
         <div className="min-w-0 flex-1 space-y-1.5">
-          {/* Top Metadata & Timer Row */}
-          <div className="flex items-center justify-between gap-2">
-            <div className="flex items-center gap-2 min-w-0">
-              {/* Lightweight visual playback activity bars (not audio FFT) */}
-              {!isUnavailable && (
-                <span
-                  aria-hidden="true"
-                  className="inline-flex items-end gap-[2px] h-3 shrink-0"
-                >
-                  {[0.55, 1, 0.72].map((h, i) => (
-                    <span
-                      key={i}
-                      style={{
-                        backgroundColor: accentColor,
-                        height: `${Math.round(h * 100)}%`,
-                        animation:
-                          isPlaying && !settings.reducedMotion
-                            ? `vybe-qp-bar ${0.7 + i * 0.14}s ease-in-out ${i * 0.12}s infinite alternate`
-                            : 'none',
-                        opacity: isPlaying ? 0.95 : 0.4,
-                      }}
-                      className="w-[2.5px] rounded-full origin-bottom transition-opacity"
-                    />
-                  ))}
-                </span>
-              )}
-
-              <p className="text-[11px] font-medium text-zinc-200 truncate">
-                {isLoading
-                  ? t('quickPreview.loading')
-                  : isUnavailable
-                    ? errorMessage ||
-                      (status === 'error'
-                        ? t('quickPreview.error')
-                        : t('quickPreview.unavailable'))
-                    : [reasonLabel, sourceLabel].filter(Boolean).join(' · ')}
+          {/* Top Metadata, Source Pill & Controls Row */}
+          <div className="flex items-start justify-between gap-2">
+            <div className="min-w-0 space-y-0.5">
+              <div className="flex items-center gap-2 min-w-0">
+                {!isUnavailable && (
+                  <span
+                    aria-hidden="true"
+                    className="inline-flex items-end gap-[2px] h-3 shrink-0"
+                  >
+                    {[0.55, 1, 0.72].map((h, i) => (
+                      <span
+                        key={i}
+                        style={{
+                          backgroundColor: accentColor,
+                          height: `${Math.round(h * 100)}%`,
+                          animation:
+                            isPlaying && !settings.reducedMotion
+                              ? `vybe-qp-bar ${0.7 + i * 0.14}s ease-in-out ${i * 0.12}s infinite alternate`
+                              : 'none',
+                          opacity: isPlaying ? 0.95 : 0.4,
+                        }}
+                        className="w-[2.5px] rounded-full origin-bottom transition-opacity"
+                      />
+                    ))}
+                  </span>
+                )}
+                <p className="text-xs font-semibold text-white truncate">
+                  {displayTrack.title}
+                </p>
+              </div>
+              <p className="text-[11px] text-zinc-300/85 truncate">
+                {displayTrack.artistName}
+                {badgeText ? ` · ${badgeText}` : ''}
               </p>
             </div>
 
             <div className="flex items-center gap-1.5 shrink-0">
-              {!isUnavailable && !isLoading && (
+              {!isUnavailable && !isLoading && windowDurationMs > 0 && (
                 <span
                   data-testid="quick-preview-countdown"
                   style={{ color: accentColor }}
@@ -449,10 +295,20 @@ export function QuickPreviewPanel({
                 </span>
               )}
 
+              {!isUnavailable && !isLoading && windowDurationMs === 0 && (
+                <span
+                  data-testid="quick-preview-countdown"
+                  style={{ color: accentColor }}
+                  className="text-[10px] font-semibold px-1.5 py-0.5 rounded-md bg-black/35 border border-white/10"
+                >
+                  {t('quickPreview.durationFull')}
+                </span>
+              )}
+
               {!isUnavailable && !isLoading && (
                 <button
                   type="button"
-                  onClick={() => togglePreview(previewKey, track)}
+                  onClick={() => togglePreview(previewKey, displayTrack)}
                   aria-label={
                     isPlaying
                       ? t('quickPreview.pause')
@@ -481,19 +337,23 @@ export function QuickPreviewPanel({
             </div>
           </div>
 
-          {/* Interactive Seek / Progress Bar (Source-Capability Aware) */}
+          {/* Interactive Seek / Progress Bar (Source-Capability Aware) or Honest Unavailable UI */}
           {isUnavailable ? (
-            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-zinc-400">
-              <span className="inline-flex items-center gap-1.5">
-                <AlertCircle className="w-3.5 h-3.5 text-zinc-400 shrink-0" />
-                <span>{t('quickPreview.unavailable')}</span>
+            <div className="flex items-center justify-between gap-2 pt-0.5 text-[11px] text-zinc-300">
+              <span className="inline-flex items-center gap-1.5 min-w-0">
+                <AlertCircle className="w-3.5 h-3.5 text-amber-300/90 shrink-0" />
+                <span className="truncate">
+                  {displayTrack.sourceType === 'spotify' || displayTrack.spotifyId
+                    ? t('quickPreview.unavailableReasonSpotify')
+                    : t('quickPreview.unavailable')}
+                </span>
               </span>
-              {track.externalUrl && (
+              {displayTrack.externalUrl && (
                 <a
-                  href={track.externalUrl}
+                  href={displayTrack.externalUrl}
                   target="_blank"
                   rel="noopener noreferrer"
-                  className="inline-flex items-center gap-1 text-[11px] text-zinc-200 hover:text-white underline underline-offset-2 shrink-0"
+                  className="inline-flex items-center gap-1 text-[11px] text-zinc-100 hover:text-white underline underline-offset-2 shrink-0"
                 >
                   <span>Spotify</span>
                   <ExternalLink className="w-3 h-3" />

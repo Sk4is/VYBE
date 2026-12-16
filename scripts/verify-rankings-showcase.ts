@@ -421,7 +421,7 @@ async function run() {
     assert.equal(unifiedReduced.counterValue, orbitals.formattedAverage);
 
     // ---------------------------------------------------------------------------
-    // 2B. CONTINUOUS 0–10 SCALE MARKER GEOMETRY & 4-STAGE SHOWCASE REVEAL
+    // 2B. FLOORED-CATEGORY 0–10 SCALE MARKER GEOMETRY & 4-STAGE SHOWCASE REVEAL
     // ---------------------------------------------------------------------------
     const testScores = [0.0, 0.1, 1.0, 4.5, 7.9, 8.0, 8.5, 8.62, 8.99, 9.0, 9.5, 10.0];
     const gapPx = 4;
@@ -431,43 +431,42 @@ async function run() {
         const g = computeRatingScaleMarkerPosition(score, gapPx);
         return (g.gridPct / 100) * gridWidth + g.gapOffsetPx;
       };
-      const tickCenter = (i: number) => i * (colWidth + gapPx) + colWidth / 2;
+      const blockStart = (i: number) => i * (colWidth + gapPx);
+      const blockEnd = (i: number) => blockStart(i) + colWidth;
+      const blockCenter = (i: number) => blockStart(i) + colWidth / 2;
 
-      assert(
-        Math.abs(evalPx(0.0) - tickCenter(0)) < 1e-6,
-        `Score 0.0 must align to tick 0 center at width=${gridWidth}`
-      );
-      assert(
-        Math.abs(evalPx(5.0) - tickCenter(5)) < 1e-6,
-        `Score 5.0 must align to tick 5 center at width=${gridWidth}`
-      );
-      assert(
-        Math.abs(evalPx(8.0) - tickCenter(8)) < 1e-6,
-        `Score 8.0 must align to tick 8 center at width=${gridWidth}`
-      );
-      assert(
-        Math.abs(evalPx(9.0) - tickCenter(9)) < 1e-6,
-        `Score 9.0 must align to tick 9 center at width=${gridWidth}`
-      );
-      assert(
-        Math.abs(evalPx(10.0) - tickCenter(10)) < 1e-6,
-        `Score 10.0 must align to tick 10 center at width=${gridWidth}`
-      );
+      assert.equal(computeRatingScaleMarkerPosition(8.0, gapPx).activeCategory, 8);
+      assert.equal(computeRatingScaleMarkerPosition(8.62, gapPx).activeCategory, 8);
+      assert.equal(computeRatingScaleMarkerPosition(8.99, gapPx).activeCategory, 8);
+      assert.equal(computeRatingScaleMarkerPosition(9.0, gapPx).activeCategory, 9);
+      assert.equal(computeRatingScaleMarkerPosition(10.0, gapPx).activeCategory, 10);
 
-      const expected862 = tickCenter(8) + 0.62 * (tickCenter(9) - tickCenter(8));
-      const actual862 = evalPx(8.62);
+      for (const sc of [8.0, 8.5, 8.62, 8.99]) {
+        const px = evalPx(sc);
+        assert(
+          px > blockStart(8) && px < blockEnd(8),
+          `Score ${sc} must sit strictly inside block 8 [${blockStart(8)}, ${blockEnd(8)}] (got ${px}) at width=${gridWidth}`
+        );
+      }
+
+      const px90 = evalPx(9.0);
       assert(
-        Math.abs(actual862 - expected862) < 1e-6,
-        `Score 8.62 must land 62% between tick 8 and tick 9 (got ${actual862} vs ${expected862})`
+        px90 > blockStart(9) && px90 < blockCenter(9),
+        `Score 9.0 must sit near start inside block 9 at width=${gridWidth}`
+      );
+      assert(
+        Math.abs(evalPx(10.0) - blockCenter(10)) < 1e-6,
+        `Score 10.0 must sit centered inside block 10 at width=${gridWidth}`
       );
 
       let prevPx = -Infinity;
       for (const sc of testScores) {
         const px = evalPx(sc);
+        const cat = computeRatingScaleMarkerPosition(sc, gapPx).activeCategory;
         assert(px > prevPx, `Marker position must increase monotonically at score=${sc}`);
         assert(
-          px >= tickCenter(0) - 1e-6 && px <= tickCenter(10) + 1e-6,
-          `Marker position for ${sc} must remain within [tick 0 center, tick 10 center]`
+          px >= blockStart(cat) - 1e-6 && px <= blockEnd(cat) + 1e-6,
+          `Marker position for ${sc} must remain strictly inside active block ${cat}`
         );
         prevPx = px;
       }
@@ -726,12 +725,28 @@ async function run() {
       path.resolve(process.cwd(), 'src/components/rankings/VybeShowcaseModal.tsx'),
       'utf8'
     );
+    const atmosphereSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/rankings/AlbumArtAtmosphere.tsx'),
+      'utf8'
+    );
+    const shareModalSrc = fs.readFileSync(
+      path.resolve(process.cwd(), 'src/components/rankings/RankingsShareModal.tsx'),
+      'utf8'
+    );
     assert(
-      showcaseModalSrc.includes('vybe-showcase-artwork-bg') &&
-        showcaseModalSrc.includes('vybe-landing-grain-layer') &&
-        showcaseModalSrc.includes('bg-[rgba(12,10,20,0.34)]') &&
-        showcaseModalSrc.includes('md:grid-cols-2'),
-      'VybeShowcaseModal must preserve ambient artwork blur backdrop, film grain, translucent glass card, and 2-col desktop tracklist'
+      showcaseModalSrc.includes('<AlbumArtAtmosphere') &&
+        showcaseModalSrc.includes('backdrop-blur-[20px]') &&
+        showcaseModalSrc.includes('md:grid-cols-2') &&
+        atmosphereSrc.includes('vybe-showcase-artwork-bg') &&
+        atmosphereSrc.includes('vybe-landing-grain-layer'),
+      'VybeShowcaseModal must render AlbumArtAtmosphere, frosted glass card, and 2-col desktop tracklist'
+    );
+    assert(
+      shareModalSrc.includes('drawCanvasAlbumArtAtmosphere') &&
+        shareModalSrc.includes('computeRatingScaleMarkerPosition') &&
+        shareModalSrc.includes("'compact'") &&
+        shareModalSrc.includes("'square'"),
+      'RankingsShareModal must render blurred album-art atmosphere, floored scale bar, and adaptive compact/square ratios'
     );
 
     const rankingsViewSrc = fs.readFileSync(

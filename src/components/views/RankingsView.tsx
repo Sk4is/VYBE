@@ -27,7 +27,7 @@ import {
   X,
 } from 'lucide-react';
 import { motion } from 'motion/react';
-import { useEffect, useMemo, useState } from 'react';
+import { useEffect, useMemo, useRef, useState } from 'react';
 import { useQuickPreview } from '../../context/QuickPreviewContext';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
@@ -55,12 +55,18 @@ import {
   getRatingColorSpec,
   getRatingColorSpecFromTenths,
 } from '../../utils/ratingColors';
+import {
+  buildFallbackShowcaseTheme,
+  resolveShowcasePaletteTheme,
+  type ShowcasePaletteTheme,
+} from '../../utils/showcasePalette';
 import { ArtworkImage } from '../ArtworkImage';
 import {
   QuickPreviewButton,
   QuickPreviewPanel,
 } from '../QuickPreviewControls';
 import { SongRowContextMenu } from '../SongRowContextMenu';
+import { AlbumArtAtmosphere } from '../rankings/AlbumArtAtmosphere';
 import { ArtistRankingsModal } from '../rankings/ArtistRankingsModal';
 import { RankingsAlbumDetailView } from '../rankings/RankingsAlbumDetailView';
 import { RankingsCompareSection } from '../rankings/RankingsCompareSection';
@@ -176,9 +182,11 @@ export function RankingsView() {
     togglePlay,
     navigateTo,
     settings,
+    activePalette,
   } = useVybe();
   const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
+  const rankingsScrollRef = useRef<HTMLDivElement | null>(null);
 
   const activeTab = rankingPreferences.activeTab;
   const albumsPrefs = rankingPreferences.albums;
@@ -394,7 +402,37 @@ export function RankingsView() {
 
   const handleOpenAlbum = (alb: ComputedAlbumRanking) => {
     setSelectedRankingAlbumKey(alb.canonicalAlbumKey);
+    rankingsScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
   };
+
+  const selectedAlbumColorSpec = useMemo(
+    () =>
+      selectedAlbum && selectedAlbum.averageScore !== null
+        ? getRatingColorSpec(selectedAlbum.averageScore)
+        : null,
+    [selectedAlbum]
+  );
+
+  const [selectedAlbumTheme, setSelectedAlbumTheme] =
+    useState<ShowcasePaletteTheme>(() =>
+      buildFallbackShowcaseTheme(activePalette)
+    );
+
+  useEffect(() => {
+    if (!selectedAlbum) return;
+    let cancelled = false;
+    setSelectedAlbumTheme(buildFallbackShowcaseTheme(activePalette));
+    void resolveShowcasePaletteTheme(selectedAlbum.artwork, activePalette).then(
+      (resolved) => {
+        if (!cancelled) setSelectedAlbumTheme(resolved);
+      }
+    );
+    return () => {
+      cancelled = true;
+    };
+  }, [selectedAlbum?.canonicalAlbumKey, selectedAlbum?.artwork, activePalette]);
+
+  const isAlbumDetailOpen = Boolean(user && selectedAlbum);
 
   const handleConfirmDeleteSong = async (canonicalTrackKey: string) => {
     setBusyDeleteKey(canonicalTrackKey);
@@ -404,40 +442,66 @@ export function RankingsView() {
   };
 
   return (
-    <motion.div
-      initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
-      animate={{ opacity: 1, y: 0 }}
-      transition={{ duration: 0.28 }}
-      className="w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(5.5rem,calc(env(safe-area-inset-top,0px)+5.25rem))] sm:pt-[106px] xl:pt-[max(68px,8.5vh)] pb-[max(7.25rem,calc(env(safe-area-inset-bottom,0px)+6.75rem))] sm:pb-[max(10.5rem,calc(env(safe-area-inset-bottom,0px)+10rem))]"
-    >
-      <div className="max-w-6xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-6">
-        {!user ? (
-          <div className="py-16 flex flex-col items-center text-center space-y-4">
-            <div className="w-14 h-14 rounded-2xl vybe-adaptive-subtle border flex items-center justify-center">
-              <Award className="w-6 h-6 vybe-adaptive-text" />
-            </div>
-            <div className="space-y-1.5 max-w-md">
-              <h1 className="font-display text-2xl font-semibold text-white">
-                {t('rankings.signInTitle')}
-              </h1>
-              <p className="text-sm text-zinc-300">{t('rankings.signInBody')}</p>
-            </div>
-            <button
-              type="button"
-              onClick={() => setAuthModalOpen('login')}
-              className="min-h-[44px] px-6 py-2.5 rounded-full text-sm font-semibold transition-transform active:scale-95"
-              style={{
-                backgroundColor: 'var(--music-accent)',
-                color: 'var(--music-accent-contrast)',
+    <div className="relative w-full h-full min-h-0">
+      {isAlbumDetailOpen && selectedAlbum && (
+        <AlbumArtAtmosphere
+          artworkUrl={selectedAlbum.artwork}
+          theme={selectedAlbumTheme}
+          accentGlowRgba={selectedAlbumColorSpec?.glowRgba}
+          drift={false}
+          testId="rankings-album-detail-atmosphere"
+          className="z-0"
+        />
+      )}
+
+      <motion.div
+        ref={rankingsScrollRef}
+        initial={settings.reducedMotion ? false : { opacity: 0, y: 12 }}
+        animate={{ opacity: 1, y: 0 }}
+        transition={{ duration: 0.28 }}
+        className="relative z-10 w-full h-full min-h-0 overflow-y-auto vybe-scroll px-3 sm:px-8 pt-[max(5.5rem,calc(env(safe-area-inset-top,0px)+5.25rem))] sm:pt-[106px] xl:pt-[max(84px,9.5vh)] pb-[max(calc(var(--vybe-bottom-player-clearance,84px)+24px),calc(env(safe-area-inset-bottom,0px)+5.75rem))]"
+      >
+        {isAlbumDetailOpen && selectedAlbum ? (
+          <div className="max-w-6xl mx-auto">
+            <RankingsAlbumDetailView
+              album={selectedAlbum}
+              rankIndex={selectedAlbumRank}
+              onBack={() => {
+                setSelectedRankingAlbumKey(null);
+                rankingsScrollRef.current?.scrollTo({ top: 0, behavior: 'auto' });
               }}
-            >
-              {t('rankings.signInCta')}
-            </button>
+              onInspectArtist={(art) => setArtistModalTarget(art)}
+            />
           </div>
         ) : (
-          <>
-            {/* Header + Primary Tab Switcher */}
-            <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-white/10 pb-5">
+          <div className="max-w-6xl mx-auto vybe-glass rounded-3xl p-4 sm:p-8 space-y-6">
+            {!user ? (
+              <div className="py-16 flex flex-col items-center text-center space-y-4">
+                <div className="w-14 h-14 rounded-2xl vybe-adaptive-subtle border flex items-center justify-center">
+                  <Award className="w-6 h-6 vybe-adaptive-text" />
+                </div>
+                <div className="space-y-1.5 max-w-md">
+                  <h1 className="font-display text-2xl font-semibold text-white">
+                    {t('rankings.signInTitle')}
+                  </h1>
+                  <p className="text-sm text-zinc-300">{t('rankings.signInBody')}</p>
+                </div>
+                <button
+                  type="button"
+                  onClick={() => setAuthModalOpen('login')}
+                  className="min-h-[44px] px-6 py-2.5 rounded-full text-sm font-semibold transition-transform active:scale-95"
+                  style={{
+                    backgroundColor: 'var(--music-accent)',
+                    color: 'var(--music-accent-contrast)',
+                  }}
+                >
+                  {t('rankings.signInCta')}
+                </button>
+              </div>
+            ) : (
+              <>
+                {/* Header + Primary Tab Switcher */}
+                <div className="flex flex-col lg:flex-row lg:items-end justify-between gap-4 border-b border-white/10 pb-5">
               <div className="space-y-1.5">
                 <div className="flex flex-wrap items-center gap-2.5">
                   <Award className="w-6 h-6 vybe-adaptive-text shrink-0" />
@@ -1707,7 +1771,10 @@ export function RankingsView() {
             )}
           </>
         )}
-      </div>
+          </div>
+        )}
+
+      </motion.div>
 
       <RankingsCountdownModal
         open={countdownModal.open}
@@ -1731,6 +1798,6 @@ export function RankingsView() {
           handleOpenAlbum(alb);
         }}
       />
-    </motion.div>
+    </div>
   );
 }

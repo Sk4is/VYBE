@@ -455,8 +455,8 @@ const DEFAULT_SETTINGS: VybeSettings = {
   vyboMicMuted: false,
   vyboSilenceTimeoutMs: 1500,
   podcastPlaybackSpeed: 1,
-  quickPreviewDurationSec: 20,
-  quickPreviewStartMode: 'highlight_or_midpoint',
+  quickPreviewDurationSec: 0,
+  quickPreviewStartMode: 'start',
 };
 
 const VALID_LAYOUT_PRESETS = new Set<LayoutPresetId>(

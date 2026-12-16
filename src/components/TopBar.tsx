@@ -29,6 +29,14 @@ import { useEffect, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../context/VybeContext';
 import { useTranslation } from '../i18n/useTranslation';
+import {
+  buildStageTransitionKey,
+  computeNextNavbarScrolled,
+  isPrimaryStageScrollElement,
+  measurePrimaryStageScrollTop,
+  readWindowScrollTop,
+  TOPBAR_SCROLL_ENTER_PX,
+} from '../utils/scrollNavbarLogic';
 import { PWAInstallTrigger } from './PWAInstallControl';
 import { UserAvatar } from './UserAvatar';
 import { VybeLogo } from './VybeLogo';
@@ -40,6 +48,10 @@ export function TopBar() {
     homeSurfaceMode,
     setHomeSurfaceMode,
     libraryTab,
+    selectedAlbumId,
+    selectedArtistId,
+    selectedPlaylistId,
+    selectedPodcastId,
     navigateTo,
     settings,
     updateSettings,
@@ -68,6 +80,98 @@ export function TopBar() {
     activeView === 'home' &&
     homeSurfaceMode === 'stage' &&
     settings.visualMode === 'normal';
+
+  const expectedStageKey = buildStageTransitionKey({
+    visualMode: settings.visualMode,
+    activeView,
+    homeSurfaceMode,
+  });
+
+  const [isScrolled, setIsScrolled] = useState(false);
+
+  useEffect(() => {
+    let rafId: number | null = null;
+    let pendingScrollEl: HTMLElement | null = null;
+
+    const syncNow = () => {
+      pendingScrollEl = null;
+      const top = Math.max(
+        readWindowScrollTop(),
+        measurePrimaryStageScrollTop(expectedStageKey)
+      );
+      const next = top >= TOPBAR_SCROLL_ENTER_PX;
+      setIsScrolled((prev) => (prev === next ? prev : next));
+    };
+
+    // Re-evaluate immediately and right after route/view transition frame
+    syncNow();
+    const mountRaf = window.requestAnimationFrame(syncNow);
+
+    const flushScroll = () => {
+      rafId = null;
+      let y = readWindowScrollTop();
+      if (
+        pendingScrollEl &&
+        pendingScrollEl.isConnected &&
+        isPrimaryStageScrollElement(pendingScrollEl, expectedStageKey)
+      ) {
+        y = Math.max(y, pendingScrollEl.scrollTop);
+      } else {
+        pendingScrollEl = null;
+        y = Math.max(y, measurePrimaryStageScrollTop(expectedStageKey));
+      }
+      setIsScrolled((prev) => computeNextNavbarScrolled(prev, y));
+    };
+
+    const handleScroll = (event: Event) => {
+      const target = event.target;
+      if (
+        target === window ||
+        target === document ||
+        target === document.documentElement ||
+        target === document.body
+      ) {
+        pendingScrollEl = null;
+      } else if (target instanceof HTMLElement) {
+        if (isPrimaryStageScrollElement(target, expectedStageKey)) {
+          pendingScrollEl = target;
+        } else if (target === pendingScrollEl) {
+          // Tracked container shrank back to non-scrollable state (scrollTop clamped to 0)
+          pendingScrollEl = null;
+        } else {
+          return;
+        }
+      } else {
+        return;
+      }
+
+      if (rafId === null) {
+        rafId = window.requestAnimationFrame(flushScroll);
+      }
+    };
+
+    document.addEventListener('scroll', handleScroll, {
+      passive: true,
+      capture: true,
+    });
+    window.addEventListener('scroll', handleScroll, { passive: true });
+    window.addEventListener('resize', syncNow, { passive: true });
+
+    return () => {
+      window.cancelAnimationFrame(mountRaf);
+      if (rafId !== null) window.cancelAnimationFrame(rafId);
+      document.removeEventListener('scroll', handleScroll, { capture: true });
+      window.removeEventListener('scroll', handleScroll);
+      window.removeEventListener('resize', syncNow);
+    };
+  }, [
+    expectedStageKey,
+    libraryTab,
+    selectedAlbumId,
+    selectedArtistId,
+    selectedPlaylistId,
+    selectedPodcastId,
+  ]);
 
   const [now, setNow] = useState<Date>(() => new Date());
 
@@ -760,22 +864,20 @@ export function TopBar() {
         )
       : null;
 
+  const topbarSurfaceClass = isScrolled ? 'vybe-topbar--scrolled' : '';
+
   return (
     <>
       <header
-        className={`w-full pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] sm:pl-[max(20px,env(safe-area-inset-left,0px))] sm:pr-[max(20px,env(safe-area-inset-right,0px))] lg:pl-[max(28px,env(safe-area-inset-left,0px))] lg:pr-[max(28px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-1 sm:gap-4 z-30 transition-all duration-300 ${
-          isUltraMinimal
-            ? 'bg-gradient-to-b from-black/45 via-black/10 to-transparent max-md:from-black/14 max-md:via-transparent max-md:to-transparent'
-            : activeView === 'home' && settings.visualMode !== 'normal'
-              ? 'bg-gradient-to-b from-[#040509]/34 via-transparent to-transparent'
-              : activeView === 'home' && homeSurfaceMode === 'stage' && settings.visualMode === 'normal'
-                ? 'bg-gradient-to-b from-black/50 via-black/15 to-transparent max-md:from-black/18 max-md:via-transparent max-md:to-transparent'
-                : 'bg-gradient-to-b from-black/85 via-black/55 to-transparent backdrop-blur-[6px] max-md:from-[#040509]/42 max-md:via-[#040509]/14 max-md:to-transparent'
-        }`}
+        data-testid="vybe-topbar-header"
+        data-scrolled={isScrolled ? 'true' : 'false'}
+        className={`vybe-topbar ${topbarSurfaceClass} w-full pl-[max(10px,env(safe-area-inset-left,0px))] pr-[max(10px,env(safe-area-inset-right,0px))] sm:pl-[max(20px,env(safe-area-inset-left,0px))] sm:pr-[max(20px,env(safe-area-inset-right,0px))] lg:pl-[max(28px,env(safe-area-inset-left,0px))] lg:pr-[max(28px,env(safe-area-inset-right,0px))] pt-[max(10px,env(safe-area-inset-top,0px))] sm:pt-[max(14px,env(safe-area-inset-top,0px))] pb-3 flex items-center justify-between gap-1 sm:gap-4 z-30`}
         style={
-          isUltraMinimal
+          isUltraMinimal && !isScrolled
             ? { textShadow: '0 2px 10px rgba(0, 0, 0, 0.8)' }
-            : undefined
+            : !isScrolled
+              ? { textShadow: '0 1px 10px rgba(0, 0, 0, 0.42)' }
+              : undefined
         }
       >
         {/* Left: Mobile / Narrow Hamburger + Wordmark + Desktop Primary Navigation */}

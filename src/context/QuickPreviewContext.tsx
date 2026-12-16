@@ -32,8 +32,6 @@ export interface QuickPreviewControllerApi {
   windowDurationMs: number;
   remainingMs: number;
   errorMessage: string | null;
-  youtubeVideoId: string | null;
-  youtubeStartSec: number;
   isRowActive: (key: string) => boolean;
   isRowExpanded: (key: string) => boolean;
   isRowPlaying: (key: string) => boolean;
@@ -44,22 +42,6 @@ export interface QuickPreviewControllerApi {
   cleanupScope: (scopePrefix: string) => void;
   seekPreview: (targetSec: number) => void;
   setSeekingVisual: (seeking: boolean, previewSec?: number) => void;
-  // Callbacks used by embedded YouTube quick preview player
-  reportYoutubeReady: (durationSec: number) => void;
-  reportYoutubeState: (
-    playing: boolean,
-    buffering: boolean,
-    currentSec: number,
-    durationSec?: number
-  ) => void;
-  reportYoutubeError: (msg?: string) => void;
-  registerYoutubeActions: (
-    actions: {
-      play: () => void;
-      pause: () => void;
-      seekTo: (sec: number) => void;
-    } | null
-  ) => void;
 }
 
 const QuickPreviewContext = createContext<QuickPreviewControllerApi | null>(null);
@@ -84,10 +66,8 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     useState<QuickPreviewStartReason>('unavailable');
   const [positionSec, setPositionSec] = useState<number>(0);
   const [elapsedMs, setElapsedMs] = useState<number>(0);
-  const [windowDurationMs, setWindowDurationMs] = useState<number>(20_000);
+  const [windowDurationMs, setWindowDurationMs] = useState<number>(0);
   const [errorMessage, setErrorMessage] = useState<string | null>(null);
-  const [youtubeVideoId, setYoutubeVideoId] = useState<string | null>(null);
-  const [youtubeStartSec, setYoutubeStartSec] = useState<number>(0);
 
   const activeKeyRef = useRef<string | null>(null);
   activeKeyRef.current = activeKey;
@@ -97,7 +77,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
   capabilityRef.current = capability;
   const elapsedMsRef = useRef<number>(0);
   elapsedMsRef.current = elapsedMs;
-  const windowDurationMsRef = useRef<number>(20_000);
+  const windowDurationMsRef = useRef<number>(0);
   windowDurationMsRef.current = windowDurationMs;
 
   const requestSeqRef = useRef<number>(0);
@@ -113,11 +93,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
   const mainSessionSnapshotRef = useRef<MainPlaybackSnapshot | null>(null);
   const mainPausePromiseRef = useRef<Promise<MainPlaybackSnapshot> | null>(null);
   const pendingRestoreOnCancelRef = useRef<boolean>(true);
-  const ytActionsRef = useRef<{
-    play: () => void;
-    pause: () => void;
-    seekTo: (sec: number) => void;
-  } | null>(null);
   const prevUserIdRef = useRef<string | null>(user?.id ?? null);
 
   const configuredWindowSec = clampQuickPreviewDurationSec(
@@ -156,15 +131,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
         // Ignore cleanup errors
       }
     }
-
-    if (ytActionsRef.current) {
-      try {
-        ytActionsRef.current.pause();
-      } catch {
-        // Ignore
-      }
-      ytActionsRef.current = null;
-    }
   }, []);
 
   const releaseMainSnapshot = useCallback(
@@ -186,7 +152,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       quickPreviewBridge.setQuickPreviewActive(true);
       pendingRestoreOnCancelRef.current = true;
 
-      // Preserve the original Song A snapshot cleanly across preview switches (Test C)
+      // Preserve the original Song A snapshot cleanly across preview switches
       if (mainSessionSnapshotRef.current) {
         return requestSeqRef.current === seq;
       }
@@ -233,9 +199,9 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       setPositionSec(0);
       setElapsedMs(0);
       elapsedMsRef.current = 0;
+      setWindowDurationMs(0);
+      windowDurationMsRef.current = 0;
       setErrorMessage(null);
-      setYoutubeVideoId(null);
-      setYoutubeStartSec(0);
       releaseMainSnapshot(restoreMain);
     },
     [releaseMainSnapshot, stopPreviewMediaOnly]
@@ -283,7 +249,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     closePreview,
   ]);
 
-  // Stop active quick preview immediately if user initiates normal main playback (Test D)
+  // Stop active quick preview immediately if user initiates normal main playback
   useEffect(() => {
     const onMainStarted = () => {
       if (activeKeyRef.current || mainSessionSnapshotRef.current || mainPausePromiseRef.current) {
@@ -374,7 +340,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       isAudioBufferingRef.current = false;
       setStatus('error');
       setErrorMessage('Audio unavailable');
-      // Never leave main playback stuck paused if isolated preview fails (Test G)
+      // Never leave main playback stuck paused if isolated preview fails
       releaseMainSnapshot(true);
     });
 
@@ -382,9 +348,9 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     return el;
   }, [closePreview, quickPreviewBridge, releaseMainSnapshot]);
 
-  // Real playback countdown clock: only advances when actively playing & NOT buffering/paused/seeking
+  // Countdown clock runs ONLY when timed windowDurationMs > 0; full-track previews play until ended/paused/stopped
   useEffect(() => {
-    if (status !== 'playing') return;
+    if (status !== 'playing' || windowDurationMs <= 0) return;
     lastTickWallMsRef.current = performance.now();
     const timer = window.setInterval(() => {
       const now = performance.now();
@@ -410,7 +376,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     }, 100);
 
     return () => window.clearInterval(timer);
-  }, [status, closePreview]);
+  }, [status, windowDurationMs, closePreview]);
 
   const startLocalAudioPreview = useCallback(
     async (seq: number, track: Track, url: string) => {
@@ -439,7 +405,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
 
       setCapability(cap);
       setStartReason(plan.reason);
-      const maxMs = plan.windowDurationSec * 1000;
+      const maxMs = plan.windowDurationSec > 0 ? plan.windowDurationSec * 1000 : 0;
       setWindowDurationMs(maxMs);
       windowDurationMsRef.current = maxMs;
       setElapsedMs(0);
@@ -483,7 +449,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     ]
   );
 
-  const startFixedClipPreview = useCallback(
+  const startSpotifyClipPreview = useCallback(
     async (seq: number, track: Track, previewUrl: string) => {
       const pausedOk = await ensureMainPausedForPreview(seq);
       if (!pausedOk || requestSeqRef.current !== seq) return;
@@ -510,7 +476,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
 
       setCapability(cap);
       setStartReason('fixed-preview');
-      const maxMs = plan.windowDurationSec * 1000;
+      const maxMs = plan.windowDurationSec > 0 ? plan.windowDurationSec * 1000 : 30_000;
       setWindowDurationMs(maxMs);
       windowDurationMsRef.current = maxMs;
       setElapsedMs(0);
@@ -539,7 +505,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
         isAudioBufferingRef.current = false;
         setStatus('error');
         setErrorMessage(
-          err instanceof Error ? err.message : 'Unable to play preview clip.'
+          err instanceof Error ? err.message : 'Unable to play Spotify preview clip.'
         );
         releaseMainSnapshot(true);
       }
@@ -580,101 +546,63 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       setPositionSec(0);
       setElapsedMs(0);
       elapsedMsRef.current = 0;
-      setWindowDurationMs(configuredWindowSec * 1000);
-      windowDurationMsRef.current = configuredWindowSec * 1000;
+      setWindowDurationMs(0);
+      windowDurationMsRef.current = 0;
       setErrorMessage(null);
-      setYoutubeVideoId(null);
-      setYoutubeStartSec(0);
 
-      // 1. Local MP3 / Local audio (strictly isolated HTML5 Audio + full seek + midpoint)
-      if (resolvedTrack.sourceType === 'local' && resolvedTrack.audioUrl) {
+      // 1. Spotify-first: check official Spotify preview_url on the track or resolve strictly from Spotify API
+      // Main Spotify SDK playback is never repurposed for previews so Song A,
+      // its playback position, artwork, queue, and Replay session stay untouched.
+      const isSpotifyTrack =
+        resolvedTrack.sourceType === 'spotify' || Boolean(resolvedTrack.spotifyId);
+
+      if (isSpotifyTrack && resolvedTrack.previewUrl) {
+        await startSpotifyClipPreview(seq, resolvedTrack, resolvedTrack.previewUrl);
+        return;
+      }
+
+      if (resolvedTrack.spotifyId) {
+        const ctrl = new AbortController();
+        resolveAbortRef.current = ctrl;
+        try {
+          const qs = new URLSearchParams();
+          qs.set('spotifyId', resolvedTrack.spotifyId);
+          qs.set('spotifyOnly', '1');
+          qs.set('youtube', '0');
+          if (resolvedTrack.duration > 0) {
+            qs.set('durationSec', String(Math.round(resolvedTrack.duration)));
+          }
+          const resp = await fetch(`/api/music/preview-resolve?${qs.toString()}`, {
+            credentials: 'include',
+            cache: 'no-store',
+            signal: ctrl.signal,
+          });
+          if (requestSeqRef.current !== seq) return;
+
+          if (resp.ok) {
+            const data = (await resp.json()) as {
+              previewUrl?: string | null;
+              previewSource?: string | null;
+            };
+            if (data.previewSource === 'spotify' && data.previewUrl) {
+              await startSpotifyClipPreview(seq, resolvedTrack, data.previewUrl);
+              return;
+            }
+          }
+        } catch (err) {
+          if ((err as { name?: string })?.name === 'AbortError') return;
+        }
+      }
+
+      if (requestSeqRef.current !== seq) return;
+
+      // 2. Fallback only to existing isolated local / authorized audio channel (never YouTube)
+      if (resolvedTrack.audioUrl) {
         await startLocalAudioPreview(seq, resolvedTrack, resolvedTrack.audioUrl);
         return;
       }
 
-      // 2. Existing fixed authorized previewUrl (isolated HTML5 Audio)
-      // Main Spotify SDK playback is never repurposed for previews so Song A,
-      // its playback position, artwork, queue, and Replay session stay untouched.
-      if (resolvedTrack.previewUrl) {
-        await startFixedClipPreview(seq, resolvedTrack, resolvedTrack.previewUrl);
-        return;
-      }
-
-      // 3. Resolve an isolated preview source via backend (fresh Spotify preview_url, YouTube embed, or iTunes audio preview)
-      const ctrl = new AbortController();
-      resolveAbortRef.current = ctrl;
-      try {
-        const qs = new URLSearchParams();
-        if (resolvedTrack.spotifyId) qs.set('spotifyId', resolvedTrack.spotifyId);
-        if (resolvedTrack.title) qs.set('title', resolvedTrack.title);
-        if (resolvedTrack.artistName) qs.set('artist', resolvedTrack.artistName);
-        if (resolvedTrack.duration > 0) {
-          qs.set('durationSec', String(Math.round(resolvedTrack.duration)));
-        }
-        const resp = await fetch(`/api/music/preview-resolve?${qs.toString()}`, {
-          credentials: 'include',
-          cache: 'no-store',
-          signal: ctrl.signal,
-        });
-        if (requestSeqRef.current !== seq) return;
-
-        if (resp.ok) {
-          const data = (await resp.json()) as {
-            previewUrl?: string | null;
-            youtubeVideoId?: string | null;
-            youtubeDurationSec?: number;
-            durationSec?: number;
-          };
-
-          if (data.previewUrl) {
-            await startFixedClipPreview(seq, resolvedTrack, data.previewUrl);
-            return;
-          }
-
-          if (data.youtubeVideoId) {
-            const pausedOk = await ensureMainPausedForPreview(seq);
-            if (!pausedOk || requestSeqRef.current !== seq) return;
-
-            const effDur =
-              (data.youtubeDurationSec && data.youtubeDurationSec > 0
-                ? data.youtubeDurationSec
-                : data.durationSec || resolvedTrack.duration) || 180;
-            const plan = computeQuickPreviewStart({
-              durationSec: effDur,
-              previewDurationSec: configuredWindowSec,
-              officialHighlightStartSec: resolvedTrack.highlightStartSec ?? null,
-              startMode: configuredStartMode,
-              supportsFullSeek: true,
-              isFixedExcerpt: false,
-              hasAuthorizedSource: true,
-            });
-            const cap: QuickPreviewCapability = {
-              sourceKind: 'youtube-embed',
-              supportsFullSeek: true,
-              supportsSeekInClip: true,
-              isIsolated: true,
-              isFixedExcerpt: false,
-              trackDurationSec: effDur,
-              clipDurationSec: effDur,
-            };
-
-            setCapability(cap);
-            setStartReason(plan.reason);
-            const maxMs = plan.windowDurationSec * 1000;
-            setWindowDurationMs(maxMs);
-            windowDurationMsRef.current = maxMs;
-            setPositionSec(plan.startSec);
-            setYoutubeStartSec(plan.startSec);
-            setYoutubeVideoId(data.youtubeVideoId);
-            isAudioBufferingRef.current = true;
-            return;
-          }
-        }
-      } catch (err) {
-        if ((err as { name?: string })?.name === 'AbortError') return;
-      }
-
-      if (requestSeqRef.current !== seq) return;
+      // 3. Honest unavailable state without disturbing main Song A playback
       setCapability({
         sourceKind: 'none',
         supportsFullSeek: false,
@@ -692,13 +620,10 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       }
     },
     [
-      configuredStartMode,
-      configuredWindowSec,
-      ensureMainPausedForPreview,
       getTrackById,
       releaseMainSnapshot,
-      startFixedClipPreview,
       startLocalAudioPreview,
+      startSpotifyClipPreview,
       stopPreviewMediaOnly,
     ]
   );
@@ -708,8 +633,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     const cap = capabilityRef.current;
     if (cap?.sourceKind === 'local-audio' || cap?.sourceKind === 'spotify-preview') {
       previewAudioRef.current?.pause();
-    } else if (cap?.sourceKind === 'youtube-embed') {
-      ytActionsRef.current?.pause();
     }
     setStatus('paused');
   }, []);
@@ -732,9 +655,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
             releaseMainSnapshot(true);
           });
       }
-    } else if (cap?.sourceKind === 'youtube-embed') {
-      ytActionsRef.current?.play();
-      setStatus('playing');
     }
   }, [releaseMainSnapshot]);
 
@@ -767,8 +687,7 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     wasPlayingBeforeDragRef.current = false;
     setPositionSec(target);
 
-    // Reset 20s preview window cleanly on full-track seek so user gets a full 20s from the sought point
-    if (cap.supportsFullSeek) {
+    if (cap.supportsFullSeek && windowDurationMsRef.current > 0) {
       elapsedMsRef.current = 0;
       setElapsedMs(0);
       lastTickWallMsRef.current = performance.now();
@@ -784,9 +703,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
         }
         setStatus(keepPlaying ? 'playing' : 'paused');
       }
-    } else if (cap.sourceKind === 'youtube-embed') {
-      ytActionsRef.current?.seekTo(target);
-      setStatus(keepPlaying ? 'playing' : 'paused');
     }
   }, []);
 
@@ -806,65 +722,8 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
     }
   }, []);
 
-  const reportYoutubeReady = useCallback((durSec: number) => {
-    if (durSec > 0) {
-      setCapability((prev) =>
-        prev && prev.sourceKind === 'youtube-embed'
-          ? { ...prev, trackDurationSec: durSec, clipDurationSec: durSec }
-          : prev
-      );
-    }
-  }, []);
-
-  const reportYoutubeState = useCallback(
-    (playing: boolean, buffering: boolean, currentSec: number, durSec?: number) => {
-      if (capabilityRef.current?.sourceKind !== 'youtube-embed') return;
-      if (durSec && durSec > 0) {
-        setCapability((prev) =>
-          prev && prev.sourceKind === 'youtube-embed'
-            ? { ...prev, trackDurationSec: durSec, clipDurationSec: durSec }
-            : prev
-        );
-      }
-      isAudioBufferingRef.current = buffering;
-      if (!isSeekingDragRef.current) {
-        setPositionSec(Math.max(0, currentSec));
-        if (playing) {
-          lastTickWallMsRef.current = performance.now();
-          setStatus('playing');
-        } else if (!buffering && statusRef.current === 'playing') {
-          setStatus('paused');
-        }
-      }
-    },
-    []
-  );
-
-  const reportYoutubeError = useCallback(
-    (msg?: string) => {
-      if (capabilityRef.current?.sourceKind !== 'youtube-embed') return;
-      isAudioBufferingRef.current = false;
-      setStatus('unavailable');
-      setErrorMessage(msg || null);
-      releaseMainSnapshot(true);
-    },
-    [releaseMainSnapshot]
-  );
-
-  const registerYoutubeActions = useCallback(
-    (
-      actions: {
-        play: () => void;
-        pause: () => void;
-        seekTo: (sec: number) => void;
-      } | null
-    ) => {
-      ytActionsRef.current = actions;
-    },
-    []
-  );
-
-  const remainingMs = Math.max(0, windowDurationMs - elapsedMs);
+  const remainingMs =
+    windowDurationMs > 0 ? Math.max(0, windowDurationMs - elapsedMs) : 0;
 
   const api: QuickPreviewControllerApi = useMemo(
     () => ({
@@ -878,8 +737,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       windowDurationMs,
       remainingMs,
       errorMessage,
-      youtubeVideoId,
-      youtubeStartSec,
       isRowActive: (key: string) => activeKey === key,
       isRowExpanded: (key: string) =>
         activeKey === key && status !== 'idle' && status !== 'completed',
@@ -892,10 +749,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       cleanupScope,
       seekPreview,
       setSeekingVisual,
-      reportYoutubeReady,
-      reportYoutubeState,
-      reportYoutubeError,
-      registerYoutubeActions,
     }),
     [
       activeKey,
@@ -908,8 +761,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       windowDurationMs,
       remainingMs,
       errorMessage,
-      youtubeVideoId,
-      youtubeStartSec,
       togglePreview,
       pausePreview,
       resumePreview,
@@ -917,10 +768,6 @@ export function QuickPreviewProvider({ children }: { children: React.ReactNode }
       cleanupScope,
       seekPreview,
       setSeekingVisual,
-      reportYoutubeReady,
-      reportYoutubeState,
-      reportYoutubeError,
-      registerYoutubeActions,
     ]
   );
 

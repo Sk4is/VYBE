@@ -16,6 +16,8 @@ export interface ShowcasePaletteTheme {
 }
 
 const showcaseThemeCache = new Map<string, ShowcasePaletteTheme>();
+const canvasBlurredBackdropCache = new WeakMap<HTMLImageElement, HTMLCanvasElement>();
+let cachedGrainPatternCanvas: HTMLCanvasElement | null = null;
 
 function resolveProxiedArtworkUrl(url: string): string {
   const trimmed = url.trim();
@@ -71,9 +73,9 @@ export async function loadImageForCanvas(
 function createPreBlurredArtworkDataUrl(img: HTMLImageElement | null): string | null {
   if (!img || typeof document === 'undefined') return null;
   try {
-    // Low-res canvas + two-pass downscale/blur creates a rich silky atmospheric backdrop
-    // cached once per album cover so animations only transform on the GPU layer.
-    const size = 96;
+    // Pre-blurred, saturated offscreen image cached per album artwork so
+    // views & animations display genuine cover shapes/colors without heavy runtime blur.
+    const size = 160;
     const canvas = document.createElement('canvas');
     canvas.width = size;
     canvas.height = size;
@@ -81,15 +83,158 @@ function createPreBlurredArtworkDataUrl(img: HTMLImageElement | null): string | 
     if (!ctx) return null;
 
     if ('filter' in ctx) {
-      ctx.filter = 'blur(12px) saturate(1.28) brightness(0.76)';
+      ctx.filter = 'blur(12px) saturate(1.42) brightness(0.95)';
     }
-    ctx.drawImage(img, -12, -12, size + 24, size + 24);
+    ctx.drawImage(img, -16, -16, size + 32, size + 32);
     ctx.filter = 'none';
-    ctx.fillStyle = 'rgba(6, 7, 13, 0.24)';
-    ctx.fillRect(0, 0, size, size);
-    return canvas.toDataURL('image/jpeg', 0.82);
+    return canvas.toDataURL('image/jpeg', 0.86);
   } catch {
     return null;
+  }
+}
+
+function getOrCreateCanvasBlurredBackdrop(
+  img: HTMLImageElement
+): HTMLCanvasElement | null {
+  const existing = canvasBlurredBackdropCache.get(img);
+  if (existing) return existing;
+  if (typeof document === 'undefined') return null;
+  try {
+    const size = 220;
+    const off = document.createElement('canvas');
+    off.width = size;
+    off.height = size;
+    const octx = off.getContext('2d');
+    if (!octx) return null;
+    if ('filter' in octx) {
+      octx.filter = 'blur(16px) saturate(1.46) brightness(0.96)';
+    }
+    octx.drawImage(img, -22, -22, size + 44, size + 44);
+    octx.filter = 'none';
+    canvasBlurredBackdropCache.set(img, off);
+    return off;
+  } catch {
+    return null;
+  }
+}
+
+function getOrCreateGrainCanvas(): HTMLCanvasElement | null {
+  if (cachedGrainPatternCanvas) return cachedGrainPatternCanvas;
+  if (typeof document === 'undefined') return null;
+  try {
+    const size = 96;
+    const c = document.createElement('canvas');
+    c.width = size;
+    c.height = size;
+    const gctx = c.getContext('2d');
+    if (!gctx) return null;
+    const imgData = gctx.createImageData(size, size);
+    const data = imgData.data;
+    // Deterministic lightweight monochrome grain
+    let seed = 1337;
+    for (let i = 0; i < data.length; i += 4) {
+      seed = (seed * 1664525 + 1013904223) >>> 0;
+      const v = (seed >>> 24) & 0xff;
+      data[i] = v;
+      data[i + 1] = v;
+      data[i + 2] = v;
+      data[i + 3] = 10;
+    }
+    gctx.putImageData(imgData, 0, 0);
+    cachedGrainPatternCanvas = c;
+    return c;
+  } catch {
+    return null;
+  }
+}
+
+/**
+ * Shared 5-layer luminous album-art atmospheric backdrop renderer for Canvas exports
+ * (PNG sharing cards and WebM animated videos):
+ *  1. Base deep chromatic tone
+ *  2. Enlarged, strongly blurred & saturated cover artwork
+ *  3. Album-derived radial ambient lighting washes
+ *  4. Balanced translucent contrast scrim (preserves artwork visibility!)
+ *  5. Subtle film grain texture
+ */
+export function drawCanvasAlbumArtAtmosphere(
+  ctx: CanvasRenderingContext2D,
+  w: number,
+  h: number,
+  img: HTMLImageElement | null,
+  theme: ShowcasePaletteTheme,
+  accentGlowRgba?: string | null
+): void {
+  // Layer 0: Base gradient fallback
+  const baseGrad = ctx.createLinearGradient(0, 0, w, h);
+  baseGrad.addColorStop(0, theme.primaryHex);
+  baseGrad.addColorStop(0.55, theme.secondaryHex);
+  baseGrad.addColorStop(1, theme.deepHex);
+  ctx.fillStyle = baseGrad;
+  ctx.fillRect(0, 0, w, h);
+
+  // Layer 1: Enlarged blurred album artwork (cover fill with generous zoom)
+  if (img && img.naturalWidth > 0 && img.naturalHeight > 0) {
+    const blurred = getOrCreateCanvasBlurredBackdrop(img);
+    const source: CanvasImageSource = blurred || img;
+    const srcW = blurred ? blurred.width : img.naturalWidth;
+    const srcH = blurred ? blurred.height : img.naturalHeight;
+    const scale = Math.max(w / srcW, h / srcH) * 1.12;
+    const dw = srcW * scale;
+    const dh = srcH * scale;
+    ctx.save();
+    ctx.globalAlpha = 0.94;
+    ctx.drawImage(source, (w - dw) / 2, (h - dh) / 2, dw, dh);
+    ctx.restore();
+  }
+
+  // Layer 2: Album-derived radial ambient lighting
+  const glow1 = ctx.createRadialGradient(
+    w * 0.2,
+    h * 0.16,
+    8,
+    w * 0.2,
+    h * 0.16,
+    Math.max(w, h) * 0.62
+  );
+  glow1.addColorStop(0, theme.glowRgba);
+  glow1.addColorStop(0.48, theme.softGlowRgba);
+  glow1.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow1;
+  ctx.fillRect(0, 0, w, h);
+
+  const glow2 = ctx.createRadialGradient(
+    w * 0.84,
+    h * 0.82,
+    8,
+    w * 0.84,
+    h * 0.82,
+    Math.max(w, h) * 0.56
+  );
+  glow2.addColorStop(0, accentGlowRgba || theme.glowRgba);
+  glow2.addColorStop(0.5, theme.softGlowRgba);
+  glow2.addColorStop(1, 'rgba(0,0,0,0)');
+  ctx.fillStyle = glow2;
+  ctx.fillRect(0, 0, w, h);
+
+  // Layer 3: Balanced translucent contrast scrim (keeps cover bright & visible)
+  const scrim = ctx.createLinearGradient(0, 0, 0, h);
+  scrim.addColorStop(0, 'rgba(7, 9, 16, 0.22)');
+  scrim.addColorStop(0.52, 'rgba(7, 9, 16, 0.36)');
+  scrim.addColorStop(1, 'rgba(5, 6, 12, 0.56)');
+  ctx.fillStyle = scrim;
+  ctx.fillRect(0, 0, w, h);
+
+  // Layer 4: Subtle film grain texture
+  const grainCanvas = getOrCreateGrainCanvas();
+  if (grainCanvas) {
+    const pat = ctx.createPattern(grainCanvas, 'repeat');
+    if (pat) {
+      ctx.save();
+      ctx.fillStyle = pat;
+      ctx.fillRect(0, 0, w, h);
+      ctx.restore();
+    }
   }
 }
 
@@ -109,9 +254,9 @@ export function buildFallbackShowcaseTheme(
     primaryHex: dominant.primaryHex,
     secondaryHex: cinematic.secondaryHex,
     accentHex: dominant.accentHex,
-    deepHex: '#07080e',
-    glowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.42)`,
-    softGlowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.16)`,
+    deepHex: '#080910',
+    glowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.44)`,
+    softGlowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.18)`,
     blurredArtworkUrl: null,
   };
 }
@@ -144,9 +289,9 @@ export async function resolveShowcasePaletteTheme(
       primaryHex: dominant?.primaryHex || fallback.primaryHex,
       secondaryHex: cinematic?.primaryHex || fallback.secondaryHex,
       accentHex,
-      deepHex: cinematic?.secondaryHex || '#07080e',
-      glowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.44)`,
-      softGlowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.17)`,
+      deepHex: cinematic?.secondaryHex || '#080910',
+      glowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.46)`,
+      softGlowRgba: `rgba(${ar}, ${ag}, ${ab}, 0.19)`,
       blurredArtworkUrl,
     };
 

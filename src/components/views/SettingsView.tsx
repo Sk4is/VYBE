@@ -5267,10 +5267,10 @@ export function SettingsView() {
                     <span className="text-xs text-zinc-300">
                       {t('quickPreview.settingsDurationLabel')}
                     </span>
-                    <div className="flex items-center gap-1.5">
-                      {[15, 20, 25, 30].map((sec) => {
+                    <div className="flex flex-wrap items-center gap-1.5">
+                      {[0, 15, 20, 30].map((sec) => {
                         const selected =
-                          (draft.quickPreviewDurationSec ?? 20) === sec;
+                          (draft.quickPreviewDurationSec ?? 0) === sec;
                         return (
                           <button
                             key={sec}
@@ -5284,7 +5284,7 @@ export function SettingsView() {
                                 : 'bg-white/[0.05] text-zinc-300 border-white/10 hover:bg-white/[0.12]'
                             }`}
                           >
-                            {sec}s
+                            {sec === 0 ? t('quickPreview.durationFull') : `${sec}s`}
                           </button>
                         );
                       })}
@@ -5298,16 +5298,15 @@ export function SettingsView() {
                     <div className="flex flex-wrap items-center gap-1.5">
                       {(
                         [
+                          ['start', 'quickPreview.settingsStartBeginning'],
                           [
                             'highlight_or_midpoint',
                             'quickPreview.settingsStartMidpoint',
                           ],
-                          ['start', 'quickPreview.settingsStartBeginning'],
                         ] as const
                       ).map(([mode, labelKey]) => {
                         const selected =
-                          (draft.quickPreviewStartMode ??
-                            'highlight_or_midpoint') === mode;
+                          (draft.quickPreviewStartMode ?? 'start') === mode;
                         return (
                           <button
                             key={mode}

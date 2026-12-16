@@ -4305,7 +4305,7 @@ async function createServer() {
     }
   });
 
-  // Resolve an authorized music preview source (fresh Spotify preview_url or verified embeddable YouTube audio/video)
+  // Resolve an authorized music preview source (Spotify-first preview_url by default; optional explicit YouTube/iTunes only when requested)
   app.get('/api/music/preview-resolve', async (req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
     const authUser = await getAuthenticatedUser(req);
@@ -4333,7 +4333,9 @@ async function createServer() {
       0,
       Math.min(3600, Math.round(Number(req.query.durationSec || 0) || 0))
     );
-    const includeYoutube = String(req.query.youtube || '1') !== '0';
+    const spotifyOnly = String(req.query.spotifyOnly || '') === '1';
+    const includeYoutube = !spotifyOnly && String(req.query.youtube || '0') === '1';
+    const includeItunesFallback = !spotifyOnly && String(req.query.itunes || '0') === '1';
 
     if (!spotifyId && !title) {
       res.status(400).json({
@@ -4344,6 +4346,7 @@ async function createServer() {
     }
 
     let previewUrl: string | null = null;
+    let previewSource: 'spotify' | 'itunes' | null = null;
     let externalUrl: string | null = null;
     let durationSec = expectedDurSec;
     let resolvedTitle = title;
@@ -4372,13 +4375,16 @@ async function createServer() {
         );
         if (spTrack) {
           previewUrl = spTrack.previewUrl || null;
+          if (previewUrl) {
+            previewSource = 'spotify';
+          }
           externalUrl = spTrack.externalUrl || null;
           if (spTrack.duration > 0) durationSec = spTrack.duration;
           if (!resolvedTitle && spTrack.title) resolvedTitle = spTrack.title;
           if (!resolvedArtist && spTrack.artistName) resolvedArtist = spTrack.artistName;
         }
       } catch {
-        // Non-fatal: continue to YouTube lookup if configured
+        // Non-fatal: continue gracefully
       }
     }
 
@@ -4475,7 +4481,7 @@ async function createServer() {
               const vChan = String(item.snippet?.channelTitle || '');
               const combined = `${vTitle} ${vChan}`.toLowerCase();
               const dur = parseIsoDur(item.contentDetails?.duration || '');
-              if (dur > 0 && dur < 25) continue; // Skip Shorts/snippets under 25s
+              if (dur > 0 && dur < 25) continue;
 
               let score = 0;
               for (const tok of titleTokens) {
@@ -4519,8 +4525,8 @@ async function createServer() {
       }
     }
 
-    // 3. Fallback to official public iTunes Search 30s audio preview when both Spotify previewUrl and YouTube match are unavailable
-    if (!previewUrl && !youtubeVideoId && resolvedTitle) {
+    // Optional iTunes 30s preview lookup only when explicitly requested (never in spotifyOnly / Rankings mode)
+    if (includeItunesFallback && !previewUrl && !youtubeVideoId && resolvedTitle) {
       const itunesKey = `itunes:music-preview:${resolvedArtist.toLowerCase()}::${resolvedTitle.toLowerCase()}::${durationSec}`;
       try {
         const matchedItunes = await cachedFetch(
@@ -4607,6 +4613,7 @@ async function createServer() {
 
         if (matchedItunes?.previewUrl) {
           previewUrl = matchedItunes.previewUrl;
+          previewSource = 'itunes';
           if (!externalUrl && matchedItunes.externalUrl) {
             externalUrl = matchedItunes.externalUrl;
           }
@@ -4621,6 +4628,7 @@ async function createServer() {
 
     res.json({
       previewUrl,
+      previewSource,
       externalUrl,
       durationSec,
       youtubeVideoId,

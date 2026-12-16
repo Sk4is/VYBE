@@ -51,28 +51,40 @@ function extractSessionCookie(headers: Headers): string {
 
 async function run() {
   // ---------------------------------------------------------------------------
-  // 1-2. Default 20s duration & safe clamping bounds
+  // 1-2. Default Full-Track (0s) duration & safe timed clamping bounds
   // ---------------------------------------------------------------------------
-  assert.equal(DEFAULT_QUICK_PREVIEW_DURATION_SEC, 20);
-  assert.equal(clampQuickPreviewDurationSec(undefined), 20);
-  assert.equal(clampQuickPreviewDurationSec(null), 20);
-  assert.equal(clampQuickPreviewDurationSec(Number.NaN), 20);
+  assert.equal(DEFAULT_QUICK_PREVIEW_DURATION_SEC, 0);
+  assert.equal(clampQuickPreviewDurationSec(undefined), 0);
+  assert.equal(clampQuickPreviewDurationSec(null), 0);
+  assert.equal(clampQuickPreviewDurationSec(Number.NaN), 0);
+  assert.equal(clampQuickPreviewDurationSec(0), 0);
   assert.equal(clampQuickPreviewDurationSec(4), 10);
   assert.equal(clampQuickPreviewDurationSec(90), 30);
   assert.equal(clampQuickPreviewDurationSec(25), 25);
 
   // ---------------------------------------------------------------------------
-  // 3. Start mode normalization
+  // 3. Start mode normalization (defaults to start at 0:00)
   // ---------------------------------------------------------------------------
   assert.equal(normalizeQuickPreviewStartMode('start'), 'start');
   assert.equal(
     normalizeQuickPreviewStartMode('highlight_or_midpoint'),
     'highlight_or_midpoint'
   );
-  assert.equal(
-    normalizeQuickPreviewStartMode('invalid'),
-    'highlight_or_midpoint'
-  );
+  assert.equal(normalizeQuickPreviewStartMode('invalid'), 'start');
+
+  // Full-track temporary mode starts at 0:00 with unlimited windowDurationSec=0
+  const fullTrackDefaultPlan = computeQuickPreviewStart({
+    durationSec: 220,
+    previewDurationSec: 0,
+    officialHighlightStartSec: 64,
+    startMode: 'start',
+    supportsFullSeek: true,
+    isFixedExcerpt: false,
+    hasAuthorizedSource: true,
+  });
+  assert.equal(fullTrackDefaultPlan.reason, 'full-track-start');
+  assert.equal(fullTrackDefaultPlan.startSec, 0);
+  assert.equal(fullTrackDefaultPlan.windowDurationSec, 0);
 
   // ---------------------------------------------------------------------------
   // 4. Priority 1: Verified official highlight timestamp (never invented)
@@ -429,19 +441,31 @@ async function run() {
   assert.match(controlsSrc, /quick-preview-seek/);
   assert.match(controlsSrc, /quick-preview-countdown/);
   assert.match(controlsSrc, /quick-preview-close/);
+  assert.match(controlsSrc, /ArtworkImage/);
+  assert.match(controlsSrc, /displayTrack\.title/);
+  assert.match(controlsSrc, /displayTrack\.artistName/);
+  assert.doesNotMatch(
+    controlsSrc,
+    /QuickPreviewYoutubeEmbed|youtubeIframeLoader/,
+    'QuickPreviewControls must not embed YouTube for Rankings previews'
+  );
 
   const ctxSrc = readWorkspaceFile('src/context/QuickPreviewContext.tsx');
   assert.match(ctxSrc, /new Audio\(\)/);
   assert.match(ctxSrc, /requestSeqRef/);
   assert.match(ctxSrc, /vybe:main-playback-started/);
   assert.match(ctxSrc, /elapsedMsRef\.current\s*=\s*0/);
+  assert.match(ctxSrc, /spotifyOnly/);
+  assert.match(ctxSrc, /previewSource\s*===\s*'spotify'/);
+  assert.doesNotMatch(
+    ctxSrc,
+    /youtubeVideoId|reportYoutube|registerYoutubeActions/,
+    'QuickPreviewContext must not contain YouTube preview fallback state'
+  );
 
   const vybeCtxSrc = readWorkspaceFile('src/context/VybeContext.tsx');
-  assert.match(vybeCtxSrc, /quickPreviewDurationSec:\s*20/);
-  assert.match(
-    vybeCtxSrc,
-    /quickPreviewStartMode:\s*'highlight_or_midpoint'/
-  );
+  assert.match(vybeCtxSrc, /quickPreviewDurationSec:\s*0/);
+  assert.match(vybeCtxSrc, /quickPreviewStartMode:\s*'start'/);
   assert.match(vybeCtxSrc, /quickPreviewBridge/);
 
   for (const viewRel of [
@@ -484,7 +508,8 @@ async function run() {
   const serverSrc = readWorkspaceFile('server.ts');
   assert.match(serverSrc, /\/api\/music\/preview-resolve/);
   assert.match(serverSrc, /AUTH_REQUIRED/);
-  assert.match(serverSrc, /itunes\.apple\.com\/search/);
+  assert.match(serverSrc, /spotifyOnly/);
+  assert.match(serverSrc, /previewSource/);
 
   // ---------------------------------------------------------------------------
   // 21-28. Isolation & Pause/Resume State-Machine Verification (Tests A - J)

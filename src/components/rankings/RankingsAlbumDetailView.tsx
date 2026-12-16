@@ -503,127 +503,125 @@ export function RankingsAlbumDetailView({
       animate={{ opacity: 1, y: 0 }}
       transition={{ duration: 0.22 }}
       data-testid={`rankings-album-detail-${album.canonicalAlbumKey}`}
-      className="space-y-6"
+      className="relative rounded-3xl bg-[rgba(12,11,22,0.42)] backdrop-blur-2xl border border-white/[0.14] shadow-[inset_0_1px_0_rgba(255,255,255,0.14),0_28px_72px_-16px_rgba(0,0,0,0.62)]"
+      style={{
+        backgroundImage: colorSpec
+          ? `radial-gradient(circle at 86% 8%, ${colorSpec.softBgRgba} 0%, rgba(255,255,255,0.025) 42%, transparent 74%)`
+          : undefined,
+      }}
     >
-      {/* Top Action Bar */}
-      <div className="flex flex-wrap items-center justify-between gap-2.5">
-        <button
-          type="button"
-          onClick={onBack}
-          data-testid="rankings-detail-back-btn"
-          className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/[0.06] hover:bg-white/[0.14] border border-white/12 text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-2 transition-colors"
-        >
-          <ArrowLeft className="w-4 h-4" />
-          <span>{t('rankings.backToRankings')}</span>
-        </button>
+      {/* Section 1: Action Bar + Hero Header + Rating Scale */}
+      <div className="p-3.5 sm:p-7 space-y-5 sm:space-y-6">
+        <div className="flex flex-wrap items-center justify-between gap-2.5">
+          <button
+            type="button"
+            onClick={onBack}
+            data-testid="rankings-detail-back-btn"
+            className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/[0.07] hover:bg-white/[0.14] border border-white/12 text-xs sm:text-sm font-semibold text-white inline-flex items-center gap-2 transition-colors"
+          >
+            <ArrowLeft className="w-4 h-4" />
+            <span>{t('rankings.backToRankings')}</span>
+          </button>
 
-        <div className="flex flex-wrap items-center gap-2">
-          {rankingsSaveStatus === 'saving' && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/[0.06] border border-white/10 text-[11px] font-medium text-zinc-300">
-              <Loader2 className="w-3 h-3 animate-spin" />
-              <span>{t('rankings.statusSaving')}</span>
-            </span>
-          )}
-          {rankingsSaveStatus === 'saved' && (
-            <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/12 border border-emerald-400/25 text-[11px] font-medium text-emerald-300">
-              <Check className="w-3 h-3" />
-              <span>{t('rankings.statusSaved')}</span>
-            </span>
-          )}
-          {rankingsSaveStatus === 'error' && (
-            <button
-              type="button"
-              onClick={() => void retryLastRankingsMutation()}
-              className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-500/14 hover:bg-rose-500/22 border border-rose-400/30 text-[11px] font-medium text-rose-200 transition-colors"
-            >
-              <AlertTriangle className="w-3 h-3 text-rose-300" />
-              <span>
-                {t('rankings.statusSaveFailed')} — {t('common.retry')}
+          <div className="flex flex-wrap items-center gap-2">
+            {rankingsSaveStatus === 'saving' && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-white/[0.06] border border-white/10 text-[11px] font-medium text-zinc-300">
+                <Loader2 className="w-3 h-3 animate-spin" />
+                <span>{t('rankings.statusSaving')}</span>
               </span>
-            </button>
-          )}
-          {playableTracks.length > 0 && (
-            <button
-              type="button"
-              onClick={() => {
-                if (isAlbumCurrentlyPlaying) togglePlay();
-                else playTrackList(playableTracks, 0);
-              }}
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
-            >
-              {isAlbumCurrentlyPlaying ? (
-                <Pause className="w-3.5 h-3.5" />
-              ) : (
-                <Play className="w-3.5 h-3.5 fill-current" />
-              )}
-              <span>
-                {isAlbumCurrentlyPlaying ? t('common.pause') : t('common.play')}
+            )}
+            {rankingsSaveStatus === 'saved' && (
+              <span className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-emerald-500/12 border border-emerald-400/25 text-[11px] font-medium text-emerald-300">
+                <Check className="w-3 h-3" />
+                <span>{t('rankings.statusSaved')}</span>
               </span>
-            </button>
-          )}
+            )}
+            {rankingsSaveStatus === 'error' && (
+              <button
+                type="button"
+                onClick={() => void retryLastRankingsMutation()}
+                className="inline-flex items-center gap-1.5 px-2.5 py-1 rounded-xl bg-rose-500/14 hover:bg-rose-500/22 border border-rose-400/30 text-[11px] font-medium text-rose-200 transition-colors"
+              >
+                <AlertTriangle className="w-3 h-3 text-rose-300" />
+                <span>
+                  {t('rankings.statusSaveFailed')} — {t('common.retry')}
+                </span>
+              </button>
+            )}
+            {playableTracks.length > 0 && (
+              <button
+                type="button"
+                onClick={() => {
+                  if (isAlbumCurrentlyPlaying) togglePlay();
+                  else playTrackList(playableTracks, 0);
+                }}
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
+              >
+                {isAlbumCurrentlyPlaying ? (
+                  <Pause className="w-3.5 h-3.5" />
+                ) : (
+                  <Play className="w-3.5 h-3.5 fill-current" />
+                )}
+                <span>
+                  {isAlbumCurrentlyPlaying ? t('common.pause') : t('common.play')}
+                </span>
+              </button>
+            )}
 
-          {album.isEligibleForRankings && (
-            <button
-              type="button"
-              data-testid="rankings-detail-play-animation"
-              onClick={() =>
-                openShowcase(album, {
-                  fullTracks: fetchedTracks,
-                })
-              }
-              className="min-h-[40px] px-4 py-1.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
-            >
-              <Sparkles className="w-3.5 h-3.5" />
-              <span>{t('rankings.playAnimation')}</span>
-            </button>
-          )}
+            {album.isEligibleForRankings && (
+              <button
+                type="button"
+                data-testid="rankings-detail-play-animation"
+                onClick={() =>
+                  openShowcase(album, {
+                    fullTracks: fetchedTracks,
+                  })
+                }
+                className="min-h-[40px] px-4 py-1.5 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Sparkles className="w-3.5 h-3.5" />
+                <span>{t('rankings.playAnimation')}</span>
+              </button>
+            )}
 
-          {album.isEligibleForRankings && (
-            <button
-              type="button"
-              onClick={() =>
-                openRankingsShare({
-                  template: 'album',
-                  album,
-                  showcaseTracks: showcaseAlbum.tracks,
-                })
-              }
-              className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
-            >
-              <Share2 className="w-3.5 h-3.5" />
-              <span>{t('rankings.shareBtn')}</span>
-            </button>
-          )}
+            {album.isEligibleForRankings && (
+              <button
+                type="button"
+                onClick={() =>
+                  openRankingsShare({
+                    template: 'album',
+                    album,
+                    showcaseTracks: showcaseAlbum.tracks,
+                  })
+                }
+                className="min-h-[40px] px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/12 text-xs font-semibold text-white inline-flex items-center gap-1.5 transition-colors"
+              >
+                <Share2 className="w-3.5 h-3.5" />
+                <span>{t('rankings.shareBtn')}</span>
+              </button>
+            )}
+          </div>
         </div>
-      </div>
 
-      {/* Hero Header Card: Artwork + Metadata + Circular Score + 0-10 Scale */}
-      <div
-        className="relative overflow-hidden rounded-3xl border border-white/12 p-5 sm:p-7"
-        style={{
-          background: colorSpec
-            ? `radial-gradient(circle at 88% 24%, ${colorSpec.softBgRgba} 0%, rgba(12, 14, 22, 0.85) 56%, rgba(8, 10, 16, 0.96) 100%)`
-            : 'rgba(255, 255, 255, 0.03)',
-        }}
-      >
-        <div className="flex flex-col md:flex-row md:items-center justify-between gap-6">
+        {/* Hero Row */}
+        <div className="flex flex-col md:flex-row md:items-center justify-between gap-4 sm:gap-6">
           {/* Left: Artwork + Title/Artist/Progress */}
-          <div className="flex flex-col sm:flex-row sm:items-center gap-5 min-w-0 flex-1">
-            <div className="relative w-36 h-36 sm:w-44 sm:h-44 rounded-2xl overflow-hidden bg-zinc-900 ring-1 ring-white/18 shadow-2xl shrink-0">
+          <div className="flex flex-col sm:flex-row items-center sm:items-center gap-3.5 sm:gap-5 min-w-0 flex-1 text-center sm:text-left">
+            <div className="relative w-28 h-28 sm:w-44 sm:h-44 rounded-2xl overflow-hidden bg-zinc-900 ring-1 ring-white/18 shadow-2xl shrink-0">
               <ArtworkImage
                 src={album.artwork}
                 alt={album.title}
                 className="w-full h-full object-cover"
               />
               {typeof rankIndex === 'number' && rankIndex > 0 && (
-                <span className="absolute top-2.5 left-2.5 px-2 py-0.5 rounded-lg bg-black/80 backdrop-blur-md border border-white/15 text-xs font-mono-tabular font-bold text-white">
+                <span className="absolute top-2 left-2 px-2 py-0.5 rounded-lg bg-black/80 backdrop-blur-md border border-white/15 text-[11px] sm:text-xs font-mono-tabular font-bold text-white">
                   #{rankIndex}
                 </span>
               )}
             </div>
 
-            <div className="min-w-0 space-y-2.5 flex-1">
-              <div className="flex flex-wrap items-center gap-2">
+            <div className="min-w-0 w-full space-y-2 flex-1">
+              <div className="flex flex-wrap items-center justify-center sm:justify-start gap-2">
                 <span
                   className={`inline-flex items-center px-2.5 py-0.5 rounded-lg text-[11px] font-semibold border ${
                     album.status === 'completed'
@@ -643,10 +641,10 @@ export function RankingsAlbumDetailView({
               </div>
 
               <div>
-                <h2 className="font-display text-2xl sm:text-3xl font-bold text-white tracking-tight leading-tight">
+                <h2 className="font-display text-xl sm:text-3xl font-bold text-white tracking-tight leading-tight break-words">
                   {album.title}
                 </h2>
-                <div className="mt-1 flex flex-wrap items-center gap-1.5 text-sm text-zinc-300">
+                <div className="mt-1 flex flex-wrap items-center justify-center sm:justify-start gap-1.5 text-xs sm:text-sm text-zinc-300">
                   <button
                     type="button"
                     onClick={() =>
@@ -674,7 +672,7 @@ export function RankingsAlbumDetailView({
                 </div>
               </div>
 
-              <div className="space-y-1.5 max-w-sm">
+              <div className="space-y-1.5 max-w-sm mx-auto sm:mx-0">
                 <div className="flex items-center justify-between text-xs font-mono-tabular">
                   <span className="text-zinc-300">
                     {t('rankings.tracksRatedProgress', {
@@ -706,11 +704,12 @@ export function RankingsAlbumDetailView({
           </div>
 
           {/* Right: Circular Overall Score + Category */}
-          <div className="flex sm:flex-row md:flex-col items-center gap-3 shrink-0 self-start md:self-center">
+          <div className="flex flex-col items-center gap-2 shrink-0 self-center">
             <CircularAlbumScore
               score={album.averageScore}
               formattedScore={album.formattedAverage}
               size="lg"
+              responsiveMobileCompact
               animateOnMount
               animationDurationMs={1200}
               replayKey={album.canonicalAlbumKey}
@@ -734,8 +733,8 @@ export function RankingsAlbumDetailView({
         </div>
 
         {/* 0–10 Color Scale Reference Bar */}
-        <div className="mt-6 pt-5 border-t border-white/10 space-y-2">
-          <div className="flex items-center justify-between text-[11px] text-zinc-400">
+        <div className="pt-5 border-t border-white/[0.09] space-y-2">
+          <div className="flex flex-wrap items-center justify-between gap-x-3 gap-y-1 text-[11px] text-zinc-400">
             <span className="uppercase tracking-[0.14em] font-semibold">
               {t('rankings.ratingScaleTitle')}
             </span>
@@ -745,19 +744,19 @@ export function RankingsAlbumDetailView({
         </div>
       </div>
 
-      {/* Complete Canonical Tracklist Immediately Visible */}
-      <div className="rounded-3xl bg-white/[0.025] border border-white/10 p-4 sm:p-5 space-y-4">
+      {/* Section 2: Complete Canonical Tracklist */}
+      <div className="px-3.5 sm:px-7 py-5 sm:py-6 border-t border-white/[0.09] space-y-4">
         <div className="flex flex-wrap items-center justify-between gap-2">
           <div>
             <h3 className="font-display text-base sm:text-lg font-semibold text-white">
               {t('rankings.albumDetailTracklistTitle')}
             </h3>
-            <p className="text-xs text-zinc-400">
+            <p className="text-xs text-zinc-300/80">
               {t('rankings.albumDetailTracklistHint')}
             </p>
           </div>
           {fetchingTracks && (
-            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-400">
+            <span className="inline-flex items-center gap-1.5 text-xs text-zinc-300">
               <Loader2 className="w-3.5 h-3.5 animate-spin" />
               <span>{t('rankings.showcaseFetchingTracks')}</span>
             </span>
@@ -765,17 +764,17 @@ export function RankingsAlbumDetailView({
         </div>
 
         {showcaseAlbum.tracks.length === 0 ? (
-          <p className="py-8 text-center text-xs text-zinc-400">
+          <p className="py-8 text-center text-xs text-zinc-300">
             {t('album.empty')}
           </p>
         ) : useTwoColDesktop ? (
           <div className="grid grid-cols-1 lg:grid-cols-2 gap-x-6 gap-y-0">
-            <div className="rounded-2xl bg-black/20 border border-white/[0.06] overflow-hidden">
+            <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] overflow-hidden">
               {leftColumnItems.map(({ item, flatIdx }) =>
                 renderTrackRow(item, flatIdx)
               )}
             </div>
-            <div className="rounded-2xl bg-black/20 border border-white/[0.06] overflow-hidden mt-3 lg:mt-0">
+            <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] overflow-hidden mt-3 lg:mt-0">
               {rightColumnItems.map(({ item, flatIdx }) =>
                 renderTrackRow(item, flatIdx)
               )}
@@ -786,12 +785,12 @@ export function RankingsAlbumDetailView({
             {discGroups.map((grp) => (
               <div key={grp.disc} className="space-y-2">
                 {isMultiDisc && (
-                  <div className="px-2 text-xs font-semibold uppercase tracking-wider text-zinc-400 flex items-center gap-1.5">
+                  <div className="px-2 text-xs font-semibold uppercase tracking-wider text-zinc-300 flex items-center gap-1.5">
                     <Disc3 className="w-3.5 h-3.5" />
                     <span>{t('album.disc', { n: grp.disc })}</span>
                   </div>
                 )}
-                <div className="rounded-2xl bg-black/20 border border-white/[0.06] overflow-hidden">
+                <div className="rounded-2xl bg-white/[0.03] border border-white/[0.08] overflow-hidden">
                   {grp.items.map(({ item, flatIdx }) =>
                     renderTrackRow(item, flatIdx)
                   )}
@@ -802,34 +801,42 @@ export function RankingsAlbumDetailView({
         )}
       </div>
 
-      {/* Personal Album Review & Notes (Strictly inside Rankings) */}
+      {/* Section 3: Personal Album Review & Notes (Integrated into same continuous glass surface) */}
       {user && (
-        <div className="rounded-2xl bg-white/[0.03] border border-white/10 overflow-hidden">
+        <div
+          data-testid="rankings-album-review-section"
+          className="border-t border-white/[0.09]"
+        >
           <button
             type="button"
             onClick={() => setReviewOpen((v) => !v)}
             aria-expanded={reviewOpen}
-            className="w-full px-4 py-3 flex items-center justify-between text-xs font-semibold text-zinc-200 hover:bg-white/[0.04] transition-colors"
+            className={`w-full px-3.5 sm:px-7 py-4 flex items-center justify-between gap-3 text-left text-xs sm:text-sm font-semibold text-zinc-100 hover:bg-white/[0.035] transition-colors ${
+              reviewOpen ? '' : 'rounded-b-3xl'
+            }`}
           >
-            <span className="flex items-center gap-2">
-              <MessageSquareText className="w-4 h-4 text-zinc-400" />
-              <span>{t('rankings.reviewsSectionTitle')}</span>
+            <span className="flex items-center gap-2 min-w-0">
+              <MessageSquareText className="w-4 h-4 text-zinc-300/80 shrink-0" />
+              <span className="truncate">{t('rankings.reviewsSectionTitle')}</span>
               {existingReview && (
-                <span className="text-[11px] font-normal text-emerald-300">
+                <span className="text-[11px] font-normal text-emerald-300 shrink-0">
                   · {t('rankings.reviewSavedLabel')}
                 </span>
               )}
             </span>
             <ChevronDown
-              className={`w-4 h-4 text-zinc-400 transition-transform ${
+              className={`w-4 h-4 text-zinc-400 shrink-0 transition-transform duration-200 ${
                 reviewOpen ? 'rotate-180' : ''
               }`}
             />
           </button>
 
           {reviewOpen && (
-            <div className="px-4 pb-4 pt-2 border-t border-white/10 space-y-3">
-              <p className="text-[11px] text-zinc-400">
+            <div
+              data-testid="rankings-album-review-panel"
+              className="px-3.5 sm:px-7 pb-5 sm:pb-6 pt-3 border-t border-white/[0.07] space-y-3"
+            >
+              <p className="text-[11px] text-zinc-300/80">
                 {t('rankings.reviewAlbumDisclaimer')}
               </p>
               <input
@@ -839,7 +846,7 @@ export function RankingsAlbumDetailView({
                 onChange={(e) => setShortReview(e.target.value)}
                 placeholder={t('rankings.reviewShortPlaceholder')}
                 aria-label={t('rankings.reviewShortLabel')}
-                className="w-full px-3.5 py-2 rounded-xl bg-black/35 border border-white/12 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.045] border border-white/[0.12] text-xs sm:text-sm text-white placeholder:text-zinc-400/75 focus:outline-none focus:border-white/30 transition-colors"
               />
               <input
                 type="text"
@@ -848,7 +855,7 @@ export function RankingsAlbumDetailView({
                 onChange={(e) => setFavoriteMoments(e.target.value)}
                 placeholder={t('rankings.reviewFavoriteMomentsPlaceholder')}
                 aria-label={t('rankings.reviewFavoriteMomentsLabel')}
-                className="w-full px-3.5 py-2 rounded-xl bg-black/35 border border-white/12 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.045] border border-white/[0.12] text-xs sm:text-sm text-white placeholder:text-zinc-400/75 focus:outline-none focus:border-white/30 transition-colors"
               />
               <textarea
                 rows={3}
@@ -857,7 +864,7 @@ export function RankingsAlbumDetailView({
                 onChange={(e) => setLongNotes(e.target.value)}
                 placeholder={t('rankings.reviewLongNotesPlaceholder')}
                 aria-label={t('rankings.reviewLongNotesLabel')}
-                className="w-full px-3.5 py-2 rounded-xl bg-black/35 border border-white/12 text-xs sm:text-sm text-white placeholder:text-zinc-500 focus:outline-none focus:border-white/30 resize-none"
+                className="w-full px-3.5 py-2.5 rounded-xl bg-white/[0.045] border border-white/[0.12] text-xs sm:text-sm text-white placeholder:text-zinc-400/75 focus:outline-none focus:border-white/30 transition-colors resize-y min-h-[84px]"
               />
               {reviewError && (
                 <p className="text-xs text-rose-300 bg-rose-500/12 border border-rose-400/25 rounded-xl px-3 py-2">
@@ -886,7 +893,7 @@ export function RankingsAlbumDetailView({
                         setReviewError(res.error || t('rankings.deleteError'));
                       }
                     }}
-                    className="min-h-[36px] flex items-center gap-1.5 px-3 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-400/25 text-xs font-medium text-rose-200 disabled:opacity-50"
+                    className="min-h-[38px] flex items-center gap-1.5 px-3 rounded-xl bg-rose-500/12 hover:bg-rose-500/20 border border-rose-400/25 text-xs font-medium text-rose-200 disabled:opacity-50 transition-colors"
                   >
                     <Trash2 className="w-3.5 h-3.5" />
                     <span>{t('rankings.reviewDelete')}</span>
@@ -929,7 +936,7 @@ export function RankingsAlbumDetailView({
                       setReviewError(res.error || t('rankings.saveError'));
                     }
                   }}
-                  className="min-h-[36px] ml-auto px-4 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold disabled:opacity-45"
+                  className="min-h-[38px] ml-auto px-4 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold disabled:opacity-45 transition-colors"
                 >
                   {reviewBusy ? t('rankings.statusSaving') : t('rankings.reviewSave')}
                 </button>

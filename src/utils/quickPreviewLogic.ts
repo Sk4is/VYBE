@@ -1,11 +1,12 @@
 import { resolveCanonicalTrackIdentity } from './rankingsLogic';
 import type { Track } from '../types/music';
 
-export const DEFAULT_QUICK_PREVIEW_DURATION_SEC = 20;
+export const FULL_TRACK_PREVIEW_DURATION_SEC = 0;
+export const DEFAULT_QUICK_PREVIEW_DURATION_SEC = FULL_TRACK_PREVIEW_DURATION_SEC;
 export const MIN_QUICK_PREVIEW_DURATION_SEC = 10;
 export const MAX_QUICK_PREVIEW_DURATION_SEC = 30;
 
-export type QuickPreviewStartMode = 'highlight_or_midpoint' | 'start';
+export type QuickPreviewStartMode = 'start' | 'highlight_or_midpoint';
 
 export type QuickPreviewStatus =
   | 'idle'
@@ -20,8 +21,6 @@ export type QuickPreviewStatus =
 export type QuickPreviewSourceKind =
   | 'local-audio'
   | 'spotify-preview'
-  | 'spotify-sdk'
-  | 'youtube-embed'
   | 'none';
 
 export type QuickPreviewStartReason =
@@ -29,6 +28,7 @@ export type QuickPreviewStartReason =
   | 'midpoint'
   | 'short-track-start'
   | 'fixed-preview'
+  | 'full-track-start'
   | 'user-start'
   | 'unavailable';
 
@@ -55,7 +55,12 @@ export interface QuickPreviewTimerStep {
 }
 
 export function clampQuickPreviewDurationSec(raw: unknown): number {
-  const n = typeof raw === 'number' && Number.isFinite(raw) ? Math.round(raw) : DEFAULT_QUICK_PREVIEW_DURATION_SEC;
+  if (raw === 0) return 0;
+  if (raw === undefined || raw === null || (typeof raw === 'number' && !Number.isFinite(raw))) {
+    return DEFAULT_QUICK_PREVIEW_DURATION_SEC;
+  }
+  const n = typeof raw === 'number' ? Math.round(raw) : DEFAULT_QUICK_PREVIEW_DURATION_SEC;
+  if (n <= 0) return 0;
   return Math.max(
     MIN_QUICK_PREVIEW_DURATION_SEC,
     Math.min(MAX_QUICK_PREVIEW_DURATION_SEC, n)
@@ -63,7 +68,7 @@ export function clampQuickPreviewDurationSec(raw: unknown): number {
 }
 
 export function normalizeQuickPreviewStartMode(raw: unknown): QuickPreviewStartMode {
-  return raw === 'start' ? 'start' : 'highlight_or_midpoint';
+  return raw === 'highlight_or_midpoint' ? 'highlight_or_midpoint' : 'start';
 }
 
 /**
@@ -99,12 +104,10 @@ export function buildQuickPreviewKey(
 }
 
 /**
- * Computes the Smart Quick Preview start position strictly following priority rules:
- * 1. Verified official highlight/excerpt timestamp metadata (never invented)
- * 2. Track midpoint (~duration / 2) for seekable full-track sources, safely clamped
- *    so short tracks do not immediately hit EOF
- * 3. Fixed preview clip start (0s) when source only exposes a fixed preview clip
- * 4. Unavailable when no authorized audio/video source exists
+ * Computes the isolated Quick Preview start position:
+ * - Full-track capable sources (e.g. local isolated audio): start at 0:00 by default and play full track (windowDurationSec = 0) unless user explicitly configures midpoint/highlight or a timed snippet window.
+ * - Fixed excerpts (e.g. official 30s Spotify preview_url): play from 0:00 for the clip duration (or configured timed snippet).
+ * - Unavailable when no Spotify preview or isolated audio source exists.
  */
 export function computeQuickPreviewStart(params: {
   durationSec: number;
@@ -135,13 +138,34 @@ export function computeQuickPreviewStart(params: {
       : 0;
 
   if (!params.supportsFullSeek || params.isFixedExcerpt) {
+    const naturalClipDur = dur > 0 ? Math.max(1, Math.round(dur)) : 30;
     return {
       startSec: 0,
       reason: 'fixed-preview',
       windowDurationSec:
-        dur > 0 ? Math.min(windowDurationSec, Math.max(1, Math.round(dur))) : windowDurationSec,
+        windowDurationSec > 0
+          ? Math.min(windowDurationSec, naturalClipDur)
+          : naturalClipDur,
     };
   }
+
+  const effectiveMode = normalizeQuickPreviewStartMode(params.startMode);
+
+  // Full-track temporary playback mode (default): start cleanly at 0:00 unless user opted into midpoint/highlight
+  if (effectiveMode === 'start') {
+    return {
+      startSec: 0,
+      reason: windowDurationSec === 0 ? 'full-track-start' : 'user-start',
+      windowDurationSec:
+        windowDurationSec === 0
+          ? 0
+          : dur > 0
+            ? Math.min(windowDurationSec, Math.max(1, dur))
+            : windowDurationSec,
+    };
+  }
+
+  const boundedWindow = windowDurationSec > 0 ? windowDurationSec : 20;
 
   const highlight = params.officialHighlightStartSec;
   if (
@@ -151,21 +175,13 @@ export function computeQuickPreviewStart(params: {
     (dur <= 0 || highlight < Math.max(1, dur - 2))
   ) {
     const safeHighlight =
-      dur > windowDurationSec
-        ? Math.min(highlight, Math.max(0, dur - windowDurationSec))
+      dur > boundedWindow
+        ? Math.min(highlight, Math.max(0, dur - boundedWindow))
         : highlight;
     return {
       startSec: Math.round(safeHighlight * 10) / 10,
       reason: 'official-highlight',
-      windowDurationSec,
-    };
-  }
-
-  if (params.startMode === 'start') {
-    return {
-      startSec: 0,
-      reason: 'user-start',
-      windowDurationSec: dur > 0 ? Math.min(windowDurationSec, Math.max(1, dur)) : windowDurationSec,
+      windowDurationSec: windowDurationSec === 0 ? 0 : boundedWindow,
     };
   }
 
@@ -177,24 +193,22 @@ export function computeQuickPreviewStart(params: {
     };
   }
 
-  // Short tracks <= preview duration play from start so the user hears the whole track
-  if (dur <= windowDurationSec + 2) {
+  if (dur <= boundedWindow + 2) {
     return {
       startSec: 0,
       reason: 'short-track-start',
-      windowDurationSec: Math.min(windowDurationSec, dur),
+      windowDurationSec: windowDurationSec === 0 ? 0 : Math.min(boundedWindow, dur),
     };
   }
 
-  // Midpoint bounded so the 20s window fits cleanly before track end (e.g. 200s -> 100s)
   const rawMidpoint = dur / 2;
-  const maxSafeStart = Math.max(0, dur - windowDurationSec);
+  const maxSafeStart = Math.max(0, dur - boundedWindow);
   const clampedStart = Math.max(0, Math.min(rawMidpoint, maxSafeStart));
 
   return {
     startSec: Math.round(clampedStart * 10) / 10,
     reason: 'midpoint',
-    windowDurationSec,
+    windowDurationSec: windowDurationSec === 0 ? 0 : boundedWindow,
   };
 }
 

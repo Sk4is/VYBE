@@ -2,43 +2,67 @@ import {
   Check,
   Download,
   Film,
+  Image as ImageIcon,
   Loader2,
+  Music,
+  Pause,
+  Play,
+  RotateCcw,
   Share2,
   Sparkles,
+  Volume2,
+  VolumeX,
   X,
 } from 'lucide-react';
 import { useCallback, useEffect, useMemo, useRef, useState } from 'react';
 import { createPortal } from 'react-dom';
 import { useVybe } from '../../context/VybeContext';
 import { useTranslation } from '../../i18n/useTranslation';
-import type { ComputedAlbumRanking, TrackRatingRecord } from '../../types/music';
+import type { ComputedAlbumRanking } from '../../types/music';
 import {
-  assignAlbumToTier,
   buildAlbumTierBoard,
   buildTopNCountdown,
   computeAlbumComparison,
-  easeOutQuart,
   getShowcaseAlbumHighlights,
   TIER_LIST_META,
-  type CountdownEntry,
   type CountdownLimit,
   type CountdownTargetType,
   type ShowcaseTrackItem,
 } from '../../utils/rankingsExtendedLogic';
-import { DEFAULT_TIER_THRESHOLDS, tenthsToScore } from '../../utils/rankingsLogic';
+import { getRatingCategoryLabel } from '../../utils/rankingsLogic';
 import {
   getRatingColorSpec,
   RATING_COLOR_STOPS,
 } from '../../utils/ratingColors';
 import {
   buildFallbackShowcaseTheme,
+  drawCanvasAlbumArtAtmosphere,
   loadImageForCanvas,
   resolveShowcasePaletteTheme,
-  type ShowcasePaletteTheme,
 } from '../../utils/showcasePalette';
+import type { MainPlaybackSnapshot } from '../../utils/quickPreviewLogic';
+import {
+  computeAudioExcerptWindow,
+  computeSafeNormalizationGain,
+  evaluateCinematicVideoTimeline,
+  findEligibleAlbumTracksForVideo,
+  resolveVideoExportAudioEligibility,
+  selectHighestRatedTrackForExport,
+  summarizeFrameTimingIntervals,
+  VIDEO_EXPORT_DURATION_MS,
+  VIDEO_EXPORT_TARGET_FPS,
+  VIDEO_EXPORT_TOTAL_FRAMES,
+  type VideoExportPerformanceMetrics,
+} from '../../utils/rankingsVideoExport';
+import {
+  computeAlbumVideoDimensions,
+  createCachedVideoBackdropCanvas,
+  renderAlbumVideoFrame,
+} from '../../utils/rankingsVideoRenderer';
+import { computeRatingScaleMarkerPosition } from './RatingVisuals';
 
 export type ShareTemplateKind = 'album' | 'top' | 'tier' | 'compare';
-export type ShareAspectRatio = 'portrait' | 'card' | 'landscape';
+export type ShareAspectRatio = 'compact' | 'square' | 'portrait' | 'landscape';
 
 export interface RankingsSharePayload {
   template: ShareTemplateKind;
@@ -55,41 +79,66 @@ interface RankingsShareModalProps {
   onClose: () => void;
 }
 
-const RATIO_DIMS: Record<ShareAspectRatio, { w: number; h: number }> = {
+const FIXED_RATIO_DIMS: Record<Exclude<ShareAspectRatio, 'compact'>, { w: number; h: number }> = {
+  square: { w: 1080, h: 1080 },
   portrait: { w: 1080, h: 1920 },
-  card: { w: 1080, h: 1350 },
   landscape: { w: 1920, h: 1080 },
 };
 
 export function isWebmRecordingSupported(): {
   supported: boolean;
   mimeType: string;
+  audioCapableMimeType: string;
 } {
   if (typeof window === 'undefined' || typeof document === 'undefined') {
-    return { supported: false, mimeType: '' };
+    return { supported: false, mimeType: '', audioCapableMimeType: '' };
   }
   const hasCapture =
     typeof HTMLCanvasElement !== 'undefined' &&
     typeof HTMLCanvasElement.prototype.captureStream === 'function';
   const hasRecorder = typeof MediaRecorder !== 'undefined';
   if (!hasCapture || !hasRecorder) {
-    return { supported: false, mimeType: '' };
+    return { supported: false, mimeType: '', audioCapableMimeType: '' };
   }
-  const candidates = [
+  const audioCandidates = [
+    'video/webm;codecs=vp9,opus',
+    'video/webm;codecs=vp8,opus',
     'video/webm;codecs=vp9',
     'video/webm;codecs=vp8',
     'video/webm',
   ];
-  for (const mime of candidates) {
+  const videoCandidates = [
+    'video/webm;codecs=vp9',
+    'video/webm;codecs=vp8',
+    'video/webm',
+  ];
+  let mimeType = '';
+  for (const mime of videoCandidates) {
     try {
       if (MediaRecorder.isTypeSupported(mime)) {
-        return { supported: true, mimeType: mime };
+        mimeType = mime;
+        break;
       }
     } catch {
       // Check next mime candidate
     }
   }
-  return { supported: false, mimeType: '' };
+  let audioCapableMimeType = mimeType;
+  for (const mime of audioCandidates) {
+    try {
+      if (MediaRecorder.isTypeSupported(mime)) {
+        audioCapableMimeType = mime;
+        break;
+      }
+    } catch {
+      // Check next mime candidate
+    }
+  }
+  return {
+    supported: Boolean(mimeType || audioCapableMimeType),
+    mimeType: mimeType || audioCapableMimeType,
+    audioCapableMimeType: audioCapableMimeType || mimeType,
+  };
 }
 
 function drawRoundedRect(
@@ -108,6 +157,26 @@ function drawRoundedRect(
   ctx.arcTo(x, y + h, x, y, rad);
   ctx.arcTo(x, y, x + w, y, rad);
   ctx.closePath();
+}
+
+function drawGlassPanel(
+  ctx: CanvasRenderingContext2D,
+  x: number,
+  y: number,
+  w: number,
+  h: number,
+  radius: number,
+  fill = 'rgba(12, 14, 24, 0.30)',
+  border = 'rgba(255, 255, 255, 0.18)'
+) {
+  ctx.save();
+  ctx.fillStyle = fill;
+  drawRoundedRect(ctx, x, y, w, h, radius);
+  ctx.fill();
+  ctx.strokeStyle = border;
+  ctx.lineWidth = 1.5;
+  ctx.stroke();
+  ctx.restore();
 }
 
 function truncateLine(
@@ -159,9 +228,18 @@ function drawArtworkTile(
   fallbackText: string
 ) {
   ctx.save();
+  ctx.shadowColor = 'rgba(0, 0, 0, 0.45)';
+  ctx.shadowBlur = 28;
+  ctx.shadowOffsetY = 12;
+  drawRoundedRect(ctx, x, y, size, size, radius);
+  ctx.fillStyle = 'rgba(15, 17, 28, 0.9)';
+  ctx.fill();
+  ctx.restore();
+
+  ctx.save();
   drawRoundedRect(ctx, x, y, size, size, radius);
   ctx.clip();
-  if (img) {
+  if (img && img.naturalWidth > 0) {
     const scale = Math.max(size / img.naturalWidth, size / img.naturalHeight);
     const dw = img.naturalWidth * scale;
     const dh = img.naturalHeight * scale;
@@ -179,41 +257,10 @@ function drawArtworkTile(
 
   ctx.save();
   drawRoundedRect(ctx, x, y, size, size, radius);
-  ctx.strokeStyle = 'rgba(255,255,255,0.22)';
+  ctx.strokeStyle = 'rgba(255,255,255,0.24)';
   ctx.lineWidth = 2;
   ctx.stroke();
   ctx.restore();
-}
-
-function drawAtmosphere(
-  ctx: CanvasRenderingContext2D,
-  w: number,
-  h: number,
-  theme: ShowcasePaletteTheme
-) {
-  const grad = ctx.createLinearGradient(0, 0, w, h);
-  grad.addColorStop(0, theme.primaryHex);
-  grad.addColorStop(0.55, theme.secondaryHex);
-  grad.addColorStop(1, '#06070c');
-  ctx.fillStyle = grad;
-  ctx.fillRect(0, 0, w, h);
-
-  const glow1 = ctx.createRadialGradient(
-    w * 0.22,
-    h * 0.18,
-    10,
-    w * 0.22,
-    h * 0.18,
-    Math.max(w, h) * 0.55
-  );
-  glow1.addColorStop(0, theme.glowRgba);
-  glow1.addColorStop(1, 'rgba(0,0,0,0)');
-  ctx.fillStyle = glow1;
-  ctx.fillRect(0, 0, w, h);
-
-  // Scrim for guaranteed readable typography
-  ctx.fillStyle = 'rgba(5, 6, 12, 0.58)';
-  ctx.fillRect(0, 0, w, h);
 }
 
 function drawCanvasCircularScore(
@@ -230,45 +277,49 @@ function drawCanvasCircularScore(
   const spec = getRatingColorSpec(target);
 
   ctx.save();
-  // Dark core
   ctx.beginPath();
   ctx.arc(cx, cy, radius, 0, Math.PI * 2);
-  ctx.fillStyle = 'rgba(8, 10, 18, 0.82)';
+  ctx.fillStyle = 'rgba(10, 12, 22, 0.56)';
   ctx.fill();
-
-  // Base track ring
-  ctx.beginPath();
-  ctx.arc(cx, cy, radius - 6, 0, Math.PI * 2);
-  ctx.strokeStyle = 'rgba(255, 255, 255, 0.12)';
-  ctx.lineWidth = 10;
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 1.5;
   ctx.stroke();
 
-  // Active score arc
+  ctx.beginPath();
+  ctx.arc(cx, cy, radius - 7, 0, Math.PI * 2);
+  ctx.strokeStyle = 'rgba(255, 255, 255, 0.14)';
+  ctx.lineWidth = 9;
+  ctx.stroke();
+
   if (score !== null && current > 0) {
     const startAngle = -Math.PI / 2;
     const endAngle = startAngle + (Math.PI * 2 * Math.min(10, current)) / 10;
+    ctx.save();
     ctx.beginPath();
-    ctx.arc(cx, cy, radius - 6, startAngle, endAngle);
+    ctx.arc(cx, cy, radius - 7, startAngle, endAngle);
     ctx.strokeStyle = spec.hex;
-    ctx.lineWidth = 10;
+    ctx.shadowColor = spec.glowRgba;
+    ctx.shadowBlur = 14;
+    ctx.lineWidth = 9;
     ctx.lineCap = 'round';
     ctx.stroke();
+    ctx.restore();
   }
 
   ctx.textAlign = 'center';
   ctx.textBaseline = 'middle';
   ctx.fillStyle = '#FFFFFF';
-  ctx.font = `800 ${Math.round(radius * 0.56)}px "Outfit", sans-serif`;
+  ctx.font = `800 ${Math.round(radius * 0.54)}px "Outfit", sans-serif`;
   const valStr =
     score === null
       ? '—'
       : progress >= 0.999
         ? formattedText
         : current.toFixed(2);
-  ctx.fillText(valStr, cx, cy - 6);
+  ctx.fillText(valStr, cx, cy - 5);
 
-  ctx.fillStyle = 'rgba(212, 212, 216, 0.72)';
-  ctx.font = `600 ${Math.round(radius * 0.22)}px "Plus Jakarta Sans", sans-serif`;
+  ctx.fillStyle = 'rgba(228, 228, 231, 0.78)';
+  ctx.font = `600 ${Math.round(radius * 0.21)}px "Plus Jakarta Sans", sans-serif`;
   ctx.fillText('/ 10', cx, cy + radius * 0.42);
   ctx.restore();
 }
@@ -284,44 +335,72 @@ function drawCanvasRatingScaleBar(
   const hasScore = score !== null && Number.isFinite(score);
   const clampedScore = hasScore ? Math.max(0, Math.min(10, score)) : 0;
   const activeSpec = hasScore ? getRatingColorSpec(clampedScore) : null;
-
-  ctx.save();
-  ctx.fillStyle = 'rgba(10, 9, 17, 0.44)';
-  drawRoundedRect(ctx, x, y, width, height, 14);
-  ctx.fill();
-
   const innerPad = 6;
   const gap = 5;
-  const segW = (width - innerPad * 2 - gap * 10) / 11;
+  const innerW = width - innerPad * 2;
+  const segW = (innerW - gap * 10) / 11;
   const segH = height - innerPad * 2;
+
+  const markerPos = hasScore
+    ? computeRatingScaleMarkerPosition(clampedScore, gap)
+    : null;
+
+  ctx.save();
+  drawGlassPanel(
+    ctx,
+    x,
+    y,
+    width,
+    height,
+    14,
+    'rgba(10, 12, 22, 0.34)',
+    'rgba(255, 255, 255, 0.16)'
+  );
 
   for (let i = 0; i < RATING_COLOR_STOPS.length; i += 1) {
     const stop = RATING_COLOR_STOPS[i];
     const spec = getRatingColorSpec(stop.score);
     const sx = x + innerPad + i * (segW + gap);
     const sy = y + innerPad;
+    const isActiveBlock = markerPos !== null && stop.score === markerPos.activeCategory;
 
     ctx.save();
+    ctx.globalAlpha = hasScore ? (isActiveBlock ? 1 : 0.72) : 0.9;
+    const drawY = isActiveBlock ? sy - 2 : sy;
+    const drawH = isActiveBlock ? segH + 4 : segH;
+    if (isActiveBlock) {
+      ctx.shadowColor = spec.glowRgba;
+      ctx.shadowBlur = 14;
+    }
     ctx.fillStyle = stop.hex;
-    drawRoundedRect(ctx, sx, sy, segW, segH, 7);
+    drawRoundedRect(ctx, sx, drawY, segW, drawH, 7);
     ctx.fill();
 
+    if (isActiveBlock) {
+      ctx.shadowBlur = 0;
+      ctx.strokeStyle = 'rgba(255, 255, 255, 0.96)';
+      ctx.lineWidth = 2.2;
+      ctx.stroke();
+    }
+
+    ctx.shadowBlur = 0;
     ctx.fillStyle = spec.solidTextHex;
     ctx.font = `800 ${Math.round(segH * 0.48)}px "Outfit", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
-    ctx.fillText(String(stop.score), sx + segW / 2, sy + segH / 2 + 1);
+    ctx.fillText(String(stop.score), sx + segW / 2, drawY + drawH / 2 + 1);
     ctx.restore();
   }
 
-  if (hasScore && activeSpec) {
+  if (hasScore && activeSpec && markerPos) {
     const markerX =
-      x + innerPad + segW / 2 + clampedScore * (segW + gap);
+      x + innerPad + (markerPos.gridPct / 100) * innerW + markerPos.gapOffsetPx;
     ctx.save();
     ctx.shadowColor = activeSpec.strongGlowRgba;
-    ctx.shadowBlur = 10;
+    ctx.shadowBlur = 12;
     ctx.fillStyle = '#FFFFFF';
-    ctx.fillRect(markerX - 1.5, y + 2, 3, height - 4);
+    drawRoundedRect(ctx, markerX - 2, y + 1, 4, height - 2, 2);
+    ctx.fill();
     ctx.restore();
   }
 
@@ -348,15 +427,46 @@ function drawCanvasTrackPill(
     ctx.textBaseline = 'middle';
     ctx.fillText(score.toFixed(1), x + w / 2, y + h / 2 + 1);
   } else {
-    ctx.fillStyle = 'rgba(255,255,255,0.08)';
+    ctx.fillStyle = 'rgba(255,255,255,0.10)';
     drawRoundedRect(ctx, x, y, w, h, 8);
     ctx.fill();
-    ctx.fillStyle = 'rgba(161,161,170,0.85)';
-    ctx.font = `600 ${Math.round(h * 0.5)}px "Plus Jakarta Sans", sans-serif`;
+    ctx.fillStyle = 'rgba(228,228,231,0.75)';
+    ctx.font = `600 ${Math.round(h * 0.48)}px "Plus Jakarta Sans", sans-serif`;
     ctx.textAlign = 'center';
     ctx.textBaseline = 'middle';
     ctx.fillText('—', x + w / 2, y + h / 2);
   }
+  ctx.restore();
+}
+
+function drawCanvasCategoryBadge(
+  ctx: CanvasRenderingContext2D,
+  cx: number,
+  y: number,
+  label: string,
+  score: number | null,
+  align: 'left' | 'center' | 'right' = 'center'
+) {
+  if (!label || score === null || !Number.isFinite(score)) return;
+  const spec = getRatingColorSpec(score);
+  ctx.save();
+  ctx.font = '800 18px "Outfit", sans-serif';
+  const textW = ctx.measureText(label).width;
+  const badgeW = textW + 28;
+  const badgeH = 32;
+  const bx = align === 'center' ? cx - badgeW / 2 : align === 'right' ? cx - badgeW : cx;
+
+  ctx.shadowColor = spec.glowRgba;
+  ctx.shadowBlur = 14;
+  ctx.fillStyle = spec.hex;
+  drawRoundedRect(ctx, bx, y, badgeW, badgeH, 10);
+  ctx.fill();
+
+  ctx.shadowBlur = 0;
+  ctx.fillStyle = spec.solidTextHex;
+  ctx.textAlign = 'center';
+  ctx.textBaseline = 'middle';
+  ctx.fillText(label, bx + badgeW / 2, y + badgeH / 2 + 1);
   ctx.restore();
 }
 
@@ -369,44 +479,78 @@ export function RankingsShareModal({
     songRatingsList,
     rankingPreferences,
     activePalette,
+    localAudioTracks,
+    getTrackById,
+    quickPreviewBridge,
+    settings,
   } = useVybe();
   const { t, language } = useTranslation();
 
   const [template, setTemplate] = useState<ShareTemplateKind>('album');
-  const [ratio, setRatio] = useState<ShareAspectRatio>('card');
+  const [ratio, setRatio] = useState<ShareAspectRatio>('compact');
   const [showBranding, setShowBranding] = useState(true);
   const [topTarget, setTopTarget] = useState<CountdownTargetType>('albums');
   const [topLimit, setTopLimit] = useState<CountdownLimit>(5);
 
+  const [previewMode, setPreviewMode] = useState<'image' | 'video'>('image');
   const [previewUrl, setPreviewUrl] = useState<string>('');
   const [rendering, setRendering] = useState(false);
   const [copiedNotice, setCopiedNotice] = useState(false);
 
+  // Session-locked selected track for 15s album video soundtrack (prevents re-randomizing tied picks on render)
+  const [sessionAudioTrackKey, setSessionAudioTrackKey] = useState<string | null>(null);
+  const [wasTiePickRandom, setWasTiePickRandom] = useState(false);
+  const [tiedTopCount, setTiedTopCount] = useState(0);
+
+  // Live 15s interactive preview state
+  const liveVideoCanvasRef = useRef<HTMLCanvasElement | null>(null);
+  const [videoPreviewPlaying, setVideoPreviewPlaying] = useState(false);
+  const [videoPreviewElapsedMs, setVideoPreviewElapsedMs] = useState(3200);
+  const liveBackdropRef = useRef<{
+    cacheKey: string;
+    img: HTMLImageElement | null;
+    backdropCanvas: HTMLCanvasElement;
+    theme: Awaited<ReturnType<typeof resolveShowcasePaletteTheme>>;
+  } | null>(null);
+  const previewAudioCtxRef = useRef<AudioContext | null>(null);
+  const previewSourceNodeRef = useRef<AudioBufferSourceNode | null>(null);
+  const previewMainSnapRef = useRef<MainPlaybackSnapshot | null>(null);
+
   const [webmBusy, setWebmBusy] = useState(false);
   const [webmProgress, setWebmProgress] = useState(0);
   const [webmBlobUrl, setWebmBlobUrl] = useState<string | null>(null);
+  const [webmMetrics, setWebmMetrics] = useState<VideoExportPerformanceMetrics | null>(null);
+  const [webmError, setWebmError] = useState<string | null>(null);
   const webmAbortRef = useRef(false);
 
   const webmSupport = useMemo(() => isWebmRecordingSupported(), []);
 
-  useEffect(() => {
-    if (!payload) return;
-    setTemplate(payload.template);
-    if (payload.topTarget) setTopTarget(payload.topTarget);
-    if (payload.topLimit) setTopLimit(payload.topLimit);
-    setWebmBlobUrl((prev) => {
-      if (prev) URL.revokeObjectURL(prev);
-      return null;
-    });
-    webmAbortRef.current = false;
-  }, [payload]);
+  const stopPreviewAudioOnly = useCallback((restoreMain = true) => {
+    try {
+      previewSourceNodeRef.current?.stop();
+    } catch {
+      // Ignore already stopped
+    }
+    try {
+      previewSourceNodeRef.current?.disconnect();
+    } catch {
+      // Ignore disconnect errors
+    }
+    previewSourceNodeRef.current = null;
 
-  useEffect(() => {
-    return () => {
-      webmAbortRef.current = true;
-      if (webmBlobUrl) URL.revokeObjectURL(webmBlobUrl);
-    };
-  }, [webmBlobUrl]);
+    if (previewAudioCtxRef.current) {
+      const ctxToClose = previewAudioCtxRef.current;
+      previewAudioCtxRef.current = null;
+      void ctxToClose.close().catch(() => {});
+    }
+
+    const snap = previewMainSnapRef.current;
+    previewMainSnapRef.current = null;
+    quickPreviewBridge.setQuickPreviewActive(false);
+    if (restoreMain && snap && snap.wasPlaying && snap.pausedForPreview) {
+      void quickPreviewBridge.restoreMainFromPreview(snap);
+    }
+  }, [quickPreviewBridge]);
 
   const activeAlbum = useMemo(
     () => payload?.album ?? computedAlbums.eligibleAlbums[0] ?? null,
@@ -437,7 +581,6 @@ export function RankingsShareModal({
       albumsPrefs: rankingPreferences.albums,
       songsPrefs: rankingPreferences.songs,
     });
-    // Share cards render #1 -> #N from top to bottom
     return [...raw].reverse();
   }, [
     topTarget,
@@ -448,14 +591,147 @@ export function RankingsShareModal({
     rankingPreferences.songs,
   ]);
 
+  const buildAlbumTrackItems = useCallback(
+    (album: ComputedAlbumRanking): ShowcaseTrackItem[] => {
+      if (payload?.showcaseTracks && payload.showcaseTracks.length > 0) {
+        return payload.showcaseTracks;
+      }
+      return [...album.ratings]
+        .sort((a, b) => a.trackNumber - b.trackNumber)
+        .map((r, i) => ({
+          index: i,
+          canonicalTrackKey: r.canonicalTrackKey,
+          discNumber: r.discNumber,
+          trackNumber: r.trackNumber || i + 1,
+          title: r.trackTitle,
+          artistName: r.artistName,
+          durationSec: r.durationSec,
+          rated: true,
+          ratingTenths: r.ratingTenths,
+          score: r.score,
+          category: null,
+          trackSnapshot: r.trackSnapshot ?? null,
+        }));
+    },
+    [payload?.showcaseTracks]
+  );
+
+  const albumTrackItems = useMemo(
+    () => (activeAlbum ? buildAlbumTrackItems(activeAlbum) : []),
+    [activeAlbum, buildAlbumTrackItems]
+  );
+
+  // Choose highest-rated song ONCE per opened album session (random among ties, never affected by play counts)
+  useEffect(() => {
+    if (!payload) return;
+    setTemplate(payload.template);
+    setRatio('compact');
+    setPreviewMode('image');
+    setVideoPreviewPlaying(false);
+    setVideoPreviewElapsedMs(3600);
+    setWebmMetrics(null);
+    setWebmError(null);
+    if (payload.topTarget) setTopTarget(payload.topTarget);
+    if (payload.topLimit) setTopLimit(payload.topLimit);
+    setWebmBlobUrl((prev) => {
+      if (prev) URL.revokeObjectURL(prev);
+      return null;
+    });
+    webmAbortRef.current = false;
+
+    if (payload.album) {
+      const tracks =
+        payload.showcaseTracks && payload.showcaseTracks.length > 0
+          ? payload.showcaseTracks
+          : [...payload.album.ratings]
+              .sort((a, b) => a.trackNumber - b.trackNumber)
+              .map((r, i) => ({
+                index: i,
+                canonicalTrackKey: r.canonicalTrackKey,
+                discNumber: r.discNumber,
+                trackNumber: r.trackNumber || i + 1,
+                title: r.trackTitle,
+                artistName: r.artistName,
+                durationSec: r.durationSec,
+                rated: true,
+                ratingTenths: r.ratingTenths,
+                score: r.score,
+                category: null,
+                trackSnapshot: r.trackSnapshot ?? null,
+              }));
+      const selection = selectHighestRatedTrackForExport(tracks);
+      setSessionAudioTrackKey(selection.track?.canonicalTrackKey ?? null);
+      setWasTiePickRandom(selection.wasTieBrokenRandomly);
+      setTiedTopCount(selection.tiedTracks.length);
+    } else {
+      setSessionAudioTrackKey(null);
+      setWasTiePickRandom(false);
+      setTiedTopCount(0);
+    }
+  }, [payload]);
+
+  useEffect(() => {
+    return () => {
+      webmAbortRef.current = true;
+      stopPreviewAudioOnly(true);
+      if (webmBlobUrl) URL.revokeObjectURL(webmBlobUrl);
+    };
+  }, [webmBlobUrl, stopPreviewAudioOnly]);
+
+  // Stop isolated modal audio immediately if user starts main player
+  useEffect(() => {
+    const onMainStarted = () => {
+      setVideoPreviewPlaying(false);
+      stopPreviewAudioOnly(false);
+    };
+    window.addEventListener('vybe:main-playback-started', onMainStarted);
+    return () => {
+      window.removeEventListener('vybe:main-playback-started', onMainStarted);
+    };
+  }, [stopPreviewAudioOnly]);
+
+  const selectedAudioTrack = useMemo(() => {
+    if (albumTrackItems.length === 0) return null;
+    if (sessionAudioTrackKey) {
+      const found = albumTrackItems.find(
+        (tr) => tr.canonicalTrackKey === sessionAudioTrackKey
+      );
+      if (found) return found;
+    }
+    return selectHighestRatedTrackForExport(albumTrackItems).track;
+  }, [albumTrackItems, sessionAudioTrackKey]);
+
+  const selectedAudioEligibility = useMemo(
+    () =>
+      resolveVideoExportAudioEligibility(
+        selectedAudioTrack,
+        localAudioTracks,
+        getTrackById
+      ),
+    [selectedAudioTrack, localAudioTracks, getTrackById]
+  );
+
+  const eligibleAlbumAudioAlternatives = useMemo(
+    () =>
+      findEligibleAlbumTracksForVideo(
+        albumTrackItems,
+        localAudioTracks,
+        getTrackById
+      ),
+    [albumTrackItems, localAudioTracks, getTrackById]
+  );
+
+  // Switch back to image preview if template moves away from album
+  useEffect(() => {
+    if (template !== 'album' && previewMode === 'video') {
+      setVideoPreviewPlaying(false);
+      stopPreviewAudioOnly(true);
+      setPreviewMode('image');
+    }
+  }, [template, previewMode, stopPreviewAudioOnly]);
+
   const renderStaticCanvas = useCallback(
     async (canvas: HTMLCanvasElement) => {
-      const { w, h } = RATIO_DIMS[ratio];
-      canvas.width = w;
-      canvas.height = h;
-      const ctx = canvas.getContext('2d');
-      if (!ctx) return;
-
       const leadArtwork =
         template === 'album'
           ? activeAlbum?.artwork
@@ -465,17 +741,101 @@ export function RankingsShareModal({
               ? compareLeft?.artwork
               : computedAlbums.eligibleAlbums[0]?.artwork;
 
-      const theme = leadArtwork
-        ? await resolveShowcasePaletteTheme(leadArtwork, activePalette)
-        : buildFallbackShowcaseTheme(activePalette);
+      const [theme, leadImg] = await Promise.all([
+        leadArtwork
+          ? resolveShowcasePaletteTheme(leadArtwork, activePalette)
+          : Promise.resolve(buildFallbackShowcaseTheme(activePalette)),
+        leadArtwork ? loadImageForCanvas(leadArtwork) : Promise.resolve(null),
+      ]);
 
-      drawAtmosphere(ctx, w, h, theme);
+      // Determine exact canvas dimensions dynamically for Compact, or fixed for Square / Story / Wide
+      let w = 1080;
+      let h = 1080;
 
-      const pad = ratio === 'landscape' ? 88 : 72;
+      const albumTrackItems =
+        template === 'album' && activeAlbum ? buildAlbumTrackItems(activeAlbum) : [];
+      const albumHighlights =
+        template === 'album' && activeAlbum
+          ? getShowcaseAlbumHighlights(albumTrackItems)
+          : { bestTracks: [], lowestTracks: [] };
 
-      // Top Label + Optional VYBE Branding
-      ctx.fillStyle = 'rgba(255,255,255,0.72)';
-      ctx.font = '700 22px "Plus Jakarta Sans", sans-serif';
+      if (ratio !== 'compact') {
+        w = FIXED_RATIO_DIMS[ratio].w;
+        h = FIXED_RATIO_DIMS[ratio].h;
+      } else {
+        w = 1080;
+        if (template === 'album' && activeAlbum) {
+          const pad = 52;
+          const headerTagH = 38;
+          const heroH = 248;
+          const scaleH = 52;
+          const capped = albumTrackItems.slice(0, 36);
+          const useTwoCols = capped.length >= 6;
+          const rowsPerCol = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
+          const rowH = capped.length > 22 ? 38 : 44;
+          const rowGap = capped.length > 22 ? 6 : 8;
+          const listHeaderH = 30;
+          const listPadY = 20;
+          const overflowLineH = albumTrackItems.length > 36 ? 26 : 0;
+          const listBoxH =
+            rowsPerCol > 0
+              ? listPadY * 2 +
+                listHeaderH +
+                rowsPerCol * rowH +
+                Math.max(0, rowsPerCol - 1) * rowGap +
+                overflowLineH
+              : 0;
+          const hasHighlights =
+            albumHighlights.bestTracks.length > 0 ||
+            albumHighlights.lowestTracks.length > 0;
+          const highlightsH = hasHighlights ? 78 + 18 : 0;
+          const footerH = 34;
+
+          h = Math.max(
+            620,
+            pad +
+              headerTagH +
+              heroH +
+              20 +
+              scaleH +
+              20 +
+              listBoxH +
+              highlightsH +
+              18 +
+              footerH +
+              pad
+          );
+        } else if (template === 'top') {
+          const rowsCount = Math.max(1, Math.min(topEntries.length, 10));
+          const rowH = rowsCount >= 8 ? 96 : 112;
+          const rowGap = 14;
+          h = 56 + 64 + rowsCount * rowH + Math.max(0, rowsCount - 1) * rowGap + 56;
+        } else if (template === 'tier') {
+          h = 920;
+        } else {
+          h = 840;
+        }
+      }
+
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d');
+      if (!ctx) return;
+
+      const accentGlow =
+        template === 'album' && activeAlbum?.averageScore !== null && activeAlbum?.averageScore !== undefined
+          ? getRatingColorSpec(activeAlbum.averageScore).glowRgba
+          : null;
+
+      // 5-Layer Blurred Album-Art Atmosphere (guaranteed visible & vibrant)
+      drawCanvasAlbumArtAtmosphere(ctx, w, h, leadImg, theme, accentGlow);
+
+      const pad = ratio === 'landscape' ? 68 : ratio === 'portrait' ? 64 : 52;
+      const contentW = w - pad * 2;
+
+      // Top Tag + Optional VYBE Branding
+      ctx.fillStyle = 'rgba(255,255,255,0.82)';
+      ctx.font = '700 21px "Plus Jakarta Sans", sans-serif';
       ctx.textAlign = 'left';
       ctx.textBaseline = 'top';
       const headerTag =
@@ -494,232 +854,677 @@ export function RankingsShareModal({
 
       if (showBranding) {
         ctx.textAlign = 'right';
-        ctx.fillStyle = 'rgba(255,255,255,0.88)';
-        ctx.font = '800 26px "Outfit", sans-serif';
+        ctx.fillStyle = 'rgba(255,255,255,0.92)';
+        ctx.font = '800 25px "Outfit", sans-serif';
         ctx.fillText('VYBE', w - pad, pad - 2);
       }
       ctx.textAlign = 'left';
 
+      const drawTrackRowItem = (
+        tr: ShowcaseTrackItem,
+        colX: number,
+        ry: number,
+        colW: number,
+        rowH: number
+      ) => {
+        ctx.fillStyle = 'rgba(255, 255, 255, 0.08)';
+        drawRoundedRect(ctx, colX, ry, colW, rowH, 10);
+        ctx.fill();
+        ctx.strokeStyle = 'rgba(255, 255, 255, 0.08)';
+        ctx.lineWidth = 1;
+        ctx.stroke();
+
+        const pillW = Math.max(54, Math.min(64, Math.round(rowH * 1.4)));
+        const pillH = Math.max(24, rowH - 12);
+        drawCanvasTrackPill(
+          ctx,
+          colX + colW - pillW - 9,
+          ry + (rowH - pillH) / 2,
+          pillW,
+          pillH,
+          tr.rated && tr.score !== null ? tr.score : null
+        );
+
+        ctx.fillStyle = 'rgba(228, 228, 231, 0.65)';
+        ctx.font = `700 ${Math.max(14, Math.round(rowH * 0.37))}px "Outfit", sans-serif`;
+        ctx.textAlign = 'left';
+        ctx.textBaseline = 'middle';
+        ctx.fillText(
+          String(tr.trackNumber).padStart(2, '0'),
+          colX + 12,
+          ry + rowH / 2
+        );
+
+        ctx.fillStyle = tr.rated ? '#FFFFFF' : 'rgba(212, 212, 216, 0.68)';
+        ctx.font = `600 ${Math.max(15, Math.round(rowH * 0.39))}px "Plus Jakarta Sans", sans-serif`;
+        ctx.fillText(
+          truncateLine(ctx, tr.title, colW - pillW - 62),
+          colX + 44,
+          ry + rowH / 2
+        );
+      };
+
+      const drawHighlightsStrip = (
+        hy: number,
+        hx: number,
+        hw: number,
+        boxH = 78
+      ) => {
+        const hasBest = albumHighlights.bestTracks.length > 0;
+        const hasLow = albumHighlights.lowestTracks.length > 0;
+        if (!hasBest && !hasLow) return;
+        const twoCols = hasBest && hasLow && hw >= 640;
+        const gap = 16;
+        const itemW = twoCols ? (hw - gap) / 2 : hw;
+
+        const drawHlCard = (
+          bx: number,
+          by: number,
+          bw: number,
+          label: string,
+          labelColor: string,
+          tracksList: ShowcaseTrackItem[]
+        ) => {
+          drawGlassPanel(
+            ctx,
+            bx,
+            by,
+            bw,
+            boxH,
+            16,
+            'rgba(12, 14, 24, 0.32)',
+            'rgba(255, 255, 255, 0.16)'
+          );
+          const first = tracksList[0];
+          const pillW = 64;
+          const pillH = 34;
+          drawCanvasTrackPill(
+            ctx,
+            bx + bw - pillW - 14,
+            by + (boxH - pillH) / 2,
+            pillW,
+            pillH,
+            first?.score ?? null
+          );
+
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = labelColor;
+          ctx.font = '700 15px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(label.toUpperCase(), bx + 16, by + 14);
+
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '600 20px "Outfit", sans-serif';
+          const names = tracksList.map((b) => b.title).join(' · ');
+          ctx.fillText(truncateLine(ctx, names, bw - pillW - 42), bx + 16, by + 38);
+        };
+
+        if (twoCols) {
+          drawHlCard(
+            hx,
+            hy,
+            itemW,
+            t('rankings.showcaseBestTrack'),
+            '#6ee7b7',
+            albumHighlights.bestTracks
+          );
+          drawHlCard(
+            hx + itemW + gap,
+            hy,
+            itemW,
+            t('rankings.showcaseLowestTrack'),
+            'rgba(228, 228, 231, 0.78)',
+            albumHighlights.lowestTracks
+          );
+        } else {
+          const onlyList = hasBest
+            ? albumHighlights.bestTracks
+            : albumHighlights.lowestTracks;
+          drawHlCard(
+            hx,
+            hy,
+            itemW,
+            hasBest
+              ? t('rankings.showcaseBestTrack')
+              : t('rankings.showcaseLowestTrack'),
+            hasBest ? '#6ee7b7' : 'rgba(228, 228, 231, 0.78)',
+            onlyList
+          );
+        }
+      };
+
       /* ---------------- TEMPLATE 1: ALBUM SUMMARY ---------------- */
       if (template === 'album' && activeAlbum) {
-        const img = await loadImageForCanvas(activeAlbum.artwork);
-        const isWide = ratio === 'landscape';
-        const contentW = w - pad * 2;
-        const headerY = pad + 56;
-        const artSize = isWide ? 240 : ratio === 'portrait' ? 270 : 220;
-        drawArtworkTile(ctx, img, pad, headerY, artSize, 24, activeAlbum.title);
-
-        const ringRadius = isWide ? 82 : 76;
-        const ringCx = w - pad - ringRadius;
-        const ringCy = headerY + artSize / 2;
-        drawCanvasCircularScore(
-          ctx,
-          ringCx,
-          ringCy,
-          ringRadius,
-          activeAlbum.averageScore,
-          activeAlbum.formattedAverage ?? '—',
-          1
-        );
-
-        const textX = pad + artSize + 36;
-        const maxTitleW = ringCx - ringRadius - 28 - textX;
-
-        ctx.fillStyle = '#ffffff';
-        ctx.font = `700 ${isWide ? 46 : 40}px "Outfit", sans-serif`;
-        ctx.textAlign = 'left';
-        ctx.textBaseline = 'top';
-        const titleLines = wrapLines(ctx, activeAlbum.title, maxTitleW, 2);
-        let curY = headerY + 10;
-        for (const line of titleLines) {
-          ctx.fillText(line, textX, curY);
-          curY += isWide ? 52 : 46;
-        }
-
-        ctx.fillStyle = 'rgba(228,228,231,0.9)';
-        ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(
-          truncateLine(
-            ctx,
-            `${activeAlbum.artistName}${
-              activeAlbum.releaseYear ? ` · ${activeAlbum.releaseYear}` : ''
-            }`,
-            maxTitleW
-          ),
-          textX,
-          curY + 6
-        );
-        curY += 46;
-
-        const total =
+        const totalTracks =
           activeAlbum.totalTracks ?? activeAlbum.ratedTracksCount;
         const statusStr =
           activeAlbum.status === 'provisional'
             ? t('rankings.showcaseProvisionalStatus', {
                 rated: activeAlbum.ratedTracksCount,
-                total,
+                total: totalTracks,
               })
             : t('rankings.showcaseCompletedStatus', {
                 rated: activeAlbum.ratedTracksCount,
-                total,
+                total: totalTracks,
               });
-        ctx.fillStyle = 'rgba(161,161,170,0.95)';
-        ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(truncateLine(ctx, statusStr, maxTitleW), textX, curY + 6);
+        const catLabel = activeAlbum.category
+          ? getRatingCategoryLabel(activeAlbum.category, language)
+          : '';
 
-        // 0-10 Scale Bar below hero
-        const scaleY = headerY + artSize + 28;
-        drawCanvasRatingScaleBar(
-          ctx,
-          pad,
-          scaleY,
-          contentW,
-          48,
-          activeAlbum.averageScore
-        );
+        if (ratio === 'landscape') {
+          // Two-column widescreen editorial stage: Left spotlight + Right 2-col tracklist
+          const topY = pad + 44;
+          const colGap = 32;
+          const leftW = 580;
+          const rightW = contentW - leftW - colGap;
+          const panelH = h - topY - pad;
 
-        // Canonical tracklist (2 columns when landscape or card/portrait has >= 6 tracks)
-        const trackItems =
-          payload?.showcaseTracks && payload.showcaseTracks.length > 0
-            ? payload.showcaseTracks
-            : [...activeAlbum.ratings]
-                .sort((a, b) => a.trackNumber - b.trackNumber)
-                .map((r, i) => ({
-                  index: i,
-                  canonicalTrackKey: r.canonicalTrackKey,
-                  discNumber: r.discNumber,
-                  trackNumber: r.trackNumber || i + 1,
-                  title: r.trackTitle,
-                  artistName: r.artistName,
-                  durationSec: r.durationSec,
-                  rated: true,
-                  ratingTenths: r.ratingTenths,
-                  score: r.score,
-                  category: null,
-                }));
+          drawGlassPanel(ctx, pad, topY, leftW, panelH, 28);
+          const artSize = 272;
+          const artX = pad + (leftW - artSize) / 2;
+          const artY = topY + 28;
+          drawArtworkTile(ctx, leadImg, artX, artY, artSize, 22, activeAlbum.title);
 
-        const listTopY = scaleY + 72;
-        const availH = h - pad - listTopY;
-        const useTwoCols = trackItems.length >= 6;
-        const rowH = ratio === 'portrait' ? 54 : 44;
-        const rowGap = 8;
-        const maxPerCol = Math.max(1, Math.floor((availH + rowGap) / (rowH + rowGap)));
-        const colGap = 24;
-        const colW = useTwoCols ? (contentW - colGap) / 2 : contentW;
-        const visibleTracks = trackItems.slice(
-          0,
-          useTwoCols ? maxPerCol * 2 : maxPerCol
-        );
-        const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 36px "Outfit", sans-serif';
+          const titleLines = wrapLines(ctx, activeAlbum.title, leftW - 48, 2);
+          let ty = artY + artSize + 22;
+          for (const line of titleLines) {
+            ctx.fillText(line, pad + leftW / 2, ty);
+            ty += 42;
+          }
 
-        const drawTrackItem = (
-          tr: (typeof visibleTracks)[number],
-          colX: number,
-          ry: number
-        ) => {
-          ctx.fillStyle = 'rgba(255,255,255,0.06)';
-          drawRoundedRect(ctx, colX, ry, colW, rowH, 11);
-          ctx.fill();
+          ctx.fillStyle = 'rgba(228, 228, 231, 0.88)';
+          ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            truncateLine(
+              ctx,
+              `${activeAlbum.artistName}${
+                activeAlbum.releaseYear ? ` · ${activeAlbum.releaseYear}` : ''
+              }`,
+              leftW - 48
+            ),
+            pad + leftW / 2,
+            ty + 4
+          );
+          ty += 34;
 
-          const pillW = 62;
-          const pillH = rowH - 12;
-          drawCanvasTrackPill(
+          ctx.fillStyle = 'rgba(212, 212, 216, 0.78)';
+          ctx.font = '600 16px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(truncateLine(ctx, statusStr, leftW - 48), pad + leftW / 2, ty + 4);
+
+          const scoreCy = ty + 104;
+          drawCanvasCircularScore(
             ctx,
-            colX + colW - pillW - 10,
-            ry + 6,
-            pillW,
-            pillH,
-            tr.rated && tr.score !== null ? tr.score : null
+            pad + leftW / 2 - (catLabel ? 72 : 0),
+            scoreCy,
+            68,
+            activeAlbum.averageScore,
+            activeAlbum.formattedAverage ?? '—',
+            1
           );
-
-          ctx.fillStyle = 'rgba(161,161,170,0.85)';
-          ctx.font = '700 18px "Outfit", sans-serif';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(
-            String(tr.trackNumber).padStart(2, '0'),
-            colX + 14,
-            ry + rowH / 2
-          );
-
-          ctx.fillStyle = tr.rated ? '#FFFFFF' : 'rgba(161,161,170,0.8)';
-          ctx.font = '600 19px "Plus Jakarta Sans", sans-serif';
-          ctx.fillText(
-            truncateLine(ctx, tr.title, colW - pillW - 68),
-            colX + 48,
-            ry + rowH / 2
-          );
-        };
-
-        for (let i = 0; i < splitAt; i += 1) {
-          drawTrackItem(visibleTracks[i], pad, listTopY + i * (rowH + rowGap));
-        }
-        if (useTwoCols) {
-          const rightColX = pad + colW + colGap;
-          for (let j = splitAt; j < visibleTracks.length; j += 1) {
-            drawTrackItem(
-              visibleTracks[j],
-              rightColX,
-              listTopY + (j - splitAt) * (rowH + rowGap)
+          if (catLabel) {
+            drawCanvasCategoryBadge(
+              ctx,
+              pad + leftW / 2 + 16,
+              scoreCy - 16,
+              catLabel,
+              activeAlbum.averageScore,
+              'left'
             );
           }
+
+          drawCanvasRatingScaleBar(
+            ctx,
+            pad + 24,
+            topY + panelH - 80,
+            leftW - 48,
+            52,
+            activeAlbum.averageScore
+          );
+
+          // Right Tracklist Panel
+          const rightX = pad + leftW + colGap;
+          drawGlassPanel(ctx, rightX, topY, rightW, panelH, 28);
+
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+          ctx.font = '700 17px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            `${albumTrackItems.length} ${t('rankings.tabSongs').toUpperCase()}`,
+            rightX + 28,
+            topY + 24
+          );
+          ctx.textAlign = 'right';
+          ctx.fillText(
+            `${activeAlbum.ratedTracksCount}/${totalTracks} ${t('rankings.ratedBadge').toUpperCase()}`,
+            rightX + rightW - 28,
+            topY + 24
+          );
+          ctx.textAlign = 'left';
+
+          const listTopY = topY + 60;
+          const listAvailH = panelH - 60 - 24 - 92;
+          const useTwoCols = albumTrackItems.length >= 6;
+          const tColGap = 18;
+          const tColW = useTwoCols ? (rightW - 56 - tColGap) / 2 : rightW - 56;
+          const rowGap = 8;
+          const rowH = 44;
+          const maxPerCol = Math.max(1, Math.floor((listAvailH + rowGap) / (rowH + rowGap)));
+          const visibleTracks = albumTrackItems.slice(0, useTwoCols ? maxPerCol * 2 : maxPerCol);
+          const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+
+          for (let i = 0; i < splitAt; i += 1) {
+            drawTrackRowItem(visibleTracks[i], rightX + 28, listTopY + i * (rowH + rowGap), tColW, rowH);
+          }
+          if (useTwoCols) {
+            for (let j = splitAt; j < visibleTracks.length; j += 1) {
+              drawTrackRowItem(
+                visibleTracks[j],
+                rightX + 28 + tColW + tColGap,
+                listTopY + (j - splitAt) * (rowH + rowGap),
+                tColW,
+                rowH
+              );
+            }
+          }
+
+          drawHighlightsStrip(topY + panelH - 98, rightX + 28, rightW - 56, 74);
+        } else if (ratio === 'portrait') {
+          // Story 9:16 (1080x1920): Intentional vertical showcase with featured art, score, scale, full tracklist & highlights
+          const heroY = pad + 44;
+          const artSize = 360;
+          drawArtworkTile(
+            ctx,
+            leadImg,
+            (w - artSize) / 2,
+            heroY,
+            artSize,
+            26,
+            activeAlbum.title
+          );
+
+          ctx.textAlign = 'center';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 46px "Outfit", sans-serif';
+          const titleLines = wrapLines(ctx, activeAlbum.title, contentW - 40, 2);
+          let curY = heroY + artSize + 28;
+          for (const line of titleLines) {
+            ctx.fillText(line, w / 2, curY);
+            curY += 52;
+          }
+
+          ctx.fillStyle = 'rgba(228, 228, 231, 0.90)';
+          ctx.font = '500 26px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            truncateLine(
+              ctx,
+              `${activeAlbum.artistName}${
+                activeAlbum.releaseYear ? ` · ${activeAlbum.releaseYear}` : ''
+              }`,
+              contentW - 40
+            ),
+            w / 2,
+            curY + 6
+          );
+          curY += 42;
+
+          ctx.fillStyle = 'rgba(212, 212, 216, 0.78)';
+          ctx.font = '600 19px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(truncateLine(ctx, statusStr, contentW - 40), w / 2, curY + 4);
+          curY += 42;
+
+          const scorePanelY = curY;
+          const scorePanelH = 164;
+          drawGlassPanel(ctx, pad, scorePanelY, contentW, scorePanelH, 24);
+          const ringR = 64;
+          const ringCx = w / 2 - (catLabel ? 96 : 0);
+          const ringCy = scorePanelY + scorePanelH / 2;
+          drawCanvasCircularScore(
+            ctx,
+            ringCx,
+            ringCy,
+            ringR,
+            activeAlbum.averageScore,
+            activeAlbum.formattedAverage ?? '—',
+            1
+          );
+          if (catLabel) {
+            drawCanvasCategoryBadge(
+              ctx,
+              ringCx + ringR + 28,
+              ringCy - 18,
+              catLabel,
+              activeAlbum.averageScore,
+              'left'
+            );
+            ctx.textAlign = 'left';
+            ctx.fillStyle = 'rgba(228, 228, 231, 0.8)';
+            ctx.font = '600 19px "Plus Jakarta Sans", sans-serif';
+            ctx.fillText(
+              `${activeAlbum.ratedTracksCount}/${totalTracks} ${t('rankings.ratedBadge')}`,
+              ringCx + ringR + 28,
+              ringCy + 26
+            );
+          }
+
+          const scaleY = scorePanelY + scorePanelH + 20;
+          drawCanvasRatingScaleBar(ctx, pad, scaleY, contentW, 56, activeAlbum.averageScore);
+
+          const hasHighlights =
+            albumHighlights.bestTracks.length > 0 ||
+            albumHighlights.lowestTracks.length > 0;
+          const footerAreaH = (hasHighlights ? 94 : 0) + 42;
+          const listTopBoxY = scaleY + 56 + 20;
+          const listBoxH = Math.max(280, h - pad - footerAreaH - listTopBoxY);
+
+          drawGlassPanel(ctx, pad, listTopBoxY, contentW, listBoxH, 26);
+
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.72)';
+          ctx.font = '700 18px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            `${albumTrackItems.length} ${t('rankings.tabSongs').toUpperCase()}`,
+            pad + 24,
+            listTopBoxY + 20
+          );
+          ctx.textAlign = 'right';
+          ctx.fillText(
+            `${activeAlbum.ratedTracksCount}/${totalTracks} ${t('rankings.ratedBadge').toUpperCase()}`,
+            pad + contentW - 24,
+            listTopBoxY + 20
+          );
+          ctx.textAlign = 'left';
+
+          const capped = albumTrackItems.slice(0, 26);
+          const useTwoCols = capped.length >= 10;
+          const innerListTop = listTopBoxY + 56;
+          const innerListH = listBoxH - 76;
+          const rowsPerCol = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
+          const rowGap = 10;
+          const idealRowH =
+            rowsPerCol > 0
+              ? Math.floor((innerListH - Math.max(0, rowsPerCol - 1) * rowGap) / rowsPerCol)
+              : 54;
+          const rowH = Math.max(44, Math.min(72, idealRowH));
+          const tColGap = 18;
+          const tColW = useTwoCols ? (contentW - 48 - tColGap) / 2 : contentW - 48;
+          const maxRowsThatFit = Math.max(1, Math.floor((innerListH + rowGap) / (rowH + rowGap)));
+          const visibleTracks = capped.slice(0, useTwoCols ? maxRowsThatFit * 2 : maxRowsThatFit);
+          const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+
+          for (let i = 0; i < splitAt; i += 1) {
+            drawTrackRowItem(visibleTracks[i], pad + 24, innerListTop + i * (rowH + rowGap), tColW, rowH);
+          }
+          if (useTwoCols) {
+            for (let j = splitAt; j < visibleTracks.length; j += 1) {
+              drawTrackRowItem(
+                visibleTracks[j],
+                pad + 24 + tColW + tColGap,
+                innerListTop + (j - splitAt) * (rowH + rowGap),
+                tColW,
+                rowH
+              );
+            }
+          }
+
+          if (hasHighlights) {
+            drawHighlightsStrip(listTopBoxY + listBoxH + 18, pad, contentW, 76);
+          }
+
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.55)';
+          ctx.font = '600 17px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            showBranding ? 'VYBE · Personal Music Rankings' : 'Personal Music Rankings',
+            w / 2,
+            h - pad - 18
+          );
+          ctx.textAlign = 'left';
+        } else {
+          // COMPACT (dynamic tight height) & SQUARE (1080x1080)
+          const heroY = pad + 38;
+          const heroH = ratio === 'square' ? 236 : 248;
+          drawGlassPanel(ctx, pad, heroY, contentW, heroH, 28);
+
+          const artSize = heroH - 48;
+          drawArtworkTile(ctx, leadImg, pad + 24, heroY + 24, artSize, 20, activeAlbum.title);
+
+          const ringR = 72;
+          const ringCx = pad + contentW - 28 - ringR;
+          const ringCy = heroY + heroH / 2 - (catLabel ? 14 : 0);
+          drawCanvasCircularScore(
+            ctx,
+            ringCx,
+            ringCy,
+            ringR,
+            activeAlbum.averageScore,
+            activeAlbum.formattedAverage ?? '—',
+            1
+          );
+          if (catLabel) {
+            drawCanvasCategoryBadge(
+              ctx,
+              ringCx,
+              ringCy + ringR + 8,
+              catLabel,
+              activeAlbum.averageScore,
+              'center'
+            );
+          }
+
+          const textX = pad + 24 + artSize + 28;
+          const maxTitleW = ringCx - ringR - 28 - textX;
+          ctx.fillStyle = '#FFFFFF';
+          ctx.font = '800 38px "Outfit", sans-serif';
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          const titleLines = wrapLines(ctx, activeAlbum.title, maxTitleW, 2);
+          let curY = heroY + 34;
+          for (const line of titleLines) {
+            ctx.fillText(line, textX, curY);
+            curY += 44;
+          }
+
+          ctx.fillStyle = 'rgba(228, 228, 231, 0.90)';
+          ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            truncateLine(
+              ctx,
+              `${activeAlbum.artistName}${
+                activeAlbum.releaseYear ? ` · ${activeAlbum.releaseYear}` : ''
+              }`,
+              maxTitleW
+            ),
+            textX,
+            curY + 6
+          );
+          curY += 42;
+
+          ctx.fillStyle = 'rgba(212, 212, 216, 0.78)';
+          ctx.font = '600 18px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(truncateLine(ctx, statusStr, maxTitleW), textX, curY + 4);
+
+          const scaleY = heroY + heroH + 20;
+          const scaleH = 52;
+          drawCanvasRatingScaleBar(ctx, pad, scaleY, contentW, scaleH, activeAlbum.averageScore);
+
+          const hasHighlights =
+            albumHighlights.bestTracks.length > 0 ||
+            albumHighlights.lowestTracks.length > 0;
+          const listTopBoxY = scaleY + scaleH + 20;
+          const bottomReserved = pad + 34 + (hasHighlights ? 96 : 0) + 18;
+          const listBoxH = Math.max(160, h - bottomReserved - listTopBoxY);
+
+          drawGlassPanel(ctx, pad, listTopBoxY, contentW, listBoxH, 24);
+
+          ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.74)';
+          ctx.font = '700 16px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            `${albumTrackItems.length} ${t('rankings.tabSongs').toUpperCase()}`,
+            pad + 22,
+            listTopBoxY + 18
+          );
+          ctx.textAlign = 'right';
+          ctx.fillText(
+            `${activeAlbum.ratedTracksCount}/${totalTracks} ${t('rankings.ratedBadge').toUpperCase()}`,
+            pad + contentW - 22,
+            listTopBoxY + 18
+          );
+          ctx.textAlign = 'left';
+
+          const capped = albumTrackItems.slice(0, 36);
+          const useTwoCols = capped.length >= 6;
+          const innerTop = listTopBoxY + 50;
+          const innerAvailH = listBoxH - 68;
+          const rowGap = capped.length > 22 ? 6 : 8;
+          const tColGap = 16;
+          const tColW = useTwoCols ? (contentW - 44 - tColGap) / 2 : contentW - 44;
+
+          let rowH = capped.length > 22 ? 38 : 44;
+          if (ratio === 'square') {
+            const rowsNeeded = useTwoCols ? Math.ceil(capped.length / 2) : capped.length;
+            if (rowsNeeded > 0) {
+              const fitted = Math.floor(
+                (innerAvailH - Math.max(0, rowsNeeded - 1) * rowGap) / rowsNeeded
+              );
+              rowH = Math.max(36, Math.min(56, fitted));
+            }
+          }
+
+          const maxPerCol = Math.max(1, Math.floor((innerAvailH + rowGap) / (rowH + rowGap)));
+          const visibleTracks = capped.slice(0, useTwoCols ? maxPerCol * 2 : maxPerCol);
+          const splitAt = useTwoCols ? Math.ceil(visibleTracks.length / 2) : visibleTracks.length;
+
+          for (let i = 0; i < splitAt; i += 1) {
+            drawTrackRowItem(visibleTracks[i], pad + 22, innerTop + i * (rowH + rowGap), tColW, rowH);
+          }
+          if (useTwoCols) {
+            for (let j = splitAt; j < visibleTracks.length; j += 1) {
+              drawTrackRowItem(
+                visibleTracks[j],
+                pad + 22 + tColW + tColGap,
+                innerTop + (j - splitAt) * (rowH + rowGap),
+                tColW,
+                rowH
+              );
+            }
+          }
+
+          if (albumTrackItems.length > visibleTracks.length) {
+            ctx.fillStyle = 'rgba(228, 228, 231, 0.72)';
+            ctx.font = '600 15px "Plus Jakarta Sans", sans-serif';
+            ctx.textAlign = 'center';
+            ctx.fillText(
+              `+${albumTrackItems.length - visibleTracks.length} more tracks`,
+              pad + contentW / 2,
+              listTopBoxY + listBoxH - 22
+            );
+            ctx.textAlign = 'left';
+          }
+
+          if (hasHighlights) {
+            drawHighlightsStrip(listTopBoxY + listBoxH + 18, pad, contentW, 78);
+          }
+
+          ctx.textAlign = 'center';
+          ctx.fillStyle = 'rgba(255, 255, 255, 0.62)';
+          ctx.font = '600 16px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(
+            showBranding ? 'VYBE · Personal Music Rankings' : 'Personal Music Rankings',
+            w / 2,
+            h - pad - 14
+          );
+          ctx.textAlign = 'left';
         }
       }
 
       /* ---------------- TEMPLATE 2: TOP 5 / 10 / 20 ---------------- */
       if (template === 'top') {
-        const displayRows = topEntries.slice(
-          0,
-          ratio === 'portrait' ? 10 : ratio === 'card' ? 6 : 5
-        );
+        const maxRows =
+          ratio === 'portrait'
+            ? 10
+            : ratio === 'compact'
+              ? 10
+              : ratio === 'square'
+                ? 6
+                : 5;
+        const displayRows = topEntries.slice(0, maxRows);
         const imgs = await Promise.all(
           displayRows.map((e) => loadImageForCanvas(e.artwork))
         );
-        const rowH = ratio === 'portrait' ? 132 : 122;
-        const gap = 16;
-        let curY = pad + 64;
-        const contentW = w - pad * 2;
+        const startY = pad + 56;
+        const availH = h - startY - pad;
+        const gap = 14;
+        const rowH =
+          ratio === 'compact'
+            ? displayRows.length >= 8
+              ? 96
+              : 112
+            : Math.max(
+                88,
+                Math.min(
+                  156,
+                  Math.floor((availH - Math.max(0, displayRows.length - 1) * gap) / Math.max(1, displayRows.length))
+                )
+              );
+        let curY = startY;
 
         displayRows.forEach((entry, i) => {
-          if (curY + rowH > h - pad) return;
-          ctx.fillStyle =
-            entry.rank === 1
-              ? 'rgba(255,255,255,0.14)'
-              : 'rgba(255,255,255,0.06)';
-          drawRoundedRect(ctx, pad, curY, contentW, rowH, 20);
-          ctx.fill();
+          if (curY + rowH > h - pad + 4) return;
+          drawGlassPanel(
+            ctx,
+            pad,
+            curY,
+            contentW,
+            rowH,
+            20,
+            entry.rank === 1 ? 'rgba(255,255,255,0.16)' : 'rgba(12,14,24,0.32)',
+            entry.rank === 1 ? 'rgba(255,255,255,0.32)' : 'rgba(255,255,255,0.14)'
+          );
 
           ctx.fillStyle =
-            entry.rank === 1 ? '#fbbf24' : 'rgba(212,212,216,0.75)';
-          ctx.font = '800 32px "Outfit", sans-serif';
-          ctx.fillText(`#${entry.rank}`, pad + 24, curY + rowH / 2 - 16);
+            entry.rank === 1 ? '#fbbf24' : 'rgba(228,228,231,0.85)';
+          ctx.font = '800 30px "Outfit", sans-serif';
+          ctx.textBaseline = 'middle';
+          ctx.fillText(`#${entry.rank}`, pad + 24, curY + rowH / 2);
 
-          const thumbSize = rowH - 28;
+          const thumbSize = rowH - 24;
           drawArtworkTile(
             ctx,
             imgs[i],
-            pad + 98,
-            curY + 14,
+            pad + 96,
+            curY + 12,
             thumbSize,
             14,
             entry.title
           );
 
-          const tx = pad + 98 + thumbSize + 24;
-          const tw = contentW - (tx - pad) - 130;
+          const tx = pad + 96 + thumbSize + 22;
+          const tw = contentW - (tx - pad) - 132;
+          ctx.textBaseline = 'top';
           ctx.fillStyle = '#ffffff';
-          ctx.font = '700 28px "Outfit", sans-serif';
-          ctx.fillText(truncateLine(ctx, entry.title, tw), tx, curY + 28);
+          ctx.font = '700 26px "Outfit", sans-serif';
+          ctx.fillText(truncateLine(ctx, entry.title, tw), tx, curY + Math.max(16, rowH * 0.2));
 
-          ctx.fillStyle = 'rgba(212,212,216,0.82)';
-          ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
-          ctx.fillText(truncateLine(ctx, entry.artistName, tw), tx, curY + 68);
+          ctx.fillStyle = 'rgba(228,228,231,0.84)';
+          ctx.font = '500 20px "Plus Jakarta Sans", sans-serif';
+          ctx.fillText(truncateLine(ctx, entry.artistName, tw), tx, curY + Math.max(50, rowH * 0.56));
 
           ctx.textAlign = 'right';
+          ctx.textBaseline = 'middle';
           ctx.fillStyle = entry.category.accentHex;
-          ctx.font = '800 38px "Outfit", sans-serif';
-          ctx.fillText(entry.scoreText, pad + contentW - 26, curY + rowH / 2 - 19);
+          ctx.font = '800 36px "Outfit", sans-serif';
+          ctx.fillText(entry.scoreText, pad + contentW - 26, curY + rowH / 2);
           ctx.textAlign = 'left';
+          ctx.textBaseline = 'top';
 
           curY += rowH + gap;
         });
@@ -732,18 +1537,15 @@ export function RankingsShareModal({
           rankingPreferences.extended.tierThresholds,
           rankingPreferences.extended.tierListSortByRating
         );
-        const startY = pad + 64;
+        const startY = pad + 56;
         const availH = h - startY - pad;
         const rowH = Math.floor((availH - 4 * 16) / 5);
-        const contentW = w - pad * 2;
         const badgeW = 110;
 
         for (let tIdx = 0; tIdx < TIER_LIST_META.length; tIdx += 1) {
           const tier = TIER_LIST_META[tIdx];
           const ry = startY + tIdx * (rowH + 16);
-          ctx.fillStyle = 'rgba(255,255,255,0.05)';
-          drawRoundedRect(ctx, pad, ry, contentW, rowH, 18);
-          ctx.fill();
+          drawGlassPanel(ctx, pad, ry, contentW, rowH, 18, 'rgba(12,14,24,0.32)', 'rgba(255,255,255,0.16)');
 
           ctx.fillStyle = tier.accentHex;
           drawRoundedRect(ctx, pad, ry, badgeW, rowH, 18);
@@ -790,10 +1592,10 @@ export function RankingsShareModal({
           loadImageForCanvas(compareRight.artwork),
         ]);
         const isWide = ratio === 'landscape';
-        const artSize = isWide ? 340 : 320;
-        const leftCenterX = isWide ? w * 0.28 : w * 0.28;
-        const rightCenterX = isWide ? w * 0.72 : w * 0.72;
-        const artY = isWide ? h * 0.24 : h * 0.26;
+        const artSize = isWide ? 340 : ratio === 'portrait' ? 350 : 300;
+        const leftCenterX = w * 0.28;
+        const rightCenterX = w * 0.72;
+        const artY = ratio === 'portrait' ? h * 0.24 : h * 0.19;
 
         drawArtworkTile(
           ctx,
@@ -828,17 +1630,17 @@ export function RankingsShareModal({
           artY + artSize + 28
         );
 
-        ctx.fillStyle = 'rgba(212,212,216,0.85)';
+        ctx.fillStyle = 'rgba(228,228,231,0.88)';
         ctx.font = '500 24px "Plus Jakarta Sans", sans-serif';
         ctx.fillText(
           truncateLine(ctx, compareLeft.artistName, 360),
           leftCenterX,
-          artY + artSize + 72
+          artY + artSize + 70
         );
         ctx.fillText(
           truncateLine(ctx, compareRight.artistName, 360),
           rightCenterX,
-          artY + artSize + 72
+          artY + artSize + 70
         );
 
         ctx.fillStyle = compareLeft.category?.accentHex || '#38bdf8';
@@ -846,27 +1648,27 @@ export function RankingsShareModal({
         ctx.fillText(
           compareLeft.formattedAverage ?? '—',
           leftCenterX,
-          artY + artSize + 124
+          artY + artSize + 120
         );
 
         ctx.fillStyle = compareRight.category?.accentHex || '#38bdf8';
         ctx.fillText(
           compareRight.formattedAverage ?? '—',
           rightCenterX,
-          artY + artSize + 124
+          artY + artSize + 120
         );
 
-        ctx.fillStyle = 'rgba(255,255,255,0.85)';
+        ctx.fillStyle = 'rgba(255,255,255,0.9)';
         ctx.font = '800 34px "Outfit", sans-serif';
         ctx.fillText('VS', w / 2, artY + artSize / 2 - 14);
 
-        ctx.fillStyle = 'rgba(228,228,231,0.9)';
+        ctx.fillStyle = 'rgba(244,244,245,0.92)';
         ctx.font = '700 28px "Plus Jakarta Sans", sans-serif';
         const verdict =
           cmp.winner === 'tie'
             ? `${t('rankings.compareTie')} · 0.00`
             : `${t('rankings.compareDifference')}: +${cmp.formattedDiff}`;
-        ctx.fillText(verdict, w / 2, h - pad - 40);
+        ctx.fillText(verdict, w / 2, h - pad - 42);
         ctx.textAlign = 'left';
       }
     },
@@ -874,7 +1676,7 @@ export function RankingsShareModal({
       ratio,
       template,
       activeAlbum,
-      payload?.showcaseTracks,
+      buildAlbumTrackItems,
       topEntries,
       topLimit,
       topTarget,
@@ -885,6 +1687,7 @@ export function RankingsShareModal({
       rankingPreferences.extended.tierListSortByRating,
       activePalette,
       showBranding,
+      language,
       t,
     ]
   );
@@ -941,21 +1744,339 @@ export function RankingsShareModal({
     }
   };
 
+  const videoDimensions = useMemo(() => {
+    const hl = getShowcaseAlbumHighlights(albumTrackItems);
+    const hasHl = hl.bestTracks.length > 0 || hl.lowestTracks.length > 0;
+    return computeAlbumVideoDimensions(ratio, albumTrackItems.length, hasHl);
+  }, [ratio, albumTrackItems]);
+
+  const videoLabels = useMemo(() => {
+    if (!activeAlbum) {
+      return {
+        eyebrow: t('rankings.showcaseEyebrow'),
+        songsWord: t('rankings.tabSongs'),
+        ratedWord: t('rankings.ratedBadge'),
+        bestTrackWord: t('rankings.showcaseBestTrack'),
+        lowestTrackWord: t('rankings.showcaseLowestTrack'),
+        provisionalStatus: '',
+        completedStatus: '',
+        moreTracksLabel: (count: number) => `+${count}`,
+      };
+    }
+    const totalCount =
+      activeAlbum.totalTracks ?? Math.max(activeAlbum.ratedTracksCount, albumTrackItems.length);
+    return {
+      eyebrow: t('rankings.showcaseEyebrow'),
+      songsWord: t('rankings.tabSongs'),
+      ratedWord: t('rankings.ratedBadge'),
+      bestTrackWord: t('rankings.showcaseBestTrack'),
+      lowestTrackWord: t('rankings.showcaseLowestTrack'),
+      provisionalStatus: t('rankings.showcaseProvisionalStatus', {
+        rated: activeAlbum.ratedTracksCount,
+        total: totalCount,
+      }),
+      completedStatus: t('rankings.showcaseCompletedStatus', {
+        rated: activeAlbum.ratedTracksCount,
+        total: totalCount,
+      }),
+      moreTracksLabel: (count: number) => `+${count} tracks`,
+    };
+  }, [activeAlbum, albumTrackItems.length, t]);
+
+  // Pre-build cached backdrop canvas for interactive 15s preview whenever album/ratio/theme shifts
+  useEffect(() => {
+    if (!payload || !activeAlbum || template !== 'album' || previewMode !== 'video') return;
+    let cancelled = false;
+    const { w, h } = videoDimensions;
+    const cacheKey = `${activeAlbum.canonicalAlbumKey}:${w}x${h}:${activeAlbum.artwork || ''}`;
+
+    Promise.all([
+      loadImageForCanvas(activeAlbum.artwork),
+      resolveShowcasePaletteTheme(activeAlbum.artwork, activePalette),
+    ]).then(([img, theme]) => {
+      if (cancelled) return;
+      const accentGlow =
+        activeAlbum.averageScore !== null && activeAlbum.averageScore !== undefined
+          ? getRatingColorSpec(activeAlbum.averageScore).glowRgba
+          : null;
+      const backdropCanvas = createCachedVideoBackdropCanvas(w, h, img, theme, accentGlow);
+      liveBackdropRef.current = { cacheKey, img, backdropCanvas, theme };
+
+      const canvas = liveVideoCanvasRef.current;
+      if (canvas) {
+        canvas.width = w;
+        canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const catLabel = activeAlbum.category
+            ? getRatingCategoryLabel(activeAlbum.category, language)
+            : '';
+          const tl = evaluateCinematicVideoTimeline(videoPreviewElapsedMs, activeAlbum, {
+            durationMs: VIDEO_EXPORT_DURATION_MS,
+            hasAudibleAudio: selectedAudioEligibility.eligible,
+            reducedMotion: Boolean(settings.reducedMotion),
+          });
+          renderAlbumVideoFrame(ctx, w, h, {
+            album: activeAlbum,
+            tracks: albumTrackItems,
+            img,
+            backdropCanvas,
+            theme,
+            ratio,
+            timeline: tl,
+            showBranding,
+            catLabel,
+            speakerTrackLabel: selectedAudioTrack?.title ?? null,
+            labels: videoLabels,
+          });
+        }
+      }
+    });
+
+    return () => {
+      cancelled = true;
+    };
+  }, [
+    payload,
+    activeAlbum,
+    template,
+    previewMode,
+    videoDimensions,
+    activePalette,
+    ratio,
+    showBranding,
+    language,
+    albumTrackItems,
+    selectedAudioEligibility.eligible,
+    selectedAudioTrack?.title,
+    settings.reducedMotion,
+    videoLabels,
+  ]);
+
+  // Draw paused scrub/static frame updates when timeline slider or toggle changes while paused
+  useEffect(() => {
+    if (previewMode !== 'video' || videoPreviewPlaying || !activeAlbum) return;
+    const cached = liveBackdropRef.current;
+    const canvas = liveVideoCanvasRef.current;
+    if (!cached || !canvas) return;
+    const { w, h } = videoDimensions;
+    if (canvas.width !== w) canvas.width = w;
+    if (canvas.height !== h) canvas.height = h;
+    const ctx = canvas.getContext('2d');
+    if (!ctx) return;
+
+    const catLabel = activeAlbum.category
+      ? getRatingCategoryLabel(activeAlbum.category, language)
+      : '';
+    const tl = evaluateCinematicVideoTimeline(videoPreviewElapsedMs, activeAlbum, {
+      durationMs: VIDEO_EXPORT_DURATION_MS,
+      hasAudibleAudio: selectedAudioEligibility.eligible,
+      reducedMotion: Boolean(settings.reducedMotion),
+    });
+    renderAlbumVideoFrame(ctx, w, h, {
+      album: activeAlbum,
+      tracks: albumTrackItems,
+      img: cached.img,
+      backdropCanvas: cached.backdropCanvas,
+      theme: cached.theme,
+      ratio,
+      timeline: tl,
+      showBranding,
+      catLabel,
+      speakerTrackLabel: selectedAudioTrack?.title ?? null,
+      labels: videoLabels,
+    });
+  }, [
+    previewMode,
+    videoPreviewPlaying,
+    videoPreviewElapsedMs,
+    activeAlbum,
+    videoDimensions,
+    language,
+    albumTrackItems,
+    ratio,
+    showBranding,
+    selectedAudioEligibility.eligible,
+    selectedAudioTrack?.title,
+    settings.reducedMotion,
+    videoLabels,
+  ]);
+
+  // Drive live 15s interactive preview animation (rAF) synced strictly with Timeline
+  useEffect(() => {
+    if (previewMode !== 'video' || !videoPreviewPlaying || !activeAlbum) return;
+    let rafId = 0;
+    const startOffset =
+      videoPreviewElapsedMs >= VIDEO_EXPORT_DURATION_MS - 100 ? 0 : videoPreviewElapsedMs;
+    const startPerf = performance.now() - startOffset;
+    const catLabel = activeAlbum.category
+      ? getRatingCategoryLabel(activeAlbum.category, language)
+      : '';
+
+    const step = (now: number) => {
+      const elapsed = Math.min(VIDEO_EXPORT_DURATION_MS, Math.max(0, now - startPerf));
+      setVideoPreviewElapsedMs(elapsed);
+
+      const canvas = liveVideoCanvasRef.current;
+      const cached = liveBackdropRef.current;
+      if (canvas && cached) {
+        const { w, h } = videoDimensions;
+        if (canvas.width !== w) canvas.width = w;
+        if (canvas.height !== h) canvas.height = h;
+        const ctx = canvas.getContext('2d');
+        if (ctx) {
+          const tl = evaluateCinematicVideoTimeline(elapsed, activeAlbum, {
+            durationMs: VIDEO_EXPORT_DURATION_MS,
+            hasAudibleAudio: selectedAudioEligibility.eligible,
+            reducedMotion: Boolean(settings.reducedMotion),
+          });
+          renderAlbumVideoFrame(ctx, w, h, {
+            album: activeAlbum,
+            tracks: albumTrackItems,
+            img: cached.img,
+            backdropCanvas: cached.backdropCanvas,
+            theme: cached.theme,
+            ratio,
+            timeline: tl,
+            showBranding,
+            catLabel,
+            speakerTrackLabel: selectedAudioTrack?.title ?? null,
+            labels: videoLabels,
+          });
+        }
+      }
+
+      if (elapsed < VIDEO_EXPORT_DURATION_MS) {
+        rafId = window.requestAnimationFrame(step);
+      } else {
+        setVideoPreviewPlaying(false);
+        stopPreviewAudioOnly(true);
+      }
+    };
+
+    rafId = window.requestAnimationFrame(step);
+    return () => window.cancelAnimationFrame(rafId);
+  }, [
+    previewMode,
+    videoPreviewPlaying,
+    activeAlbum,
+    videoDimensions,
+    language,
+    albumTrackItems,
+    ratio,
+    showBranding,
+    selectedAudioEligibility.eligible,
+    selectedAudioTrack?.title,
+    settings.reducedMotion,
+    videoLabels,
+    stopPreviewAudioOnly,
+  ]);
+
+  const startIsolatedPreviewAudio = useCallback(
+    async (offsetMs: number) => {
+      stopPreviewAudioOnly(false);
+      if (!selectedAudioEligibility.eligible || !selectedAudioEligibility.audioUrl) return;
+      try {
+        quickPreviewBridge.setQuickPreviewActive(true);
+        if (!previewMainSnapRef.current) {
+          previewMainSnapRef.current = await quickPreviewBridge.pauseMainForPreview();
+        }
+        const AudioCtx =
+          window.AudioContext ||
+          (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+        if (!AudioCtx) return;
+
+        const res = await fetch(selectedAudioEligibility.audioUrl, { credentials: 'include' });
+        if (!res.ok) return;
+        const arr = await res.arrayBuffer();
+        const audioCtx = new AudioCtx();
+        previewAudioCtxRef.current = audioCtx;
+        const decoded = await audioCtx.decodeAudioData(arr);
+
+        const win = computeAudioExcerptWindow(
+          decoded.duration,
+          selectedAudioEligibility.highlightStartSec,
+          VIDEO_EXPORT_DURATION_MS / 1000
+        );
+        const alreadyPlayedSec = Math.max(0, Math.min(win.playDurationSec, offsetMs / 1000));
+        const remainingSec = Math.max(0.1, win.playDurationSec - alreadyPlayedSec);
+        const normGain = computeSafeNormalizationGain(decoded, win.startSec, win.playDurationSec);
+        const masterGain = quickPreviewBridge.getMasterVolumeGain();
+        const effectiveGain = Math.max(0, Math.min(1, normGain * masterGain));
+
+        const srcNode = audioCtx.createBufferSource();
+        srcNode.buffer = decoded;
+        const gainNode = audioCtx.createGain();
+        const now = audioCtx.currentTime;
+        gainNode.gain.setValueAtTime(0.0001, now);
+        gainNode.gain.linearRampToValueAtTime(
+          Math.max(0.0001, effectiveGain),
+          now + Math.min(0.35, remainingSec * 0.25)
+        );
+        const fadeOutStart = Math.max(0.05, remainingSec - win.fadeOutSec);
+        gainNode.gain.setValueAtTime(Math.max(0.0001, effectiveGain), now + fadeOutStart);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, now + remainingSec);
+
+        srcNode.connect(gainNode);
+        gainNode.connect(audioCtx.destination);
+        previewSourceNodeRef.current = srcNode;
+        srcNode.start(now, win.startSec + alreadyPlayedSec, remainingSec);
+      } catch {
+        stopPreviewAudioOnly(true);
+      }
+    },
+    [selectedAudioEligibility, quickPreviewBridge, stopPreviewAudioOnly]
+  );
+
+  const handleToggleVideoPreviewPlay = useCallback(() => {
+    if (videoPreviewPlaying) {
+      setVideoPreviewPlaying(false);
+      stopPreviewAudioOnly(true);
+      return;
+    }
+    const nextStart =
+      videoPreviewElapsedMs >= VIDEO_EXPORT_DURATION_MS - 150 ? 0 : videoPreviewElapsedMs;
+    setPreviewMode('video');
+    setVideoPreviewElapsedMs(nextStart);
+    setVideoPreviewPlaying(true);
+    void startIsolatedPreviewAudio(nextStart);
+  }, [
+    videoPreviewPlaying,
+    videoPreviewElapsedMs,
+    startIsolatedPreviewAudio,
+    stopPreviewAudioOnly,
+  ]);
+
+  const handleReplayVideoPreview = useCallback(() => {
+    setPreviewMode('video');
+    setVideoPreviewElapsedMs(0);
+    setVideoPreviewPlaying(true);
+    void startIsolatedPreviewAudio(0);
+  }, [startIsolatedPreviewAudio]);
+
   const handleRecordWebm = async () => {
     if (!webmSupport.supported || !activeAlbum || webmBusy) return;
+    setVideoPreviewPlaying(false);
+    stopPreviewAudioOnly(true);
     webmAbortRef.current = false;
     setWebmBusy(true);
     setWebmProgress(0);
+    setWebmError(null);
+    setWebmMetrics(null);
     if (webmBlobUrl) {
       URL.revokeObjectURL(webmBlobUrl);
       setWebmBlobUrl(null);
     }
 
+    let exportAudioCtx: AudioContext | null = null;
+    let exportSourceNode: AudioBufferSourceNode | null = null;
+
     try {
+      const { w, h } = videoDimensions;
       const canvas = document.createElement('canvas');
-      canvas.width = 720;
-      canvas.height = 1280;
-      const ctx = canvas.getContext('2d');
+      canvas.width = w;
+      canvas.height = h;
+      const ctx = canvas.getContext('2d', { alpha: false });
       if (!ctx) throw new Error('Canvas unavailable');
 
       const [img, theme] = await Promise.all([
@@ -963,11 +2084,88 @@ export function RankingsShareModal({
         resolveShowcasePaletteTheme(activeAlbum.artwork, activePalette),
       ]);
 
-      const stream = canvas.captureStream(30);
-      const recorder = new MediaRecorder(stream, {
-        mimeType: webmSupport.mimeType,
-        videoBitsPerSecond: 3_500_000,
+      const accentGlow =
+        activeAlbum.averageScore !== null && activeAlbum.averageScore !== undefined
+          ? getRatingColorSpec(activeAlbum.averageScore).glowRgba
+          : null;
+      const backdropCanvas = createCachedVideoBackdropCanvas(w, h, img, theme, accentGlow);
+
+      // Prepare optional authorized local audio stream WITHOUT touching VYBE's main player
+      let hasAudioTrack = false;
+      let decodedBuffer: AudioBuffer | null = null;
+      let audioWin = { startSec: 0, playDurationSec: 0, fadeInSec: 0.4, fadeOutSec: 1.3 };
+      let normGain = 0.8;
+
+      if (selectedAudioEligibility.eligible && selectedAudioEligibility.audioUrl) {
+        try {
+          const AudioCtx =
+            window.AudioContext ||
+            (window as unknown as { webkitAudioContext: typeof AudioContext }).webkitAudioContext;
+          if (AudioCtx) {
+            const resp = await fetch(selectedAudioEligibility.audioUrl, {
+              credentials: 'include',
+            });
+            if (resp.ok) {
+              const buf = await resp.arrayBuffer();
+              exportAudioCtx = new AudioCtx();
+              decodedBuffer = await exportAudioCtx.decodeAudioData(buf);
+              audioWin = computeAudioExcerptWindow(
+                decodedBuffer.duration,
+                selectedAudioEligibility.highlightStartSec,
+                VIDEO_EXPORT_DURATION_MS / 1000
+              );
+              normGain = computeSafeNormalizationGain(
+                decodedBuffer,
+                audioWin.startSec,
+                audioWin.playDurationSec
+              );
+              hasAudioTrack = audioWin.playDurationSec > 0.1;
+            }
+          }
+        } catch {
+          // Graceful silent fallback if audio decode fails cleanly
+          hasAudioTrack = false;
+          if (exportAudioCtx) {
+            void exportAudioCtx.close().catch(() => {});
+            exportAudioCtx = null;
+          }
+        }
+      }
+
+      const supportsManualRequestFrame =
+        typeof (window as unknown as { CanvasCaptureMediaStreamTrack?: { prototype?: { requestFrame?: unknown } } })
+          .CanvasCaptureMediaStreamTrack?.prototype?.requestFrame === 'function';
+
+      const videoStream = supportsManualRequestFrame
+        ? canvas.captureStream(0)
+        : canvas.captureStream(VIDEO_EXPORT_TARGET_FPS);
+      const videoTrack = videoStream.getVideoTracks()[0] as MediaStreamTrack & {
+        requestFrame?: () => void;
+      };
+
+      const combinedTracks: MediaStreamTrack[] = [...videoStream.getVideoTracks()];
+      let audioDest: MediaStreamAudioDestinationNode | null = null;
+      if (hasAudioTrack && exportAudioCtx && decodedBuffer) {
+        audioDest = exportAudioCtx.createMediaStreamDestination();
+        const audioTracks = audioDest.stream.getAudioTracks();
+        if (audioTracks.length > 0) {
+          combinedTracks.push(...audioTracks);
+        } else {
+          hasAudioTrack = false;
+        }
+      }
+
+      const combinedStream = new MediaStream(combinedTracks);
+      const chosenMime = hasAudioTrack
+        ? webmSupport.audioCapableMimeType
+        : webmSupport.mimeType;
+
+      const recorder = new MediaRecorder(combinedStream, {
+        mimeType: chosenMime,
+        videoBitsPerSecond: 4_200_000,
+        ...(hasAudioTrack ? { audioBitsPerSecond: 128_000 } : {}),
       });
+
       const chunks: Blob[] = [];
       recorder.ondataavailable = (ev) => {
         if (ev.data && ev.data.size > 0) chunks.push(ev.data);
@@ -975,135 +2173,157 @@ export function RankingsShareModal({
 
       const donePromise = new Promise<Blob>((resolve) => {
         recorder.onstop = () => {
-          resolve(new Blob(chunks, { type: webmSupport.mimeType || 'video/webm' }));
+          resolve(new Blob(chunks, { type: chosenMime || 'video/webm' }));
         };
       });
 
-      recorder.start(150);
+      const catLabel = activeAlbum.category
+        ? getRatingCategoryLabel(activeAlbum.category, language)
+        : '';
 
-      const tracks =
-        payload?.showcaseTracks && payload.showcaseTracks.length > 0
-          ? payload.showcaseTracks.slice(0, 10)
-          : [...activeAlbum.ratings]
-              .sort((a, b) => a.trackNumber - b.trackNumber)
-              .slice(0, 10)
-              .map((r, i) => ({
-                index: i,
-                canonicalTrackKey: r.canonicalTrackKey,
-                discNumber: r.discNumber,
-                trackNumber: r.trackNumber || i + 1,
-                title: r.trackTitle,
-                artistName: r.artistName,
-                durationSec: r.durationSec,
-                rated: true,
-                ratingTenths: r.ratingTenths,
-                score: r.score,
-                category: null,
-              }));
+      const frameIntervalMs = 1000 / VIDEO_EXPORT_TARGET_FPS; // 33.333ms
+      const totalFrames = VIDEO_EXPORT_TOTAL_FRAMES; // 450 frames = 15.0s
 
-      const totalFrames = 90; // ~3.0 seconds cohesive reveal @ 30fps
-      for (let f = 0; f <= totalFrames; f += 1) {
+      recorder.start(250);
+
+      // Start muxed local audio synced cleanly at t=0
+      if (hasAudioTrack && exportAudioCtx && decodedBuffer && audioDest) {
+        if (exportAudioCtx.state === 'suspended') {
+          await exportAudioCtx.resume().catch(() => {});
+        }
+        exportSourceNode = exportAudioCtx.createBufferSource();
+        exportSourceNode.buffer = decodedBuffer;
+        const gainNode = exportAudioCtx.createGain();
+        const t0 = exportAudioCtx.currentTime;
+        gainNode.gain.setValueAtTime(0.0001, t0);
+        gainNode.gain.linearRampToValueAtTime(normGain, t0 + audioWin.fadeInSec);
+        const fadeOutStart = Math.max(
+          audioWin.fadeInSec + 0.1,
+          audioWin.playDurationSec - audioWin.fadeOutSec
+        );
+        gainNode.gain.setValueAtTime(normGain, t0 + fadeOutStart);
+        gainNode.gain.exponentialRampToValueAtTime(0.0001, t0 + audioWin.playDurationSec);
+        exportSourceNode.connect(gainNode);
+        gainNode.connect(audioDest);
+        exportSourceNode.start(t0, audioWin.startSec, audioWin.playDurationSec);
+      }
+
+      const startWallMs = performance.now();
+      let prevFrameDoneMs = startWallMs;
+      let lastUiProgressMs = startWallMs;
+      const frameIntervals: number[] = [];
+      let framesRendered = 0;
+
+      for (let f = 0; f < totalFrames; f += 1) {
         if (webmAbortRef.current) break;
-        const p = f / totalFrames;
-        setWebmProgress(Math.round(p * 100));
 
-        drawAtmosphere(ctx, 720, 1280, theme);
-        if (showBranding) {
-          ctx.fillStyle = 'rgba(255,255,255,0.88)';
-          ctx.font = '800 22px "Outfit", sans-serif';
-          ctx.textAlign = 'center';
-          ctx.fillText('VYBE', 360, 48);
-        }
+        const simElapsedMs = Math.min(
+          VIDEO_EXPORT_DURATION_MS,
+          f * frameIntervalMs
+        );
+        const tl = evaluateCinematicVideoTimeline(simElapsedMs, activeAlbum, {
+          durationMs: VIDEO_EXPORT_DURATION_MS,
+          hasAudibleAudio: hasAudioTrack,
+          reducedMotion: false,
+        });
 
-        const artSize = 230;
-        drawArtworkTile(
-          ctx,
+        renderAlbumVideoFrame(ctx, w, h, {
+          album: activeAlbum,
+          tracks: albumTrackItems,
           img,
-          64,
-          104,
-          artSize,
-          20,
-          activeAlbum.title
-        );
+          backdropCanvas,
+          theme,
+          ratio,
+          timeline: tl,
+          showBranding,
+          catLabel,
+          speakerTrackLabel: selectedAudioTrack?.title ?? null,
+          labels: videoLabels,
+        });
 
-        const countT = easeOutQuart(Math.min(1, p / 0.55));
-        drawCanvasCircularScore(
-          ctx,
-          566,
-          104 + artSize / 2,
-          76,
-          activeAlbum.averageScore,
-          activeAlbum.formattedAverage ?? '—',
-          countT
-        );
-
-        ctx.textAlign = 'left';
-        ctx.fillStyle = '#ffffff';
-        ctx.font = '700 34px "Outfit", sans-serif';
-        ctx.fillText(truncateLine(ctx, activeAlbum.title, 410), 64, 360);
-
-        ctx.fillStyle = 'rgba(228,228,231,0.86)';
-        ctx.font = '500 22px "Plus Jakarta Sans", sans-serif';
-        ctx.fillText(truncateLine(ctx, activeAlbum.artistName, 410), 64, 404);
-
-        const animScaleScore =
-          activeAlbum.averageScore !== null
-            ? activeAlbum.averageScore * countT
-            : null;
-        drawCanvasRatingScaleBar(ctx, 64, 456, 592, 42, animScaleScore);
-
-        // Reveal all tracks smoothly across 10% -> 65%
-        let y = 528;
-        for (let idx = 0; idx < tracks.length; idx += 1) {
-          const tr = tracks[idx];
-          const itemStart = 0.08 + (idx / Math.max(1, tracks.length)) * 0.42;
-          const alpha = Math.max(0, Math.min(1, (p - itemStart) / 0.16));
-          if (alpha <= 0.01) continue;
-
-          ctx.save();
-          ctx.globalAlpha = alpha;
-          ctx.fillStyle = 'rgba(255,255,255,0.07)';
-          drawRoundedRect(ctx, 64, y, 592, 54, 12);
-          ctx.fill();
-
-          drawCanvasTrackPill(
-            ctx,
-            572,
-            y + 9,
-            68,
-            36,
-            tr.rated && tr.score !== null ? tr.score : null
-          );
-
-          ctx.fillStyle = '#ffffff';
-          ctx.font = '600 20px "Plus Jakarta Sans", sans-serif';
-          ctx.textAlign = 'left';
-          ctx.textBaseline = 'middle';
-          ctx.fillText(
-            truncateLine(ctx, `${tr.trackNumber}. ${tr.title}`, 470),
-            84,
-            y + 27
-          );
-          ctx.restore();
-          y += 64;
+        if (typeof videoTrack?.requestFrame === 'function') {
+          videoTrack.requestFrame();
         }
 
-        await new Promise((r) => window.setTimeout(r, 33));
+        framesRendered += 1;
+        const nowDone = performance.now();
+        if (f > 0) {
+          frameIntervals.push(nowDone - prevFrameDoneMs);
+        }
+        prevFrameDoneMs = nowDone;
+
+        // Throttle React progress re-renders (~5/sec) so React never stalls Canvas FPS
+        if (nowDone - lastUiProgressMs >= 200 || f === totalFrames - 1) {
+          lastUiProgressMs = nowDone;
+          setWebmProgress(Math.min(99, Math.round(((f + 1) / totalFrames) * 100)));
+        }
+
+        const nextTargetWallMs = startWallMs + (f + 1) * frameIntervalMs;
+        const waitMs = nextTargetWallMs - performance.now();
+        if (waitMs > 1.5) {
+          await new Promise<void>((resolve) => window.setTimeout(resolve, waitMs));
+        } else if (f % 15 === 0) {
+          // Periodic zero-delay yield keeps UI responsive without adding 33ms stutter overhead
+          await new Promise<void>((resolve) => window.setTimeout(resolve, 0));
+        }
+      }
+
+      try {
+        exportSourceNode?.stop();
+      } catch {
+        // Ignore already finished
       }
 
       recorder.stop();
       const blob = await donePromise;
+      const totalElapsedMs = Math.max(1, performance.now() - startWallMs);
+      const timingSummary = summarizeFrameTimingIntervals(frameIntervals);
+      const effectiveFps =
+        Math.round((framesRendered / (totalElapsedMs / 1000)) * 10) / 10;
+
       if (!webmAbortRef.current && blob.size > 0) {
+        setWebmProgress(100);
         setWebmBlobUrl(URL.createObjectURL(blob));
+        setWebmMetrics({
+          framesRendered,
+          targetFrames: totalFrames,
+          elapsedMs: Math.round(totalElapsedMs),
+          effectiveFps,
+          avgFrameIntervalMs: timingSummary.avgFrameIntervalMs,
+          p95FrameIntervalMs: timingSummary.p95FrameIntervalMs,
+          maxFrameIntervalMs: timingSummary.maxFrameIntervalMs,
+          width: w,
+          height: h,
+          mimeType: chosenMime,
+          fileSizeBytes: blob.size,
+          hasAudioTrack,
+          audioSourceKind: hasAudioTrack ? 'local-owned' : selectedAudioEligibility.sourceKind,
+          audioTrackTitle: selectedAudioTrack?.title ?? null,
+        });
       }
-    } catch {
-      // Recorder error handled gracefully
+    } catch (err) {
+      setWebmError(
+        err instanceof Error ? err.message : 'Unable to encode video in this browser.'
+      );
     } finally {
+      if (exportAudioCtx) {
+        void exportAudioCtx.close().catch(() => {});
+      }
       setWebmBusy(false);
     }
   };
 
   if (!payload) return null;
+
+  const isAlbumTemplate = template === 'album' && Boolean(activeAlbum);
+  const effectiveAudioExplanation =
+    selectedAudioEligibility.reasonCode === 'local-owned'
+      ? t('rankings.shareAudioLocalReady')
+      : selectedAudioEligibility.reasonCode === 'spotify-stream-restricted'
+        ? t('rankings.shareAudioSpotifyUnavailable')
+        : selectedAudioEligibility.reasonCode === 'external-stream-restricted'
+          ? t('rankings.shareAudioExternalUnavailable')
+          : t('rankings.shareAudioNoneUnavailable');
 
   return createPortal(
     <div
@@ -1111,45 +2331,148 @@ export function RankingsShareModal({
       aria-modal="true"
       aria-label={t('rankings.shareTitle')}
       onClick={(e) => {
-        if (e.target === e.currentTarget && !webmBusy) onClose();
+        if (e.target === e.currentTarget && !webmBusy) {
+          stopPreviewAudioOnly(true);
+          onClose();
+        }
       }}
-      className="fixed inset-0 z-[225] bg-black/80 backdrop-blur-md flex items-center justify-center p-3 sm:p-6 overflow-y-auto"
+      className="fixed inset-0 z-[225] bg-black/82 backdrop-blur-md flex items-end sm:items-center justify-center p-2 sm:p-6 pt-[max(0.5rem,env(safe-area-inset-top))] pb-[max(0.5rem,env(safe-area-inset-bottom))] overflow-hidden"
     >
-      <div className="w-full max-w-4xl max-h-[92dvh] rounded-3xl vybe-glass-strong border border-white/15 bg-[#0b0d15]/95 shadow-2xl flex flex-col overflow-hidden">
-        <div className="shrink-0 px-5 py-4 border-b border-white/10 flex items-center justify-between">
-          <div className="flex items-center gap-2">
-            <Sparkles className="w-4 h-4 text-amber-300" />
-            <h2 className="text-base sm:text-lg font-bold text-white">
+      <div className="w-full max-w-4xl max-h-[calc(100dvh-1rem)] sm:max-h-[92dvh] rounded-2xl sm:rounded-3xl vybe-glass-strong border border-white/15 bg-[#0b0d15]/95 shadow-2xl flex flex-col overflow-hidden">
+        {/* Sticky Top Header */}
+        <div className="shrink-0 px-4 sm:px-5 py-3.5 border-b border-white/10 flex items-center justify-between gap-3">
+          <div className="flex items-center gap-2 min-w-0">
+            <Sparkles className="w-4 h-4 text-amber-300 shrink-0" />
+            <h2 className="text-sm sm:text-lg font-bold text-white truncate">
               {t('rankings.shareTitle')}
             </h2>
           </div>
           <button
             type="button"
             disabled={webmBusy}
-            onClick={onClose}
+            onClick={() => {
+              setVideoPreviewPlaying(false);
+              stopPreviewAudioOnly(true);
+              onClose();
+            }}
             aria-label={t('common.close')}
-            className="min-w-[38px] min-h-[38px] flex items-center justify-center rounded-xl bg-white/[0.08] hover:bg-white/[0.16] text-zinc-200 disabled:opacity-40"
+            className="min-w-[38px] min-h-[38px] shrink-0 flex items-center justify-center rounded-xl bg-white/[0.08] hover:bg-white/[0.16] text-zinc-200 disabled:opacity-40"
           >
             <X className="w-4 h-4" />
           </button>
         </div>
 
-        <div className="flex-1 min-h-0 overflow-y-auto p-5 grid grid-cols-1 md:grid-cols-[1fr_1.15fr] gap-6 items-start">
-          {/* Preview Canvas Surface */}
-          <div className="rounded-2xl bg-black/45 border border-white/10 p-4 flex items-center justify-center min-h-[320px]">
-            {rendering || !previewUrl ? (
-              <Loader2 className="w-6 h-6 animate-spin text-zinc-300" />
-            ) : (
-              <img
-                src={previewUrl}
-                alt={t('rankings.shareTitle')}
-                className="max-h-[460px] w-auto rounded-xl shadow-2xl border border-white/15 object-contain"
-              />
+        {/* Single Clean Scroll Container — Zero Mobile Overlap */}
+        <div className="flex-1 min-h-0 overflow-y-auto overflow-x-hidden overscroll-contain p-3.5 sm:p-5 flex flex-col md:grid md:grid-cols-[1.05fr_1fr] gap-4 sm:gap-6 items-stretch md:items-start">
+          {/* Preview Column (Strictly Contained & Non-Overlapping) */}
+          <div
+            data-testid="share-preview-surface"
+            className="w-full shrink-0 rounded-2xl bg-white/[0.03] border border-white/10 p-2.5 sm:p-3.5 flex flex-col items-center justify-center gap-2.5"
+          >
+            {isAlbumTemplate && (
+              <div className="w-full flex items-center justify-center gap-1.5 pb-1">
+                <button
+                  type="button"
+                  onClick={() => {
+                    setVideoPreviewPlaying(false);
+                    stopPreviewAudioOnly(true);
+                    setPreviewMode('image');
+                  }}
+                  className={`flex-1 min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    previewMode === 'image'
+                      ? 'bg-white text-zinc-950'
+                      : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                  }`}
+                >
+                  <ImageIcon className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t('rankings.shareStaticPreviewTab')}</span>
+                </button>
+                <button
+                  type="button"
+                  onClick={() => setPreviewMode('video')}
+                  className={`flex-1 min-h-[34px] px-2.5 py-1 rounded-xl text-xs font-semibold inline-flex items-center justify-center gap-1.5 transition-colors ${
+                    previewMode === 'video'
+                      ? 'bg-white text-zinc-950'
+                      : 'bg-white/[0.06] text-zinc-300 hover:bg-white/[0.12]'
+                  }`}
+                >
+                  <Film className="w-3.5 h-3.5 shrink-0" />
+                  <span className="truncate">{t('rankings.shareVideoPreviewTab')}</span>
+                </button>
+              </div>
+            )}
+
+            <div className="w-full flex items-center justify-center overflow-hidden rounded-xl min-h-[180px]">
+              {previewMode === 'video' && isAlbumTemplate ? (
+                <canvas
+                  ref={liveVideoCanvasRef}
+                  data-testid="share-video-preview-canvas"
+                  className="block max-h-[34dvh] sm:max-h-[40dvh] md:max-h-[440px] max-w-full w-auto h-auto rounded-xl shadow-2xl border border-white/15 object-contain"
+                />
+              ) : rendering || !previewUrl ? (
+                <div className="py-16 flex items-center justify-center">
+                  <Loader2 className="w-6 h-6 animate-spin text-zinc-300" />
+                </div>
+              ) : (
+                <img
+                  src={previewUrl}
+                  alt={t('rankings.shareTitle')}
+                  className="block max-h-[34dvh] sm:max-h-[40dvh] md:max-h-[450px] max-w-full w-auto h-auto rounded-xl shadow-2xl border border-white/15 object-contain"
+                />
+              )}
+            </div>
+
+            {previewMode === 'video' && isAlbumTemplate && (
+              <div className="w-full pt-1 flex flex-wrap items-center justify-between gap-2 border-t border-white/10">
+                <div className="flex items-center gap-1.5">
+                  <button
+                    type="button"
+                    onClick={handleToggleVideoPreviewPlay}
+                    className="min-h-[34px] px-3 py-1 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold inline-flex items-center gap-1.5"
+                  >
+                    {videoPreviewPlaying ? (
+                      <>
+                        <Pause className="w-3.5 h-3.5" />
+                        <span>{t('rankings.shareVideoPause')}</span>
+                      </>
+                    ) : (
+                      <>
+                        <Play className="w-3.5 h-3.5" />
+                        <span>{t('rankings.shareVideoPlay')}</span>
+                      </>
+                    )}
+                  </button>
+                  <button
+                    type="button"
+                    onClick={handleReplayVideoPreview}
+                    aria-label={t('rankings.shareVideoReplay')}
+                    title={t('rankings.shareVideoReplay')}
+                    className="min-h-[34px] px-2.5 py-1 rounded-xl bg-white/[0.08] hover:bg-white/[0.15] text-xs font-semibold text-white inline-flex items-center gap-1"
+                  >
+                    <RotateCcw className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+
+                <div className="flex items-center gap-2 text-[11px] font-mono-tabular text-zinc-300">
+                  <span>
+                    {(videoPreviewElapsedMs / 1000).toFixed(1)}s / 15.0s
+                  </span>
+                  {selectedAudioEligibility.eligible ? (
+                    <span className="inline-flex items-center gap-1 text-emerald-300">
+                      <Volume2 className="w-3.5 h-3.5" />
+                    </span>
+                  ) : (
+                    <span className="inline-flex items-center gap-1 text-zinc-400">
+                      <VolumeX className="w-3.5 h-3.5" />
+                    </span>
+                  )}
+                </div>
+              </div>
             )}
           </div>
 
-          {/* Options & Export Actions */}
-          <div className="space-y-5">
+          {/* Options & Export Controls Column */}
+          <div data-testid="share-controls-panel" className="w-full min-w-0 flex flex-col gap-4">
             {/* Template Switcher */}
             <div className="space-y-2">
               <p className="text-xs font-semibold uppercase tracking-[0.14em] text-zinc-400">
@@ -1168,17 +2491,18 @@ export function RankingsShareModal({
                     key={id}
                     type="button"
                     disabled={
+                      webmBusy ||
                       (id === 'album' && !activeAlbum) ||
                       (id === 'compare' && (!compareLeft || !compareRight))
                     }
                     onClick={() => setTemplate(id)}
-                    className={`min-h-[38px] px-3 py-1.5 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-35 ${
+                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-35 ${
                       template === id
                         ? 'bg-white text-zinc-950 border-white'
                         : 'bg-white/[0.05] border-white/10 text-zinc-200 hover:bg-white/[0.12]'
                     }`}
                   >
-                    {label}
+                    <span className="block truncate">{label}</span>
                   </button>
                 ))}
               </div>
@@ -1226,29 +2550,29 @@ export function RankingsShareModal({
             )}
 
             {/* Aspect Ratio Selector */}
-            <div className="space-y-2">
-              <div className="grid grid-cols-3 gap-2">
-                {(
-                  [
-                    ['portrait', 'rankings.shareRatioPortrait'],
-                    ['card', 'rankings.shareRatioCard'],
-                    ['landscape', 'rankings.shareRatioLandscape'],
-                  ] as const
-                ).map(([rId, labelKey]) => (
-                  <button
-                    key={rId}
-                    type="button"
-                    onClick={() => setRatio(rId)}
-                    className={`min-h-[38px] px-2.5 py-1.5 rounded-xl border text-xs font-semibold transition-colors ${
-                      ratio === rId
-                        ? 'bg-white/18 border-white/35 text-white'
-                        : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.1]'
-                    }`}
-                  >
-                    {t(labelKey)}
-                  </button>
-                ))}
-              </div>
+            <div className="grid grid-cols-2 sm:grid-cols-4 gap-2">
+              {(
+                [
+                  ['compact', 'rankings.shareRatioCompact'],
+                  ['square', 'rankings.shareRatioSquare'],
+                  ['portrait', 'rankings.shareRatioPortrait'],
+                  ['landscape', 'rankings.shareRatioLandscape'],
+                ] as const
+              ).map(([rId, labelKey]) => (
+                <button
+                  key={rId}
+                  type="button"
+                  disabled={webmBusy}
+                  onClick={() => setRatio(rId)}
+                  className={`min-h-[38px] px-2 py-1.5 rounded-xl border text-xs font-semibold transition-colors disabled:opacity-40 ${
+                    ratio === rId
+                      ? 'bg-white/18 border-white/35 text-white'
+                      : 'bg-white/[0.04] border-white/10 text-zinc-300 hover:bg-white/[0.1]'
+                  }`}
+                >
+                  <span className="block truncate">{t(labelKey)}</span>
+                </button>
+              ))}
             </div>
 
             {/* Optional VYBE Branding Toggle */}
@@ -1260,7 +2584,7 @@ export function RankingsShareModal({
                 type="checkbox"
                 checked={showBranding}
                 onChange={(e) => setShowBranding(e.target.checked)}
-                className="accent-white w-4 h-4"
+                className="accent-white w-4 h-4 shrink-0"
               />
             </label>
 
@@ -1270,9 +2594,9 @@ export function RankingsShareModal({
                 type="button"
                 disabled={!previewUrl}
                 onClick={() => void handleDownloadPng()}
-                className="min-h-[42px] flex-1 flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold disabled:opacity-40"
+                className="min-h-[42px] flex-1 min-w-[140px] flex items-center justify-center gap-2 px-4 py-2 rounded-xl bg-white text-zinc-950 hover:bg-zinc-200 text-xs font-bold disabled:opacity-40"
               >
-                <Download className="w-4 h-4" />
+                <Download className="w-4 h-4 shrink-0" />
                 <span>{t('rankings.shareDownloadPng')}</span>
               </button>
 
@@ -1284,66 +2608,156 @@ export function RankingsShareModal({
               >
                 {copiedNotice ? (
                   <>
-                    <Check className="w-4 h-4 text-emerald-300" />
+                    <Check className="w-4 h-4 text-emerald-300 shrink-0" />
                     <span>{t('rankings.shareCopied')}</span>
                   </>
                 ) : (
                   <>
-                    <Share2 className="w-4 h-4" />
+                    <Share2 className="w-4 h-4 shrink-0" />
                     <span>{t('rankings.shareBtn')}</span>
                   </>
                 )}
               </button>
             </div>
 
-            {/* Browser-Native WebM Video Export (Genuine Capability Detection) */}
-            {template === 'album' && activeAlbum && (
-              <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-4 space-y-2.5">
-                <div className="flex items-center gap-2 text-xs font-semibold text-white">
-                  <Film className="w-4 h-4 text-sky-300" />
-                  <span>{t('rankings.shareWebmTitle')}</span>
+            {/* 15s Audiovisual Showcase Video Export (Supports Compact, 1:1, 9:16, 16:9) */}
+            {isAlbumTemplate && activeAlbum && (
+              <div className="rounded-2xl bg-white/[0.03] border border-white/10 p-3.5 sm:p-4 space-y-3">
+                <div className="flex items-center justify-between gap-2">
+                  <div className="flex items-center gap-2 text-xs font-semibold text-white min-w-0">
+                    <Film className="w-4 h-4 text-sky-300 shrink-0" />
+                    <span className="truncate">{t('rankings.shareWebmTitle')}</span>
+                  </div>
+                  <span
+                    className={`shrink-0 px-2 py-0.5 rounded-md text-[10px] font-bold ${
+                      selectedAudioEligibility.eligible
+                        ? 'bg-emerald-500/20 text-emerald-200 border border-emerald-400/30'
+                        : 'bg-white/[0.07] text-zinc-300 border border-white/12'
+                    }`}
+                  >
+                    {selectedAudioEligibility.eligible
+                      ? t('rankings.shareAudioAudibleBadge')
+                      : t('rankings.shareAudioSilentBadge')}
+                  </span>
                 </div>
+
+                {/* Selected Soundtrack Track + Tie Info + Eligibility Explanation */}
+                {selectedAudioTrack && (
+                  <div className="rounded-xl bg-black/25 border border-white/10 p-2.5 space-y-1.5">
+                    <div className="flex items-center justify-between gap-2">
+                      <div className="flex items-center gap-1.5 min-w-0">
+                        <Music className="w-3.5 h-3.5 text-amber-300 shrink-0" />
+                        <span className="text-xs font-semibold text-white truncate">
+                          {selectedAudioTrack.title}
+                        </span>
+                      </div>
+                      <span className="shrink-0 text-[10px] font-semibold px-1.5 py-0.5 rounded bg-white/10 text-zinc-200">
+                        {wasTiePickRandom && tiedTopCount > 1
+                          ? t('rankings.shareAudioTiedBadge', { count: tiedTopCount })
+                          : t('rankings.shareAudioHighestBadge')}
+                      </span>
+                    </div>
+
+                    <p className="text-[11px] leading-snug text-zinc-400">
+                      {effectiveAudioExplanation}
+                    </p>
+
+                    {/* Optional alternate local track chooser if album has other eligible local tracks */}
+                    {eligibleAlbumAudioAlternatives.length > 0 && (
+                      <div className="pt-1">
+                        <label className="block text-[10px] uppercase tracking-wider text-zinc-400 mb-1">
+                          {t('rankings.shareAudioAlternateOption')}
+                        </label>
+                        <select
+                          value={sessionAudioTrackKey ?? ''}
+                          disabled={webmBusy}
+                          onChange={(e) => {
+                            setSessionAudioTrackKey(e.target.value || null);
+                            setWasTiePickRandom(false);
+                          }}
+                          className="w-full min-h-[34px] px-2.5 py-1 rounded-lg bg-zinc-900 border border-white/15 text-xs text-white focus:outline-none focus:border-white/35"
+                        >
+                          {!selectedAudioEligibility.eligible && (
+                            <option value={selectedAudioTrack.canonicalTrackKey}>
+                              {selectedAudioTrack.title} ({t('rankings.shareAudioSilentBadge')})
+                            </option>
+                          )}
+                          {eligibleAlbumAudioAlternatives.map(({ track }) => (
+                            <option
+                              key={track.canonicalTrackKey}
+                              value={track.canonicalTrackKey}
+                            >
+                              {track.title} ({track.score?.toFixed(1) ?? '—'})
+                            </option>
+                          ))}
+                        </select>
+                      </div>
+                    )}
+                  </div>
+                )}
 
                 {!webmSupport.supported ? (
                   <p className="text-xs text-zinc-400">
                     {t('rankings.shareWebmUnsupported')}
                   </p>
                 ) : (
-                  <div className="flex flex-wrap items-center gap-2">
-                    <button
-                      type="button"
-                      disabled={webmBusy}
-                      onClick={() => void handleRecordWebm()}
-                      className="min-h-[38px] flex items-center gap-2 px-3.5 py-1.5 rounded-xl bg-white/[0.08] hover:bg-white/[0.16] border border-white/15 text-xs font-semibold text-white disabled:opacity-50"
-                    >
-                      {webmBusy ? (
-                        <>
-                          <Loader2 className="w-3.5 h-3.5 animate-spin" />
-                          <span className="font-mono-tabular">
-                            {t('rankings.shareWebmRecording', {
-                              pct: webmProgress,
-                            })}
-                          </span>
-                        </>
-                      ) : (
-                        <>
-                          <Film className="w-3.5 h-3.5" />
-                          <span>{t('rankings.shareWebmRecord')}</span>
-                        </>
-                      )}
-                    </button>
-
-                    {webmBlobUrl && (
-                      <a
-                        href={webmBlobUrl}
-                        download={`vybe-showcase-${activeAlbum.title
-                          .toLowerCase()
-                          .replace(/[^a-z0-9]+/g, '-')}.webm`}
-                        className="min-h-[38px] inline-flex items-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30"
+                  <div className="space-y-2">
+                    <div className="flex flex-wrap items-center gap-2">
+                      <button
+                        type="button"
+                        disabled={webmBusy}
+                        onClick={() => void handleRecordWebm()}
+                        className="min-h-[38px] flex-1 min-w-[165px] flex items-center justify-center gap-2 px-3.5 py-1.5 rounded-xl bg-white/[0.1] hover:bg-white/[0.18] border border-white/15 text-xs font-semibold text-white disabled:opacity-50"
                       >
-                        <Download className="w-3.5 h-3.5" />
-                        <span>{t('rankings.shareWebmDownload')}</span>
-                      </a>
+                        {webmBusy ? (
+                          <>
+                            <Loader2 className="w-3.5 h-3.5 animate-spin shrink-0" />
+                            <span className="font-mono-tabular">
+                              {t('rankings.shareWebmRecording', {
+                                pct: webmProgress,
+                              })}
+                            </span>
+                          </>
+                        ) : (
+                          <>
+                            <Film className="w-3.5 h-3.5 shrink-0" />
+                            <span>{t('rankings.shareWebmRecord')}</span>
+                          </>
+                        )}
+                      </button>
+
+                      {webmBlobUrl && (
+                        <a
+                          href={webmBlobUrl}
+                          download={`vybe-showcase-${ratio}-${activeAlbum.title
+                            .toLowerCase()
+                            .replace(/[^a-z0-9]+/g, '-')}.webm`}
+                          className="min-h-[38px] inline-flex items-center justify-center gap-1.5 px-3.5 py-1.5 rounded-xl bg-emerald-500/20 border border-emerald-400/35 text-xs font-bold text-emerald-200 hover:bg-emerald-500/30"
+                        >
+                          <Download className="w-3.5 h-3.5 shrink-0" />
+                          <span>{t('rankings.shareWebmDownload')}</span>
+                        </a>
+                      )}
+                    </div>
+
+                    {webmError && (
+                      <p className="text-[11px] text-rose-300">{webmError}</p>
+                    )}
+
+                    {webmMetrics && (
+                      <p
+                        data-testid="share-video-metrics"
+                        className="text-[11px] font-mono-tabular text-zinc-400"
+                      >
+                        {t('rankings.shareVideoMetrics', {
+                          fps: webmMetrics.effectiveFps.toFixed(1),
+                          frames: webmMetrics.framesRendered,
+                          secs: (webmMetrics.elapsedMs / 1000).toFixed(1),
+                          width: webmMetrics.width,
+                          height: webmMetrics.height,
+                        })}{' '}
+                        · {(webmMetrics.fileSizeBytes / (1024 * 1024)).toFixed(2)} MB
+                      </p>
                     )}
                   </div>
                 )}

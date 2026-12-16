@@ -56,6 +56,7 @@ import { LAYOUT_PRESETS } from './data/layoutPresets';
 import { useTranslation } from './i18n/useTranslation';
 import { computeFullscreenChromeState } from './services/fullscreenService';
 import { LayoutModuleId } from './types/music';
+import { buildStageTransitionKey } from './utils/scrollNavbarLogic';
 
 function ModularHomeStage() {
   const {
@@ -290,6 +291,64 @@ function VybeShell() {
     }
   }, [isModularHome, isEditingLayout, setIsEditingLayout]);
 
+  // Measure actual persistent bottom player + safe-area clearance dynamically
+  useEffect(() => {
+    if (typeof window === 'undefined') return;
+    const root = document.documentElement;
+
+    const updateClearance = () => {
+      if (activeView === 'settings') {
+        root.style.setProperty('--vybe-bottom-player-clearance', '0px');
+        return;
+      }
+      const vh = window.innerHeight;
+      let highestTop = vh;
+      for (const sel of [
+        '[data-testid="mobile-expandable-mini-player"]',
+        '[data-testid="playback-controls-capsule"]',
+        '[data-testid="playback-progress-bar"]',
+      ]) {
+        const el = document.querySelector<HTMLElement>(sel);
+        if (!el) continue;
+        const rect = el.getBoundingClientRect();
+        if (rect.height > 0 && rect.bottom > vh * 0.5 && rect.top < highestTop) {
+          highestTop = rect.top;
+        }
+      }
+      const clearance =
+        highestTop < vh ? Math.max(0, Math.ceil(vh - highestTop)) : 0;
+      root.style.setProperty('--vybe-bottom-player-clearance', `${clearance}px`);
+    };
+
+    updateClearance();
+    const rafId = window.requestAnimationFrame(updateClearance);
+
+    let observer: ResizeObserver | null = null;
+    if (typeof ResizeObserver !== 'undefined') {
+      observer = new ResizeObserver(updateClearance);
+      for (const sel of [
+        '[data-testid="mobile-expandable-mini-player"]',
+        '[data-testid="playback-controls-capsule"]',
+        '[data-testid="playback-progress-bar"]',
+      ]) {
+        const el = document.querySelector(sel);
+        if (el) observer.observe(el);
+      }
+    }
+
+    window.addEventListener('resize', updateClearance, { passive: true });
+    return () => {
+      window.cancelAnimationFrame(rafId);
+      observer?.disconnect();
+      window.removeEventListener('resize', updateClearance);
+    };
+  }, [
+    activeView,
+    isMobileViewport,
+    effectiveLayoutPreset,
+    currentTrack?.id,
+  ]);
+
   // Global keyboard shortcuts: Space (play/pause), Escape / 'i' (reveal/toggle immersive UI)
   useEffect(() => {
     const handleKeyDown = (e: KeyboardEvent) => {
@@ -399,13 +458,11 @@ function VybeShell() {
   const showMobileQueueDrawer =
     isMobileViewport && !isEditingLayout && isQueueOpen && activeView !== 'settings';
 
-  const stageTransitionKey = !isNormalMode
-    ? `mode-${settings.visualMode}`
-    : activeView === 'home'
-      ? homeSurfaceMode === 'feed'
-        ? 'home-feed'
-        : 'home-modular'
-      : `view-${activeView}`;
+  const stageTransitionKey = buildStageTransitionKey({
+    visualMode: settings.visualMode,
+    activeView,
+    homeSurfaceMode,
+  });
 
   const playbackFadeClass = `transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
     isUiHidden ? '!opacity-0 translate-y-3 !pointer-events-none' : 'opacity-100 translate-y-0'
@@ -469,12 +526,14 @@ function VybeShell() {
       >
         {/* Center Stage Layer (fixed inset-0 z-20) — smoothly crossfades without unmounting background, video, or playback bar */}
         <main
+          data-vybe-main-stage="true"
           className={`fixed inset-0 z-20 flex items-center justify-center transition-opacity duration-500 ease-out opacity-100 ${
             isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
           }`}
         >
               {settings.reducedMotion ? (
             <div
+              data-vybe-stage-key={stageTransitionKey}
               className={`w-full h-full flex items-center justify-center ${
                 isModularHome ? 'pointer-events-none' : 'pointer-events-auto'
               }`}
@@ -490,6 +549,7 @@ function VybeShell() {
             <AnimatePresence initial={false}>
               <motion.div
                 key={stageTransitionKey}
+                data-vybe-stage-key={stageTransitionKey}
                 initial={{ opacity: 0, scale: 0.988 }}
                 animate={{ opacity: 1, scale: 1 }}
                 exit={{ opacity: 0, scale: 0.992 }}
@@ -514,7 +574,7 @@ function VybeShell() {
           className={`fixed top-0 inset-x-0 z-30 transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
             hideTopBar
               ? 'opacity-0 -translate-y-3 pointer-events-none'
-              : 'opacity-100 translate-y-0 pointer-events-auto'
+              : 'opacity-100 pointer-events-auto'
           }`}
         >
           <ErrorBoundary sectionName="Navigation" compact>
@@ -525,7 +585,7 @@ function VybeShell() {
         {/* Discreet Floating Back Button below Header (only when backward navigation is available) */}
         {canGoBack && activeView !== 'home' && isNormalMode && (
           <div
-            className={`fixed top-[max(64px,calc(env(safe-area-inset-top,0px)+62px))] sm:top-[max(64px,calc(env(safe-area-inset-top,0px)+58px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] sm:left-[max(1.75rem,env(safe-area-inset-left,0px))] z-[31] pointer-events-none transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
+            className={`fixed top-[max(70px,calc(env(safe-area-inset-top,0px)+68px))] sm:top-[max(68px,calc(env(safe-area-inset-top,0px)+64px))] left-[max(0.75rem,env(safe-area-inset-left,0px))] sm:left-[max(1.75rem,env(safe-area-inset-left,0px))] z-[31] pointer-events-none transition-[opacity,transform] duration-[380ms] ease-[cubic-bezier(0.22,1,0.36,1)] ${
               isUiHidden ? 'opacity-0 -translate-y-2' : 'opacity-100 translate-y-0'
             }`}
           >
