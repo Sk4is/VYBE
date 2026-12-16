@@ -1,230 +1,37 @@
-import { GoogleGenAI, ThinkingLevel, Type } from '@google/genai';
+import { GoogleGenAI } from '@google/genai';
 import express from 'express';
 import type { Express, Request, Response } from 'express';
 import { getReqAuthUser, requireAuth } from './auth.ts';
+import type { SpotifyServerGateway } from './spotifyGateway.ts';
+import {
+  clearVyboUserSessionMemory,
+  executeVyboToolCall,
+  getVyboUserSessionMemory,
+  VYBO_TOOL_DECLARATIONS,
+  type VyboToolContextSummary,
+} from './vyboTools.ts';
 import {
   detectLanguageHint,
   normalizeUtterance,
   tryDeterministicParse,
   type VyboLanguage,
 } from '../src/services/vyboDeterministicParser.ts';
+import type {
+  VyboAssistantResponsePayload,
+  VyboClientAction,
+  VyboExpression,
+  VyboPendingClarification,
+  VyboResultCard,
+  VyboStructuredIntent,
+} from '../src/types/music.ts';
 
 export type { VyboLanguage };
-export { tryDeterministicParse };
+export { clearVyboUserSessionMemory, tryDeterministicParse };
+export type { VyboStructuredIntent };
 
-export type VyboIntentAction =
-  | 'play_music'
-  | 'queue_track'
-  | 'playback_control'
-  | 'set_volume'
-  | 'toggle_shuffle'
-  | 'set_repeat'
-  | 'toggle_favorite'
-  | 'playlist_action'
-  | 'podcast_action'
-  | 'navigate'
-  | 'set_visual_mode'
-  | 'room_action'
-  | 'replay_query'
-  | 'answer_now_playing'
-  | 'dismiss_vybo'
-  | 'clarify'
-  | 'not_understood'
-  | 'unsupported';
+export type VyboIntentAction = VyboStructuredIntent['action'];
 
-export interface VyboStructuredIntent {
-  action: VyboIntentAction;
-  language: VyboLanguage;
-  confidence: number;
-  replyText?: string;
-  // play_music / queue_track / search
-  query?: string;
-  artistQuery?: string;
-  trackQuery?: string;
-  itemType?: 'track' | 'artist' | 'album' | 'playlist' | 'podcast' | 'episode' | 'any';
-  source?: 'any' | 'spotify' | 'local';
-  shuffle?: boolean;
-  excludeCurrentTrack?: boolean;
-  referenceLastArtist?: boolean;
-  selectionStrategy?: 'exact' | 'another' | 'artist_other';
-  needsConfirmation?: boolean;
-  queueMode?: 'next' | 'end';
-  queueTarget?: 'personal' | 'room';
-  // playback_control
-  playbackCommand?:
-    | 'pause'
-    | 'resume'
-    | 'toggle'
-    | 'next'
-    | 'previous'
-    | 'restart'
-    | 'seek_relative'
-    | 'seek_to';
-  seekSeconds?: number;
-  // volume & repeat & shuffle
-  volumeMode?: 'set' | 'up' | 'down' | 'mute' | 'unmute';
-  volumeValue?: number;
-  shuffleEnabled?: boolean;
-  repeatMode?: 'off' | 'all' | 'one' | 'cycle';
-  // favorite
-  favoriteAction?: 'like' | 'unlike' | 'toggle';
-  // playlist
-  playlistAction?:
-    | 'create'
-    | 'add_current'
-    | 'add_query'
-    | 'open'
-    | 'play'
-    | 'play_favorites'
-    | 'search_in_playlists';
-  playlistName?: string;
-  // podcast
-  podcastAction?:
-    | 'search'
-    | 'play_latest'
-    | 'play_another'
-    | 'continue_listening'
-    | 'open_library'
-    | 'open_following'
-    | 'open_saved'
-    | 'open_detail'
-    | 'follow'
-    | 'unfollow'
-    | 'save_episode'
-    | 'unsave_episode'
-    | 'set_speed'
-    | 'remaining_time'
-    | 'current_position'
-    | 'play_video'
-    | 'play_latest_video'
-    | 'find_video'
-    | 'resume_video'
-    | 'open_replay';
-  podcastQuery?: string;
-  playbackSpeed?: number;
-  // navigate
-  view?:
-    | 'home'
-    | 'discover'
-    | 'search'
-    | 'library'
-    | 'podcasts'
-    | 'podcast'
-    | 'replay'
-    | 'rooms'
-    | 'settings';
-  homeSurface?: 'stage' | 'feed';
-  libraryTab?:
-    | 'favorites'
-    | 'playlists'
-    | 'albums'
-    | 'history'
-    | 'local'
-    | 'podcasts';
-  replayRange?: 'today' | '7d' | '30d' | 'year' | 'all';
-  // visual mode & layout
-  visualMode?: 'normal' | 'canvas-lyrics' | 'lyrics-only' | 'cinema';
-  cinemaSubMode?: 'canvas' | 'ambient' | 'lyrics';
-  layoutPreset?: string;
-  toggleQueue?: boolean;
-  showLyrics?: boolean;
-  // rooms
-  roomAction?:
-    | 'open_lobby'
-    | 'open_mine'
-    | 'create'
-    | 'join'
-    | 'leave'
-    | 'add_current_track'
-    | 'show_queue'
-    | 'list_participants'
-    | 'vote_current';
-  roomTitle?: string;
-  inviteCode?: string;
-  voteValue?: 'up' | 'down';
-  // replay
-  replayFocus?:
-    | 'summary'
-    | 'top_artist'
-    | 'top_track'
-    | 'top_tracks'
-    | 'top_artists'
-    | 'top_favorites'
-    | 'streak';
-  // clarification selection
-  clarificationChoiceIndex?: number;
-  clarificationRejection?: 'none_retry' | 'cancel';
-  clarificationMatchedValue?: string;
-}
-
-export interface VyboContextSummary {
-  language?: VyboLanguage;
-  activeView?: string;
-  visualMode?: string;
-  layoutPreset?: string;
-  isPlaying?: boolean;
-  volumePct?: number;
-  isMuted?: boolean;
-  shuffle?: boolean;
-  repeat?: string;
-  podcastPlaybackSpeed?: number;
-  spotifyAuthenticated?: boolean;
-  activeRoomId?: string | null;
-  currentTrack?: {
-    id: string;
-    title: string;
-    artist: string;
-    album: string;
-    sourceType?: string;
-    podcastTitle?: string;
-    positionSec?: number;
-    durationSec?: number;
-  } | null;
-  playlistNames?: string[];
-  localTrackCount?: number;
-  conversationContext?: {
-    lastIntent?: string;
-    lastQuery?: string;
-    lastArtist?: string;
-    lastTrackId?: string;
-    lastTrackTitle?: string;
-    lastPlaylistName?: string;
-    lastPodcastId?: string;
-    lastPodcastTitle?: string;
-    lastEpisodeId?: string;
-    lastEpisodeTitle?: string;
-    lastRoomTitle?: string;
-    awaitingField?: string;
-  } | null;
-}
-
-export interface VyboPendingClarification {
-  kind:
-    | 'play_candidate'
-    | 'confirm_track'
-    | 'artist_followup'
-    | 'playlist_choice'
-    | 'podcast_choice'
-    | 'room_choice'
-    | 'confirm_repeat'
-    | 'generic';
-  prompt: string;
-  originalQuery?: string;
-  options: Array<{
-    id: string;
-    label: string;
-    subtitle?: string;
-    itemType?:
-      | 'track'
-      | 'artist'
-      | 'album'
-      | 'playlist'
-      | 'podcast'
-      | 'episode'
-      | 'room'
-      | 'action';
-  }>;
-}
+export type VyboContextSummary = VyboToolContextSummary;
 
 const VYBO_NLU_MODEL = 'gemini-4-hydrogen';
 const VYBO_TRANSCRIBE_MODEL = 'gemini-3.5-transcribe';
@@ -295,179 +102,32 @@ function createGeminiClient(apiVersion?: 'v1beta') {
   });
 }
 
-// Deterministic command parsing is shared via ../src/services/vyboDeterministicParser.ts
-// so client and server interpret direct bilingual commands identically without AI dependency.
 void detectLanguageHint;
 void normalizeUtterance;
 
-const VYBO_INTENT_SCHEMA = {
-  type: Type.OBJECT,
-  properties: {
-    action: {
-      type: Type.STRING,
-      description:
-        'Exactly one supported VYBE action: play_music, queue_track, playback_control, set_volume, toggle_shuffle, set_repeat, toggle_favorite, playlist_action, podcast_action, navigate, set_visual_mode, room_action, replay_query, answer_now_playing, dismiss_vybo, clarify, not_understood, unsupported.',
-    },
-    language: {
-      type: Type.STRING,
-      description: 'Response language: es or en matching the user utterance.',
-    },
-    confidence: {
-      type: Type.NUMBER,
-      description: 'Confidence score from 0.0 to 1.0.',
-    },
-    replyText: {
-      type: Type.STRING,
-      description:
-        'Brief, natural, friendly response (max 18 words) in the user language. For clarify/not_understood/unsupported, state clearly what is needed or unsupported.',
-    },
-    query: {
-      type: Type.STRING,
-      description: 'Search query for song, artist, album, playlist, or mood.',
-    },
-    artistQuery: { type: Type.STRING },
-    trackQuery: { type: Type.STRING },
-    itemType: {
-      type: Type.STRING,
-      description: 'track | artist | album | playlist | podcast | episode | any',
-    },
-    source: {
-      type: Type.STRING,
-      description: 'any | spotify | local',
-    },
-    shuffle: { type: Type.BOOLEAN },
-    excludeCurrentTrack: { type: Type.BOOLEAN },
-    referenceLastArtist: { type: Type.BOOLEAN },
-    selectionStrategy: {
-      type: Type.STRING,
-      description: 'exact | another | artist_other',
-    },
-    needsConfirmation: { type: Type.BOOLEAN },
-    queueMode: {
-      type: Type.STRING,
-      description: 'next | end',
-    },
-    queueTarget: {
-      type: Type.STRING,
-      description: 'personal | room',
-    },
-    playbackCommand: {
-      type: Type.STRING,
-      description:
-        'pause | resume | toggle | next | previous | restart | seek_relative | seek_to',
-    },
-    seekSeconds: { type: Type.NUMBER },
-    volumeMode: {
-      type: Type.STRING,
-      description: 'set | up | down | mute | unmute',
-    },
-    volumeValue: { type: Type.NUMBER },
-    shuffleEnabled: { type: Type.BOOLEAN },
-    repeatMode: {
-      type: Type.STRING,
-      description: 'off | all | one | cycle',
-    },
-    favoriteAction: {
-      type: Type.STRING,
-      description: 'like | unlike | toggle',
-    },
-    playlistAction: {
-      type: Type.STRING,
-      description:
-        'create | add_current | add_query | open | play | play_favorites | search_in_playlists',
-    },
-    playlistName: { type: Type.STRING },
-    podcastAction: {
-      type: Type.STRING,
-      description:
-        'search | play_latest | play_another | continue_listening | open_library | open_following | open_saved | open_detail | follow | unfollow | save_episode | unsave_episode | set_speed | remaining_time | current_position | play_video | play_latest_video | find_video | resume_video | minimize_video | expand_video | check_video | open_replay',
-    },
-    podcastQuery: { type: Type.STRING },
-    playbackSpeed: { type: Type.NUMBER },
-    view: {
-      type: Type.STRING,
-      description:
-        'home | discover | search | library | podcasts | podcast | replay | rooms | settings',
-    },
-    homeSurface: {
-      type: Type.STRING,
-      description: 'stage | feed',
-    },
-    libraryTab: {
-      type: Type.STRING,
-      description: 'favorites | playlists | albums | history | local | podcasts',
-    },
-    replayRange: {
-      type: Type.STRING,
-      description: 'today | 7d | 30d | year | all',
-    },
-    visualMode: {
-      type: Type.STRING,
-      description: 'normal | canvas-lyrics | lyrics-only | cinema',
-    },
-    cinemaSubMode: {
-      type: Type.STRING,
-      description: 'canvas | ambient | lyrics',
-    },
-    layoutPreset: {
-      type: Type.STRING,
-      description:
-        'cinematic-minimal | ultra-minimal | aether | nocturne | orbit-player | floating-studio | music-hub',
-    },
-    toggleQueue: { type: Type.BOOLEAN },
-    showLyrics: { type: Type.BOOLEAN },
-    roomAction: {
-      type: Type.STRING,
-      description:
-        'open_lobby | open_mine | create | join | leave | add_current_track | show_queue | list_participants | vote_current',
-    },
-    roomTitle: { type: Type.STRING },
-    inviteCode: { type: Type.STRING },
-    voteValue: {
-      type: Type.STRING,
-      description: 'up | down',
-    },
-    replayFocus: {
-      type: Type.STRING,
-      description:
-        'summary | top_artist | top_track | top_tracks | top_artists | top_favorites | streak',
-    },
-    clarificationChoiceIndex: { type: Type.NUMBER },
-    clarificationRejection: {
-      type: Type.STRING,
-      description: 'none_retry | cancel',
-    },
-    clarificationMatchedValue: { type: Type.STRING },
-  },
-  required: ['action', 'language', 'confidence'],
-};
+export interface VyboInteractionOutputPart {
+  type?: string;
+  text?: string;
+  id?: string;
+  name?: string;
+  arguments?: Record<string, unknown>;
+}
 
-const ALLOWED_VYBO_ACTIONS = new Set<VyboIntentAction>([
-  'play_music',
-  'queue_track',
-  'playback_control',
-  'set_volume',
-  'toggle_shuffle',
-  'set_repeat',
-  'toggle_favorite',
-  'playlist_action',
-  'podcast_action',
-  'navigate',
-  'set_visual_mode',
-  'room_action',
-  'replay_query',
-  'answer_now_playing',
-  'dismiss_vybo',
-  'clarify',
-  'not_understood',
-  'unsupported',
-]);
+export interface VyboInteractionResponse {
+  id?: string;
+  outputs?: VyboInteractionOutputPart[];
+}
+
+export interface VyboInteractionsClient {
+  create(params: Record<string, unknown>): Promise<VyboInteractionResponse>;
+}
 
 function classifyGeminiError(
   err: unknown,
   lang: VyboLanguage
 ): { errorCode: string; httpStatus: number; message: string; diagnostic: string } {
-  const rawMsg = err instanceof Error ? err.message : String(err || 'Gemini request failed');
+  const rawMsg =
+    err instanceof Error ? err.message : String(err || 'Gemini request failed');
   const lower = rawMsg.toLowerCase();
   const statusFromErr =
     typeof err === 'object' &&
@@ -502,15 +162,18 @@ function classifyGeminiError(
           : 'The AI provider denied permission for this complex request.',
     };
   }
-  if (statusFromErr === 429 || /\bresource_exhausted\b|rate limit|quota/.test(lower)) {
+  if (
+    statusFromErr === 429 ||
+    /\bresource_exhausted\b|rate limit|quota/.test(lower)
+  ) {
     return {
       errorCode: 'GEMINI_RATE_LIMITED',
       httpStatus: 429,
       diagnostic: 'rate limit / quota exhausted',
       message:
         lang === 'es'
-          ? 'El servicio opcional de IA alcanzó su límite temporal. Comandos directos siguen funcionando.'
-          : 'Optional AI service hit its temporary rate limit. Direct commands still work.',
+          ? 'El servicio de IA alcanzó su límite temporal. Comandos directos siguen funcionando.'
+          : 'The AI service hit its temporary rate limit. Direct commands still work.',
     };
   }
   if (statusFromErr === 404 || /\bnot_found\b|model.*not found/.test(lower)) {
@@ -520,8 +183,8 @@ function classifyGeminiError(
       diagnostic: `model unavailable: ${VYBO_NLU_MODEL}`,
       message:
         lang === 'es'
-          ? 'El modelo opcional de IA no está disponible ahora mismo.'
-          : 'The optional AI model is currently unavailable.',
+          ? 'El modelo de IA no está disponible ahora mismo.'
+          : 'The AI model is currently unavailable.',
     };
   }
   return {
@@ -530,23 +193,89 @@ function classifyGeminiError(
     diagnostic: rawMsg.slice(0, 180),
     message:
       lang === 'es'
-        ? 'El intérprete opcional de IA falló con esa petición compleja. Prueba un comando directo de canción o control.'
-        : 'Optional AI interpretation failed for that complex request. Try a direct song or control command.',
+        ? 'No pude completar esa petición con el asistente inteligente. Inténtalo de nuevo o usa un comando directo.'
+        : 'Could not complete that request with the AI assistant. Please retry or use a direct command.',
   };
 }
 
-async function interpretWithGemini(params: {
+function buildSystemInstruction(lang: VyboLanguage): string {
+  return `You are VYBO, the intelligent personal music assistant inside VYBE.
+You interpret natural language in Spanish ("es") and English ("en"), access real user data via function calls, and execute real actions inside VYBE.
+
+CORE RULES:
+1. NEVER invent or fabricate songs, artists, release years, ratings, album averages, playlists, queue items, or listening stats. ALWAYS call tools first to inspect real data before answering or taking action.
+2. When the user asks to play songs matching criteria (year, year range, genre, mood, artist, minimum rating, unplayed recently, popular from a year, or combined conditions):
+   - Call search_tracks (or get_user_ratings / get_listening_statistics) to find real verified tracks matching ALL conditions.
+   - Then call play_tracks with those verified track IDs (useLastSearchResults=true or explicit trackIds).
+   - If Spotify is disconnected or zero tracks match all conditions, state that honestly and suggest relaxing a filter—NEVER play unrelated or invented songs.
+3. For queue requests (add tracks/album/playlist, play next, inspect queue, remove track/position, reorder, clear, shuffle, replace):
+   - Call queue_manage (and search_tracks first if tracks need resolution).
+4. For ratings, album rankings, artist rankings, or Replay insights (highest-rated album, top 10 albums, highest-average artist, lowest-rated tracks, albums rated this month, compare artists, rankings for a year, rated albums not listened to recently):
+   - Call get_album_rankings, get_artist_rankings, get_user_ratings, or get_listening_statistics.
+   - Always cite exact scores (e.g. 9.20/10) and track/album counts returned by the tools.
+5. For playlists (create, add current/multiple tracks, remove tracks, rename, find, merge, copy, move, deduplicate, remove saved tracks):
+   - Call create_playlist, update_playlist_tracks, rename_playlist, merge_playlists, or get_user_playlists.
+   - For follow-ups like "make it 30 songs", "remove anything I already have saved", "now add my five highest-rated songs from that year", "add this song to my playlist", resolve "it" / "that year" / "this song" using get_playback_and_context and the previous tool results in session memory!
+   - If update_playlist_tracks returns needsConfirmation=true, ask the user clearly to confirm before removing bulk tracks. Never silently delete a whole playlist.
+6. For personalized music discovery ("suggest/discover songs I don't know", "something matching my taste"):
+   - Call discover_recommendations (and optionally save into a playlist if requested) and briefly explain WHY those picks fit based on the user's real taste signals returned by the tool.
+7. Keep your final reply concise, friendly, accurate, and strictly in the user's language (default "${lang}"), confirming what you actually did after tool execution.`;
+}
+
+function buildContextUserPrompt(params: {
   utterance: string;
   language: VyboLanguage;
   contextSummary?: VyboContextSummary;
   conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
   pendingClarification?: VyboPendingClarification | null;
+  memActivePlaylist?: { id: string | null; name: string | null };
+  memLastCriteria?: Record<string, unknown> | null;
+}): string {
+  const ctx = params.contextSummary || {};
+  const historyLines = (params.conversationHistory || [])
+    .slice(-5)
+    .map((h) => `${h.role === 'user' ? 'User' : 'VYBO'}: ${h.text.slice(0, 220)}`)
+    .join('\n');
+
+  const clarificationText = params.pendingClarification
+    ? `Active clarification: "${params.pendingClarification.prompt}". Options: ${params.pendingClarification.options
+        .map((o, idx) => `${idx + 1}) ${o.label}`)
+        .join('; ')}.`
+    : 'None.';
+
+  return `VYBE Runtime State:
+- Language preference: ${params.language}
+- Active view: ${ctx.activeView || 'home'}
+- Playing: ${ctx.isPlaying ? 'yes' : 'no'}, Shuffle: ${ctx.shuffle ? 'on' : 'off'}, Repeat: ${ctx.repeat || 'off'}, Volume: ${ctx.volumePct ?? 75}%
+- Spotify connected: ${ctx.spotifyAuthenticated ? 'yes' : 'no'}, Local tracks: ${ctx.localTrackCount ?? 0}
+- Current track: ${
+    ctx.currentTrack
+      ? `"${ctx.currentTrack.title}" by ${ctx.currentTrack.artist} (album: "${ctx.currentTrack.album}", id: ${ctx.currentTrack.id}, releaseDate: ${ctx.currentTrack.releaseDate || 'unknown'})`
+      : 'none'
+  }
+- Active queue items count: ${ctx.queueSnapshot?.totalCount ?? 0}
+- Known playlists: ${(ctx.playlistNames || []).slice(0, 25).join(', ') || 'none'}
+- Active session playlist: ${params.memActivePlaylist?.name ? `"${params.memActivePlaylist.name}" (${params.memActivePlaylist.id})` : 'none'}
+- Previous search criteria: ${params.memLastCriteria ? JSON.stringify(params.memLastCriteria) : 'none'}
+- Pending clarification: ${clarificationText}
+${historyLines ? `Recent conversation:\n${historyLines}\n` : ''}User request: "${params.utterance}"`;
+}
+
+async function runVyboAgentOrchestrator(params: {
+  req: Request;
+  userId: string;
+  utterance: string;
+  language: VyboLanguage;
+  contextSummary?: VyboContextSummary;
+  conversationHistory?: Array<{ role: 'user' | 'assistant'; text: string }>;
+  pendingClarification?: VyboPendingClarification | null;
+  spotifyGateway?: SpotifyServerGateway;
+  interactionsClient: VyboInteractionsClient | null;
 }): Promise<
-  | { ok: true; intent: VyboStructuredIntent; source: 'gemini' }
+  | { ok: true; source: 'gemini_agent'; assistantResult: VyboAssistantResponsePayload }
   | { ok: false; errorCode: string; httpStatus: number; message: string; diagnostic: string }
 > {
-  const ai = createGeminiClient();
-  if (!ai) {
+  if (!params.interactionsClient) {
     return {
       ok: false,
       errorCode: 'GEMINI_NOT_CONFIGURED',
@@ -554,149 +283,192 @@ async function interpretWithGemini(params: {
       diagnostic: 'GEMINI_API_KEY not configured',
       message:
         params.language === 'es'
-          ? 'La API opcional de Gemini no está configurada en el servidor (falta GEMINI_API_KEY) para peticiones complejas. Los comandos directos y búsquedas funcionan sin IA.'
-          : 'Optional Gemini AI is not configured on the server (missing GEMINI_API_KEY) for complex requests. Direct commands and music searches still work without AI.',
+          ? 'La API de Gemini no está configurada en el servidor (falta GEMINI_API_KEY) para peticiones complejas. Los comandos directos siguen funcionando.'
+          : 'Gemini AI is not configured on the server (missing GEMINI_API_KEY) for complex requests. Direct commands still work.',
     };
   }
 
-  const ctx = params.contextSummary || {};
-  const historyLines = (params.conversationHistory || [])
-    .slice(-4)
-    .map((h) => `${h.role === 'user' ? 'User' : 'VYBO'}: ${h.text.slice(0, 180)}`)
-    .join('\n');
+  const mem = getVyboUserSessionMemory(params.userId);
+  const env = {
+    req: params.req,
+    userId: params.userId,
+    language: params.language,
+    contextSummary: params.contextSummary,
+    spotifyGateway: params.spotifyGateway,
+    collectedActions: [] as VyboClientAction[],
+    collectedCards: [] as VyboResultCard[],
+    pendingClarification: null as VyboPendingClarification | null,
+  };
 
-  const clarificationText = params.pendingClarification
-    ? `Active clarification prompt: "${params.pendingClarification.prompt}". Options: ${params.pendingClarification.options
-        .map((o, idx) => `${idx + 1}) ${o.label}${o.subtitle ? ` (${o.subtitle})` : ''}`)
-        .join('; ')}.`
-    : 'None.';
-
-  const systemInstruction = `You are VYBO's structured command interpreter for VYBE (an interactive music and podcast player).
-Map the user's natural-language voice or text utterance to ONE real, supported VYBE action.
-
-CRITICAL RULES:
-1. CLASSIFY APP INTENT BEFORE MUSIC SEARCH! NEVER treat app navigation, podcast commands, controls, stats, rooms, or playlist commands ("abre el replay", "enséñame mis favoritos", "repetición activada", "abre mis salas", "busca podcasts de historia") as music song queries.
-2. NEVER invent tracks, artists, podcasts, episodes, playlists, statistics, or unsupported capabilities.
-3. "otra canción de <artist>" / "algo más de <artist>" / "another song by <artist>" is an INSTRUCTION meaning: play a DIFFERENT track by <artist> (action="play_music", itemType="artist", artistQuery="<artist>", excludeCurrentTrack=true, selectionStrategy="artist_other"). NEVER extract "Otra Canción" as trackQuery!
-4. "otra del mismo artista" / "otra canción suya" means referenceLastArtist=true, excludeCurrentTrack=true, itemType="artist", selectionStrategy="artist_other".
-5. Detect the user's language (Spanish "es" or English "en"; default to "${params.language}") and reply concisely (max 18 words) in that same language.
-6. If the utterance is gibberish, incomplete, noisy transcript fragments, or ambiguous (e.g. "play that song", "pon algo"), use action="not_understood" or action="clarify" with a short helpful prompt.
-7. If there is an active clarification with numbered options and the user picks by number/ordinal/artist/name, emit action="clarify" with clarificationChoiceIndex (0-based). If they reject ("ninguna", "busca otra"), emit action="clarify" with clarificationRejection="none_retry". If they cancel, emit clarificationRejection="cancel".
-8. Use action="dismiss_vybo" ONLY when the user explicitly dismisses VYBO or says farewell to VYBO alone ("adiós", "hasta luego", "nos vemos", "vete", "cierra vybo", "bye", "goodbye", "see you", "close vybo"). NEVER emit dismiss_vybo when the user is asking for a song or podcast containing those words (e.g. "Pon Adiós de Gustavo Cerati" or "Play Goodbye by Billie Eilish" MUST be play_music!).
-9. Supported VYBE features ONLY:
-   - play_music: play a track, artist, album, or playlist (from Spotify or local files). Set itemType accurately when the user says "artist", "album", "playlist", or "song/track". Set source="local" if user mentions local files / mp3 / uploaded files.
-   - queue_track: add a song next ("pon después / play next" -> queueMode="next") or to the end of queue ("agrega a la cola / add to queue" -> queueMode="end"); set queueTarget="room" if they say "to the room / a la sala".
-   - playback_control: pause, resume, toggle, next, previous, restart, seek_relative (seekSeconds + or -), seek_to (seekSeconds).
-   - set_volume: set (0..100), up, down, mute, unmute.
-   - toggle_shuffle / set_repeat: shuffleEnabled true/false (or omit to toggle), repeatMode off|all|one|cycle. Set needsConfirmation=true for status-like phrases such as "repetición activada".
-   - toggle_favorite: like, unlike, or toggle current track.
-   - playlist_action: create (playlistName), add_current (add current song to playlistName), add_query (add trackQuery to playlistName), open (playlistName), play (playlistName), play_favorites, search_in_playlists (query).
-   - podcast_action: search (podcastQuery for podcasts/topics/creators/categories), play_latest (podcastQuery show name), play_another (podcastQuery or current/last show), continue_listening (resume unfinished podcast episode), open_library (Podcasts Hub), open_following (followed podcasts), open_saved (saved episodes), open_detail (podcastQuery), follow, unfollow, save_episode, unsave_episode, set_speed (playbackSpeed 0.75..2.0), remaining_time, current_position (what minute am I on), play_video (switch current podcast to video or podcastQuery="audio" to switch back to audio), play_latest_video (latest episode in video mode), find_video (search/resolve YouTube or video sources for current or named episode), resume_video (continue unfinished podcast episode directly in video mode), minimize_video (dock/shrink podcast video player), expand_video (enlarge podcast video player), check_video (check whether current episode has playable video), open_replay (podcast listening statistics in Replay).
-   - navigate: home (stage or feed), discover, search (set query if searching visually), library (libraryTab: favorites|playlists|albums|history|local|podcasts), podcasts, podcast, replay (with optional replayRange: today|7d|30d|year|all), rooms, settings.
-   - set_visual_mode:
-     * Lyrics Only ("pon las letras", "quiero ver la letra", "solo letras", "activa lyrics only", "muéstrame las letras de esta canción"): visualMode="lyrics-only", showLyrics=true.
-     * Pure Canvas / animated background ("pon canvas", "activa el canvas", "quiero ver el fondo animado", "pon el modo canvas"): visualMode="cinema", cinemaSubMode="canvas", showLyrics=false. NEVER classify these as play_music unless user explicitly asks for a song ("pon la canción Canvas" / "Canvas de <artist>")!
-     * Canvas + Lyrics ("pon canvas y letras", "quiero ver las letras con el canvas", "activa canvas + lyrics", "pon el fondo animado con las letras"): visualMode="canvas-lyrics", showLyrics=true.
-     * Cinema ("modo cine", "cinema mode"): visualMode="cinema".
-     * Normal ("vuelve al modo normal", "modo normal", "salir de canvas"): visualMode="normal".
-     * Also supports layoutPreset, toggleQueue, showLyrics.
-   - room_action: open_lobby, open_mine, create (roomTitle), join (inviteCode or roomTitle), leave, add_current_track, show_queue, list_participants, vote_current (voteValue: up|down).
-   - replay_query: user asks about their listening stats (summary, top_artist, top_track, top_tracks, top_artists, top_favorites, streak) for replayRange (today|7d|30d|year|all) and replayFocus.
-   - answer_now_playing: user asks what song/podcast/artist is currently playing.
-   - dismiss_vybo: explicit user request to close/dismiss VYBO only.
-   - unsupported: user requests something outside VYBE (e.g. weather, alarms, buying tickets, external apps).`;
-
-  const userPrompt = `Current VYBE state:
-- Active view: ${ctx.activeView || 'home'}, Visual mode: ${ctx.visualMode || 'normal'}, Layout preset: ${ctx.layoutPreset || 'cinematic-minimal'}
-- Playing: ${ctx.isPlaying ? 'yes' : 'no'}, Volume: ${ctx.volumePct ?? 75}%, Muted: ${ctx.isMuted ? 'yes' : 'no'}, Shuffle: ${ctx.shuffle ? 'on' : 'off'}, Repeat: ${ctx.repeat || 'off'}, Podcast speed: ${ctx.podcastPlaybackSpeed ?? 1}x
-- Spotify connected: ${ctx.spotifyAuthenticated ? 'yes' : 'no'}, Local tracks count: ${ctx.localTrackCount ?? 0}
-- Active listening room: ${ctx.activeRoomId || 'none'}
-- Current item: ${
-    ctx.currentTrack
-      ? ctx.currentTrack.sourceType === 'podcast'
-        ? `Podcast episode "${ctx.currentTrack.title}" from "${ctx.currentTrack.podcastTitle || ctx.currentTrack.artist}" (${ctx.currentTrack.positionSec ?? 0}s / ${ctx.currentTrack.durationSec ?? 0}s)`
-        : `"${ctx.currentTrack.title}" by ${ctx.currentTrack.artist} (${ctx.currentTrack.album})`
-      : 'none'
-  }
-- User playlists: ${(ctx.playlistNames || []).slice(0, 20).join(', ') || 'none'}
-- Conversational memory: ${ctx.conversationContext ? JSON.stringify(ctx.conversationContext) : 'none'}
-- Pending clarification: ${clarificationText}
-${historyLines ? `Recent turns:\n${historyLines}\n` : ''}
-User utterance: "${params.utterance}"`;
+  const systemInstruction = buildSystemInstruction(params.language);
+  const initialInput = buildContextUserPrompt({
+    utterance: params.utterance,
+    language: params.language,
+    contextSummary: params.contextSummary,
+    conversationHistory: params.conversationHistory,
+    pendingClarification: params.pendingClarification,
+    memActivePlaylist: {
+      id: mem.activePlaylistId,
+      name: mem.activePlaylistName,
+    },
+    memLastCriteria: mem.lastCriteria,
+  });
 
   try {
-    const response = await ai.models.generateContent({
-      model: VYBO_NLU_MODEL,
-      contents: userPrompt,
-      config: {
-        systemInstruction,
-        responseMimeType: 'application/json',
-        responseSchema: VYBO_INTENT_SCHEMA,
-        thinkingConfig: {
-          thinkingLevel: ThinkingLevel.LOW,
-        },
-      },
-    });
-
-    const rawText = (response.text || '').trim();
-    if (!rawText) {
-      return {
-        ok: false,
-        errorCode: 'EMPTY_AI_RESPONSE',
-        httpStatus: 502,
-        diagnostic: 'empty response.text',
-        message:
-          params.language === 'es'
-            ? 'El proveedor de IA devolvió una respuesta vacía.'
-            : 'The AI provider returned an empty interpretation.',
-      };
-    }
-
-    let parsed: VyboStructuredIntent;
+    let interaction: VyboInteractionResponse;
     try {
-      parsed = JSON.parse(rawText) as VyboStructuredIntent;
-    } catch {
-      return {
-        ok: false,
-        errorCode: 'INVALID_AI_RESPONSE',
-        httpStatus: 502,
-        diagnostic: 'non-JSON response from Gemini',
-        message:
-          params.language === 'es'
-            ? 'La respuesta del intérprete de IA no tuvo un formato válido.'
-            : 'The AI interpreter returned an invalid response format.',
-      };
+      interaction = await params.interactionsClient.create({
+        model: VYBO_NLU_MODEL,
+        system_instruction: systemInstruction,
+        tools: VYBO_TOOL_DECLARATIONS,
+        input: initialInput,
+        ...(mem.lastInteractionId
+          ? { previous_interaction_id: mem.lastInteractionId }
+          : {}),
+        generation_config: {
+          thinking_level: 'low',
+        },
+      });
+    } catch (firstErr) {
+      // Retry seamlessly if previous_interaction_id expired or became invalid
+      if (mem.lastInteractionId) {
+        mem.lastInteractionId = null;
+        interaction = await params.interactionsClient.create({
+          model: VYBO_NLU_MODEL,
+          system_instruction: systemInstruction,
+          tools: VYBO_TOOL_DECLARATIONS,
+          input: initialInput,
+          generation_config: {
+            thinking_level: 'low',
+          },
+        });
+      } else {
+        throw firstErr;
+      }
     }
 
-    if (!parsed || !ALLOWED_VYBO_ACTIONS.has(parsed.action)) {
-      return {
-        ok: false,
-        errorCode: 'INVALID_AI_RESPONSE',
-        httpStatus: 502,
-        diagnostic: `unsupported action returned: ${String(parsed?.action)}`,
-        message:
-          params.language === 'es'
-            ? 'El intérprete de IA devolvió una acción no reconocida.'
-            : 'The AI interpreter returned an unrecognized action.',
-      };
+    let stepCount = 0;
+    const maxToolHops = 7;
+    let hadToolError = false;
+
+    while (stepCount < maxToolHops) {
+      const outputs = Array.isArray(interaction.outputs) ? interaction.outputs : [];
+      const toolCalls = outputs.filter((p) => p?.type === 'function_call' && p?.name);
+      if (toolCalls.length === 0) break;
+
+      const functionResults: Array<{
+        type: 'function_result';
+        name: string;
+        call_id: string;
+        result: string;
+      }> = [];
+
+      for (const call of toolCalls) {
+        const callName = String(call.name || '');
+        const callId = String(call.id || `call_${stepCount}_${callName}`);
+        const callArgs =
+          call.arguments && typeof call.arguments === 'object'
+            ? call.arguments
+            : {};
+
+        const toolOutput = await executeVyboToolCall(callName, callArgs, env);
+        if (toolOutput.ok === false && !toolOutput.needsConfirmation) {
+          hadToolError = true;
+        }
+        functionResults.push({
+          type: 'function_result',
+          name: callName,
+          call_id: callId,
+          result: JSON.stringify(toolOutput),
+        });
+      }
+
+      stepCount += 1;
+      interaction = await params.interactionsClient.create({
+        model: VYBO_NLU_MODEL,
+        system_instruction: systemInstruction,
+        tools: VYBO_TOOL_DECLARATIONS,
+        ...(interaction.id ? { previous_interaction_id: interaction.id } : {}),
+        input: functionResults,
+        generation_config: {
+          thinking_level: 'low',
+        },
+      });
     }
 
-    const validLang: VyboLanguage = parsed.language === 'en' ? 'en' : 'es';
+    if (interaction.id) {
+      mem.lastInteractionId = interaction.id;
+    }
+
+    const finalOutputs = Array.isArray(interaction.outputs)
+      ? interaction.outputs
+      : [];
+    const textParts = finalOutputs
+      .filter((p) => p?.type === 'text' && typeof p?.text === 'string')
+      .map((p) => p.text!.trim())
+      .filter(Boolean);
+
+    let replyText = textParts.join(' ').trim();
+    if (!replyText) {
+      if (env.pendingClarification) {
+        replyText = env.pendingClarification.prompt;
+      } else if (env.collectedActions.length > 0) {
+        replyText =
+          params.language === 'es'
+            ? 'Listo, he actualizado tu música en VYBE.'
+            : 'Done, I have updated that in VYBE.';
+      } else {
+        return {
+          ok: false,
+          errorCode: 'EMPTY_AI_RESPONSE',
+          httpStatus: 502,
+          diagnostic: 'empty interaction text output',
+          message:
+            params.language === 'es'
+              ? 'El asistente devolvió una respuesta vacía.'
+              : 'The AI assistant returned an empty response.',
+        };
+      }
+    }
+
+    const expression: VyboExpression = env.pendingClarification
+      ? 'confused'
+      : hadToolError && env.collectedActions.length === 0 && env.collectedCards.length === 0
+        ? 'worried'
+        : env.collectedActions.length > 0 || env.collectedCards.length > 0
+          ? 'success'
+          : 'idle';
+
+    const dedupedCards: VyboResultCard[] = [];
+    const seenCardIds = new Set<string>();
+    for (const c of env.collectedCards) {
+      if (!seenCardIds.has(c.id)) {
+        seenCardIds.add(c.id);
+        dedupedCards.push(c);
+      }
+    }
+
     return {
       ok: true,
-      source: 'gemini',
-      intent: {
-        ...parsed,
-        language: validLang,
-        confidence:
-          typeof parsed.confidence === 'number' && Number.isFinite(parsed.confidence)
-            ? Math.max(0, Math.min(1, parsed.confidence))
-            : 0.8,
+      source: 'gemini_agent',
+      assistantResult: {
+        replyText,
+        expression,
+        language: params.language,
+        clientActions: env.collectedActions,
+        ...(dedupedCards.length > 0 ? { resultCards: dedupedCards.slice(0, 8) } : {}),
+        pendingClarification: env.pendingClarification,
+        contextPatch: {
+          activePlaylistId: mem.activePlaylistId || undefined,
+          activePlaylistName: mem.activePlaylistName || undefined,
+          lastCriteria: mem.lastCriteria || undefined,
+          lastSearchTrackIds: mem.lastTrackIds.slice(0, 50),
+        },
       },
     };
   } catch (err) {
     const classified = classifyGeminiError(err, params.language);
-    console.error(`[VYBO NLU] ${classified.errorCode}:`, classified.diagnostic);
+    console.error(`[VYBO Agent] ${classified.errorCode}:`, classified.diagnostic);
     return {
       ok: false,
       errorCode: classified.errorCode,
@@ -734,11 +506,29 @@ function pcmToWavBuffer(
 
 export function registerVyboRoutes(
   app: Express,
-  assertAllowedPostOrigin: (req: Request) => boolean
+  assertAllowedPostOrigin: (req: Request) => boolean,
+  options: {
+    spotifyGateway?: SpotifyServerGateway;
+    createInteractionsClient?: () => VyboInteractionsClient | null;
+  } = {}
 ): void {
-  const interpretJsonParser = express.json({ limit: '128kb' });
+  const interpretJsonParser = express.json({ limit: '256kb' });
   const transcribeJsonParser = express.json({ limit: '10mb' });
   const speakJsonParser = express.json({ limit: '32kb' });
+
+  const resolveInteractionsClient = (): VyboInteractionsClient | null => {
+    if (options.createInteractionsClient) {
+      return options.createInteractionsClient();
+    }
+    const ai = createGeminiClient();
+    if (!ai) return null;
+    return {
+      create: (params) =>
+        ai.interactions.create(
+          params as unknown as Parameters<typeof ai.interactions.create>[0]
+        ) as Promise<VyboInteractionResponse>,
+    };
+  };
 
   app.get('/api/vybo/status', requireAuth, (_req: Request, res: Response) => {
     res.setHeader('Cache-Control', 'no-store');
@@ -779,7 +569,9 @@ export function registerVyboRoutes(
       };
 
       const utterance =
-        typeof body.utterance === 'string' ? body.utterance.trim().slice(0, 500) : '';
+        typeof body.utterance === 'string'
+          ? body.utterance.trim().slice(0, 600)
+          : '';
       const language: VyboLanguage =
         body.language === 'en' || body.contextSummary?.language === 'en'
           ? 'en'
@@ -796,12 +588,12 @@ export function registerVyboRoutes(
         return;
       }
 
-      // Deterministic fast-path first for instant unambiguous controls and music commands
+      // 1. Instant deterministic fast-path ONLY for direct unambiguous player/app/single-track controls
       const fastIntent = tryDeterministicParse(
         utterance,
         language,
-        body.pendingClarification as any,
-        body.contextSummary?.conversationContext as any
+        body.pendingClarification || null,
+        body.contextSummary?.conversationContext || null
       );
       if (fastIntent) {
         res.json({
@@ -813,8 +605,10 @@ export function registerVyboRoutes(
         return;
       }
 
-      // Semantic / conversational / complex music commands via optional Gemini NLU
-      const aiResult = await interpretWithGemini({
+      // 2. Full tool-calling AI assistant orchestrator via Gemini Interactions API
+      const agentResult = await runVyboAgentOrchestrator({
+        req,
+        userId: authUser.id,
         utterance,
         language,
         contextSummary: body.contextSummary,
@@ -822,26 +616,28 @@ export function registerVyboRoutes(
           ? body.conversationHistory
           : [],
         pendingClarification: body.pendingClarification || null,
+        spotifyGateway: options.spotifyGateway,
+        interactionsClient: resolveInteractionsClient(),
       });
 
-      if (!aiResult.ok) {
+      if (!agentResult.ok) {
         console.warn(
-          `[VYBO Interpret] user=${authUser.id} route=/api/vybo/interpret fallback_miss error=${aiResult.errorCode} status=${aiResult.httpStatus}`
+          `[VYBO Interpret] user=${authUser.id} route=/api/vybo/interpret error=${agentResult.errorCode} status=${agentResult.httpStatus}`
         );
-        res.status(aiResult.httpStatus).json({
+        res.status(agentResult.httpStatus).json({
           ok: false,
-          error: aiResult.errorCode,
+          error: agentResult.errorCode,
           geminiConfigured: getVyboServerStatus().geminiConfigured,
-          message: aiResult.message,
+          message: agentResult.message,
         });
         return;
       }
 
       res.json({
         ok: true,
-        source: aiResult.source,
+        source: agentResult.source,
         geminiConfigured: true,
-        intent: aiResult.intent,
+        assistantResult: agentResult.assistantResult,
       });
     }
   );
@@ -883,8 +679,12 @@ export function registerVyboRoutes(
         mimeType?: unknown;
         language?: unknown;
       };
-      const rawAudio = typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
-      const rawMime = typeof body.mimeType === 'string' ? body.mimeType.split(';')[0].trim().toLowerCase() : 'audio/webm';
+      const rawAudio =
+        typeof body.audioBase64 === 'string' ? body.audioBase64.trim() : '';
+      const rawMime =
+        typeof body.mimeType === 'string'
+          ? body.mimeType.split(';')[0].trim().toLowerCase()
+          : 'audio/webm';
       const langHint: VyboLanguage = body.language === 'en' ? 'en' : 'es';
 
       const allowedMimes = new Set([
@@ -998,7 +798,8 @@ export function registerVyboRoutes(
       const text =
         typeof body.text === 'string' ? body.text.trim().slice(0, 260) : '';
       const voiceName =
-        typeof body.voiceName === 'string' && /^[A-Za-z]{3,20}$/.test(body.voiceName.trim())
+        typeof body.voiceName === 'string' &&
+        /^[A-Za-z]{3,20}$/.test(body.voiceName.trim())
           ? body.voiceName.trim()
           : 'Puck';
 
@@ -1035,7 +836,12 @@ export function registerVyboRoutes(
         }
 
         const mime = (inline.mimeType || '').toLowerCase();
-        if (mime.includes('wav') || mime.includes('mp3') || mime.includes('mpeg') || mime.includes('ogg')) {
+        if (
+          mime.includes('wav') ||
+          mime.includes('mp3') ||
+          mime.includes('mpeg') ||
+          mime.includes('ogg')
+        ) {
           res.json({
             ok: true,
             audioBase64: inline.data,
@@ -1044,7 +850,6 @@ export function registerVyboRoutes(
           return;
         }
 
-        // Convert raw PCM L16 (default 24kHz) into a standard playable WAV container
         const rateMatch = mime.match(/rate=(\d+)/);
         const sampleRate = rateMatch ? Number(rateMatch[1]) : 24000;
         const pcmBuffer = Buffer.from(inline.data, 'base64');

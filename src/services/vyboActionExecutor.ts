@@ -24,10 +24,13 @@ import {
   VisualStateSnapshot,
   VybeRoomState,
   VybeSettings,
+  VyboAssistantResponsePayload,
   VyboClarificationOption,
+  VyboClientAction,
   VyboConversationContext,
   VyboExecutionResult,
   VyboPendingClarification,
+  VyboRankingsTarget,
   VyboResultCard,
   VyboStructuredIntent,
 } from '../types/music';
@@ -65,6 +68,7 @@ export interface VyboActionContext {
   duration: number;
   getPlaybackTimingSnapshot: () => { currentTime: number; duration: number };
   queue: string[];
+  queueIndex?: number;
   manualQueue: Array<{ uid: string; trackId: string }>;
   shuffle: boolean;
   repeat: RepeatMode;
@@ -109,6 +113,22 @@ export interface VyboActionContext {
     trackId: string,
     trackObj?: Track
   ) => Promise<{ ok: boolean; message?: string }>;
+  addTracksToQueue?: (
+    tracks: Track[]
+  ) => Promise<{ ok: boolean; message?: string }>;
+  removeManualQueueItem?: (uid: string) => boolean;
+  moveManualQueueItem?: (fromIndex: number, toIndex: number) => void;
+  clearManualQueue?: () => void;
+  removeFromQueue?: (index: number) => void;
+  moveQueueItem?: (fromIndex: number, toIndex: number) => void;
+  clearUpcomingQueue?: () => void;
+  shuffleQueueTracks?: () => void;
+  applyServerPlaylistSync?: (sync: {
+    playlists: Playlist[];
+    trackCache?: Record<string, Track>;
+    stateVersion?: number;
+  }) => void;
+  setRequestedRankingsTarget?: (target: VyboRankingsTarget | null) => void;
   toggleFavoriteTrack: (trackId: string, trackObj?: Track) => void;
   createPlaylist: (
     name: string,
@@ -5293,5 +5313,226 @@ export async function executeVyboIntent(
       'No logré completar esa acción. ¿Puedes intentarlo con otras palabras?',
       'I could not complete that action. Could you try phrasing it differently?'
     ),
+  };
+}
+
+export async function executeVyboAssistantPayload(
+  payload: VyboAssistantResponsePayload,
+  ctx: VyboActionContext
+): Promise<VyboExecutionResult> {
+  const lang = payload.language || ctx.language;
+  const actions: VyboClientAction[] = Array.isArray(payload.clientActions)
+    ? payload.clientActions
+    : [];
+
+  let playbackFailureMessage: string | null = null;
+
+  for (const action of actions) {
+    if (action.type === 'apply_playlist_sync') {
+      const tracks = action.trackCache ? Object.values(action.trackCache) : [];
+      if (tracks.length > 0) {
+        ctx.registerTracks(tracks);
+      }
+      ctx.applyServerPlaylistSync?.({
+        playlists: action.playlists,
+        trackCache: action.trackCache,
+        stateVersion: action.stateVersion,
+      });
+      continue;
+    }
+
+    if (action.type === 'play_tracks') {
+      const playable = (action.tracks || []).filter(
+        (t) => t && t.isPlayable !== false
+      );
+      if (playable.length === 0) {
+        playbackFailureMessage = tx(
+          lang,
+          'No encontré pistas reproducibles para esa solicitud.',
+          'No playable tracks were found for that request.'
+        );
+        continue;
+      }
+      ctx.registerTracks(playable);
+      const startIdx =
+        typeof action.startIndex === 'number' &&
+        action.startIndex >= 0 &&
+        action.startIndex < playable.length
+          ? action.startIndex
+          : 0;
+      ctx.playTrackList(
+        playable,
+        startIdx,
+        Boolean(action.shuffle),
+        action.contextLabel ?? null
+      );
+      if (ctx.awaitPlaybackOutcome) {
+        const expectedTrack = playable[startIdx];
+        const outcome = await ctx.awaitPlaybackOutcome(expectedTrack?.id, 5500);
+        if (!outcome.ok) {
+          playbackFailureMessage =
+            outcome.error ||
+            tx(
+              lang,
+              'No pude iniciar la reproducción en el dispositivo actual. Verifica tu dispositivo o sesión de Spotify.',
+              'Could not start playback on the active device. Check your device or Spotify session.'
+            );
+        }
+      }
+      continue;
+    }
+
+    if (action.type === 'queue_manage') {
+      const incoming = Array.isArray(action.tracks)
+        ? action.tracks.filter((t) => t && t.isPlayable !== false)
+        : [];
+      if (incoming.length > 0) {
+        ctx.registerTracks(incoming);
+      }
+
+      const startUpcoming =
+        typeof ctx.queueIndex === 'number' && ctx.queueIndex >= 0
+          ? ctx.queueIndex + 1
+          : 0;
+
+      if (action.mode === 'clear') {
+        ctx.clearManualQueue?.();
+        ctx.clearUpcomingQueue?.();
+      } else if (action.mode === 'shuffle') {
+        ctx.shuffleQueueTracks?.();
+      } else if (action.mode === 'replace') {
+        ctx.clearManualQueue?.();
+        ctx.clearUpcomingQueue?.();
+        if (incoming.length > 0) {
+          if (ctx.addTracksToQueue) {
+            await ctx.addTracksToQueue(incoming);
+          } else {
+            for (const tr of incoming) {
+              await ctx.addToQueue(tr.id, tr);
+            }
+          }
+        }
+      } else if (action.mode === 'add') {
+        if (incoming.length > 0) {
+          if (ctx.addTracksToQueue) {
+            await ctx.addTracksToQueue(incoming);
+          } else {
+            for (const tr of incoming) {
+              await ctx.addToQueue(tr.id, tr);
+            }
+          }
+        }
+      } else if (action.mode === 'play_next') {
+        for (let i = incoming.length - 1; i >= 0; i -= 1) {
+          const tr = incoming[i];
+          await ctx.playNext(tr.id, tr);
+        }
+      } else if (action.mode === 'remove') {
+        if (Array.isArray(action.targetIds) && action.targetIds.length > 0) {
+          const idSet = new Set(action.targetIds);
+          for (const m of ctx.manualQueue) {
+            if (idSet.has(m.trackId)) {
+              ctx.removeManualQueueItem?.(m.uid);
+            }
+          }
+          const matchingQIndices: number[] = [];
+          for (let qi = startUpcoming; qi < ctx.queue.length; qi += 1) {
+            if (idSet.has(ctx.queue[qi])) {
+              matchingQIndices.push(qi);
+            }
+          }
+          for (let j = matchingQIndices.length - 1; j >= 0; j -= 1) {
+            ctx.removeFromQueue?.(matchingQIndices[j]);
+          }
+        }
+        if (Array.isArray(action.indices) && action.indices.length > 0) {
+          const sortedDesc = [...new Set(action.indices)].sort((a, b) => b - a);
+          const manualLen = ctx.manualQueue.length;
+          for (const idx of sortedDesc) {
+            if (idx < 0) continue;
+            if (idx < manualLen) {
+              const target = ctx.manualQueue[idx];
+              if (target) ctx.removeManualQueueItem?.(target.uid);
+            } else {
+              const qIdx = startUpcoming + (idx - manualLen);
+              if (qIdx >= startUpcoming && qIdx < ctx.queue.length) {
+                ctx.removeFromQueue?.(qIdx);
+              }
+            }
+          }
+        }
+      } else if (
+        action.mode === 'reorder' &&
+        typeof action.fromIndex === 'number' &&
+        typeof action.toIndex === 'number'
+      ) {
+        const manualLen = ctx.manualQueue.length;
+        const fromIdx = action.fromIndex;
+        const toIdx = action.toIndex;
+        if (fromIdx >= 0 && toIdx >= 0 && fromIdx !== toIdx) {
+          if (fromIdx < manualLen && toIdx < manualLen) {
+            ctx.moveManualQueueItem?.(fromIdx, toIdx);
+          } else if (fromIdx >= manualLen && toIdx >= manualLen) {
+            ctx.moveQueueItem?.(
+              startUpcoming + (fromIdx - manualLen),
+              startUpcoming + (toIdx - manualLen)
+            );
+          } else if (fromIdx >= manualLen && toIdx === 0) {
+            const qIdx = startUpcoming + (fromIdx - manualLen);
+            const tid = ctx.queue[qIdx];
+            if (tid) {
+              ctx.removeFromQueue?.(qIdx);
+              await ctx.playNext(tid, ctx.getTrackById(tid));
+            }
+          }
+        }
+      }
+
+      if (action.openQueue) {
+        ctx.setIsQueueOpen(true);
+      }
+      continue;
+    }
+
+    if (action.type === 'navigate_view') {
+      ctx.setVisualMode('normal');
+      if (ctx.isMobileViewport) {
+        ctx.closeMobileNowPlaying?.();
+      }
+      if (action.view === 'rankings' && action.rankingsTarget) {
+        ctx.setRequestedRankingsTarget?.(action.rankingsTarget);
+      }
+      ctx.navigateTo(action.view, action.params);
+      continue;
+    }
+
+    if (action.type === 'playback_control') {
+      const subResult = await executeVyboIntent(action.intent, ctx, null);
+      if (!subResult.ok && subResult.message) {
+        playbackFailureMessage = subResult.message;
+      }
+    }
+  }
+
+  if (playbackFailureMessage) {
+    return {
+      ok: false,
+      expression: 'worried',
+      autoClose: false,
+      message: playbackFailureMessage,
+      resultCards: payload.resultCards,
+      pendingClarification: payload.pendingClarification ?? null,
+      contextPatch: payload.contextPatch,
+    };
+  }
+
+  return {
+    ok: !payload.pendingClarification,
+    expression: payload.expression,
+    message: payload.replyText,
+    autoClose: false,
+    resultCards: payload.resultCards,
+    pendingClarification: payload.pendingClarification ?? null,
+    contextPatch: payload.contextPatch,
   };
 }

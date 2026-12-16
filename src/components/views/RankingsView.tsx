@@ -184,6 +184,8 @@ export function RankingsView() {
     navigateTo,
     settings,
     activePalette,
+    requestedRankingsTarget,
+    setRequestedRankingsTarget,
   } = useVybe();
   const { isRowExpanded, cleanupScope } = useQuickPreview();
   const { t, language } = useTranslation();
@@ -217,6 +219,52 @@ export function RankingsView() {
     canonicalArtistKey?: string;
     artworkHint?: string;
   } | null>(null);
+
+  useEffect(() => {
+    if (!requestedRankingsTarget) return;
+    const target = requestedRankingsTarget;
+    if (target.tab && target.tab !== rankingPreferences.activeTab) {
+      void updateRankingPreferences({ activeTab: target.tab });
+    }
+    if (target.submode) {
+      setSubmode(target.submode);
+    }
+    if (target.canonicalAlbumKey) {
+      if (computedAlbums.byAlbumKey[target.canonicalAlbumKey]) {
+        setSelectedRankingAlbumKey(target.canonicalAlbumKey);
+      } else {
+        const matched = computedAlbums.allAlbums.find(
+          (a) =>
+            a.canonicalAlbumKey === target.canonicalAlbumKey ||
+            a.navigableAlbumId === target.canonicalAlbumKey ||
+            a.spotifyAlbumId === target.canonicalAlbumKey
+        );
+        if (matched) {
+          setSelectedRankingAlbumKey(matched.canonicalAlbumKey);
+        }
+      }
+    } else if (target.submode && target.submode !== 'rankings') {
+      setSelectedRankingAlbumKey(null);
+    }
+    if (target.artistName) {
+      setArtistModalTarget({
+        artistId: target.artistId,
+        artistName: target.artistName,
+        canonicalArtistKey: buildCanonicalArtistKey(
+          target.artistId || undefined,
+          target.artistName
+        ),
+      });
+    }
+    setRequestedRankingsTarget(null);
+  }, [
+    computedAlbums.allAlbums,
+    computedAlbums.byAlbumKey,
+    rankingPreferences.activeTab,
+    requestedRankingsTarget,
+    setRequestedRankingsTarget,
+    updateRankingPreferences,
+  ]);
   const [albumSearchDraft, setAlbumSearchDraft] = useState(albumsPrefs.searchQuery);
   const [songSearchDraft, setSongSearchDraft] = useState(songsPrefs.searchQuery);
   const [confirmDeleteKey, setConfirmDeleteKey] = useState<string | null>(null);

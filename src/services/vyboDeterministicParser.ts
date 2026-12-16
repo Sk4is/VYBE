@@ -345,7 +345,7 @@ const BARE_APP_COMMAND_GUARD_PATTERN =
   /\b(replay|estadisticas|statistics|stats|favoritos|favorites|liked songs|playlists?|podcasts?|episodios?|episodes?|episodios guardados|saved episodes|salas?|rooms?|repeticion|repetir|repeat|aleatorio|shuffle|volumen|volume|biblioteca|library|cola compartida|shared queue|participantes|quien esta|who is in|modo cine|cinema mode|solo letras|lyrics only|canvas y letras|ajustes|settings|configuracion)\b/i;
 
 const COMPLEX_NL_CLAUSE_PATTERN =
-  /\b(playlist|lista|for driving|for studying|for working|for sleeping|for running|for workout|para conducir|para manejar|para estudiar|para trabajar|para dormir|para entrenar|deberia|similar to|parecido a|parecidas a|something like|algo como|algo para|vibe|mood|feel like|me siento|because|porque)\b/i;
+  /\b(playlist|lista|for driving|for studying|for working|for sleeping|for running|for workout|para conducir|para manejar|para estudiar|para trabajar|para dormir|para entrenar|deberia|similar to|parecido a|parecidas a|parecidos a|something like|algo como|algo para|vibe|mood|feel like|me siento|because|porque|(?:19|20)\d{2}|valorad[ao]s?|puntuad[ao]s?|calificad[ao]s?|rated|rating|ratings|score|scores|ranking|rankings|promedio|average|al menos|at least|mejor(?:es)?|peor(?:es)?|highest|lowest|top\s+\d+|compara|compare|\bvs\b|no he escuchado|haven't listened|havent listened|not listened|sin escuchar|recientemente|recently|popular(?:es)?|descubr(?:e|ir)|recomienda(?:me)?|recomendacion(?:es)?|discover|recommend(?:ations)?|guardad[ao]s?|saved|duplicad[ao]s?|duplicates?|renombra|rename|combina|fusiona|merge|limpia|vacia|clear|reordena|reorder|mueve|move|copia|copy|elimina|quita|remueve|remove|que hay en la cola|what(?:'s| is) in (?:my |the )?queue|en aleatorio|aleatoriamente|favorit[ao]s|favorites|melodic|rap|hip\s*hop|trap|r&b|synthwave|rock|pop|indie|jazz|electronic|electronica|era|decada|decade|\d+\s+(?:canciones|temas|pistas|songs|tracks|albumes|albums))\b/i;
 
 function isLikelyBareMusicQuery(trimmed: string, norm: string): boolean {
   if (!norm || norm.length < 2 || trimmed.length > 90) return false;
@@ -423,6 +423,10 @@ export function tryDeterministicParse(
         confidence: 0.98,
         clarificationRejection: 'none_retry',
       };
+    }
+
+    if (pendingClarification.kind === 'confirm_action') {
+      return null;
     }
 
     // 1c. Confirm single track prompt ("Sí", "esa", "ponla", "yes")
@@ -2095,7 +2099,11 @@ export function tryDeterministicParse(
   );
   if (explicitPlaylistOpenMatch?.[1]) {
     const plTarget = cleanDisplayTarget(explicitPlaylistOpenMatch[1]);
-    if (plTarget) {
+    if (
+      plTarget &&
+      !/^(esta|esa|active|this|that|current|mi)$/i.test(normalizeUtterance(plTarget)) &&
+      !COMPLEX_NL_CLAUSE_PATTERN.test(normalizeUtterance(plTarget))
+    ) {
       return {
         action: 'playlist_action',
         language: lang,
@@ -2111,7 +2119,17 @@ export function tryDeterministicParse(
   );
   if (explicitCreatePlaylistMatch?.[1]) {
     const plName = cleanDisplayTarget(explicitCreatePlaylistMatch[1]);
-    if (plName) {
+    const hasExplicitNamed = /\b(llamada|called|named)\b/i.test(trimmed);
+    const plNorm = normalizeUtterance(plName);
+    if (
+      plName &&
+      !COMPLEX_NL_CLAUSE_PATTERN.test(plNorm) &&
+      (hasExplicitNamed
+        ? !/\b(con|with|que tenga|that has|from|de|y|and)\b/i.test(plNorm) &&
+          plNorm.split(' ').length <= 5
+        : !/^(de|con|para|of|with|for|from|that|que)\b/i.test(plNorm) &&
+          plNorm.split(' ').length <= 4)
+    ) {
       return {
         action: 'playlist_action',
         language: lang,
@@ -2122,21 +2140,31 @@ export function tryDeterministicParse(
     }
   }
 
-  // 14. Explicit queue track commands
+  // 14. Explicit queue track commands (simple single track queries only; multi-track/criteria go to AI tools)
   const queueNextMatch = trimmed.match(
     /^(?:pon(?:me)?\s+(?:despu[eé]s|a continuaci[oó]n)|play\s+next)\s+(.+)$/i
   );
   if (queueNextMatch?.[1]) {
-    const extracted = extractSongAndArtist(queueNextMatch[1]);
-    if (extracted.query) {
-      return {
-        action: 'queue_track',
-        language: lang,
-        confidence: 0.93,
-        queueMode: 'next',
-        queueTarget: 'personal',
-        ...extracted,
-      };
+    const rawQ = cleanDisplayTarget(queueNextMatch[1]);
+    const qNorm = normalizeUtterance(rawQ);
+    if (
+      rawQ &&
+      !COMPLEX_NL_CLAUSE_PATTERN.test(qNorm) &&
+      !/^(el\s+album|la\s+playlist|the\s+album|the\s+playlist|mis\s+|las\s+|los\s+|\d+\s+)/i.test(
+        qNorm
+      )
+    ) {
+      const extracted = extractSongAndArtist(rawQ);
+      if (extracted.query) {
+        return {
+          action: 'queue_track',
+          language: lang,
+          confidence: 0.93,
+          queueMode: 'next',
+          queueTarget: 'personal',
+          ...extracted,
+        };
+      }
     }
   }
 
@@ -2144,16 +2172,26 @@ export function tryDeterministicParse(
     /^(?:agrega|a[nñ]ade|pon|add)\s+(.+?)\s+(?:a la cola|en la cola|to queue|to the queue)$/i
   );
   if (queueEndMatch?.[1]) {
-    const extracted = extractSongAndArtist(queueEndMatch[1]);
-    if (extracted.query) {
-      return {
-        action: 'queue_track',
-        language: lang,
-        confidence: 0.93,
-        queueMode: 'end',
-        queueTarget: 'personal',
-        ...extracted,
-      };
+    const rawQ = cleanDisplayTarget(queueEndMatch[1]);
+    const qNorm = normalizeUtterance(rawQ);
+    if (
+      rawQ &&
+      !COMPLEX_NL_CLAUSE_PATTERN.test(qNorm) &&
+      !/^(el\s+album|la\s+playlist|the\s+album|the\s+playlist|mis\s+|las\s+|los\s+|\d+\s+)/i.test(
+        qNorm
+      )
+    ) {
+      const extracted = extractSongAndArtist(rawQ);
+      if (extracted.query) {
+        return {
+          action: 'queue_track',
+          language: lang,
+          confidence: 0.93,
+          queueMode: 'end',
+          queueTarget: 'personal',
+          ...extracted,
+        };
+      }
     }
   }
 
@@ -2276,10 +2314,13 @@ export function tryDeterministicParse(
       );
     }
     const artistNormalized = normalizeMusicText(rawArtist);
+    const artistNormCheck = normalizeUtterance(artistNormalized);
     if (
       artistNormalized &&
-      !/^(algo|something|lo que sea|cualquiera)$/i.test(
-        normalizeUtterance(artistNormalized)
+      !COMPLEX_NL_CLAUSE_PATTERN.test(artistNormCheck) &&
+      !BARE_APP_COMMAND_GUARD_PATTERN.test(artistNormCheck) &&
+      !/^(algo|something|lo que sea|cualquiera|este|ese|este ano|este mes)$/i.test(
+        artistNormCheck
       )
     ) {
       return {

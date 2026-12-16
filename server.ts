@@ -39,6 +39,8 @@ import { registerPodcastRoutes } from './server/podcasts.ts';
 import { registerRankingsRoutes } from './server/rankings.ts';
 import { attachRoomWebSocketServer, registerRoomRoutes } from './server/rooms.ts';
 import { getStorageDiagnostics } from './server/storage.ts';
+import type { SpotifyServerGateway } from './server/spotifyGateway.ts';
+import type { Track } from './src/types/music.ts';
 import { getVyboServerStatus, registerVyboRoutes } from './server/vybo.ts';
 import {
   consumePendingSpotifyAuth,
@@ -1035,11 +1037,60 @@ async function createServer() {
   registerLocalTrackRoutes(app, checkPostOrigin);
   registerRankingsRoutes(app, checkPostOrigin);
   let resolveUserSpotifyToken: ((req: Request) => Promise<string | null>) | null = null;
+  let vyboSpotifyGatewayRef: SpotifyServerGateway | null = null;
+  const vyboSpotifyGatewayProxy: SpotifyServerGateway = {
+    isConnected: (req) =>
+      vyboSpotifyGatewayRef ? vyboSpotifyGatewayRef.isConnected(req) : Promise.resolve(false),
+    searchTracks: (req, opts) =>
+      vyboSpotifyGatewayRef ? vyboSpotifyGatewayRef.searchTracks(req, opts) : Promise.resolve([]),
+    searchArtists: (req, q, limit) =>
+      vyboSpotifyGatewayRef ? vyboSpotifyGatewayRef.searchArtists(req, q, limit) : Promise.resolve([]),
+    searchAlbums: (req, q, limit) =>
+      vyboSpotifyGatewayRef ? vyboSpotifyGatewayRef.searchAlbums(req, q, limit) : Promise.resolve([]),
+    getArtistCatalogTracks: (req, artistId, opts) =>
+      vyboSpotifyGatewayRef
+        ? vyboSpotifyGatewayRef.getArtistCatalogTracks(req, artistId, opts)
+        : Promise.resolve({ artist: null, tracks: [], albums: [] }),
+    getAlbumTracks: (req, albumId) =>
+      vyboSpotifyGatewayRef
+        ? vyboSpotifyGatewayRef.getAlbumTracks(req, albumId)
+        : Promise.resolve({ album: null, tracks: [] }),
+    getUserLibrary: (req) =>
+      vyboSpotifyGatewayRef
+        ? vyboSpotifyGatewayRef.getUserLibrary(req)
+        : Promise.resolve({
+            savedTracks: [],
+            topTracks: [],
+            topArtists: [],
+            recentlyPlayed: [],
+            playlists: [],
+          }),
+    getPlaylist: (req, playlistId) =>
+      vyboSpotifyGatewayRef ? vyboSpotifyGatewayRef.getPlaylist(req, playlistId) : Promise.resolve(null),
+    createPlaylist: (req, name, description, isPublic) => {
+      if (!vyboSpotifyGatewayRef) throw new Error('Spotify gateway unavailable.');
+      return vyboSpotifyGatewayRef.createPlaylist(req, name, description, isPublic);
+    },
+    addTracksToPlaylist: (req, playlistId, uris) => {
+      if (!vyboSpotifyGatewayRef) throw new Error('Spotify gateway unavailable.');
+      return vyboSpotifyGatewayRef.addTracksToPlaylist(req, playlistId, uris);
+    },
+    removeTracksFromPlaylist: (req, playlistId, uris) => {
+      if (!vyboSpotifyGatewayRef) throw new Error('Spotify gateway unavailable.');
+      return vyboSpotifyGatewayRef.removeTracksFromPlaylist(req, playlistId, uris);
+    },
+    updatePlaylistDetails: (req, playlistId, patch) => {
+      if (!vyboSpotifyGatewayRef) throw new Error('Spotify gateway unavailable.');
+      return vyboSpotifyGatewayRef.updatePlaylistDetails(req, playlistId, patch);
+    },
+  };
   registerPodcastRoutes(app, checkPostOrigin, {
     getSpotifyAccessToken: async (req) =>
       resolveUserSpotifyToken ? resolveUserSpotifyToken(req) : null,
   });
-  registerVyboRoutes(app, checkPostOrigin);
+  registerVyboRoutes(app, checkPostOrigin, {
+    spotifyGateway: vyboSpotifyGatewayProxy,
+  });
 
   // Curated, authorized music-video catalogue. Only add clips with permission
   // to reproduce as a muted looping background; no scraping or third-party previews.
@@ -3177,6 +3228,356 @@ async function createServer() {
     }
     return Array.from(seen.values());
   }
+
+  vyboSpotifyGatewayRef = {
+    async isConnected(req) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      return Boolean(tokenRes.sid && tokenRes.session && tokenRes.accessToken && !tokenRes.transientError);
+    },
+    async searchTracks(req, opts) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) return [];
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'from_token';
+      const limit = Math.max(1, Math.min(50, Math.round(opts.limit || 25)));
+      const offset = Math.max(0, Math.min(200, Math.round(opts.offset || 0)));
+      const spUrl = new URL('https://api.spotify.com/v1/search');
+      spUrl.searchParams.set('q', opts.query.slice(0, 140));
+      spUrl.searchParams.set('type', 'track');
+      spUrl.searchParams.set('limit', String(limit));
+      spUrl.searchParams.set('market', market);
+      if (offset > 0) spUrl.searchParams.set('offset', String(offset));
+      const data = await fetchSpotifyWithAuth<{
+        tracks?: { items?: (SpotifyApiTrack | null)[] };
+      }>(req, spUrl.toString());
+      return (data.tracks?.items || [])
+        .filter((t): t is SpotifyApiTrack => Boolean(t && t.id && t.name))
+        .map((t) => mapSpotifyTrack(t));
+    },
+    async searchArtists(req, query, limit = 8) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) return [];
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'from_token';
+      const spUrl = new URL('https://api.spotify.com/v1/search');
+      spUrl.searchParams.set('q', query.slice(0, 120));
+      spUrl.searchParams.set('type', 'artist');
+      spUrl.searchParams.set('limit', String(Math.max(1, Math.min(20, limit))));
+      spUrl.searchParams.set('market', market);
+      const data = await fetchSpotifyWithAuth<{
+        artists?: { items?: (SpotifyApiArtist | null)[] };
+      }>(req, spUrl.toString());
+      return (data.artists?.items || [])
+        .filter((a): a is SpotifyApiArtist => Boolean(a && a.id && a.name))
+        .map(mapSpotifyArtistSummary);
+    },
+    async searchAlbums(req, query, limit = 10) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) return [];
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'from_token';
+      const spUrl = new URL('https://api.spotify.com/v1/search');
+      spUrl.searchParams.set('q', query.slice(0, 120));
+      spUrl.searchParams.set('type', 'album');
+      spUrl.searchParams.set('limit', String(Math.max(1, Math.min(20, limit))));
+      spUrl.searchParams.set('market', market);
+      const data = await fetchSpotifyWithAuth<{
+        albums?: { items?: (SpotifyApiAlbum | null)[] };
+      }>(req, spUrl.toString());
+      return deduplicateSpotifyAlbums(
+        (data.albums?.items || []).filter(
+          (a): a is SpotifyApiAlbum => Boolean(a && a.id && a.name)
+        )
+      ).map(mapSpotifyAlbumSummary);
+    },
+    async getArtistCatalogTracks(req, artistId, opts = {}) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) {
+        return { artist: null, tracks: [], albums: [] };
+      }
+      const id = stripSpotifyPrefix(artistId, 'sp-art-');
+      if (!/^[A-Za-z0-9]{10,40}$/.test(id)) {
+        return { artist: null, tracks: [], albums: [] };
+      }
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'US';
+      const [artistRes, topTracksRes, albumsRes] = await Promise.all([
+        fetchSpotifyWithAuth<SpotifyApiArtist>(
+          req,
+          `https://api.spotify.com/v1/artists/${encodeURIComponent(id)}`
+        ).catch(() => null),
+        fetchSpotifyWithAuth<{ tracks?: (SpotifyApiTrack | null)[] }>(
+          req,
+          `https://api.spotify.com/v1/artists/${encodeURIComponent(id)}/top-tracks?market=${market}`
+        ).catch(() => null),
+        fetchSpotifyWithAuth<{ items?: (SpotifyApiAlbum | null)[] }>(
+          req,
+          `https://api.spotify.com/v1/artists/${encodeURIComponent(id)}/albums?include_groups=album,single&limit=15&market=${market}`
+        ).catch(() => null),
+      ]);
+      const albums = deduplicateSpotifyAlbums(
+        (albumsRes?.items || []).filter(
+          (a): a is SpotifyApiAlbum => Boolean(a && a.id && a.name)
+        )
+      ).map(mapSpotifyAlbumSummary);
+      const tracks: Track[] = (topTracksRes?.tracks || [])
+        .filter((t): t is SpotifyApiTrack => Boolean(t && t.id && t.name))
+        .map((t) => mapSpotifyTrack(t));
+
+      // Optionally pull tracks from up to 4 top albums when deeper discography filtering is needed
+      if ((opts.limit || 20) > 10 && albums.length > 0) {
+        const albumSubset = albums.slice(0, 4);
+        const albumIds = albumSubset.map((a) => a.spotifyId).filter(Boolean);
+        if (albumIds.length > 0) {
+          const fullAlbums = await fetchSpotifyWithAuth<{
+            albums?: Array<
+              (SpotifyApiAlbum & { tracks?: { items?: (SpotifyApiTrack | null)[] } }) | null
+            >;
+          }>(
+            req,
+            `https://api.spotify.com/v1/albums?ids=${encodeURIComponent(albumIds.join(','))}&market=${market}`
+          ).catch(() => null);
+          const seenIds = new Set(tracks.map((t) => t.id));
+          for (const alb of fullAlbums?.albums || []) {
+            if (!alb) continue;
+            for (const tr of alb.tracks?.items || []) {
+              if (!tr?.id || !tr.name) continue;
+              const mapped = mapSpotifyTrack(tr, alb);
+              if (!seenIds.has(mapped.id)) {
+                seenIds.add(mapped.id);
+                tracks.push(mapped);
+              }
+            }
+          }
+        }
+      }
+      return {
+        artist: artistRes ? mapSpotifyArtistSummary(artistRes) : null,
+        tracks: tracks.slice(0, Math.max(10, Math.min(80, opts.limit || 40))),
+        albums,
+      };
+    },
+    async getAlbumTracks(req, albumId) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) {
+        return { album: null, tracks: [] };
+      }
+      const id = stripSpotifyPrefix(albumId, 'sp-alb-');
+      if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return { album: null, tracks: [] };
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'US';
+      const alb = await fetchSpotifyWithAuth<
+        SpotifyApiAlbum & {
+          tracks?: { items?: (SpotifyApiTrack | null)[]; next?: string | null };
+        }
+      >(req, `https://api.spotify.com/v1/albums/${encodeURIComponent(id)}?market=${market}`);
+      const rawTracks = (alb.tracks?.items || []).filter(
+        (t): t is SpotifyApiTrack => Boolean(t && t.id && t.name)
+      );
+      return {
+        album: mapSpotifyAlbumSummary(alb),
+        tracks: rawTracks.map((t) => mapSpotifyTrack(t, alb)),
+      };
+    },
+    async getUserLibrary(req) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) {
+        return {
+          savedTracks: [],
+          topTracks: [],
+          topArtists: [],
+          recentlyPlayed: [],
+          playlists: [],
+        };
+      }
+      const scopeSet = getSessionScopeSet(tokenRes.session);
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'US';
+      const [savedRes, topTracksRes, topArtistsRes, recentRes, playlistsRes] =
+        await Promise.all([
+          scopeSet.has('user-library-read')
+            ? fetchSpotifyWithAuth<{
+                items?: Array<{ added_at?: string; track?: SpotifyApiTrack | null }>;
+              }>(
+                req,
+                `https://api.spotify.com/v1/me/tracks?limit=50&market=${market}`
+              ).catch(() => null)
+            : Promise.resolve(null),
+          scopeSet.has('user-top-read')
+            ? fetchSpotifyWithAuth<{ items?: (SpotifyApiTrack | null)[] }>(
+                req,
+                'https://api.spotify.com/v1/me/top/tracks?limit=30&time_range=medium_term'
+              ).catch(() => null)
+            : Promise.resolve(null),
+          scopeSet.has('user-top-read')
+            ? fetchSpotifyWithAuth<{ items?: (SpotifyApiArtist | null)[] }>(
+                req,
+                'https://api.spotify.com/v1/me/top/artists?limit=16&time_range=medium_term'
+              ).catch(() => null)
+            : Promise.resolve(null),
+          scopeSet.has('user-read-recently-played')
+            ? fetchSpotifyWithAuth<{
+                items?: Array<{ played_at?: string; track?: SpotifyApiTrack | null }>;
+              }>(req, 'https://api.spotify.com/v1/me/player/recently-played?limit=30').catch(
+                () => null
+              )
+            : Promise.resolve(null),
+          scopeSet.has('playlist-read-private') ||
+          scopeSet.has('playlist-read-collaborative')
+            ? fetchSpotifyWithAuth<{ items?: (SpotifyApiPlaylist | null)[] }>(
+                req,
+                'https://api.spotify.com/v1/me/playlists?limit=30'
+              ).catch(() => null)
+            : Promise.resolve(null),
+        ]);
+      return {
+        savedTracks: (savedRes?.items || [])
+          .filter((i): i is { added_at?: string; track: SpotifyApiTrack } =>
+            Boolean(i?.track?.id && i.track.name)
+          )
+          .map((i) => mapSpotifyTrack(i.track, undefined, undefined, i.added_at)),
+        topTracks: (topTracksRes?.items || [])
+          .filter((t): t is SpotifyApiTrack => Boolean(t?.id && t.name))
+          .map((t) => mapSpotifyTrack(t)),
+        topArtists: (topArtistsRes?.items || [])
+          .filter((a): a is SpotifyApiArtist => Boolean(a?.id && a.name))
+          .map(mapSpotifyArtistSummary),
+        recentlyPlayed: (recentRes?.items || [])
+          .filter((i): i is { played_at?: string; track: SpotifyApiTrack } =>
+            Boolean(i?.track?.id && i.track.name)
+          )
+          .map((i) => mapSpotifyTrack(i.track, undefined, i.played_at)),
+        playlists: (playlistsRes?.items || [])
+          .filter((pl): pl is SpotifyApiPlaylist => Boolean(pl?.id && pl.name))
+          .map((pl) => mapSpotifyPlaylistSummary(pl, tokenRes.session!.userId)),
+      };
+    },
+    async getPlaylist(req, playlistId) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) return null;
+      const id = stripSpotifyPrefix(playlistId, 'sp-pl-');
+      if (!/^[A-Za-z0-9]{10,40}$/.test(id)) return null;
+      const market =
+        tokenRes.session.country && /^[A-Z]{2}$/.test(tokenRes.session.country)
+          ? tokenRes.session.country
+          : 'US';
+      const currentUserId = await ensureSessionUserId(req, tokenRes.sid, tokenRes.session);
+      const pl = await fetchSpotifyWithAuth<
+        SpotifyApiPlaylist & {
+          tracks?: {
+            total?: number;
+            items?: Array<{ added_at?: string | null; track?: SpotifyApiTrack | null } | null>;
+          };
+        }
+      >(req, `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}?market=${market}`);
+      const tracks = (pl.tracks?.items || [])
+        .map((e) => (e?.track?.id && e.track.name && e.track.type !== 'episode' ? mapSpotifyTrack(e.track, undefined, undefined, e.added_at || undefined) : null))
+        .filter((t): t is ReturnType<typeof mapSpotifyTrack> => Boolean(t));
+      const canEdit = Boolean(
+        currentUserId && ((pl.owner?.id && pl.owner.id === currentUserId) || pl.collaborative)
+      );
+      return {
+        id: `sp-pl-${pl.id || id}`,
+        spotifyId: pl.id || id,
+        title: pl.name || 'Spotify Playlist',
+        ownerName: pl.owner?.display_name || 'Spotify',
+        ownerId: pl.owner?.id || undefined,
+        canEdit,
+        snapshotId: pl.snapshot_id || undefined,
+        artwork: pickBestSpotifyImage(pl.images) || tracks[0]?.artwork || '',
+        totalTracks: pl.tracks?.total ?? tracks.length,
+        tracks,
+      };
+    },
+    async createPlaylist(req, name, description = '', isPublic = false) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      if (!tokenRes.sid || !tokenRes.session || !tokenRes.accessToken) {
+        throw new Error('Spotify session is not connected.');
+      }
+      const scopeSet = getSessionScopeSet(tokenRes.session);
+      if (!scopeSet.has('playlist-modify-public') && !scopeSet.has('playlist-modify-private')) {
+        throw new Error('Spotify playlist write scope is missing.');
+      }
+      const userId = await ensureSessionUserId(req, tokenRes.sid, tokenRes.session);
+      const targetUrl = userId
+        ? `https://api.spotify.com/v1/users/${encodeURIComponent(userId)}/playlists`
+        : 'https://api.spotify.com/v1/me/playlists';
+      const created = await fetchSpotifyWithAuth<SpotifyApiPlaylist>(req, targetUrl, {
+        method: 'POST',
+        body: JSON.stringify({ name, description, public: isPublic }),
+      });
+      deleteCachedByPrefix(`sp:home:${tokenRes.sid}`);
+      return mapSpotifyPlaylistSummary(created, userId);
+    },
+    async addTracksToPlaylist(req, playlistId, uris) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      const id = stripSpotifyPrefix(playlistId, 'sp-pl-');
+      const result = await fetchSpotifyWithAuth<{ snapshot_id?: string }>(
+        req,
+        `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/tracks`,
+        {
+          method: 'POST',
+          body: JSON.stringify({ uris: uris.slice(0, 100) }),
+        }
+      );
+      deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      if (tokenRes.sid) {
+        deleteCachedByPrefix(`sp:playlist:v2:${tokenRes.sid}:${id}`);
+        deleteCachedByPrefix(`sp:home:${tokenRes.sid}`);
+      }
+      return { snapshotId: result?.snapshot_id || null };
+    },
+    async removeTracksFromPlaylist(req, playlistId, uris) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      const id = stripSpotifyPrefix(playlistId, 'sp-pl-');
+      const result = await fetchSpotifyWithAuth<{ snapshot_id?: string }>(
+        req,
+        `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}/tracks`,
+        {
+          method: 'DELETE',
+          body: JSON.stringify({
+            tracks: uris.slice(0, 100).map((uri) => ({ uri })),
+          }),
+        }
+      );
+      deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      if (tokenRes.sid) {
+        deleteCachedByPrefix(`sp:playlist:v2:${tokenRes.sid}:${id}`);
+        deleteCachedByPrefix(`sp:home:${tokenRes.sid}`);
+      }
+      return { snapshotId: result?.snapshot_id || null };
+    },
+    async updatePlaylistDetails(req, playlistId, patch) {
+      const tokenRes = await ensureFreshSpotifyTokenResult(req);
+      const id = stripSpotifyPrefix(playlistId, 'sp-pl-');
+      await fetchSpotifyWithAuth<void>(
+        req,
+        `https://api.spotify.com/v1/playlists/${encodeURIComponent(id)}`,
+        {
+          method: 'PUT',
+          body: JSON.stringify(patch),
+          allowEmpty: true,
+        }
+      );
+      deleteCachedByPrefix(`sp:playlist:v1:${id}`);
+      if (tokenRes.sid) {
+        deleteCachedByPrefix(`sp:playlist:v2:${tokenRes.sid}:${id}`);
+        deleteCachedByPrefix(`sp:home:${tokenRes.sid}`);
+      }
+    },
+  };
 
   // Dynamic Personalized Spotify Home Feed
   app.get('/api/spotify/home', async (req: Request, res: Response) => {

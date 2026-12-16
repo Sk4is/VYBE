@@ -1747,6 +1747,14 @@ export type VyboIntentAction =
   | 'not_understood'
   | 'unsupported';
 
+export interface VyboRankingsTarget {
+  tab?: 'albums' | 'songs';
+  submode?: 'rankings' | 'tierlist' | 'compare' | 'stats' | 'pending' | 'history';
+  canonicalAlbumKey?: string;
+  artistId?: string;
+  artistName?: string;
+}
+
 export interface VyboConversationContext {
   lastIntent?: VyboIntentAction;
   lastQuery?: string;
@@ -1756,6 +1764,9 @@ export interface VyboConversationContext {
   lastAlbum?: string;
   lastPlaylistId?: string;
   lastPlaylistName?: string;
+  activePlaylistId?: string;
+  activePlaylistName?: string;
+  lastCriteria?: Record<string, unknown>;
   lastPodcastId?: string;
   lastPodcastTitle?: string;
   lastEpisodeId?: string;
@@ -1847,6 +1858,7 @@ export interface VyboStructuredIntent {
     | 'discover'
     | 'search'
     | 'library'
+    | 'rankings'
     | 'podcasts'
     | 'podcast'
     | 'replay'
@@ -1922,6 +1934,7 @@ export interface VyboClarificationOption {
     roomTitle?: string;
     inviteCode?: string;
     rejectRetry?: boolean;
+    confirmUtterance?: string;
   };
 }
 
@@ -1934,6 +1947,7 @@ export interface VyboPendingClarification {
     | 'podcast_choice'
     | 'room_choice'
     | 'confirm_repeat'
+    | 'confirm_action'
     | 'generic';
   prompt: string;
   originalQuery?: string;
@@ -1944,7 +1958,9 @@ export interface VyboResultCard {
   kind:
     | 'track'
     | 'artist'
+    | 'album'
     | 'playlist'
+    | 'ranking'
     | 'podcast'
     | 'episode'
     | 'video_source'
@@ -1959,15 +1975,77 @@ export interface VyboResultCard {
   playCount?: number;
   listenedMinutes?: number;
   track?: Track;
+  tracks?: Track[];
   trackId?: string;
   artistId?: string;
   artistName?: string;
+  albumId?: string;
+  canonicalAlbumKey?: string;
   playlistId?: string;
   isSpotifyPlaylist?: boolean;
   podcast?: PodcastShowSummary;
   episode?: PodcastEpisode;
   videoSource?: PodcastVideoSource;
   roomId?: string;
+  averageScore?: number | null;
+  ratingScore?: number | null;
+  rankPosition?: number | null;
+  year?: string;
+  rankingsTarget?: VyboRankingsTarget;
+}
+
+export type VyboClientAction =
+  | {
+      type: 'play_tracks';
+      tracks: Track[];
+      startIndex?: number;
+      shuffle?: boolean;
+      contextLabel?: string | null;
+    }
+  | {
+      type: 'queue_manage';
+      mode: 'add' | 'play_next' | 'remove' | 'reorder' | 'clear' | 'shuffle' | 'replace';
+      tracks?: Track[];
+      targetIds?: string[];
+      indices?: number[];
+      fromIndex?: number;
+      toIndex?: number;
+      shuffle?: boolean;
+      openQueue?: boolean;
+    }
+  | {
+      type: 'apply_playlist_sync';
+      playlists: Playlist[];
+      trackCache: Record<string, Track>;
+      stateVersion: number;
+    }
+  | {
+      type: 'navigate_view';
+      view: AppView;
+      params?: {
+        albumId?: string;
+        artistId?: string;
+        artistName?: string;
+        playlistId?: string;
+        podcastId?: string;
+        podcastFeedUrl?: string;
+        libraryTab?: LibraryTabId;
+      };
+      rankingsTarget?: VyboRankingsTarget | null;
+    }
+  | {
+      type: 'playback_control';
+      intent: VyboStructuredIntent;
+    };
+
+export interface VyboAssistantResponsePayload {
+  replyText: string;
+  expression: VyboExpression;
+  language: AppLanguage;
+  clientActions: VyboClientAction[];
+  resultCards?: VyboResultCard[];
+  pendingClarification?: VyboPendingClarification | null;
+  contextPatch?: Partial<VyboConversationContext>;
 }
 
 export interface VyboExecutionResult {

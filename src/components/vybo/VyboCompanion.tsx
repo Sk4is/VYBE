@@ -4,6 +4,7 @@ import { useTranslation } from '../../i18n/useTranslation';
 import { computeMusicAdaptiveTheme } from '../../services/colorEngine';
 import { fetchSpotifyTrackById } from '../../services/spotifyProvider';
 import {
+  executeVyboAssistantPayload,
   executeVyboIntent,
   VyboActionContext,
 } from '../../services/vyboActionExecutor';
@@ -24,6 +25,7 @@ import {
 } from '../../services/vyboVoice';
 import {
   AppLanguage,
+  VyboAssistantResponsePayload,
   VyboAudioInputDevice,
   VyboClarificationOption,
   VyboConversationContext,
@@ -787,6 +789,7 @@ export function VyboCompanion() {
       duration: vybe.duration,
       getPlaybackTimingSnapshot: vybe.getPlaybackTimingSnapshot,
       queue: vybe.queue,
+      queueIndex: vybe.queueIndex,
       manualQueue: vybe.manualQueue,
       shuffle: vybe.shuffle,
       repeat: vybe.repeat,
@@ -814,6 +817,16 @@ export function VyboCompanion() {
       toggleMute: vybe.toggleMute,
       playNext: vybe.playNext,
       addToQueue: vybe.addToQueue,
+      addTracksToQueue: vybe.addTracksToQueue,
+      removeManualQueueItem: vybe.removeManualQueueItem,
+      moveManualQueueItem: vybe.moveManualQueueItem,
+      clearManualQueue: vybe.clearManualQueue,
+      removeFromQueue: vybe.removeFromQueue,
+      moveQueueItem: vybe.moveQueueItem,
+      clearUpcomingQueue: vybe.clearUpcomingQueue,
+      shuffleQueueTracks: vybe.shuffleQueueTracks,
+      applyServerPlaylistSync: vybe.applyServerPlaylistSync,
+      setRequestedRankingsTarget: vybe.setRequestedRankingsTarget,
       toggleFavoriteTrack: vybe.toggleFavoriteTrack,
       createPlaylist: vybe.createPlaylist,
       addTrackToPlaylist: vybe.addTrackToPlaylist,
@@ -940,6 +953,26 @@ export function VyboCompanion() {
       );
 
       let resolvedIntent: VyboStructuredIntent | null = null;
+      let resolvedAssistantPayload: VyboAssistantResponsePayload | null = null;
+
+      const manualQueueSnapshot = vybe.manualQueue.map((m) => {
+        const tr = vybe.getTrackById(m.trackId);
+        return {
+          uid: m.uid,
+          trackId: m.trackId,
+          title: tr?.title || m.trackId,
+          artistName: tr?.artistName || '',
+        };
+      });
+      const upcomingStart = vybe.queueIndex >= 0 ? vybe.queueIndex + 1 : 0;
+      const upcomingQueueSnapshot = vybe.queue.slice(upcomingStart).map((tid) => {
+        const tr = vybe.getTrackById(tid);
+        return {
+          trackId: tid,
+          title: tr?.title || tid,
+          artistName: tr?.artistName || '',
+        };
+      });
 
       try {
         const res = await fetch('/api/vybo/interpret', {
@@ -974,9 +1007,21 @@ export function VyboCompanion() {
                     title: vybe.currentTrack.title,
                     artist: vybe.currentTrack.artistName,
                     album: vybe.currentTrack.albumTitle,
+                    releaseDate: vybe.currentTrack.releaseDate,
+                    spotifyId: vybe.currentTrack.spotifyId,
+                    isrc: vybe.currentTrack.isrc,
+                    artwork: vybe.currentTrack.artwork,
+                    duration: vybe.currentTrack.duration,
                     sourceType: vybe.currentTrack.sourceType,
                   }
                 : null,
+              queueSnapshot: {
+                currentTrackId: vybe.currentTrack?.id || null,
+                manualQueue: manualQueueSnapshot,
+                upcomingQueue: upcomingQueueSnapshot,
+                totalCount:
+                  manualQueueSnapshot.length + upcomingQueueSnapshot.length,
+              },
               playlistNames: [
                 ...vybe.playlists.map((p) => p.name),
                 ...(vybe.homeFeed?.playlists || []).map((p) => p.title),
@@ -992,11 +1037,14 @@ export function VyboCompanion() {
           error?: string;
           message?: string;
           intent?: VyboStructuredIntent;
+          assistantResult?: VyboAssistantResponsePayload;
         } | null;
 
         if (seq !== requestSeqRef.current) return;
 
-        if (res.ok && data?.intent) {
+        if (res.ok && data?.assistantResult) {
+          resolvedAssistantPayload = data.assistantResult;
+        } else if (res.ok && data?.intent) {
           resolvedIntent = data.intent;
         } else if (
           localFallbackIntent &&
@@ -1073,7 +1121,41 @@ export function VyboCompanion() {
         }
       }
 
-      if (!resolvedIntent || seq !== requestSeqRef.current) return;
+      if (seq !== requestSeqRef.current) return;
+
+      if (resolvedAssistantPayload) {
+        try {
+          const execResult = await executeVyboAssistantPayload(
+            resolvedAssistantPayload,
+            buildActionContext()
+          );
+          await handleOutcome(
+            seq,
+            execResult,
+            resolvedAssistantPayload.language || resolvedVoiceLang
+          );
+        } catch (execErr) {
+          if (seq !== requestSeqRef.current) return;
+          const execMessage =
+            execErr instanceof Error && execErr.message.trim()
+              ? execErr.message.trim()
+              : t('vybo.errorServerUnavailable');
+          await handleOutcome(
+            seq,
+            {
+              ok: false,
+              expression: 'worried',
+              autoClose: false,
+              message: execMessage,
+              pendingClarification: null,
+            },
+            resolvedAssistantPayload.language || resolvedVoiceLang
+          );
+        }
+        return;
+      }
+
+      if (!resolvedIntent) return;
 
       try {
         const execResult = await executeVyboIntent(
@@ -1117,13 +1199,17 @@ export function VyboCompanion() {
       vybe.activeRoomId,
       vybe.activeView,
       vybe.currentTrack,
+      vybe.getTrackById,
       vybe.homeFeed?.playlists,
       vybe.isMuted,
       vybe.isPlaying,
       vybe.localAudioTracks.length,
+      vybe.manualQueue,
       vybe.playlists,
       vybe.podcastMediaMode,
       vybe.podcastPlaybackSpeed,
+      vybe.queue,
+      vybe.queueIndex,
       vybe.repeat,
       vybe.settings.layoutPreset,
       vybe.settings.visualMode,
@@ -1547,7 +1633,35 @@ export function VyboCompanion() {
   }, [vybe]);
 
   const handleSelectClarification = useCallback(
-    async (_opt: VyboClarificationOption, idx: number) => {
+    async (opt: VyboClarificationOption, idx: number) => {
+      if (opt.payload?.confirmUtterance) {
+        setPendingClarification(null);
+        await runUtterance(opt.payload.confirmUtterance);
+        return;
+      }
+      if (
+        pendingClarification?.kind === 'confirm_action' &&
+        opt.payload?.rejectRetry
+      ) {
+        clearPendingTimers();
+        const seq = ++requestSeqRef.current;
+        await handleOutcome(
+          seq,
+          {
+            ok: true,
+            expression: 'idle',
+            autoClose: false,
+            pendingClarification: null,
+            message:
+              resolvedVoiceLang === 'es'
+                ? 'Operación cancelada. No hice cambios.'
+                : 'Cancelled. No changes were made.',
+          },
+          resolvedVoiceLang
+        );
+        return;
+      }
+
       clearPendingTimers();
       const seq = ++requestSeqRef.current;
       setExpression('processing');
@@ -1592,6 +1706,7 @@ export function VyboCompanion() {
       pendingClarification,
       playSfx,
       resolvedVoiceLang,
+      runUtterance,
       t,
     ]
   );
@@ -1603,10 +1718,15 @@ export function VyboCompanion() {
 
       if (card.kind === 'artist') {
         vybe.setVisualMode('normal');
-        vybe.navigateTo('artist', {
-          artistId: card.artistId || undefined,
-          artistName: card.artistName || card.title,
-        });
+        if (card.rankingsTarget) {
+          vybe.setRequestedRankingsTarget(card.rankingsTarget);
+          vybe.navigateTo('rankings');
+        } else {
+          vybe.navigateTo('artist', {
+            artistId: card.artistId || undefined,
+            artistName: card.artistName || card.title,
+          });
+        }
         await handleOutcome(
           seq,
           {
@@ -1617,6 +1737,104 @@ export function VyboCompanion() {
               resolvedVoiceLang === 'es'
                 ? `Abriendo perfil de ${card.artistName || card.title}.`
                 : `Opening ${card.artistName || card.title}.`,
+          },
+          resolvedVoiceLang
+        );
+        return;
+      }
+
+      if (card.kind === 'album' || card.kind === 'ranking') {
+        if (card.rankingsTarget) {
+          vybe.setVisualMode('normal');
+          vybe.setRequestedRankingsTarget(card.rankingsTarget);
+          vybe.navigateTo('rankings');
+          await handleOutcome(
+            seq,
+            {
+              ok: true,
+              expression: 'success',
+              autoClose: false,
+              message:
+                resolvedVoiceLang === 'es'
+                  ? `Abriendo ${card.title} en Rankings.`
+                  : `Opening ${card.title} in Rankings.`,
+            },
+            resolvedVoiceLang
+          );
+          return;
+        }
+        if (card.tracks && card.tracks.length > 0) {
+          vybe.registerTracks(card.tracks);
+          vybe.playTrackList(card.tracks, 0, false, card.title);
+          const outcome = await vybe.awaitPlaybackOutcome(card.tracks[0].id, 5500);
+          if (seq !== requestSeqRef.current) return;
+          await handleOutcome(
+            seq,
+            outcome.ok
+              ? {
+                  ok: true,
+                  expression: 'success',
+                  autoClose: false,
+                  message:
+                    resolvedVoiceLang === 'es'
+                      ? `Reproduciendo «${card.title}».`
+                      : `Playing "${card.title}".`,
+                }
+              : {
+                  ok: false,
+                  expression: 'worried',
+                  autoClose: false,
+                  message:
+                    outcome.error ||
+                    (resolvedVoiceLang === 'es'
+                      ? 'No se pudo iniciar la reproducción.'
+                      : 'Playback could not be started.'),
+                  resultCards,
+                },
+            resolvedVoiceLang
+          );
+          return;
+        }
+        if (card.albumId) {
+          vybe.setVisualMode('normal');
+          vybe.navigateTo('album', { albumId: card.albumId });
+          await handleOutcome(
+            seq,
+            {
+              ok: true,
+              expression: 'success',
+              autoClose: false,
+              message:
+                resolvedVoiceLang === 'es'
+                  ? `Abriendo álbum «${card.title}».`
+                  : `Opening album "${card.title}".`,
+            },
+            resolvedVoiceLang
+          );
+          return;
+        }
+      }
+
+      if (card.kind === 'playlist' && card.playlistId) {
+        if (card.tracks && card.tracks.length > 0) {
+          vybe.registerTracks(card.tracks);
+          vybe.playTrackList(card.tracks, 0, false, card.title);
+        } else if (!card.isSpotifyPlaylist) {
+          vybe.playPlaylist(card.playlistId, 0);
+        } else {
+          vybe.setVisualMode('normal');
+          vybe.navigateTo('playlist', { playlistId: card.playlistId });
+        }
+        await handleOutcome(
+          seq,
+          {
+            ok: true,
+            expression: 'success',
+            autoClose: false,
+            message:
+              resolvedVoiceLang === 'es'
+                ? `Abriendo playlist «${card.title}».`
+                : `Opening playlist "${card.title}".`,
           },
           resolvedVoiceLang
         );

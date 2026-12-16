@@ -233,6 +233,7 @@ import {
   ShowcaseSpeed,
   TrackRatingHistoryEntry,
   TrackRatingRecord,
+  VyboRankingsTarget,
 } from '../types/music';
 import {
   computeAlbumRankings,
@@ -1602,6 +1603,7 @@ interface VybeContextValue {
   removeFromQueue: (index: number) => void;
   moveQueueItem: (fromIndex: number, toIndex: number) => void;
   clearUpcomingQueue: () => void;
+  shuffleQueueTracks: () => void;
   enqueueOnSpotifyDevice: (track: Track) => Promise<boolean>;
 
   // Lyrics, Manual Selection, Offset & Metadata Overrides
@@ -1738,6 +1740,11 @@ interface VybeContextValue {
     fromIndex: number,
     toIndex: number
   ) => void;
+  applyServerPlaylistSync: (sync: {
+    playlists: Playlist[];
+    trackCache?: Record<string, Track>;
+    stateVersion?: number;
+  }) => void;
 
   // Podcasts Library & Playback
   podcastLibrary: PodcastLibraryResponse;
@@ -2001,6 +2008,8 @@ interface VybeContextValue {
   setRequestedReplayRange: (range: ReplayRange | null) => void;
   requestedReplayCategory: 'music' | 'podcasts' | null;
   setRequestedReplayCategory: (cat: 'music' | 'podcasts' | null) => void;
+  requestedRankingsTarget: VyboRankingsTarget | null;
+  setRequestedRankingsTarget: (target: VyboRankingsTarget | null) => void;
   isMobileViewport: boolean;
   isMobileNowPlayingOpen: boolean;
   setIsMobileNowPlayingOpen: (open: boolean) => void;
@@ -2800,6 +2809,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
   const [requestedReplayCategory, setRequestedReplayCategory] = useState<
     'music' | 'podcasts' | null
   >(null);
+  const [requestedRankingsTarget, setRequestedRankingsTarget] =
+    useState<VyboRankingsTarget | null>(null);
   const [pendingRoomInviteCode, setPendingRoomInviteCode] = useState<string | null>(() => {
     try {
       if (typeof window === 'undefined') return null;
@@ -13318,6 +13329,54 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setQueueIndex(activeIdx);
   }, [currentTrackId]);
 
+  const shuffleQueueTracks = useCallback(() => {
+    const shuffleSlice = <T,>(items: T[]): T[] => {
+      const arr = [...items];
+      for (let i = arr.length - 1; i > 0; i -= 1) {
+        const j = Math.floor(Math.random() * (i + 1));
+        const tmp = arr[i];
+        arr[i] = arr[j];
+        arr[j] = tmp;
+      }
+      return arr;
+    };
+
+    const currentManual = manualQueueRef.current;
+    if (currentManual.length > 1) {
+      const remoteItems = currentManual.filter((m) => m.syncedRemote);
+      const localItems = currentManual.filter((m) => !m.syncedRemote);
+      if (localItems.length > 1) {
+        const nextManual = [...remoteItems, ...shuffleSlice(localItems)];
+        manualQueueRef.current = nextManual;
+        setManualQueue(nextManual);
+      }
+    }
+
+    const prevQ = queueRef.current;
+    if (prevQ.length > 1) {
+      const activeIdx = resolveCurrentQueueIndex(
+        prevQ,
+        queueIndexRef.current,
+        currentTrackId
+      );
+      if (activeIdx < 0) {
+        const shuffledAll = shuffleSlice(prevQ);
+        queueRef.current = shuffledAll;
+        queueIndexRef.current = -1;
+        setQueue(shuffledAll);
+        setQueueIndex(-1);
+      } else if (activeIdx + 1 < prevQ.length - 1) {
+        const head = prevQ.slice(0, activeIdx + 1);
+        const upcoming = shuffleSlice(prevQ.slice(activeIdx + 1));
+        const nextQ = [...head, ...upcoming];
+        queueRef.current = nextQ;
+        queueIndexRef.current = activeIdx;
+        setQueue(nextQ);
+        setQueueIndex(activeIdx);
+      }
+    }
+  }, [currentTrackId]);
+
   const enqueueOnSpotifyDevice = useCallback(
     async (track: Track) => {
       const spAuth = spotifyStatusRef.current;
@@ -13620,6 +13679,104 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       return ids.length;
     },
     [registerTracks]
+  );
+
+  const applyServerPlaylistSync = useCallback(
+    (sync: {
+      playlists: Playlist[];
+      trackCache?: Record<string, Track>;
+      stateVersion?: number;
+    }) => {
+      if (autoSaveTimerRef.current !== null) {
+        window.clearTimeout(autoSaveTimerRef.current);
+        autoSaveTimerRef.current = null;
+      }
+      if (autoSaveRetryTimerRef.current !== null) {
+        window.clearTimeout(autoSaveRetryTimerRef.current);
+        autoSaveRetryTimerRef.current = null;
+      }
+      autoSaveRetryAttemptRef.current = 0;
+
+      if (typeof sync.stateVersion === 'number' && Number.isFinite(sync.stateVersion)) {
+        serverStateVersionRef.current = Math.max(
+          serverStateVersionRef.current,
+          sync.stateVersion
+        );
+      }
+
+      const incomingTrackMap =
+        sync.trackCache && typeof sync.trackCache === 'object' ? sync.trackCache : {};
+      const incomingTracks = Object.values(incomingTrackMap).filter(
+        (tr): tr is Track => Boolean(tr && tr.id)
+      );
+      if (incomingTracks.length > 0) {
+        registerTracks(incomingTracks);
+      }
+      const mergedTrackMap =
+        incomingTracks.length > 0
+          ? { ...savedTrackMap, ...incomingTrackMap }
+          : savedTrackMap;
+      if (incomingTracks.length > 0) {
+        setSavedTrackMap(mergedTrackMap);
+      }
+
+      const localManualQueue = manualQueue.filter((m) => !m.syncedRemote);
+      const playbackQueueSnapshot: PersistedPlaybackQueueState = {
+        manualQueue: localManualQueue,
+        queue,
+        queueIndex,
+        activeManualUid,
+        activeManualIdxFallback: activeManualIdxFallbackRef.current,
+        currentTrackId,
+        queueContextLabel,
+        playbackPositionSec: currentTrackId
+          ? Number(Math.max(0, persistedPlaybackPosRef.current).toFixed(2))
+          : 0,
+        shuffle,
+        repeat,
+        lastPlaylistContext,
+        isQueueOpen,
+        homeSurfaceMode,
+      };
+      const prunedTracks = pruneTrackMapForPersistence(
+        mergedTrackMap,
+        favorites,
+        sync.playlists
+      );
+      lastSyncedRestSigRef.current = JSON.stringify({
+        favorites,
+        savedAlbums,
+        playlists: sync.playlists,
+        lyricsOverrides,
+        metadataOverrides,
+        trackCache: prunedTracks,
+        playlistSortPrefs,
+        playbackQueue: playbackQueueSnapshot,
+      });
+
+      setPlaylists(sync.playlists);
+    },
+    [
+      activeManualUid,
+      currentTrackId,
+      favorites,
+      homeSurfaceMode,
+      isQueueOpen,
+      lastPlaylistContext,
+      lyricsOverrides,
+      manualQueue,
+      metadataOverrides,
+      playlistSortPrefs,
+      pruneTrackMapForPersistence,
+      queue,
+      queueContextLabel,
+      queueIndex,
+      registerTracks,
+      repeat,
+      savedAlbums,
+      savedTrackMap,
+      shuffle,
+    ]
   );
 
   const removeTrackFromPlaylist = useCallback(
@@ -17203,6 +17360,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     removeFromQueue,
     moveQueueItem,
     clearUpcomingQueue,
+    shuffleQueueTracks,
     enqueueOnSpotifyDevice,
     lyricsState,
     lyricsOffset,
@@ -17252,6 +17410,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     addTracksToPlaylist,
     removeTrackFromPlaylist,
     movePlaylistTrack,
+    applyServerPlaylistSync,
     podcastLibrary,
     podcastLibraryLoading,
     refreshPodcastLibrary,
@@ -17361,6 +17520,8 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
     setRequestedReplayRange,
     requestedReplayCategory,
     setRequestedReplayCategory,
+    requestedRankingsTarget,
+    setRequestedRankingsTarget,
     isMobileViewport,
     isMobileNowPlayingOpen,
     setIsMobileNowPlayingOpen,

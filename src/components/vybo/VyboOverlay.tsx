@@ -1,5 +1,6 @@
 import { AnimatePresence, motion } from 'motion/react';
 import {
+  Award,
   ChevronDown,
   ChevronLeft,
   ChevronRight,
@@ -7,6 +8,7 @@ import {
   CornerDownLeft,
   Disc3,
   ExternalLink,
+  ListMusic,
   Loader2,
   Mic,
   MicOff,
@@ -1113,6 +1115,10 @@ export function VyboOverlay({
                             <User className="w-4 h-4 text-zinc-400" />
                           ) : card.kind === 'video_source' ? (
                             <Video className="w-4 h-4 text-zinc-400" />
+                          ) : card.kind === 'ranking' ? (
+                            <Award className="w-4 h-4 text-zinc-400" />
+                          ) : card.kind === 'playlist' ? (
+                            <ListMusic className="w-4 h-4 text-zinc-400" />
                           ) : (
                             <Disc3 className="w-4 h-4 text-zinc-400" />
                           )}
@@ -1132,13 +1138,19 @@ export function VyboOverlay({
                           onClick={() => onPlayResultCard(card)}
                           data-testid={`vybo-result-play-${card.id}`}
                           aria-label={
-                            card.kind === 'artist' || card.kind === 'podcast'
+                            card.kind === 'artist' ||
+                            card.kind === 'podcast' ||
+                            card.kind === 'ranking' ||
+                            (card.kind === 'album' && !card.tracks?.length)
                               ? card.title
                               : `Play ${card.title}`
                           }
                           className="min-w-[40px] min-h-[40px] rounded-xl vybe-adaptive-accent flex items-center justify-center shrink-0 transition-transform active:scale-95"
                         >
-                          {card.kind === 'artist' || card.kind === 'podcast' ? (
+                          {card.kind === 'artist' ||
+                          card.kind === 'podcast' ||
+                          card.kind === 'ranking' ||
+                          (card.kind === 'album' && !card.tracks?.length) ? (
                             <ExternalLink className="w-4 h-4" />
                           ) : (
                             <Play className="w-4 h-4 fill-current ml-0.5" />
