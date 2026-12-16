@@ -1,4 +1,7 @@
-import { RGBTuple, ThemePalette, Track } from '../types/music';
+import { RGBTuple, SpotifyAdPlaybackState, ThemePalette, Track } from '../types/music';
+
+export const DEFAULT_VYBE_PAGE_TITLE =
+  'VYBE — Reproductor Musical Espacial Inmersivo';
 
 export interface MediaArtworkEntry {
   src: string;
@@ -18,6 +21,49 @@ export interface MediaPositionPayload {
   playbackRate: number;
   position: number;
 }
+
+export type NormalizedMediaProvider =
+  | 'spotify'
+  | 'youtube'
+  | 'podcast'
+  | 'local'
+  | 'none';
+
+export type NormalizedPlaybackStatus =
+  | 'playing'
+  | 'paused'
+  | 'buffering'
+  | 'none';
+
+export interface NormalizedPlaybackMetadata {
+  trackId: string | null;
+  title: string;
+  artist: string;
+  album: string;
+  artwork: MediaArtworkEntry[];
+  primaryArtworkUrl: string | null;
+  duration: number;
+  provider: NormalizedMediaProvider;
+  playbackMode: PlaybackSourceMode;
+  playbackStatus: NormalizedPlaybackStatus;
+  isAd: boolean;
+}
+
+const PLACEHOLDER_ARTIST_NAMES = new Set([
+  'artist',
+  'unknown artist',
+  'artista desconocido',
+  'unavailable',
+]);
+
+const PLACEHOLDER_ALBUM_NAMES = new Set([
+  'spotify release',
+  'unknown album',
+  'álbum desconocido',
+]);
+
+const GENERIC_PAGE_TITLE_RE =
+  /^vybe\s*[—\-–|]\s*reproductor(?:\s+musical)?/i;
 
 const SPOTIFY_CDN_IMAGE_RE =
   /^(https:\/\/i\.scdn\.co\/image\/ab67616d0000)(?:b273|1e02|4851)([a-f0-9]+)$/i;
@@ -68,37 +114,85 @@ export function isMobileDeviceContext(isMobileViewport?: boolean): boolean {
   return false;
 }
 
+function isPlaceholderArtist(name: string): boolean {
+  return PLACEHOLDER_ARTIST_NAMES.has(name.trim().toLowerCase());
+}
+
+function isUnavailablePlaceholderTrack(track: Track): boolean {
+  if (track.isPlayable !== false) return false;
+  const title = (track.title || '').trim().toLowerCase();
+  const artist = (track.artistName || '').trim().toLowerCase();
+  const hasRealArt = Boolean((track.officialArtwork || track.artwork || '').trim());
+  const hasDur = Number.isFinite(track.duration) && track.duration > 0;
+  if (hasRealArt || hasDur) return false;
+  return (
+    artist === 'unavailable' ||
+    title === '' ||
+    title === 'spotify track' ||
+    title === 'local track'
+  );
+}
+
 /**
  * Formats track artist / creator metadata cleanly for system media controls without
- * duplicating featured artists.
+ * duplicating featured artists or leaking album/playlist titles into artist.
  */
 export function formatTrackArtistForMediaSession(track: Track): string {
-  const baseArtist = (track.artistName || '').trim();
+  if (isUnavailablePlaceholderTrack(track)) {
+    return '';
+  }
+
+  const rawBaseArtist = (track.artistName || '').trim();
+  const baseArtist = isPlaceholderArtist(rawBaseArtist) ? '' : rawBaseArtist;
   const featured = (track.featuredArtists || [])
     .map((a) => a.trim())
-    .filter(Boolean);
+    .filter((a) => Boolean(a) && !isPlaceholderArtist(a));
+
+  if (track.metadataStatus === 'manual' && baseArtist) {
+    if (featured.length > 0) {
+      const lowerBase = baseArtist.toLowerCase();
+      if (!lowerBase.includes('ft.') && !lowerBase.includes('feat.')) {
+        return `${baseArtist} ft. ${featured.join(', ')}`;
+      }
+    }
+    return baseArtist;
+  }
 
   if (track.artists && track.artists.length > 1) {
     const names = Array.from(
-      new Set(track.artists.map((a) => (a.name || '').trim()).filter(Boolean))
+      new Set(
+        track.artists
+          .map((a) => (a.name || '').trim())
+          .filter((name) => Boolean(name) && !isPlaceholderArtist(name))
+      )
     );
     if (names.length > 0) {
       return names.join(', ');
     }
   }
 
-  if (featured.length > 0 && baseArtist) {
-    const lowerBase = baseArtist.toLowerCase();
+  const singleArtistFromList =
+    !baseArtist && track.artists && track.artists.length === 1
+      ? (track.artists[0]?.name || '').trim()
+      : '';
+  const resolvedBase =
+    baseArtist ||
+    (singleArtistFromList && !isPlaceholderArtist(singleArtistFromList)
+      ? singleArtistFromList
+      : '');
+
+  if (featured.length > 0 && resolvedBase) {
+    const lowerBase = resolvedBase.toLowerCase();
     if (!lowerBase.includes('ft.') && !lowerBase.includes('feat.')) {
-      return `${baseArtist} ft. ${featured.join(', ')}`;
+      return `${resolvedBase} ft. ${featured.join(', ')}`;
     }
   }
 
-  if (!baseArtist && track.sourceType === 'podcast') {
+  if (!resolvedBase && track.sourceType === 'podcast') {
     return (track.podcastTitle || track.sourceLabel || '').trim();
   }
 
-  return baseArtist;
+  return resolvedBase;
 }
 
 function normalizeArtworkUrl(rawUrl: string, origin?: string): string | null {
@@ -172,6 +266,32 @@ export function buildMediaArtworkList(
       ? window.location.origin
       : 'https://vybe.app');
 
+function inferArtworkMimeType(url: string): string | undefined {
+  const trimmed = url.trim();
+  if (trimmed.startsWith('data:image/')) {
+    const match = trimmed.match(/^data:(image\/[a-z0-9.+-]+)(?:;|,)/i);
+    if (match?.[1]) {
+      const mime = match[1].toLowerCase();
+      return mime === 'image/jpg' ? 'image/jpeg' : mime;
+    }
+    return undefined;
+  }
+  try {
+    const parsed = new URL(trimmed, 'https://vybe.app');
+    const pathLower = parsed.pathname.toLowerCase();
+    if (pathLower.endsWith('.png')) return 'image/png';
+    if (pathLower.endsWith('.webp')) return 'image/webp';
+    if (pathLower.endsWith('.avif')) return 'image/avif';
+    if (pathLower.endsWith('.gif')) return 'image/gif';
+    if (pathLower.endsWith('.jpg') || pathLower.endsWith('.jpeg')) {
+      return 'image/jpeg';
+    }
+  } catch {
+    // Omit unknown MIME type rather than guessing
+  }
+  return undefined;
+}
+
   for (const url of rawCandidates) {
     const spotifyMatch = url.match(SPOTIFY_CDN_IMAGE_RE);
     if (spotifyMatch) {
@@ -193,15 +313,11 @@ export function buildMediaArtworkList(
         type: 'image/jpeg',
       });
     } else if (SPOTIFY_GENERAL_CDN_RE.test(url)) {
-      const lower = url.toLowerCase();
-      const type = lower.endsWith('.png')
-        ? 'image/png'
-        : lower.endsWith('.webp')
-          ? 'image/webp'
-          : 'image/jpeg';
-      pushEntry({ src: url, type });
+      const inferred = inferArtworkMimeType(url) || 'image/jpeg';
+      pushEntry({ src: url, type: inferred });
     } else {
-      pushEntry({ src: url });
+      const inferredType = inferArtworkMimeType(url);
+      pushEntry(inferredType ? { src: url, type: inferredType } : { src: url });
       if (
         track.sourceType === 'podcast' &&
         url.startsWith('https://') &&
@@ -374,20 +490,29 @@ export function getMediaSessionCapabilities(params: {
 
 /**
  * Builds MediaMetadata payload strictly from the active track/episode's real metadata.
- * Never exposes the page title ("VYBE — ...") as the song title.
+ * Never exposes the page title ("VYBE — ...") or placeholder unavailable labels as song metadata.
  */
 export function buildMediaMetadataPayload(
   track: Track | null | undefined,
   origin?: string,
   fallbackArtwork?: string | null
 ): MediaMetadataPayload | null {
-  if (!track) return null;
-  const rawTitle = (track.title || '').trim();
+  if (!track || isUnavailablePlaceholderTrack(track)) return null;
+  const candidateTitle = (track.title || '').trim();
+  const rawTitle =
+    candidateTitle === DEFAULT_VYBE_PAGE_TITLE ||
+    GENERIC_PAGE_TITLE_RE.test(candidateTitle)
+      ? ''
+      : candidateTitle;
   const artist = formatTrackArtistForMediaSession(track);
-  const album =
+  const rawAlbum =
     track.sourceType === 'podcast'
       ? (track.podcastTitle || track.albumTitle || track.sourceLabel || '').trim()
       : (track.albumTitle || '').trim();
+  const album =
+    rawAlbum && PLACEHOLDER_ALBUM_NAMES.has(rawAlbum.toLowerCase())
+      ? ''
+      : rawAlbum;
   const artwork = buildMediaArtworkList(track, origin, fallbackArtwork);
 
   if (!rawTitle && !artist) return null;
@@ -398,6 +523,156 @@ export function buildMediaMetadataPayload(
     album,
     artwork,
   };
+}
+
+export function resolveNormalizedProvider(
+  track: Track | null | undefined,
+  playbackMode: PlaybackSourceMode,
+  adState?: SpotifyAdPlaybackState | null
+): NormalizedMediaProvider {
+  if (adState?.active) return 'spotify';
+  if (!track) return 'none';
+  if (playbackMode === 'podcast-youtube') return 'youtube';
+  if (
+    track.sourceType === 'podcast' ||
+    playbackMode === 'podcast-audio' ||
+    playbackMode === 'podcast-video'
+  ) {
+    return 'podcast';
+  }
+  if (track.sourceType === 'spotify') return 'spotify';
+  if (track.sourceType === 'local') return 'local';
+  return 'none';
+}
+
+export function buildNormalizedPlaybackMetadata(params: {
+  enabled: boolean;
+  track: Track | null | undefined;
+  adState?: SpotifyAdPlaybackState | null;
+  playbackMode: PlaybackSourceMode;
+  isPlaying: boolean;
+  isBuffering?: boolean;
+  duration: number;
+  origin?: string;
+  fallbackArtwork?: string | null;
+}): NormalizedPlaybackMetadata {
+  const {
+    enabled,
+    track,
+    adState,
+    playbackMode,
+    isPlaying,
+    isBuffering = false,
+    duration,
+    origin,
+    fallbackArtwork,
+  } = params;
+
+  if (!enabled || (!track && !adState?.active)) {
+    return {
+      trackId: null,
+      title: '',
+      artist: '',
+      album: '',
+      artwork: [],
+      primaryArtworkUrl: null,
+      duration: 0,
+      provider: 'none',
+      playbackMode: 'none',
+      playbackStatus: 'none',
+      isAd: false,
+    };
+  }
+
+  if (adState?.active) {
+    const adTitle = (adState.label || 'Publicidad en reproducción').trim();
+    const adDur =
+      Number.isFinite(adState.durationSec) && adState.durationSec > 0
+        ? adState.durationSec
+        : 0;
+    return {
+      trackId: `ad::${adState.source}`,
+      title: adTitle,
+      artist: 'Spotify',
+      album: '',
+      artwork: [],
+      primaryArtworkUrl: null,
+      duration: adDur,
+      provider: 'spotify',
+      playbackMode,
+      playbackStatus: adState.isPlaying ? 'playing' : 'paused',
+      isAd: true,
+    };
+  }
+
+  const payload = buildMediaMetadataPayload(track, origin, fallbackArtwork);
+  if (!payload || !track) {
+    return {
+      trackId: null,
+      title: '',
+      artist: '',
+      album: '',
+      artwork: [],
+      primaryArtworkUrl: null,
+      duration: 0,
+      provider: 'none',
+      playbackMode: 'none',
+      playbackStatus: 'none',
+      isAd: false,
+    };
+  }
+
+  const caps = getMediaSessionCapabilities({
+    track,
+    playbackMode,
+    duration,
+  });
+
+  return {
+    trackId: track.id,
+    title: payload.title,
+    artist: payload.artist,
+    album: payload.album,
+    artwork: payload.artwork,
+    primaryArtworkUrl: payload.artwork[0]?.src ?? null,
+    duration: caps.effectiveDuration,
+    provider: resolveNormalizedProvider(track, playbackMode, adState),
+    playbackMode,
+    playbackStatus: isPlaying ? 'playing' : isBuffering ? 'buffering' : 'paused',
+    isAd: false,
+  };
+}
+
+/**
+ * Computes the browser document.title for the active playback state.
+ * Falls back to the default static VYBE page title when no song is active.
+ */
+export function formatDocumentTitle(params: {
+  enabled: boolean;
+  track: Track | null | undefined;
+  adState?: SpotifyAdPlaybackState | null;
+}): string {
+  const { enabled, track, adState } = params;
+  if (!enabled) return DEFAULT_VYBE_PAGE_TITLE;
+
+  if (adState?.active) {
+    const adTitle = (adState.label || 'Publicidad en reproducción').trim();
+    return `${adTitle} — Spotify | VYBE`;
+  }
+
+  const payload = buildMediaMetadataPayload(track);
+  if (!payload || !payload.title) {
+    return DEFAULT_VYBE_PAGE_TITLE;
+  }
+
+  if (
+    payload.artist &&
+    payload.artist.toLowerCase() !== payload.title.toLowerCase()
+  ) {
+    return `${payload.title} — ${payload.artist} | VYBE`;
+  }
+
+  return `${payload.title} | VYBE`;
 }
 
 /**

@@ -2,6 +2,8 @@ import { useEffect, useRef } from 'react';
 import {
   buildMediaMetadataPayload,
   computeValidPositionState,
+  DEFAULT_VYBE_PAGE_TITLE,
+  formatDocumentTitle,
   getMediaSessionCapabilities,
   MediaSessionDisallows,
   PlaybackSourceMode,
@@ -98,6 +100,7 @@ export function useMobileMediaSession({
   };
 
   const lastMetaSignatureRef = useRef<string>('');
+  const lastActionSignatureRef = useRef<string>('');
   const lastActionAtRef = useRef<Record<string, number>>({});
   const lastPositionPushRef = useRef<{
     atMs: number;
@@ -113,7 +116,21 @@ export function useMobileMediaSession({
     trackId: '',
   });
 
+  const syncDocumentTitleNow = () => {
+    if (typeof document === 'undefined') return;
+    const nextTitle = formatDocumentTitle({
+      enabled: refs.current.active,
+      track: refs.current.currentTrack,
+      adState: refs.current.adState,
+    });
+    if (document.title !== nextTitle) {
+      document.title = nextTitle;
+    }
+  };
+
   const syncMetadataNow = (force = false) => {
+    syncDocumentTitleNow();
+
     if (
       typeof navigator === 'undefined' ||
       !('mediaSession' in navigator) ||
@@ -336,7 +353,7 @@ export function useMobileMediaSession({
     }
   };
 
-  const syncActionHandlersNow = () => {
+  const syncActionHandlersNow = (force = true) => {
     if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
       return;
     }
@@ -345,6 +362,10 @@ export function useMobileMediaSession({
     const ad = refs.current.adState;
 
     if (!refs.current.active || (!track && !ad?.active)) {
+      if (!force && lastActionSignatureRef.current === 'inactive') {
+        return;
+      }
+      lastActionSignatureRef.current = 'inactive';
       for (const action of ALL_MEDIA_ACTIONS) {
         try {
           ms.setActionHandler(action, null);
@@ -398,6 +419,21 @@ export function useMobileMediaSession({
     const allowPause = caps.supportsPause ?? caps.supportsPlayPause;
     const allowPrev = caps.supportsPrev ?? caps.supportsPrevNext;
     const allowNext = caps.supportsNext ?? caps.supportsPrevNext;
+
+    const actionSig = [
+      refs.current.playbackMode,
+      ad?.active ? `ad:${ad.canPause}` : 'track',
+      allowPlay ? '1' : '0',
+      allowPause ? '1' : '0',
+      allowPrev ? '1' : '0',
+      allowNext ? '1' : '0',
+      caps.canSeek ? '1' : '0',
+    ].join('|');
+
+    if (!force && lastActionSignatureRef.current === actionSig) {
+      return;
+    }
+    lastActionSignatureRef.current = actionSig;
 
     if (allowPlay) {
       setHandler('play', () => {
@@ -526,7 +562,7 @@ export function useMobileMediaSession({
       return;
     }
 
-    syncActionHandlersNow();
+    syncActionHandlersNow(false);
     if (!active || (!currentTrack && !adState?.active)) {
       syncMetadataNow(true);
       syncPlaybackStateNow('none');
@@ -553,6 +589,9 @@ export function useMobileMediaSession({
   // Clear handlers and metadata only when the hook unmounts completely
   useEffect(() => {
     return () => {
+      if (typeof document !== 'undefined') {
+        document.title = DEFAULT_VYBE_PAGE_TITLE;
+      }
       if (typeof navigator === 'undefined' || !('mediaSession' in navigator)) {
         return;
       }
@@ -572,12 +611,17 @@ export function useMobileMediaSession({
     };
   }, []);
 
+  const currentTrackArtistsKey = currentTrack?.artists
+    ?.map((a) => a.name)
+    .join(',') || '';
+  const currentTrackFeaturedKey = currentTrack?.featuredArtists?.join(',') || '';
+
   // Keep metadata & action handlers synchronized with the active track & re-assert across delayed
   // checkpoints because Spotify Web Playback SDK and YouTube IFrame attach/reset internal media
   // elements asynchronously after DRM/embed initialization finishes.
   useEffect(() => {
     syncMetadataNow(true);
-    syncActionHandlersNow();
+    syncActionHandlersNow(false);
     if (!active || (!currentTrack && !adState?.active)) return;
 
     const checkpointsMs =
@@ -602,12 +646,18 @@ export function useMobileMediaSession({
   }, [
     active,
     currentTrack?.id,
+    currentTrack?.sourceType,
     currentTrack?.title,
     currentTrack?.artistName,
+    currentTrackArtistsKey,
+    currentTrackFeaturedKey,
     currentTrack?.albumTitle,
     currentTrack?.podcastTitle,
     currentTrack?.artwork,
     currentTrack?.officialArtwork,
+    currentTrack?.duration,
+    currentTrack?.metadataStatus,
+    currentTrack?.isPlayable,
     fallbackArtwork,
     adState?.active,
     adState?.label,

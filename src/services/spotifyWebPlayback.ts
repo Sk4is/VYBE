@@ -244,13 +244,13 @@ function mapSdkTrackSnapshot(
   if (!spotifyTrackId) return undefined;
 
   const artists = (raw.artists || [])
-    .filter((a) => Boolean(a?.name))
+    .filter((a) => Boolean(a?.name?.trim()))
     .map((a) => {
       const spArtistId = extractSpotifyIdFromUri(a.uri);
       return {
         id: spArtistId ? `sp-art-${spArtistId}` : '',
         spotifyId: spArtistId,
-        name: a.name || 'Artist',
+        name: a.name!.trim(),
       };
     });
 
@@ -265,12 +265,12 @@ function mapSdkTrackSnapshot(
   return {
     id: spotifyTrackId,
     uri: raw.uri,
-    name: raw.name || 'Spotify Track',
+    name: raw.name?.trim() || '',
     artistId: artists[0]?.id || '',
-    artistName: artists[0]?.name || 'Artist',
+    artistName: artists[0]?.name || '',
     artists,
     albumId: rawAlbumId ? `sp-alb-${rawAlbumId}` : '',
-    albumTitle: raw.album?.name || 'Spotify Release',
+    albumTitle: raw.album?.name?.trim() || '',
     artwork,
     durationSec: durationMs > 0 ? Math.round(durationMs / 1000) : 0,
   };

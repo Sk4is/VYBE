@@ -4739,6 +4739,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         : null;
       setDuration(restoredTrackMeta?.duration || 0);
       setCurrentTrackId(restoredCurrentTrackId);
+      bumpMediaSessionSync();
 
       if (appliedServerState) {
         setSettings(resolvedSettings);
@@ -7707,6 +7708,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             setSpotifyModeSynced('connect');
           }
           adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
+          bumpMediaSessionSync();
         }
         return;
       }
@@ -7717,6 +7719,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
             setSpotifyModeSynced('connect');
           }
           adoptExternalSpotifyTrack(st.track, st.isPlaying, st.progressSec);
+          bumpMediaSessionSync();
         }
         return;
       }
@@ -8868,7 +8871,10 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
       }
     };
     const handlePause = () => {
-      if (currentTrackRef.current?.sourceType === 'local') setIsPlaying(false);
+      if (currentTrackRef.current?.sourceType === 'local') {
+        setIsPlaying(false);
+        bumpMediaSessionSync();
+      }
     };
     const handleError = () => {
       const active = currentTrackRef.current;
@@ -9017,6 +9023,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         spotifyActiveModeRef.current === 'preview'
       ) {
         setIsPlaying(false);
+        bumpMediaSessionSync();
       }
     };
 
@@ -10079,6 +10086,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         podcastMediaModeRef.current !== 'video'
       ) {
         setIsPlaying(false);
+        bumpMediaSessionSync();
         persistCurrentPodcastProgress(false);
       }
     };
@@ -10188,6 +10196,7 @@ export function VybeProvider({ children }: { children: React.ReactNode }) {
         podcastMediaModeRef.current === 'video'
       ) {
         setIsPlaying(false);
+        bumpMediaSessionSync();
         persistCurrentPodcastProgress(false);
       }
     };
