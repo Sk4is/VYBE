@@ -1,0 +1,40 @@
+name: Desktop GSMTC probe (experimental)
+
+on:
+  workflow_dispatch:
+  push:
+    branches:
+      - feature/vybe-desktop-experiments
+    paths:
+      - 'experiments/windows-media-probe/**'
+      - '.github/workflows/desktop-media-probe.yml'
+
+permissions:
+  contents: read
+
+jobs:
+  build-windows-probe:
+    runs-on: windows-latest
+    defaults:
+      run:
+        working-directory: experiments/windows-media-probe
+    steps:
+      - name: Checkout experimental branch
+        uses: actions/checkout@v4
+      - name: Install .NET 8 SDK
+        uses: actions/setup-dotnet@v4
+        with:
+          dotnet-version: '8.0.x'
+      - name: Restore dependencies
+        run: dotnet restore VybeMediaProbe.csproj
+      - name: Build Windows probe
+        run: dotnet build VybeMediaProbe.csproj --configuration Release --no-restore
+      - name: Publish self-contained Windows executable
+        run: dotnet publish VybeMediaProbe.csproj --configuration Release --runtime win-x64 --self-contained true --output ../../desktop-probe-artifact
+      - name: Upload Windows test executable
+        uses: actions/upload-artifact@v4
+        with:
+          name: vybe-windows-media-probe-win-x64
+          path: desktop-probe-artifact/
+          if-no-files-found: error
+          retention-days: 7
