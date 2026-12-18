@@ -41,7 +41,7 @@ export interface DesktopMediaBridge {
 
 export function isSpotifySession(sourceAppId: string): boolean {
   // A positive source ID is required: do not treat Chrome/Edge tabs as Spotify Desktop.
-  return /(^|[.\\/ _-])spotify([.\\/ _-]|$)/i.test(sourceAppId.trim());
+  return /(^|[.\\/ _-])spotify(?:music|ab)?([.\\/ _-]|$)/i.test(sourceAppId.trim());
 }
 
 export function normalizeMediaSnapshot(
